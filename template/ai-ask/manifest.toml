@@ -1,0 +1,12 @@
+id = "hoi-ai"
+name = { en = "Ask AI", vi = "Hỏi AI" }
+version = "0.1.0"
+tier = "cards"
+
+[capabilities]
+storage = false
+notify = false
+
+[capabilities.ai]
+tier = "fast"
+daily_cap = 30

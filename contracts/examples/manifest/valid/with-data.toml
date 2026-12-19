@@ -1,0 +1,14 @@
+id = "ke-toan"
+name = { en = "Accounting", vi = "Kế toán" }
+version = "0.1.0"
+tier = "cards"
+
+[capabilities]
+storage = false
+notify = false
+scratch = true
+
+[capabilities.data]
+read = ["invoice", "vendor"]
+write = ["invoice"]
+subscribe = ["invoice"]

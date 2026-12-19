@@ -1,0 +1,8 @@
+id = "shopping-list"
+name = { en = "Shopping list", vi = "Danh sách đi chợ" }
+version = "0.1.0"
+tier = "cards"
+
+[capabilities]
+storage = "own"
+notify = true

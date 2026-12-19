@@ -1,0 +1,10 @@
+{
+  "id": "entity_123",
+  "type": "note",
+  "type_version": 1,
+  "data": { "text": "id sai tiền tố" },
+  "provenance": { "created_by": "owner" },
+  "status": "active",
+  "created_at": "2026-11-13T10:00:00Z",
+  "updated_at": "2026-11-13T10:00:00Z"
+}

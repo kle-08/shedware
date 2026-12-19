@@ -1,0 +1,17 @@
+mode = "light"
+
+[color]
+bg = "red"
+fg = "#111111"
+accent = "#0b57d0"
+
+[font]
+family = "Be Vietnam Pro"
+base_size = 16
+scale = 1.25
+
+[spacing]
+unit = 8
+
+[radius]
+base = 12

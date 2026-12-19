@@ -1,0 +1,11 @@
+{
+  "id": "ent_01J8ZX9ABCDEFGHJKMNPQRSTVW",
+  "type": "note",
+  "type_version": 1,
+  "data": { "text": "có trường lạ" },
+  "provenance": { "created_by": "owner" },
+  "status": "active",
+  "created_at": "2026-11-13T10:00:00Z",
+  "updated_at": "2026-11-13T10:00:00Z",
+  "owner_app": "shopping-list"
+}

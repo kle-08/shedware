@@ -1,0 +1,8 @@
+{
+  "unknown-field.toml": "additional",
+  "bad-version.toml": "/version",
+  "bad-tier.toml": "/tier",
+  "missing-name-vi.toml": "vi",
+  "bad-storage.toml": "/capabilities/storage",
+  "bad-data-cap.toml": "/capabilities/data"
+}

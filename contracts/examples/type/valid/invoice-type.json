@@ -1,0 +1,15 @@
+{
+  "name": "invoice",
+  "version": 1,
+  "description": "Hoá đơn nhà cung cấp (miền tài chính; kiểu do master đề xuất, không phải kiểu lõi).",
+  "json_schema": {
+    "type": "object",
+    "required": ["vendor", "total"],
+    "properties": {
+      "vendor": { "type": "string" },
+      "total": { "type": "number" },
+      "currency": { "type": "string" }
+    }
+  },
+  "sensitivity": "sensitive"
+}

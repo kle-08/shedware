@@ -1,0 +1,10 @@
+{
+  "name": "pai-os-web-e2e",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Headless acceptance test for the web host (uses system Chrome).",
+  "dependencies": {
+    "playwright": "^1.50.1"
+  }
+}

@@ -1,0 +1,89 @@
+/* ambient home */
+.hero { text-align: center; } .hero .greet { font-size: 2.3rem; font-weight: 600; letter-spacing: -0.02em; } .hero .htime { color: var(--muted); font-size: 0.9rem; margin-top: 8px; }
+.soft-row { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
+.soft { min-width: 128px; background: rgba(255,255,255,0.055); border: 1px solid rgba(255,255,255,0.1); backdrop-filter: blur(8px); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 5px; }
+.os.light .soft { background: rgba(0,0,0,0.04); border-color: rgba(0,0,0,0.08); }
+.soft .s-label { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); font-weight: 600; }
+.soft .s-val { font-size: 1.02rem; font-weight: 600; }
+/* mini-app widget: the view app's iframe fills its panel (it is position:absolute inset:0) */
+.soft-app { position: relative; width: 220px; height: 150px; min-width: 120px; min-height: 70px; padding: 0; overflow: hidden; }
+/* A widget sits ON the home board, so its iframe must be TRANSPARENT — otherwise a transparent
+   widget (e.g. a weather tile) shows the iframe's #fff fill and looks like a white box. Windowed
+   view apps keep the opaque #fff from .app-frame.view above. */
+.soft-app .app-frame.view { background: transparent; }
+/* Mini-app widget tiles DEFAULT to the THEME background (var(--bg)) so a transparent widget (weather,
+   clock) matches one that paints its own var(--bg) — both blend into the home board, same colour.
+   NOT !important: a skin that wants a different tile treatment (e.g. glassmorphism — a translucent
+   rgba fill + backdrop-filter so the wallpaper frosts through) can override via its own #stage rules;
+   the app iframe is already transparent (above), so the tile's background IS what shows. */
+.soft.soft-app { background: var(--bg, transparent); }
+/* drag-to-reorder widgets */
+.wgrip { cursor: grab; color: var(--faint); font-size: 0.72rem; line-height: 1; opacity: 0.5; user-select: none; }
+.soft .wgrip { align-self: flex-start; margin: -2px 0 2px; }
+.soft-app .wgrip { position: absolute; top: 4px; left: 6px; z-index: 2; opacity: 0.55; background: rgba(0,0,0,0.3); border-radius: 5px; padding: 2px 4px; }
+/* Tap-catcher over a widget tile: tap anywhere to expand it (the iframe would swallow the click). Keeps
+   the tile draggable (click = expand, drag = reorder). A faint ring on hover hints it's tappable. */
+.soft-app .w-tap { position: absolute; inset: 0; z-index: 1; cursor: pointer; border-radius: 16px; }
+.soft-app:hover .w-tap { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+/* Expand a widget IN PLACE: the tile itself grows (≥340px tall) right where it sits — the app's own
+   @media reveals its detail view inside the SAME iframe. No overlay, no modal. Tap again to collapse. */
+.soft-app { transition: width .28s cubic-bezier(0.22,1,0.36,1), height .28s cubic-bezier(0.22,1,0.36,1); }
+/* Expanded = a floating panel anchored at the widget (position/size set inline by placeExpandedWidget,
+   clamped to the stage). Rounded + shadowed so it reads as a raised card, not a layout glitch. */
+.soft-app.w-expanded { border-radius: 18px; box-shadow: 0 18px 50px rgba(0,0,0,0.5); }
+/* While expanded, the tap-catcher must NOT swallow pointer/scroll — let it reach the app iframe so the
+   detail view (e.g. the 7-day forecast) scrolls. Collapse is driven by the backdrop below, not this. */
+.soft-app.w-expanded .w-tap { pointer-events: none !important; }
+/* Tap-outside-to-collapse layer; sits just under the expanded card (z 60) and over the rest. */
+.w-backdrop { position: fixed; inset: 0; z-index: 59; background: transparent; }
+.soft-app .app-frame { width: 100%; height: 100%; }
+.soft.dragging { opacity: 0.35; }
+.soft-row.reordering .app-frame { pointer-events: none; }
+/* THE WIDGET BOARD — CORE layout, the same under every skin. app.js adopts a skin's .soft-row as .w-board
+   and its tiles as .w-tile. Each tile is a FIXED size from js/widget-sizes.mjs (a span of 80px cells, 12px
+   apart) at a cell the owner chose (panel.at); app.js writes that as an explicit grid position, so nothing
+   flows and nothing can overlap. --w-cols follows the board's width; a board too narrow for four 80px cells
+   switches to equal fluid columns (.w-fluid) and app.js re-flows the places that no longer fit. A skin
+   styles the tile's LOOK (fill, border, radius, shadow) and may place the board; it must not size or
+   position the tiles — hence !important here. */
+#os .w-board { position: relative; display: grid !important; grid-template-columns: repeat(var(--w-cols, 4), 80px) !important; grid-auto-rows: 80px !important; grid-auto-flow: row !important; gap: 12px !important; justify-content: start !important; align-content: start !important; width: 100% !important; min-width: 0; box-sizing: border-box; flex: 0 0 auto; }
+#os .w-board.w-fluid { grid-template-columns: repeat(var(--w-cols, 4), minmax(0, 1fr)) !important; }
+#os .w-board > .w-tile { position: relative; }
+#os .w-board > .w-tile:not(.w-expanded) { width: auto !important; height: auto !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; margin: 0 !important; box-sizing: border-box; overflow: hidden; transition: none; }
+#os .w-board > .w-tile.soft:not(.soft-app) { padding: 8px 14px 8px 40px; justify-content: center; gap: 3px; cursor: grab; }
+/* The grip: a clear handle at the top-left of every tile (stronger on hover). */
+#os .w-board .wgrip { touch-action: none; cursor: grab; position: absolute; top: 5px; left: 5px; z-index: 3; margin: 0; padding: 4px 7px; font-size: 0.8rem; line-height: 1; border-radius: 7px; color: var(--fg); background: color-mix(in srgb, var(--bg, #000) 62%, transparent); opacity: 0.5 !important; transition: opacity .15s; }
+#os .w-board > .w-tile:hover > .wgrip { opacity: 1 !important; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
+/* While a tile is held: it rides with the pointer above the board, and the grid shows (app.js builds
+   .w-cells: one .w-cell per cell, plus .w-foot = where the held tile would land). */
+#os .w-board.reordering { user-select: none; cursor: grabbing; }
+#os .w-board.reordering .app-frame, #os .w-board.reordering .w-tap { pointer-events: none !important; }
+#os .w-board > .w-tile.dragging { z-index: 80 !important; opacity: 0.88 !important; pointer-events: none !important; transition: none !important; box-shadow: 0 18px 44px rgba(0,0,0,0.55), 0 0 0 2px var(--accent) !important; }
+#os .w-board > .w-cells { position: absolute; z-index: 70; pointer-events: none; width: 0; height: 0; }
+#os .w-board > .w-cells > .w-cell { position: absolute; box-sizing: border-box; border-radius: 12px; border: 1.5px dashed color-mix(in srgb, var(--fg, #fff) 38%, transparent); background: color-mix(in srgb, var(--fg, #fff) 5%, transparent); }
+#os .w-board > .w-cells > .w-cell.taken { border-color: transparent; background: transparent; }
+#os .w-board > .w-cells > .w-foot { position: absolute; display: none; box-sizing: border-box; border-radius: 14px; border: 2.5px solid #3fb950; background: rgba(63,185,80,0.22); box-shadow: 0 0 18px rgba(63,185,80,0.45); }
+#os .w-board > .w-cells > .w-foot.no { border-color: #f85149; background: rgba(248,81,73,0.2); box-shadow: 0 0 18px rgba(248,81,73,0.4); }
+.pane .pane-body:has(> .app-frame.view) { position: relative; padding: 0; overflow: hidden; min-height: 150px; }
+.home-hint { max-width: 420px; text-align: center; color: var(--faint); font-size: 0.78rem; line-height: 1.5; }
+
+/* Fit the game to the pane PRESERVING aspect ratio (letterbox), never stretch. */
+.game-canvas { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; background: #000; border-radius: 8px; }
+.card { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+.card.system.error { border-color: var(--error); } .card h2 { margin: 0 0 6px; font-size: 0.95rem; } .card p { margin: 0; color: var(--muted); font-size: 0.86rem; }
+
+/* A pressed tile answers the press (motion.js marks it .pressed for a moment): it gives a little, so a tile
+   reads as something that can be pressed, on a phone above all. With motion off it shows a ring instead. An
+   animation, not a transition: a skin's own transitions on a tile stay as they are. */
+@keyframes w-press { 45% { transform: scale(0.965); } }
+html[data-motion="on"] #os .w-board > .w-tile.pressed:not(.dragging):not(.w-expanded) { animation: w-press 0.18s ease; }
+html[data-motion="off"] #os .w-board > .w-tile.pressed:not(.dragging) { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent); }
+
+/* A tile whose app is still starting shows that it is (stage.js marks it .w-loading until the app runs); one
+   whose app could not start says so in the tile (.w-state). */
+#os .w-board > .w-tile.w-loading::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--fg, #fff) 9%, transparent) 50%, transparent 70%); background-size: 220% 100%; }
+html[data-motion="on"] #os .w-board > .w-tile.w-loading::after { animation: w-shimmer 1.2s linear infinite; }
+@keyframes w-shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+.w-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 8px; text-align: center; font-size: 0.74rem; line-height: 1.3; color: var(--muted); }
+.w-state b { color: var(--fg); font-weight: 600; font-size: 0.8rem; }
+.w-state button { appearance: none; border: 1px solid var(--line-2, var(--line)); background: transparent; color: var(--fg); font: inherit; padding: 2px 9px; border-radius: 7px; cursor: pointer; margin-top: 2px; }

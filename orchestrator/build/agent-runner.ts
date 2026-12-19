@@ -1,0 +1,442 @@
+// Running the build agent: always inside the bubblewrap jail, with a fixed tool list, idle and hard timeouts, live
+// amendments, and resumable sessions for a follow-up change.
+// Moved out of builder.mjs verbatim (AUDIT.md Phase 4).
+import { seedClaudeHome } from "../lib/claude-home.ts";
+import { agentEnv } from "../lib/child-env.ts";
+import { spawn } from "node:child_process";
+import { readFileSync, writeFileSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, statSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { selectBuildAgent, buildAgentModel, buildAgentEnv } from "./build-agents.mjs";
+import { currentBuild, cancelledError, isCancelled } from "./build-control.mjs";
+import { tr } from "../build/builder-messages.ts";
+import { settings } from "../config/settings.ts";
+import { readVaultSecret } from "../security/vault.ts";
+import { logUsage } from "../llm/llm.mjs";
+import {
+  SELF_TEST_INSTRUCTION,
+  DEVLOG_INSTRUCTION,
+  agentPrompt,
+  resumePrompt,
+  iconPart,
+  jsAuthoringPrompt,
+} from "../prompts/build/prompts.ts";
+import { wrapCommand, overlaySupported, cargoHome } from "./sandbox.mjs";
+import { paths } from "../config/paths.ts";
+
+// Vault reader for build-agent provider keys (aider/codex). Same vault as ai.mjs/connectors; read at spawn
+// time, injected into the confined env, never logged/returned. claude uses the seeded login, not this.
+export const loadBuildSecret = (name: any) => readVaultSecret(name);
+
+/**
+ * The real builder command. Restricted tools; no key access. Asserted on in
+ * tests so the security contract is checked.
+ */
+export const agentArgv = (spec: any, worktree: any) => {
+  // Pluggable via PAI_BUILD_AGENT (default claude → byte-identical to the previous hardcoded argv; asserted
+  // in build-agents-test). The command name is first, then the adapter's args. Confinement (bwrap) is applied
+  // by the shared spawn in runAgentPrompt, not here.
+  const agent = selectBuildAgent();
+  return [agent.name, ...agent.args({ prompt: agentPrompt(spec), model: buildAgentModel(agent), tools: AGENT_TOOLS })];
+};
+
+// Build-agent tool lists. `Bash(node:*)` exists for ONE purpose: running agent-try.mjs (below) so the agent
+// can execute the app it writes. The cage is bwrap (runAgentPrompt), not this list.
+export const AGENT_TOOLS = "Read,Write,Edit,Bash(cargo:*),Bash(wasm-tools:*),Bash(node:*)";
+
+/** Tools for a JS app's fix/review rounds (pipeline re-prompts). */
+export const JS_FIX_TOOLS = "Read,Write,Edit,Bash(node:*)";
+
+/** Run `claude -p` with an arbitrary prompt inside the worktree (restricted
+ * tools, no key access). Used for the initial build and for feedback rounds.
+ *
+ * A real build legitimately runs for many minutes (cargo + the agent iterating),
+ * so — like a normal Claude Code session — there is NO wall-clock cap on healthy
+ * work. We watch for a process that goes SILENT (truly hung) and kill only that,
+ * to free its build slot. `--output-format stream-json` gives us the event stream:
+ * it resets the idle clock and lets us surface real progress beats. onProgress is
+ * called with {phase} for each agent tool step (cargo build, editing a file…).
+ *
+ * `sandbox` (bool): when set, the whole `claude -p` runs inside a bwrap OS sandbox
+ * confined to `worktree` — it can WRITE only there and CANNOT read the secrets
+ * vault, even though network stays on so it can reach the model. Used for the
+ * no-Bash authoring agents (file-edit, service-build) so a Write can never escape
+ * the worktree. NOT used for the WASM builder (cargo needs ~/.cargo + net write). */
+export const runAgentPrompt = (
+  worktree: any,
+  prompt: any,
+  onProgress: (p: any) => void = () => {},
+  model: any,
+  tools = AGENT_TOOLS,
+  sandbox = false,
+  cargoTarget: any,
+  session: any = null,
+) =>
+  new Promise<any>((resolve: any, reject) => {
+    const env: any = agentEnv();
+    // Share the pipeline's WARM pool target so the agent's own `cargo build` reuses already-compiled
+    // deps instead of recompiling everything cold in the worktree (the biggest, redundant time sink).
+    // The warm folder is shown as a layer whose writes vanish: the agent's build is fast, and nothing it writes
+    // there (a compiled proc-macro library, say) can reach the pipeline's own build of the next app, which runs
+    // OUTSIDE the cage. Where the host cannot do that, the agent builds cold in its own /tmp.
+    if (cargoTarget) env.CARGO_TARGET_DIR = overlaySupported() ? cargoTarget : "/tmp/pai-cargo-target";
+    const agent = selectBuildAgent();
+    const mdl = model || buildAgentModel(agent);
+    // The build this run belongs to (null outside a tracked build). A cancelled build starts no new agent.
+    const build = currentBuild();
+    if (build && build.cancelled) return reject(cancelledError());
+    // LIVE mode: prompt over stdin, stdin kept open for owner amendments (PAI_AGENT_LIVE=off → one-shot argv).
+    const live = agent.live && settings.raw("PAI_AGENT_LIVE") !== "off" ? agent.live : null;
+    // ALWAYS confine the build agent in the bwrap OS sandbox. An agent's own tool-list (claude `--allowedTools`,
+    // aider's perms) is NOT a hard cage — a headless agent can run non-allowlisted commands + write ANY path
+    // (proven: claude escaped its worktree + edited OS core). The only real cage is OS-level (build/sandbox.mjs):
+    // it sees the system, its toolchains and the OS source without the data, and writes only its worktree. The
+    // cargo home and the warm target are layers whose writes vanish — `~/.cargo` used to be writable, so an
+    // agent could replace `~/.cargo/bin/cargo`, which the owner runs outside the cage (AUDIT.md S23). net stays
+    // ON (model API + cargo fetch). HARD-FAIL if bwrap is missing — applies to EVERY adapter.
+    const extraRw: string[] = [];
+    const overlay = [cargoHome(), ...(cargoTarget ? [cargoTarget] : [])];
+    // The answers this app's trial runs recorded (agent-try replays them); nothing else of the registry.
+    const extraRo: string[] = [];
+    try {
+      const id = /^\s*id\s*=\s*"([^"]+)"/m.exec(readFileSync(join(worktree, "manifest.toml"), "utf8"))?.[1];
+      if (id && /^[a-z0-9][a-z0-9-]*$/.test(id)) extraRo.push(paths.registry(id, ".netfix.json"));
+    } catch {
+      /* no manifest yet: nothing recorded to replay */
+    }
+    // Writable HOME for the confined CLI's session/cache (real fs is ro). claude: seed an isolated ~/.claude
+    // (auth + settings only — deny-list preserved) bound over ~/.claude so its Bash tool can write session
+    // state + RUN cargo to self-verify (ro ~/.claude blinded it before). aider/other: a FRESH empty HOME (its
+    // config/history/caches live there) + keep the warm cargo via CARGO_HOME + inject the provider API key
+    // from the vault into the env (never logged). The real home is never exposed either way.
+    let claudeHome: any = null,
+      freshHome: any = null;
+    if (agent.home === "claude") {
+      try {
+        claudeHome = seedClaudeHome(); // a private copy of the sign-in (lib/claude-home.ts)
+      } catch {
+        claudeHome = null;
+      }
+    } else if (agent.home === "fresh") {
+      try {
+        freshHome = mkdtempSync(join(tmpdir(), "pai-agenthome-"));
+        extraRw.push(freshHome);
+        env.HOME = freshHome;
+        env.CARGO_HOME = cargoHome(); // keep the warm cargo despite the fresh HOME
+        Object.assign(env, buildAgentEnv(agent, mdl, loadBuildSecret)); // provider key → env (never logged)
+      } catch {
+        freshHome = null;
+      }
+    }
+    const cleanupHome = () => {
+      for (const h of [claudeHome, freshHome])
+        if (h) {
+          try {
+            rmSync(h, { recursive: true, force: true });
+          } catch {
+            /* best effort: nothing to do if it is already gone */
+          }
+        }
+      claudeHome = freshHome = null;
+    };
+    // RESUME (session.resume = {id, file}): seed that transcript into the isolated home under THIS worktree's
+    // project folder, so `--resume` continues the conversation that built the app even though the worktree
+    // path is new. Asked for but impossible here (no live mode / no home) → fail fast; the caller falls back.
+    let resumeId = null;
+    if (session && session.resume) {
+      try {
+        if (!live || !claudeHome) throw new Error("no live session home");
+        const proj = join(claudeHome, "projects", worktree.replace(/[^a-zA-Z0-9]/g, "-"));
+        mkdirSync(proj, { recursive: true });
+        copyFileSync(session.resume.file, join(proj, `${session.resume.id}.jsonl`));
+        resumeId = session.resume.id;
+      } catch (e: any) {
+        cleanupHome();
+        return reject(new Error("resume unavailable: " + String((e && e.message) || e).slice(0, 80)));
+      }
+    }
+    const agentArgs = live ? live.args({ model: mdl, tools, resume: resumeId }) : agent.args({ prompt, model: mdl, tools });
+    const wrapped = wrapCommand(agent.name, agentArgs, { dir: worktree, net: true, extraRw, extraRo, overlay, claudeHome } as any);
+    if (!wrapped.sandboxed) {
+      cleanupHome();
+      return reject(new Error(tr("agent.noSandbox")));
+    }
+    const { cmd, args } = wrapped;
+    const p: any = spawn(
+      cmd,
+      args,
+      { cwd: worktree, env, stdio: [live ? "pipe" : "ignore", "pipe", "pipe"] }, // one-shot: EOF stdin -> no "no stdin" flake
+    );
+    const IDLE_MS = settings.num("PAI_AGENT_IDLE_MS"); // kill after this much silence
+    const HARD_MS = settings.num("PAI_AGENT_HARD_MS"); // last-ditch backstop
+    let killedBy: any = null;
+    let out = "";
+    let err = "";
+    let buf = "";
+    let resultReason = ""; // a CLEAN reason pulled from the final stream event — never the raw stream
+    let sessionId: any = null; // the CLI's session id (live mode) — lets a later build resume this conversation
+    // Hand the finished session's transcript to the caller BEFORE the isolated home is deleted.
+    const saveSession = () => {
+      if (!session || !session.onSession || !sessionId || !claudeHome) return;
+      try {
+        const root = join(claudeHome, "projects");
+        for (const d of readdirSync(root)) {
+          const f = join(root, d, `${sessionId}.jsonl`);
+          if (existsSync(f)) {
+            session.onSession({ id: sessionId, file: f });
+            return;
+          }
+        }
+      } catch {
+        /* best-effort: no saved session just means the next build starts fresh */
+      }
+    };
+    let idle: any;
+    const bump = () => {
+      clearTimeout(idle);
+      idle = setTimeout(() => {
+        killedBy = "idle";
+        p.kill("SIGKILL");
+      }, IDLE_MS);
+    };
+    const hard = setTimeout(() => {
+      killedBy = "hard";
+      p.kill("SIGKILL");
+    }, HARD_MS);
+    // --- live session bookkeeping -------------------------------------------------------------------
+    // `waiting` = messages written to stdin that the agent has not echoed (taken) yet. A turn's `result`
+    // ends the run only when nothing is waiting; a message still waiting then starts another turn. If its
+    // echo never comes, it is handed back to the build as a queued follow-up instead of being lost.
+    const ECHO_WAIT_MS = settings.num("PAI_AGENT_ECHO_MS");
+    const EXIT_GRACE_MS = 15 * 1000;
+    const waiting: any[] = []; // raw amendment texts (null for the initial prompt), oldest first
+    let closed = false,
+      turnOk: any = null,
+      echoWait: any = null,
+      exitGrace: any = null;
+    const finishLive = () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(echoWait);
+      for (const raw of waiting.splice(0))
+        if (raw && build) {
+          const i = build.amendments.lastIndexOf(raw);
+          if (i >= 0) build.amendments.splice(i, 1);
+          build.queued.push(raw);
+        }
+      try {
+        p.stdin.end();
+      } catch {
+        /* best effort: nothing to do if it is already gone */
+      }
+      // The turn is over and stdin is closed; a CLI that lingers anyway is put down (the result stands).
+      exitGrace = setTimeout(() => {
+        try {
+          p.kill("SIGKILL");
+        } catch {
+          /* best effort: nothing to do if it is already gone */
+        }
+      }, EXIT_GRACE_MS);
+    };
+    const sendLive = (text: any, raw = null) => {
+      if (!live || closed || !p.stdin || !p.stdin.writable) return false;
+      try {
+        p.stdin.write(live.user(text) + "\n");
+      } catch {
+        return false;
+      }
+      waiting.push(raw);
+      return true;
+    };
+    const control = {
+      send: sendLive,
+      kill: () => {
+        killedBy = "cancel";
+        try {
+          p.kill("SIGKILL");
+        } catch {
+          /* best effort: nothing to do if it is already gone */
+        }
+      },
+    };
+    const detach = () => {
+      if (build && build.agent === control) {
+        build.agent = null;
+        if (build.phase === "agent") build.phase = "checking";
+      }
+    };
+    if (build) {
+      build.agent = control;
+      build.phase = "agent";
+    }
+    if (live) {
+      p.stdin.on("error", () => {});
+      sendLive(prompt);
+    }
+    // Per-agent stdout parse (build-agents.mjs): returns {phase} for a progress line, {result} for the final
+    // structured reason (kept sanitized — the raw stream never reaches the error/chat bubble), or null.
+    const onLine = (line: any) => {
+      // Cost/usage visibility: the stream-json terminal event carries total_cost_usd + token usage. Log one
+      // line (→ docker logs) per build so a run's spend can be summed. Best-effort; never breaks the build.
+      try {
+        const ev = JSON.parse(line);
+        if (ev && ev.type === "result") logUsage("build", ev);
+      } catch {
+        /* not a json line */
+      }
+      if (live) {
+        if (!sessionId && live.sessionId) sessionId = live.sessionId(line);
+        const l = live.read(line);
+        if (l && l.echo) {
+          waiting.shift();
+          if (!waiting.length) clearTimeout(echoWait);
+        }
+        if (l && l.done) {
+          turnOk = l.ok;
+          if (!waiting.length) finishLive();
+          else {
+            clearTimeout(echoWait);
+            echoWait = setTimeout(finishLive, ECHO_WAIT_MS);
+          }
+        }
+      }
+      const r = agent.parseLine(line);
+      if (!r) return;
+      if (r.result) {
+        resultReason = r.result;
+        return;
+      }
+      if (r.phase) onProgress({ phase: r.phase });
+    };
+    p.stdout.on("data", (d: any) => {
+      const s = d.toString();
+      out = (out + s).slice(-8000);
+      bump();
+      buf += s;
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        onLine(buf.slice(0, nl));
+        buf = buf.slice(nl + 1);
+      }
+      if (buf.length > 1_000_000) buf = buf.slice(-100_000); // guard a giant newline-less line
+    });
+    p.stderr.on("data", (d: any) => {
+      err = (err + d).slice(-8000);
+      bump();
+    });
+    bump();
+    p.on("error", (e: any) => {
+      clearTimeout(idle);
+      clearTimeout(hard);
+      clearTimeout(echoWait);
+      clearTimeout(exitGrace);
+      detach();
+      cleanupHome();
+      reject(e);
+    });
+    p.on("close", (code: any) => {
+      clearTimeout(idle);
+      clearTimeout(hard);
+      clearTimeout(echoWait);
+      clearTimeout(exitGrace);
+      closed = true;
+      detach();
+      if (!killedBy && turnOk === true) saveSession();
+      cleanupHome();
+      if (killedBy === "cancel" || (build && build.cancelled)) return reject(cancelledError());
+      if (killedBy) return reject(new Error(`${agent.name} killed (${killedBy} timeout)`));
+      // Live: the last turn's result is the outcome (the exit code only says how the CLI shut down after).
+      if (live && turnOk === true) return resolve();
+      if (code === 0 && turnOk !== false) resolve();
+      else {
+        // Clean, bounded reason only: the structured result event, else the FINAL exception line of stderr
+        // (a Python/Rust traceback's last "XxxError: …" line is the actionable part — not the mid-traceback
+        // slice a blind slice(-N) grabs), else sanitized stderr tail, else a generic exit note.
+        const excLine = (err.match(/^[\w.]*(?:Error|Exception|panic[^\n]*):.*$/gim) || []).pop();
+        const stderr = (excLine || err).replace(/\s+/g, " ").trim().slice(-240);
+        reject(new Error(tr("agent.incomplete", { reason: resultReason || stderr || tr("agent.abnormalExit", { code }) })));
+      }
+    });
+  });
+
+// --- session resume (docs/build-control.md) ---------------------------------------------------------
+// After a build's main agent pass, its conversation is kept (one per app, newest wins). A MODIFY that
+// starts soon after, on the very version that conversation produced, CONTINUES it: the agent already
+// knows the app's code and why it is shaped that way, so it skips the cold re-read. Anything off (too
+// old, another version published since, a different runtime, the transcript missing) → a normal fresh agent.
+export const SESSIONS = (repoRoot: any) => join(repoRoot, "orchestrator", "registry", ".sessions");
+
+export const RESUME_MAX_MS = settings.num("PAI_AGENT_RESUME_MS"); // inside the prompt-cache window
+
+export const storeSession = (repoRoot: any, spec: any, { id, file }: any) => {
+  try {
+    const dir = join(SESSIONS(repoRoot), spec.id);
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(file, join(dir, "session.jsonl"));
+    writeFileSync(join(dir, "meta.json"), JSON.stringify({ id, version: spec.version, runtime: spec.runtime || "rust", at: Date.now() }));
+  } catch {
+    /* best-effort */
+  }
+};
+
+/**
+ * The saved conversation a modify of `appId` may continue, or null.
+ * @param {string} repoRoot
+ * @param {string} appId
+ * @param {string} currentVersion the version being modified (must be the one that conversation built)
+ * @param {string} runtime "js" | "rust"
+ * @returns {{id:string, file:string, version:string}|null}
+ */
+export const resumableSession = (repoRoot: any, appId: any, currentVersion: any, runtime: any) => {
+  if (settings.raw("PAI_AGENT_RESUME") === "off") return null;
+  try {
+    const dir = join(SESSIONS(repoRoot), appId);
+    const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
+    const file = join(dir, "session.jsonl");
+    if (!/^[0-9a-f-]{8,64}$/i.test(meta.id) || !existsSync(file) || statSync(file).size > 32 * 1024 * 1024) return null;
+    if (meta.version !== currentVersion || (meta.runtime || "rust") !== (runtime || "rust")) return null;
+    if (Date.now() - meta.at > RESUME_MAX_MS) return null;
+    return { id: meta.id, file, version: meta.version };
+  } catch {
+    return null;
+  }
+};
+
+export const agentBuilder = async (spec: any, worktree: any, repoRoot: any, onProgress: (p: any) => void = () => {}, targetDir: any) => {
+  const session: any = { onSession: (s: any) => storeSession(repoRoot, spec, s) };
+  const jsTools = spec.isModify ? "Read,Edit,Bash(node:*)" : "Read,Write,Edit,Bash(node:*)"; // node = agent-try only
+  if (spec.runtime !== "js") {
+    // Rust apps: the API reference travels with the worktree (resumed or fresh)
+    const claudeMd = join(repoRoot, "template", "CLAUDE.md");
+    if (existsSync(claudeMd)) copyFileSync(claudeMd, join(worktree, "CLAUDE.md"));
+  }
+  if (spec.isModify && spec.resume) {
+    try {
+      onProgress({ phase: tr("phase.resume") });
+      return await runAgentPrompt(
+        worktree,
+        resumePrompt(spec, worktree) + iconPart(spec) + SELF_TEST_INSTRUCTION + DEVLOG_INSTRUCTION,
+        onProgress,
+        undefined,
+        spec.runtime === "js" ? jsTools : undefined,
+        false,
+        targetDir,
+        { ...session, resume: spec.resume },
+      );
+    } catch (e) {
+      if (isCancelled(e)) throw e;
+      // The resumed conversation could not run (transcript rejected, session error…): build the normal way.
+      onProgress({ phase: tr("phase.resumeFailed") });
+    }
+  }
+  if (spec.runtime === "js") {
+    // JS apps don't need cargo — the agent only writes files (packaging happens in buildWorktree).
+    // A MODIFY gets Read,Edit (NO Write): the app's src/app.js is already seeded, so the agent must PATCH it
+    // in place instead of overwriting the whole file. This structurally prevents the "fed the full app, wrote
+    // a different UI" rewrite (a prompt alone didn't stop opus; removing Write does). A CREATE keeps Write to
+    // author app.js from the stub.
+    return runAgentPrompt(worktree, jsAuthoringPrompt(spec), onProgress, undefined, jsTools, false, targetDir, session);
+  }
+  return runAgentPrompt(worktree, agentPrompt(spec), onProgress, undefined, undefined, false, targetDir, session);
+};

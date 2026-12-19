@@ -1,0 +1,6 @@
+{
+  "type": "screen",
+  "cards": [
+    { "id": "d", "type": "decision", "title": "Thiếu items" }
+  ]
+}

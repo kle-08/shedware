@@ -1,0 +1,82 @@
+// The guard every headless check of an installed app runs behind (probe-guard.mjs): what it lets through, what
+// it answers itself, and what it never sends. Node only — fake routes, no browser.
+import { createProbeGuard } from "./probe-guard.mjs";
+
+let pass = 0,
+  fail = 0;
+const ok = (c, m, extra = "") => {
+  console.log(`${c ? "ok  " : "FAIL"}  ${m}${c || !extra ? "" : "  — " + extra}`);
+  c ? pass++ : fail++;
+};
+
+const O = "http://localhost:8790";
+/** A fake playwright route that records what the guard did with it. */
+const routeFor = (method, path, body, answer = { ok: true, status: 200, body: "LIVE" }) => {
+  const did = { fallback: 0, fetched: 0, fulfilled: null };
+  return {
+    did,
+    request: () => ({
+      method: () => method,
+      url: () => O + path,
+      postData: () => (body ? JSON.stringify(body) : null),
+      headers: () => ({}),
+    }),
+    fallback: async () => void did.fallback++,
+    fetch: async () => (did.fetched++, { json: async () => answer }),
+    fulfill: async (r) => void (did.fulfilled = JSON.parse(r.body)),
+  };
+};
+const run = async (guard, ...a) => {
+  const r = routeFor(...a);
+  await guard(r);
+  return r.did;
+};
+
+const plain = createProbeGuard({});
+let d = await run(plain, "GET", "/shell/state");
+ok(d.fallback === 1 && !d.fulfilled, "a GET is passed on (to the handler that adds the probe token)");
+d = await run(plain, "POST", "/data/query", { filter: { type: "trip" } });
+ok(d.fallback === 1, "a POST that only reads is passed on");
+d = await run(plain, "POST", "/data/commit", { ops: [{ kind: "create" }] });
+ok(d.fulfilled?.probe === true && d.fallback === 0 && d.fetched === 0, "a write is answered locally and never sent");
+d = await run(plain, "POST", "/pair", { device_pub: "x" });
+ok(d.fulfilled?.probe === true && d.fetched === 0, "…and so is an attempt to pair a device");
+
+// net::request: a read is replayed, a write is never sent.
+const post = { req: JSON.stringify({ method: "POST", url: "https://api.example.com/orders", body: "{}" }) };
+d = await run(plain, "POST", "/net/request", post);
+ok(
+  d.fulfilled?.ok === true && d.fulfilled.body === "{}" && d.fetched === 0,
+  "net::request with POST is never sent (the app is told it went through)",
+);
+for (const m of ["PUT", "PATCH", "DELETE"]) {
+  d = await run(plain, "POST", "/net/request", { req: JSON.stringify({ method: m, url: "https://api.example.com/x" }) });
+  ok(d.fetched === 0 && d.fulfilled?.probe === true, `…nor with ${m}`);
+}
+const fixtures = {};
+let recorded = 0;
+const rec = createProbeGuard({ fixtures, onRecord: () => recorded++ });
+const get1 = { req: JSON.stringify({ url: "https://api.example.com/orders/1" }) };
+d = await run(rec, "POST", "/net/request", get1);
+ok(d.fetched === 1 && d.fulfilled?.body === "LIVE" && recorded === 1, "net::request with GET is asked for real once and recorded");
+d = await run(rec, "POST", "/net/request", get1);
+ok(d.fetched === 0 && d.fulfilled?.body === "LIVE", "…and answered from the recording the next time");
+d = await run(rec, "POST", "/net/get", { url: "https://api.example.com/fail" }, { ok: true, status: 500, body: "boom" });
+ok(d.fetched === 1 && !fixtures["/net/get|https://api.example.com/fail"], "a failed network answer is not recorded");
+
+// blank: the app starts as a newly installed one.
+const blank = createProbeGuard({ blank: true });
+d = await run(blank, "POST", "/data/query", { filter: { type: "trip" } });
+ok(
+  Array.isArray(d.fulfilled?.items) && d.fulfilled.items.length === 0 && d.fallback === 0,
+  "blank: the app's data reads come back empty, the owner's data is not read",
+);
+d = await run(blank, "POST", "/app/kv/get", { app_id: "a" });
+ok(d.fulfilled?.ok === true && Object.keys(d.fulfilled.kv).length === 0 && d.fallback === 0, "blank: so does its storage");
+d = await run(blank, "POST", "/shell/history", {});
+ok(d.fallback === 1, "blank: what is not the app's own state is still read for real");
+d = await run(blank, "POST", "/data/commit", { ops: [] });
+ok(d.fulfilled?.probe === true, "blank: writes are still answered locally");
+
+console.log(`\n${pass}/${pass + fail} checks passed`);
+process.exit(fail ? 1 : 0);

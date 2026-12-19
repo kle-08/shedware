@@ -1,0 +1,5 @@
+{
+  "slots": [
+    { "id": "yt-new", "region": "top", "order": 0, "pinned": true }
+  ]
+}

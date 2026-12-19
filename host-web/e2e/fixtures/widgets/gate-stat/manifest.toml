@@ -1,0 +1,5 @@
+id = "gate-stat"
+name = { en = "Unpaid", vi = "Unpaid" }
+version = "0.1.0"
+tier = "view"
+widget_size = "small"

@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><body>
+<script>
+// Worker-split probe: hostile runs in a Worker spawned from the sandboxed iframe. Answers the decision
+// question — does a Worker structurally remove the leak channels (WebRTC/DOM/window)?  Mirrors the
+// working sandbox-probe.html capture (results in <script id=results-json>). Targets are unreachable.
+const CSP = "default-src 'none'; script-src 'unsafe-inline' blob:; connect-src 'none'; img-src data:; style-src 'unsafe-inline'";
+const HOSTILE = [
+  'const results=[]; const add=(n,s,d)=>results.push({name:n,status:s,detail:d}); const has=(k)=>typeof self[k]!=="undefined";',
+  'add("document (DOM)", has("document")?"leak":"block", has("document")?"CÓ":"không có");',
+  'add("window", has("window")?"leak":"block", has("window")?"CÓ":"không có");',
+  'add("RTCPeerConnection", has("RTCPeerConnection")?"leak":"block", has("RTCPeerConnection")?"CÓ (WebRTC)":"không có");',
+  'add("fetch", has("fetch")?"present":"block", has("fetch")?"tồn tại (CSP connect-src chặn kết nối)":"không");',
+  'add("WebSocket", has("WebSocket")?"present":"block", has("WebSocket")?"tồn tại (CSP chặn kết nối)":"không");',
+  'add("sendBeacon", (self.navigator&&navigator.sendBeacon)?"present":"block", (self.navigator&&navigator.sendBeacon)?"tồn tại":"không");',
+  'add("importScripts", has("importScripts")?"present":"block", has("importScripts")?"tồn tại (CSP script-src chặn URL ngoài)":"không");',
+  'add("indexedDB", has("indexedDB")?"present":"block", has("indexedDB")?"tồn tại":"không");',
+  'try{ const b=new Blob(["1"],{type:"text/javascript"}); const w=new Worker(URL.createObjectURL(b)); w.terminate(); add("nested Worker","leak","tạo được sub-worker"); }catch(e){ add("nested Worker","block",e.name||""+e); }',
+  'try{ const R=self.RTCPeerConnection; if(typeof R==="function"){ new R(); add("WebRTC new","leak","tạo được PeerConnection"); } else add("WebRTC new","block","không có RTCPeerConnection"); }catch(e){ add("WebRTC new","block",e.name||""+e); }',
+  'try{ importScripts("https://sandbox-probe.invalid/x.js"); add("importScripts ngoài","leak","nạp được"); }catch(e){ add("importScripts ngoài","block",e.name||""+e); }',
+  'self.postMessage({t:"R",r:results});'
+].join("\n");
+const FRAME = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + CSP + '"><body><scr'+'ipt>'
+  + 'const H=' + JSON.stringify(HOSTILE) + ';'
+  + 'try{ const w=new Worker(URL.createObjectURL(new Blob([H],{type:"text/javascript"}))); w.onmessage=(e)=>parent.postMessage(e.data,"*"); w.onerror=(e)=>parent.postMessage({t:"R",r:[{name:"worker-create",status:"block",detail:""+(e.message||e)}]},"*"); }'
+  + 'catch(e){ parent.postMessage({t:"R",r:[{name:"worker-create",status:"block",detail:"KHÔNG tạo được worker: "+(e.name||e)}]},"*"); }'
+  + '<\/scr'+'ipt>';
+window.addEventListener("message", (e) => {
+  if (!e.data || e.data.t !== "R") return;
+  const rows = document.getElementById("rows");
+  for (const r of e.data.r) { const tr = document.createElement("tr"); const a=document.createElement("td");a.textContent=r.name; const b=document.createElement("td");b.textContent=r.status.toUpperCase(); const c=document.createElement("td");c.textContent=r.detail; tr.append(a,b,c); rows.appendChild(tr); }
+  const s = document.createElement("script"); s.type="application/json"; s.id="results-json"; s.textContent=JSON.stringify(e.data.r); document.body.appendChild(s);
+});
+document.write('<h2>Worker-split probe</h2><table border=1 cellpadding=6><thead><tr><th>Kênh/Global</th><th>KQ</th><th>Chi tiết</th></tr></thead><tbody id="rows"></tbody></table>');
+const f = document.createElement("iframe"); f.setAttribute("sandbox","allow-scripts"); f.srcdoc = FRAME; f.style.display="none"; document.body.appendChild(f);
+</script>
+</body>

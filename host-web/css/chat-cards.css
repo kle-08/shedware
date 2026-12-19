@@ -1,0 +1,182 @@
+/* Build progress card (chat-frame mockup): live timer + growing phase checklist + indeterminate bar. */
+.build-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.build-title { font-weight: 600; font-size: 0.85rem; }
+.build-timer { flex: none; font-size: 0.74rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.build-title { flex: 1; min-width: 0; }
+.build-cancel { flex: none; padding: 2px 8px; font: inherit; font-size: 0.72rem; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.build-cancel:hover { color: var(--fg); border-color: var(--muted); }
+.build-cancel:disabled { opacity: 0.5; cursor: default; }
+.build-sub { color: var(--muted); font-size: 0.74rem; margin-top: -3px; }
+.build-phases { display: flex; flex-direction: column; gap: 4px; max-height: 168px; overflow-y: auto; overscroll-behavior: contain; }
+.build-phase { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--muted); min-width: 0; }
+.build-ph-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.build-phase.active { color: var(--fg); }
+.build-phase.done .build-ic { color: var(--accent); }
+.build-ic { flex: none; width: 16px; text-align: center; }
+.build-phase.active .build-ic { animation: build-spin 1.1s linear infinite; display: inline-block; }
+@keyframes build-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .build-phase.active .build-ic { animation: none; } }
+.build-bar { height: 4px; border-radius: 3px; background: var(--line-2); overflow: hidden; }
+.build-bar-fill { height: 100%; width: 40%; border-radius: 3px; background: var(--accent); animation: build-slide 1.4s ease-in-out infinite; }
+@keyframes build-slide { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .build-bar-fill { animation: none; width: 100%; } }
+.ready-card { border-left: 3px solid var(--accent); }
+.a-btns { display: flex; gap: 7px; flex-wrap: wrap; }
+.btn { appearance: none; border: 0; cursor: pointer; font-family: inherit; font-size: 0.8rem; font-weight: 550; padding: 8px 13px; border-radius: 9px; }
+.btn.primary { background: var(--accent); color: #06131f; } .btn.secondary { background: transparent; color: var(--muted); border: 1px solid var(--line-2); } .btn.destructive { background: transparent; color: var(--error); border: 1px solid var(--error); }
+.btn:disabled { opacity: 0.5; }
+.may-compose { flex: none; border-top: 1px solid var(--line); padding: 9px 11px; display: flex; gap: 8px; align-items: center; }
+.cmd-mount { flex: 1; display: flex; min-width: 0; } /* holds the kernel-owned command bar (OS.mountCommandBar) */
+/* Context chip: the app the next message is about (surfaces focused app; ✕ to detach; tap to pick). */
+.may-ctx { padding: 4px 11px 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.may-ctx[hidden] { display: none; }
+.ctx-chip { display: inline-flex; align-items: center; gap: 2px; background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 999px; padding: 2px 4px 2px 10px; }
+.ctx-label { background: transparent; border: 0; color: var(--fg); font: inherit; font-size: 0.75rem; cursor: pointer; padding: 2px 0; }
+.ctx-x { background: transparent; border: 0; color: var(--muted); cursor: pointer; font-size: 0.68rem; line-height: 1; padding: 3px 5px; border-radius: 999px; }
+.ctx-x:hover { color: var(--error); }
+.ctx-list { display: flex; flex-direction: column; gap: 5px; max-height: 50vh; overflow-y: auto; margin-top: 4px; }
+.ctx-opt { text-align: left; background: var(--bg); border: 1px solid var(--line-2); border-radius: 9px; padding: 9px 11px; color: var(--fg); font: inherit; font-size: 0.85rem; cursor: pointer; }
+.ctx-opt:hover { border-color: var(--accent); }
+.may-compose input, .may-compose textarea { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line-2); border-radius: 999px; padding: 9px 14px; color: var(--fg); font: inherit; font-size: 0.84rem; }
+.may-compose textarea { border-radius: 16px; line-height: 1.35; font-family: inherit; display: block; }
+.may-compose input:focus-visible, .may-compose textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.may-compose .snd { width: 34px; height: 34px; flex: none; border-radius: 9px; background: var(--accent); color: #06131f; border: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 900; line-height: 1; -webkit-text-stroke: 0.6px currentColor; }
+.may-compose .attach-btn { flex: none; width: 32px; height: 32px; border-radius: 50%; background: transparent; border: 1px solid var(--line-2); cursor: pointer; font-size: 0.95rem; line-height: 1; }
+.attach-pill { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 11px 6px; padding: 6px 10px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; font-size: 0.8rem; }
+.attach-pill[hidden] { display: none; } /* class display:flex would otherwise override the hidden attribute */
+.attach-pill .attach-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.attach-pill .icon-btn { flex: none; }
+.may.drop { outline: 2px dashed var(--accent); outline-offset: -4px; }
+.may-resize:hover { background: var(--accent); opacity: 0.35; } /* drag to resize the chat panel */
+.a-grants { margin: 6px 0 2px; padding-left: 2px; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.a-grants li { font-size: 0.82rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line-2); border-radius: 8px; padding: 4px 8px; word-break: break-word; }
+.ctx-pack { width: 100%; box-sizing: border-box; margin: 6px 0 2px; padding: 8px 10px; font: inherit; font-size: 0.82rem; line-height: 1.4; color: var(--fg); background: var(--bg); border: 1px solid var(--line-2); border-radius: 8px; resize: vertical; }
+.ctx-pack:focus { outline: none; border-color: var(--accent); }
+
+.may-show { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: #06131f; border: 0; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,0.4); z-index: 6; display: flex; align-items: center; justify-content: center; }
+.may-show svg { width: 22px; height: 22px; display: block; }
+.may-show[hidden] { display: none; } /* the display:flex above would otherwise override [hidden] → button floats over the open chat */
+
+.toasts { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 12px); display: grid; gap: 8px; justify-items: center; pointer-events: none; z-index: 5; }
+.toast { background: var(--surface-2); color: var(--fg); border: 1px solid var(--accent); padding: 10px 16px; border-radius: 999px; font-size: 0.9rem; box-shadow: 0 6px 20px rgba(0,0,0,0.4); }
+
+/* responsive: Flip / narrow — rail becomes a top strip, Máy a bottom sheet, stage single column.
+   Uses #id selectors + !important so it BEATS a skin's own chrome CSS (skins style #ws/#rail/#may with
+   high-specificity id rules; without this the shell overflows horizontally on a phone under a custom skin). */
+@media (max-width: 720px) {
+  #ws { flex-direction: column !important; }
+  #rail { width: auto !important; flex-direction: row !important; overflow-x: auto !important; overflow-y: hidden; border-right: 0 !important; border-bottom: 1px solid var(--line); padding: 8px; gap: 6px; }
+  #rail .eyebrow { display: none; } .wsitem { white-space: nowrap; flex: none; }
+  #stagewrap { min-height: 45vh; }
+  .stage.work { grid-template-columns: 1fr !important; }
+  #may { width: auto !important; height: 42vh !important; border-left: 0 !important; border-top: 1px solid var(--line); }
+  #os { overflow-x: hidden; } /* belt: never scroll the page sideways on a phone */
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Chat attachments: image thumbnails + non-image chips under a bubble */
+.chat-attach{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chat-thumb{width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--line);background:var(--surface);cursor:pointer}
+.chat-file{font-size:12.5px;padding:4px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+/* "Scroll to latest" button — floats bottom-right of the chat pane, above the compose row */
+.may{position:relative}
+.scroll-end-btn{position:absolute;right:16px;bottom:74px;width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--fg);font-size:17px;line-height:1;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.35);z-index:6;display:flex;align-items:center;justify-content:center}
+.scroll-end-btn[hidden]{display:none}
+.scroll-end-btn:active{transform:scale(.94)}
+
+/* ── Chat frame v2 (the "Máy chat panel" design). One quiet column: the owner's words in a neutral bubble on
+   the right, the assistant's answer as plain text, the things it made as one-row cards, and the composer as
+   one rounded box. Every colour is a theme token, so skins and light mode follow. Appended last so it wins
+   over the older chat rules above at equal specificity. ── */
+.may-head { gap: 8px; padding: 8px 8px 8px 12px; }
+.may-id { flex-direction: row; align-items: center; gap: 10px; }
+.may-id .ttl { font-size: 0.92rem; }
+.may-status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
+.may-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.may-status.busy::before { background: var(--accent); }
+.may-head .icon-btn { width: 34px; height: 34px; border: 0; background: transparent; border-radius: 9px; }
+.may-head .icon-btn:hover { background: var(--surface-2); }
+.may-tabs { padding: 0 12px; }
+.may-thread { padding: 18px 16px 12px; gap: 20px; }
+.turn { position: relative; max-width: 100%; }
+.turn.user { max-width: 84%; }
+.turn .b { font-size: 0.94rem; line-height: 1.58; }
+.turn.user .b { background: var(--surface-2); color: var(--fg); border: 1px solid var(--line); border-radius: 16px; padding: 9px 14px; font-weight: 400; }
+.turn-who { display: none; }
+/* The time is there when asked for (hover, keyboard focus, or always on touch) and costs no room. */
+.turn .ts { position: absolute; top: 100%; left: 0; margin: 2px 0 0; opacity: 0; transition: opacity .12s; white-space: nowrap; pointer-events: none; }
+.turn.user .ts { left: auto; right: 4px; }
+.turn:hover .ts, .turn:focus-within .ts { opacity: 0.7; }
+@media (hover: none) { .turn .ts { opacity: 0.55; } }
+.turn .b strong { font-weight: 600; }
+.turn .b .md-p { margin: 0 0 10px; }
+.turn .b .md-list { margin: 6px 0 10px; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
+.turn .b .md-list li { margin: 0; }
+.turn .b .md-list:last-child { margin-bottom: 0; }
+.turn .b .md-ic { border: 1px solid var(--line); }
+.turn-acts { display: flex; gap: 2px; margin: 6px 0 0 -8px; }
+.turn-act { appearance: none; width: 32px; height: 32px; border: 0; background: transparent; color: var(--faint); border-radius: 8px; cursor: pointer; display: grid; place-items: center; }
+.turn-act:hover { color: var(--fg); background: var(--surface-2); }
+.turn-act:focus-visible, .art-open:focus-visible, .work-line:focus-visible, .may-model:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.turn-act .ln-ic { width: 15px; height: 15px; }
+/* A folded line of work ("found 3 sources · 19s"): press it to show or hide what is under it. */
+.work-line { appearance: none; border: 0; background: transparent; padding: 0; font: inherit; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.8rem; cursor: pointer; margin-bottom: 8px; }
+.work-line:hover { color: var(--fg); }
+.work-line .ln-ic { width: 14px; height: 14px; }
+.work-line .work-chev { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .12s; }
+.work-line[aria-expanded="false"] .work-chev { transform: none; }
+.sources-turn { margin-top: -8px; }
+/* Something the assistant made: a picture, what it is, a button that opens it. */
+.turn .b.art-card { display: flex; align-items: center; gap: 12px; padding: 10px; background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 12px; }
+.turn.os:has(> .art-card) { align-self: stretch; }
+.art-thumb { flex: none; width: 48px; height: 48px; box-sizing: border-box; border-radius: 8px; background: var(--bg); border: 1px solid var(--line-2); display: grid; place-items: center; color: var(--accent); }
+.art-thumb.screens { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 6px; place-items: stretch; }
+.art-thumb.screens i { border-radius: 2px; background: var(--line-2); }
+.art-thumb.screens i.on { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.art-thumb .ln-ic { width: 20px; height: 20px; }
+.art-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.art-card .a-title { font-weight: 600; font-size: 0.9rem; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.art-card .a-body { color: var(--muted); font-size: 0.78rem; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.art-open { appearance: none; flex: none; font: inherit; font-size: 0.8rem; font-weight: 550; color: var(--fg); background: transparent; border: 1px solid var(--line-2); border-radius: 8px; padding: 7px 13px; cursor: pointer; }
+.art-open:hover { border-color: var(--accent); }
+/* Work in progress: a spinner line, and under it the steps so far on a thin rail. */
+.turn .b.build-card { background: transparent; border: 0; padding: 0; gap: 8px; }
+.build-head { align-items: center; }
+.build-title { display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 0.94rem; }
+.build-title::before { content: ""; flex: none; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--accent); animation: build-spin .9s linear infinite; }
+.build-sub { margin: 0 0 0 22px; }
+.build-phases { border-left: 1px solid var(--line-2); margin-left: 6px; padding-left: 12px; gap: 6px; }
+.build-phase { font-size: 0.84rem; }
+.build-phase.active .build-ic { animation: none; }
+.build-bar { display: none; }
+@media (prefers-reduced-motion: reduce) { .build-title::before { animation: none; } }
+/* The composer: one box. What the message is about, the words, and under them the tools and send.
+   Its LAYOUT is CORE's and is written with #id + !important, like phone mode: skins style #say-row and the
+   mounted field with #id !important rules of their own (padding, radius, min-height), which would otherwise
+   pull this box apart. A skin still owns the colours (the theme tokens) and the panel around it. */
+.may-composer { flex: none; margin: 4px 12px 12px; background: var(--bg); border: 1px solid var(--line-2); border-radius: 20px; padding: 8px 8px 6px 14px; display: flex; flex-direction: column; gap: 6px; }
+.may-composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line-2)); }
+.may-composer .attach-pill { margin: 0 6px 0 0; }
+.may-composer .may-ctx { padding: 0; }
+#os #may #say-row { position: relative !important; display: block !important; border-top: 0 !important; padding: 0 !important; background: transparent !important; }
+#os #may #say-row .os-cmd { flex-wrap: wrap; }
+#os #may #say-row textarea#say-input { flex: 1 1 100% !important; background: transparent !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; padding: 6px 6px 4px 0 !important; font-size: 0.94rem !important; line-height: 1.45; outline: none; }
+#os #may #say-row .snd { width: 36px !important; height: 36px !important; min-width: 0 !important; min-height: 0 !important; margin-left: auto; border-radius: 50% !important; background: var(--fg); color: var(--bg); -webkit-text-stroke: 0; }
+#os #may #say-row .snd:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#os #may #attach-btn { position: absolute !important; left: -6px; bottom: 1px; width: 34px !important; height: 34px !important; min-width: 0 !important; min-height: 0 !important; border-radius: 50%; background: transparent; border: 1px solid var(--line-2); color: var(--muted); opacity: 1; }
+#os #may #attach-btn::before { content: none !important; } /* an older skin drew its own paperclip here */
+#os #may #attach-btn:hover { color: var(--fg); }
+#os #may #may-settings { position: absolute !important; right: 44px; bottom: 1px; height: 34px !important; min-height: 0 !important; appearance: none; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 0.8rem !important; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: 8px; cursor: pointer; }
+#os #may #may-settings:hover { color: var(--fg); background: var(--surface-2); }
+.may-model svg { width: 12px; height: 12px; }
+/* The header is one row: name, then what it is doing. */
+#os #may .may-head .may-id { flex-direction: row !important; align-items: center !important; gap: 10px; }
+#os #may .may-head #may-status { display: inline-flex !important; align-items: center; gap: 6px; font-size: 0.75rem; opacity: 1; overflow: visible; }
+#os #may .may-head .icon-btn { width: 34px; height: 34px; min-width: 0; min-height: 0; }
+.ctx-chip { border: 0; border-radius: 7px; padding: 2px 4px 2px 9px; }
+.ctx-label { font-size: 0.78rem; }
+.ctx-x { font-size: 0.9rem; }
+.scroll-end-btn { bottom: 124px; }
+
+/* Canvas surface: touch-action:none so freehand draw/drag isn't eaten by browser scroll */
+.game-canvas{touch-action:none}

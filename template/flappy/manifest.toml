@@ -1,0 +1,9 @@
+id = "flappy"
+name = { en = "Flappy", vi = "Flappy" }
+version = "0.1.0"
+tier = "cards"
+
+[capabilities]
+storage = "own"
+notify = false
+canvas = true

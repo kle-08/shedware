@@ -1,0 +1,8 @@
+id = "nhip"
+name = { en = "Nhip — training log", vi = "Nhịp — nhật ký tập luyện" }
+version = "0.1.0"
+tier = "view"
+
+[capabilities]
+storage = "own"
+notify = false

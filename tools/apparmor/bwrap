@@ -1,0 +1,12 @@
+# PAI-OS: let bubblewrap create its user namespace.
+# Ubuntu 23.10 and later deny that to a program without a profile that allows it
+# (kernel.apparmor_restrict_unprivileged_userns=1), and PAI-OS refuses to run a build agent uncaged.
+# Installed by tools/install-ubuntu.sh into /etc/apparmor.d/. Note: any program that can run bwrap can then
+# make a user namespace through it. The restriction stays on for everything else.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}

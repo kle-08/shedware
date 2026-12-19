@@ -1,0 +1,7 @@
+{
+  "card_id": "x",
+  "action_id": "y",
+  "ts": "2026-11-02T08:00:00Z",
+  "source": "audio",
+  "event": "ended"
+}

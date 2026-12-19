@@ -1,0 +1,11 @@
+[package]
+name = "pai-sdk"
+version = "0.1.0"
+edition = "2021"
+
+# Thin ergonomic layer for pai:os apps: JSON parse, a view-node builder, string escaping, event
+# readers, and the no_std runtime scaffolding (allocator / panic handler / mem*). It makes NO host
+# calls and grants NO capability — pure sugar + plumbing over what the app already does. Apps depend
+# on this by path; the path is absolutized into each build worktree (see pipeline.createWorktree).
+[dependencies]
+dlmalloc = { version = "0.2", features = ["global"] }

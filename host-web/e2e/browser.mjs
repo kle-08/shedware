@@ -1,0 +1,74 @@
+// One way to start the headless browser for every gate the OS runs (skin gate, widget fit, flow run,
+// screenshots, explore). A gate that cannot start a browser fails the build it guards, so this must work
+// on a desktop with Google Chrome AND in an image that only ships Chromium, with no setup:
+//   PAI_CHROME_PATH (explicit) → Google Chrome (playwright's "chrome" channel) → a Chromium on the usual paths.
+import { chromium } from "playwright";
+import { existsSync } from "node:fs";
+
+const USUAL = [
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
+  "/snap/bin/chromium",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+];
+
+/**
+ * @param {Object} [opts] extra playwright launch options
+ * @returns {Promise<import("playwright").Browser>}
+ * @throws when no browser can be started (the message names what was tried)
+ */
+// A probe started by the orchestrator gets PAI_PROBE_TOKEN: its pages are not a paired device, so without it
+// their calls to the orchestrator (an app's network or AI request during a probe) would be refused. Only
+// requests to the orchestrator's port get the header — never the pages an app loads from elsewhere.
+// The orchestrator is where the shell looks for it: the page's host, port 8790 (js/kernel.js). A test that
+// runs its own orchestrator elsewhere says so with PAI_PROBE_ORCH_PORT.
+const ORCH_RE = new RegExp(`^https?://[^/]+:${Number(process.env.PAI_PROBE_ORCH_PORT) || 8790}/`);
+
+/**
+ * The headers a probe's request must go out with: the probe token is added for the orchestrator only.
+ * A script that answers or forwards requests itself (`route.fetch()`) passes its headers through this;
+ * one that merely lets a request pass must use `route.fallback()`, not `route.continue()` — `continue`
+ * skips the handler below and the request leaves without the token.
+ * @param {string} url
+ * @param {Record<string,string>} headers
+ * @returns {Record<string,string>}
+ */
+export const probeHeaders = (url, headers) => {
+  const token = process.env.PAI_PROBE_TOKEN;
+  return token && ORCH_RE.test(url) ? { ...headers, authorization: `Bearer ${token}` } : headers;
+};
+
+const withProbeToken = (browser) => {
+  if (!process.env.PAI_PROBE_TOKEN) return browser;
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...a) => {
+    const ctx = await newContext(...a);
+    await ctx.route(ORCH_RE, (route) => route.continue({ headers: probeHeaders(route.request().url(), route.request().headers()) }));
+    return ctx;
+  };
+  return browser;
+};
+
+export const launchBrowser = async (opts = {}) => withProbeToken(await launch(opts));
+
+const launch = async (opts = {}) => {
+  const base = { headless: true, ...opts };
+  const explicit = process.env.PAI_CHROME_PATH;
+  if (explicit) return chromium.launch({ ...base, executablePath: explicit });
+  try {
+    return await chromium.launch({ ...base, channel: "chrome" });
+  } catch (first) {
+    for (const p of USUAL) {
+      if (!existsSync(p)) continue;
+      try {
+        return await chromium.launch({ ...base, executablePath: p });
+      } catch {
+        /* try the next one */
+      }
+    }
+    throw new Error(
+      `no browser to run the check: Google Chrome not found and none of ${USUAL.slice(0, 4).join(", ")} started (set PAI_CHROME_PATH). ${String(first.message || first).split("\n")[0]}`,
+    );
+  }
+};

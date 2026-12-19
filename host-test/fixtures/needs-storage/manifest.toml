@@ -1,0 +1,10 @@
+id = "needs-storage"
+name = { en = "Needs storage", vi = "Cần storage" }
+version = "0.1.0"
+tier = "cards"
+
+# storage is intentionally NOT granted; the app imports it, so instantiation
+# must fail.
+[capabilities]
+storage = false
+notify = false

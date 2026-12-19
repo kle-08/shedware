@@ -1,0 +1,16 @@
+id = "audio-library"
+name = { en = "Audio Library", vi = "Thư viện âm thanh" }
+version = "0.1.0"
+tier = "view"
+
+[capabilities]
+storage = false
+notify = false
+
+# OS-mediated access to the owner's OWN registered R2 bucket (id "audio-library").
+# read/write are OPTIONAL prefix narrowing (owner's risk if omitted). The app only
+# names keys — the OS signs SigV4 server-side; creds never reach the app.
+[capabilities.bucket]
+name = "audio-library"
+read = ["audio/", "meta/"]
+write = ["meta/state.json"]

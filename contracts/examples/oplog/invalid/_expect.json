@@ -1,0 +1,5 @@
+{
+  "bad-kind.json": "/kind",
+  "missing-target.json": "target",
+  "stray-field.json": "additional"
+}

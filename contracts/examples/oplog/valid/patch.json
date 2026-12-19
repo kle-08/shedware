@@ -1,0 +1,10 @@
+{
+  "op_id": "op_01J8ZX9EBCDEFGHJKMNPQRSTVW",
+  "ts": "2026-11-13T10:05:00Z",
+  "actor": "app:ke-toan",
+  "kind": "patch",
+  "target": "ent_01J8ZX9BBCDEFGHJKMNPQRSTVW",
+  "payload": { "total": 1300000 },
+  "inverse": { "total": 1250000 },
+  "reason": "cập nhật theo hoá đơn mới"
+}

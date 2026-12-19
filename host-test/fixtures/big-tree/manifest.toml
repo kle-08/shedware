@@ -1,0 +1,8 @@
+id = "big-tree"
+name = { en = "Big tree", vi = "Cây thẻ quá lớn" }
+version = "0.1.0"
+tier = "cards"
+
+[capabilities]
+storage = false
+notify = false

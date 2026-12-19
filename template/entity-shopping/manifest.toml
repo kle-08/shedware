@@ -1,0 +1,14 @@
+id = "di-cho"
+name = { en = "Shopping", vi = "Đi chợ" }
+version = "0.1.0"
+tier = "cards"
+
+[capabilities]
+storage = false
+notify = false
+scratch = true
+
+[capabilities.data]
+read = ["shopping_item"]
+write = ["shopping_item"]
+subscribe = ["shopping_item"]

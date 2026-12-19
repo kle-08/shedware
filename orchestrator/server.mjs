@@ -1,0 +1,842 @@
+// The orchestrator, assembled. createOrchestrator opens the database, builds each part from its own module
+// (notifications, build flow, data, shell layout, services, …) in dependency order, registers the scheduler's
+// jobs, and returns the HTTP server (http/routes.ts). The parts are factories that receive what they need;
+// nothing here contains behaviour beyond the wiring, the language sync and the three nightly jobs.
+import { writeJsonAtomic } from "./lib/json-file.ts";
+import { announcePairingCode } from "./security/pairing.ts";
+import { isPaired } from "./security/devices.ts";
+import { dirname } from "node:path";
+import { log } from "./lib/log.ts";
+import { settings } from "./config/settings.ts";
+import { paths } from "./config/paths.ts";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { openDb } from "./storage/db.mjs";
+import { ensureKeys } from "./security/keys.mjs";
+import { specFromRequest, specFromReport, mockBuilder, agentBuilder } from "./build/builder.mjs";
+import { createBuildControl } from "./build/build-control.mjs";
+import { createPendingStore } from "./build/pending-store.mjs";
+import { createContextStore } from "./master/context-store.mjs";
+import { ownerStyle, withoutStyle, withoutStyleOps } from "./master/owner-style.mjs";
+import { createReviewStore } from "./master/review-store.mjs";
+import { process_, rollbackOrphanPreviews } from "./build/pipeline.mjs";
+import { closeInterruptedBuilds } from "./build/interrupted.ts";
+import { makeEntities, ALL_GRANTS, SEED_WORKSPACE_NAMES } from "./storage/entities.mjs";
+import { mockFetch } from "./net-mock.mjs";
+// Dev/test only: when PAI_NET_MOCK is set, the net capability is served canned fixtures (no live services,
+// no vault key) so the playthrough harness can exercise a real net app deterministically. net.mjs defaults
+// fetchImpl to the real `fetch`, so this is `undefined` (→ real fetch) in production.
+const NET_FETCH = settings.raw("PAI_NET_MOCK") ? mockFetch : undefined;
+import { researchWeb } from "./master/research.mjs";
+import { podmanReady } from "./runtime/services.mjs";
+import { scanCandidates, staleApps, reviewApp, improveText } from "./build/improver.mjs";
+import { snapshot } from "./storage/backup.mjs";
+import { createScheduler } from "./runtime/scheduler.mjs";
+import { everyMs } from "./runtime/app-runtime.mjs";
+import { createNotifications } from "./notify/notifications.ts";
+import { createTasks } from "./master/tasks.mjs";
+import { distillMemory, applyMemoryOps, currentMemory } from "./master/distill.mjs";
+import { makeT, setOsLang, langOf, langName, normLang, DEFAULT_LANG } from "./i18n/i18n.mjs";
+import { complete } from "./llm/llm.mjs";
+import { createLimits } from "./runtime/limits.ts";
+import { createActivity } from "./activity/log.ts";
+import { createModelSettings } from "./config/model-settings.ts";
+import { createPictureMaker } from "./integrations/picture-maker.ts";
+import { createPictureOrders } from "./build/pictures.ts";
+import { shrinkPicture } from "./files/picture-shrink.ts";
+import { createAppMedia } from "./files/app-media.ts";
+import { createAppPictures } from "./files/app-pictures.ts";
+import { createUploads } from "./files/uploads.ts";
+import { createCapHandlers } from "./runtime/cap-handlers.ts";
+import { createDesignDrafts } from "./design/drafts.ts";
+import { createAppData } from "./data/app-data.ts";
+import { createShellLayout } from "./shell/layout.ts";
+import { createBucketAccess } from "./integrations/bucket.ts";
+import { createConnectors } from "./integrations/connectors.ts";
+import { createBucketMedia } from "./integrations/bucket-media.ts";
+import { createFileOps } from "./files/ai-ops.ts";
+import { createServiceSockets } from "./services/sockets.ts";
+import { createServices } from "./services/services.ts";
+import { createBuildFlow } from "./build/flow.ts";
+import { createSkins } from "./skins/skins.ts";
+import { createDispatch } from "./master/dispatch.ts";
+import { createScheduleSweep } from "./runtime/schedule-sweep.ts";
+import { createAppAdmin } from "./apps/admin.ts";
+import { createMasterTurn } from "./master/turn.ts";
+import { createApprovals } from "./approvals/approvals.ts";
+import { createHttpServer } from "./http/routes.ts";
+import { MESSAGES } from "./i18n/messages/server.mjs";
+
+// Every line the owner reads comes from the table, in the OS language (`tx`, not `t`: this file uses `t` for locals).
+const tx = makeT(MESSAGES);
+
+const PENDING_FILE = paths.state("PAI_PENDING_FILE", "pending.json");
+const CONTEXT_FILE = paths.state("PAI_CONTEXT_FILE", "context-packs.json");
+
+// The two pure flow decisions live in build/decisions.ts; re-exported here for the tests that import them from this file.
+export { improveAsk, shouldVisionReview } from "./build/decisions.ts";
+
+export const createOrchestrator = ({ useAgent = false } = {}) => {
+  ensureKeys();
+  // A fresh data folder (first run, or PAI_DATA_DIR pointing somewhere new) has nothing in it yet: the
+  // database's folder and the registry must exist before anything is opened or saved there.
+  mkdirSync(paths.registry(), { recursive: true });
+  if (paths.db() !== ":memory:") mkdirSync(dirname(paths.db()), { recursive: true });
+  const db = openDb(paths.db());
+  const entities = makeEntities(db._db);
+  entities.seedCoreTypes();
+  // A fresh install starts in PAI_FIRST_LANG when it is set (test boxes and throwaway orchestrators: English).
+  entities.seedDefaultShell(
+    settings.raw("PAI_FIRST_LANG") ? normLang(settings.raw("PAI_FIRST_LANG")) : undefined,
+    settings.raw("PAI_FIRST_LANG") ? "setting" : "default",
+  );
+  // The OS language lives in the shell settings entity. Every module asks i18n.mjs for it, so the server
+  // mirrors it there at boot and after every write that can change it (syncLang).
+  const storedLang = () => langOf(entities);
+  setOsLang(storedLang());
+  // The two workspaces of a fresh board carry seed names in the language of that moment
+  // (entities.seedDefaultShell). One that still carries the seed name of language `from` gets the seed name
+  // of `to`; a workspace the owner renamed (any other name) is never touched, and neither is one whose new
+  // name is already taken.
+  const renameSeedWorkspaces = (from, to) => {
+    let renamed = 0;
+    for (const key of Object.keys(SEED_WORKSPACE_NAMES[from] || {})) {
+      const oldName = SEED_WORKSPACE_NAMES[from][key],
+        newName = SEED_WORKSPACE_NAMES[to]?.[key];
+      const all = entities.workspaces();
+      const w = all.find((x) => x.data.name === oldName);
+      if (!w || !newName || oldName === newName || all.some((x) => x.data.name === newName)) continue;
+      entities.commit({ actor: "master", grants: ALL_GRANTS, ops: [{ kind: "patch", id: w.id, patch: { name: newName } }] });
+      // The shell's "active" pointer addresses a workspace by name: keep it on the same workspace.
+      const s = entities.shellSettings();
+      if (s && s.data.active === oldName)
+        entities.commit({ actor: "master", grants: ALL_GRANTS, ops: [{ kind: "patch", id: s.id, patch: { active: newName } }] });
+      renamed++;
+    }
+    return renamed;
+  };
+  /** Call right after a write that may have changed the language setting; `prev` is the language before it. */
+  const syncLang = (prev) => {
+    const lang = storedLang();
+    setOsLang(lang);
+    return lang !== prev ? renameSeedWorkspaces(prev, lang) : 0;
+  };
+  // An install that was already switched to English before seed names followed the language.
+  if (storedLang() !== DEFAULT_LANG) renameSeedWorkspaces(DEFAULT_LANG, storedLang());
+  const LAYOUT_TYPES = new Set(["workspace", "shell"]);
+  // pending survives restarts (persisted to disk) — an approval after a restart used to fail with "no
+  // pending request" because this was a RAM-only Map. See pending-store.mjs.
+  const ctx = {
+    db,
+    specFromRequest,
+    specFromReport,
+    pending: createPendingStore(PENDING_FILE),
+    entities,
+    // The owner's standing app-style rules — read fresh per build, handed verbatim to the build agent.
+    ownerStyle: () => ownerStyle(entities, ALL_GRANTS),
+    lang: () => storedLang(),
+  };
+  // No build is running yet, so a preview still recorded on disk belongs to a build that died with the last
+  // process: take it back off the shell. A checkpoint that still waits for the owner keeps its preview.
+  const heldPreviews = new Set([...ctx.pending.values()].map((p) => p?.snap?.marker).filter(Boolean));
+  const rolledBack = rollbackOrphanPreviews(heldPreviews);
+  if (rolledBack.length) log.info("boot", `took ${rolledBack.length} unfinished preview(s) back off the shell: ${rolledBack.join(", ")}`);
+  // Per-app owner-approved context packs (docs/context.md). The master DRAFTS a pack (propose_context);
+  // the owner reviews/edits/approves in an app card; only then is it stored here and served at app launch.
+  const contextStore = createContextStore(CONTEXT_FILE);
+  // Last review_app verdict per app, in full (the activity line is clipped) — posted to chat + fed to the master.
+  const reviewStore = createReviewStore(paths.state("PAI_REVIEWS_FILE", "reviews.json"));
+  const builder = useAgent ? agentBuilder : mockBuilder;
+  // A device is already paired: say how another one gets in (the code is asked for by its shell).
+  if (isPaired()) announcePairingCode();
+  const sseClients = new Set();
+
+  const broadcast = (event) => {
+    const line = `data: ${JSON.stringify(event)}\n\n`;
+    for (const res of sseClients) res.write(line);
+    // Every message the OS puts in the chat passes here: when nobody is looking at an OS page, it also
+    // becomes a notification (chatNotice, below).
+    if (event && event.type === "reply" && event.text && !event.noNotice) {
+      try {
+        chatNotice(event.text);
+      } catch (e) {
+        log.warn("server", "chatNotice failed", e);
+      }
+    }
+  };
+  // Presence, chat notices, per-source switches, quiet hours, the inbox and notifyOwner: notify/notifications.ts.
+  // (broadcast, above, calls chatNotice; nothing is broadcast before this line runs.)
+  const {
+    push,
+    setPresence,
+    chatNotice,
+    notifyTiming,
+    setNotifyTiming,
+    flushHeld,
+    notifySources,
+    setNotifySource,
+    notifState,
+    markNotifsRead,
+    notifyOwner,
+    handleAppNotify,
+  } = createNotifications({ db, entities, broadcast, tx });
+  // A ping every 20s: the page treats a stream that stays silent as dead and opens a new one (kernel.js).
+  setInterval(() => broadcast({ type: "ping" }), 20000).unref();
+
+  // Bounds on what an app or the master may cause per second / per day: runtime/limits.ts.
+  const { allowCommit, allowResearch, broadcastDataChange } = createLimits({ broadcast });
+
+  // The activity feed and the stored 'done' line of the chat: activity/log.ts.
+  const { activityRing, logActivity, sayDone, statusText } = createActivity({ broadcast, entities, tx });
+
+  // Builds the last process did not finish: closed in the queue, and said in the chat (build/interrupted.ts).
+  const interrupted = closeInterruptedBuilds({ db, logActivity, sayDone, tx });
+  if (interrupted.length) log.info("boot", `closed ${interrupted.length} build(s) cut off by the restart: ${interrupted.join(", ")}`);
+
+  // Which models the master and the build agent use, set from Settings: config/model-settings.ts.
+  const { handleGetModels, handleSetModels } = createModelSettings({ logActivity, tx });
+  // The picture maker: an image model behind a monthly budget the owner sets in Settings (docs/graphics.md).
+  const pictures = createPictureMaker({ tx, logActivity });
+
+  // Deterministic scheduler (kernel). Backup is a FIXED job — it fires on its own
+  // schedule regardless of the master. More jobs (overnight improve, distill,
+  // reminders) register here later; discretionary ones can call the master for
+  // content, but none can disable backup.
+  const runBackup = async () => {
+    const r = await snapshot(db);
+    logActivity(
+      "backup",
+      tx("backup.done", { entities: r.entities, oplog: r.oplog, file: r.file, where: r.r2 ? " · R2 " + r.r2 : " · local" }),
+    );
+    return r;
+  };
+  // Nightly self-improvement pass (overnight-improver Phase 2 — the autonomy loop).
+  // Deterministic kernel job: scan for apps worth improving, improve the top few
+  // through the NORMAL pipeline (so fuzz still gates — a broken build installs
+  // nothing), then self-review the result and log everything to the activity feed.
+  // Decluttering is only SUGGESTED (deletion is destructive → owner-confirmed).
+  // No auto-rollback: fuzz already blocks the dangerous case (a crash), and the
+  // vision critic is too noisy to revert on automatically; versions are retained
+  // so a revert stays possible on demand.
+  // In-flight build ids (shared by startBuild + the nightly pass so they don't
+  // double-build the same app). Declared here so the nightly job — which may fire on
+  // boot via scheduler.start() — never hits a temporal-dead-zone on it.
+  const inflight = new Set();
+  // The ledger of running builds (apps + services) — what makes cancel_build / amend_build possible.
+  const builds = createBuildControl();
+  const designInflight = new Set(); // keys of designs currently being mocked — dedup rapid duplicate design_app
+  const NIGHTLY_MAX = settings.num("PAI_NIGHTLY_MAX");
+  const runNightly = async () => {
+    const candidates = scanCandidates(db)
+      .filter((c) => !inflight.has(c.app_id))
+      .slice(0, NIGHTLY_MAX);
+    logActivity("improve", candidates.length ? tx("nightly.count", { n: candidates.length }) : tx("nightly.none"));
+    for (const c of candidates) {
+      const name = db.appName(c.app_id) || c.app_id;
+      logActivity("improve", tx("nightly.improving", { name, reasons: c.reasons.join("; ") }));
+      inflight.add(c.app_id);
+      broadcast({ type: "job", app: c.app_id, status: "building" });
+      try {
+        // unattended: nobody is there to try a preview or answer an approval, so neither is left behind.
+        const request = { kind: "modify_app", app_id: c.app_id, text: improveText(), unattended: true };
+        const res = await process_(ctx, request, builder, { onProgress: () => {} });
+        if (res.status !== "published") {
+          logActivity("improve", `${name}: ${statusText(res.status)}${res.error ? " — " + String(res.error).slice(0, 180) : ""}`);
+          continue;
+        }
+        broadcast({ type: "version", app: res.spec.id, version: res.spec.version });
+        logActivity("improve", tx("nightly.improved", { name, version: res.spec.version }));
+        const v = await reviewApp(db, c.app_id);
+        logActivity(
+          "review",
+          !v.ok
+            ? tx("review.unviewable", { name, error: v.error })
+            : v.good
+              ? tx("review.good", { name })
+              : tx("nightly.issues", { name, issues: (v.issues || []).slice(0, 2).join("; ") }),
+        );
+        if (v.ok && !v.good) broadcast({ type: "review-result", result: v });
+      } catch (e) {
+        logActivity("improve", tx("name.error", { name, error: String((e && e.message) || e).slice(0, 180) }));
+      } finally {
+        inflight.delete(c.app_id);
+        broadcast({ type: "job", app: c.app_id, status: "done" });
+      }
+    }
+    const stale = staleApps(db);
+    if (stale.length)
+      logActivity(
+        "declutter",
+        tx("nightly.declutter", {
+          n: stale.length,
+          apps: stale
+            .slice(0, 3)
+            .map((s) => db.appName(s.app_id) || s.app_id)
+            .join(", "),
+        }),
+      );
+  };
+
+  // Distill long-term memory (docs/distill-memory.md): nightly, read NEW utterances (since a cursor)
+  // + recent activity, condense into durable `note` entities (source:"distill"). A tool-less claude -p
+  // proposes ops; applyMemoryOps commits them deterministically. Incremental via a persisted cursor.
+  const DISTILL_STATE = paths.registry("distill-state.json");
+  const loadDistillCursor = () => {
+    try {
+      return JSON.parse(readFileSync(DISTILL_STATE, "utf8")).cursor || null;
+    } catch {
+      return null;
+    }
+  };
+  const saveDistillCursor = (cursor) => {
+    try {
+      writeJsonAtomic(DISTILL_STATE, { cursor }, { indent: 2 });
+    } catch (e) {
+      log.warn("server", "writeFileSync failed", e);
+    }
+  };
+  const runDistill = async () => {
+    const cursor = loadDistillCursor();
+    const q = entities.query({ filter: { type: "utterance", cursor, limit: 400 }, grants: ALL_GRANTS });
+    const items = q.items || [];
+    if (!items.length) return; // nothing new since last run
+    const raw = items.map((e) => `${e.data.role === "user" ? "Owner" : "OS"}: ${String(e.data.text || "").slice(0, 300)}`);
+    raw.push(...activityRing.slice(-20).map((a) => `[${a.kind}] ${String(a.text).slice(0, 160)}`));
+    // The owner's app-style rules are theirs alone: the distiller never sees them and cannot write one.
+    const current = withoutStyle(currentMemory(entities, ALL_GRANTS));
+    try {
+      const { ops } = await distillMemory({ current, raw, lang: storedLang() });
+      const s = applyMemoryOps(entities, ALL_GRANTS, withoutStyleOps(ops));
+      saveDistillCursor(items[items.length - 1].id); // advance even if ops empty (processed)
+      if (s.added || s.updated || s.removed) {
+        logActivity(
+          "distill",
+          tx("distill.done", {
+            added: s.added,
+            updated: s.updated ? tx("distill.updated", { n: s.updated }) : "",
+            removed: s.removed ? tx("distill.removed", { n: s.removed }) : "",
+          }),
+        );
+        broadcast({ type: "data-change", ops: [{ type: "note" }] });
+      }
+    } catch (e) {
+      logActivity("distill", tx("distill.failed", { error: String((e && e.message) || e).slice(0, 100) }));
+    }
+  };
+
+  const scheduler = createScheduler({ logActivity });
+  scheduler.register("backup", 24 * 60 * 60 * 1000, runBackup);
+  scheduler.register("nightly", 20 * 60 * 60 * 1000, runNightly, { hour: settings.num("PAI_NIGHTLY_HOUR") });
+  scheduler.register("distill", 24 * 60 * 60 * 1000, runDistill, { hour: settings.num("PAI_DISTILL_HOUR") });
+  // 60s tick so the schedule sweep (registered below, after its handlers exist) has minute granularity.
+  // backup/nightly/distill stay gated by their own everyMs + hour, so the faster tick is harmless.
+  scheduler.start(60 * 1000);
+  // Service tier: if rootless podman is available, re-start enabled services on boot — re-opening
+  // each one's data-API socket (so shared-data writes keep working after a VM reboot).
+  // PAI_NO_SERVICES=1: a throwaway orchestrator (skin gate, widget-board check — a temp DB on the SAME
+  // registry) must not resume the owner's services: doing so re-creates their containers bound to ITS
+  // mediation sockets, which die with it and leave the real service cut off from data/net.
+  if (settings.raw("PAI_NO_SERVICES") !== "1")
+    podmanReady()
+      .then((ok) => {
+        if (ok) resumeAllServices().catch(() => {});
+      })
+      .catch(() => {});
+
+  // The shell's layout (workspaces, widgets, settings) kept as entities: shell/layout.ts.
+  const {
+    shellState,
+    handleShellCommit,
+    patchShell,
+    workspaceOp,
+    addWidget,
+    pinAppWidget,
+    removeWidget,
+    removeWidgetsForApp,
+    restoreWidgetsForApp,
+    resizeWidget,
+    moveWidget,
+  } = createShellLayout({ db, entities, storedLang, syncLang, LAYOUT_TYPES, broadcast, tx });
+
+  // The build flow: a request through the pipeline, the checks and bounded repairs after a publish, the background build with its ledger (cancel, amend), and the review: build/flow.ts.
+  const {
+    handleRequest,
+    appsForContext,
+    buildingList,
+    verifyAndReport,
+    startBuild,
+    trackedRequest,
+    importApp,
+    healApp,
+    cancelBuild,
+    amendBuild,
+    awaitingForMaster,
+    buildsForMaster,
+    startReview,
+  } = createBuildFlow({
+    review: (id) => reviewUnderOwnersLook(id),
+    db,
+    entities,
+    ctx,
+    reviewStore,
+    builder,
+    useAgent,
+    broadcast,
+    notifyOwner,
+    logActivity,
+    sayDone,
+    statusText,
+    inflight,
+    builds,
+    pinAppWidget,
+    tx,
+  });
+
+  // A design review pictures the app under the look the owner has applied, not the default one (the look in
+  // use is a pointer in the owner's browser; the orchestrator learns it from chat traffic — skins.ts).
+  const reviewUnderOwnersLook = (id) => {
+    const look = readActiveSkin();
+    return reviewApp(db, id, { skinPath: look ? paths.registry("presentations", look, "skin.js") : null });
+  };
+  // …and a NEW app's preview gets one inside its build, before the owner approves (pipeline.mjs designPass).
+  // PAI_REVIEW_FIX_ROUNDS=0 turns it off.
+  if (settings.num("PAI_REVIEW_FIX_ROUNDS") > 0) ctx.designReview = reviewUnderOwnersLook;
+  // Skins: building a new look for the shell, repairing a broken one, and which one is active: skins/skins.ts.
+  const { pendingSkins, readActiveSkin, writeActiveSkin, startRedesign, startRepair } = createSkins({
+    broadcast,
+    logActivity,
+    sayDone,
+    useAgent,
+    tx,
+  });
+
+  // The entity data API for apps, the master's data edits, the owner's data browser and the app key-value store: data/app-data.ts.
+  const {
+    appGrants,
+    handleExportEntity,
+    handleDataEdit,
+    orphanedTypes,
+    handleDataDelete,
+    handleDataCatalog,
+    handleDataList,
+    handleDataRestore,
+    handleDataItem,
+    handleAppKvGet,
+    handleAppKvSet,
+    handleOrganizeFiles,
+    handleData,
+  } = createAppData({ db, entities, broadcast, allowCommit, broadcastDataChange, logActivity, tx });
+
+  // Design drafts (mock first, build after the owner's go-ahead): design/drafts.ts.
+  const {
+    handleDesignSave,
+    handleDesignGet,
+    handleDesignList,
+    waitingDesigns,
+    handleDesignDelete,
+    handleDesignGenerate,
+    handleDesignPromote,
+  } = createDesignDrafts({ db, entities, broadcast, builds, startBuild, tx });
+
+  // The ai / net / file capability handlers (caps, allowlist and daily caps enforced here): runtime/cap-handlers.ts.
+  const { handleAiAsk, handleNetGet, handleNetPost, handleNetRequest, handleFileOp } = createCapHandlers({ db, tx, NET_FETCH });
+
+  // ── The master's recurring tasks (tasks.mjs, docs/tasks.md): a stored instruction the owner approved, run
+  // on its interval — look it up on the web, tell the owner only when it is worth telling.
+  const TASK_RUN_USD = settings.num("PAI_TASK_RUN_USD"); // what one run costs, for the approval card's estimate
+  const tasks = createTasks({
+    file: paths.state("PAI_TASKS_FILE", "tasks.json"),
+    research: (query) => researchWeb({ query, lang: storedLang() }),
+    judge: (prompt) => complete({ prompt, maxTokens: 700, timeoutMs: 60000 }),
+    langName: () => langName(storedLang()),
+    newId: () => "t-" + entities.ulid().slice(0, 10).toLowerCase(),
+    onEvent: ({ kind, task, title, body }) => {
+      // Into the chat (kept, so it is there after a reload) and to the owner's devices as ONE notification —
+      // not a second one through the chat path.
+      const text =
+        kind === "result"
+          ? `**${task.title}** — ${title}${body ? "\n\n" + body : ""}`
+          : kind === "paused"
+            ? tx("task.paused", { name: task.title, error: body })
+            : tx("task.ended", { name: task.title });
+      try {
+        entities.commit({ actor: "master", grants: ALL_GRANTS, ops: [{ kind: "create", type: "utterance", data: { role: "os", text } }] });
+      } catch (e) {
+        log.warn("server", "entities.commit failed", e);
+      }
+      broadcast({ type: "reply", text, noNotice: true });
+      broadcast({ type: "tasks" });
+      logActivity("task", kind === "result" ? `${task.title}: ${title}` : text);
+      notifyOwner({
+        source: "os:tasks",
+        os: true,
+        tag: "task-" + task.id,
+        perHour: 30,
+        perDay: 120,
+        title: kind === "result" ? `${task.title}: ${title}` : task.title,
+        body: kind === "result" ? body : text,
+      });
+    },
+  });
+  const decideTask = (id, approve) => {
+    const r = tasks.decide(id, approve);
+    if (r.ok) {
+      logActivity("task", tx(approve ? "task.approved" : "task.refused", { name: r.task.title }));
+      broadcast({ type: "tasks" });
+      if (approve) tasks.sweep().catch(() => {});
+    }
+    return r;
+  };
+  const setTask = (id, action) => {
+    const r = tasks.set(id, action);
+    if (r.ok) {
+      logActivity(
+        "task",
+        tx("task." + (action === "delete" ? "deleted" : action === "pause" ? "pausedBy" : "resumed"), { name: r.task.title }),
+      );
+      broadcast({ type: "tasks" });
+      if (action === "resume") tasks.sweep().catch(() => {});
+    }
+    return r;
+  };
+  let taskSweeping = false;
+  scheduler.register("tasks-sweep", 60 * 1000, async () => {
+    if (taskSweeping) return;
+    taskSweeping = true;
+    try {
+      await tasks.sweep();
+    } finally {
+      taskSweeping = false;
+    }
+  });
+  scheduler.register("notify-flush", 60 * 1000, () => flushHeld());
+
+  // Owner uploads (single-shot and chunked) into the file store or an app's namespace: files/uploads.ts.
+  const { handleUpload, handleUploadToApp, handleUploadInit, handleUploadPart, handleUploadComplete, handleUploadAbort } = createUploads({
+    db,
+    entities,
+    broadcast,
+    logActivity,
+    tx,
+  });
+
+  // The media capability (signed streaming URLs for an app's own large files): files/app-media.ts.
+  const { mediaSecret, safeKey, handleAppMediaUrl, handleAppMedia } = createAppMedia({ db, tx });
+  // Pictures that belong to an app, served to that app by name (docs/graphics.md): files/app-pictures.ts.
+  const appPictures = createAppPictures({ mediaSecret, tx });
+  // A build that passed gets the pictures its app asks for (build/pictures.ts).
+  ctx.makePictures = createPictureOrders({
+    maker: pictures,
+    appPictures,
+    shrink: (png, frames, rows) => shrinkPicture(png, frames, undefined, rows),
+    shapeError: () => tx("picture.shape"),
+  }).fulfil;
+
+  // The external-bucket capability (an app reaching the owner's own cloud bucket through the OS): integrations/bucket.ts.
+  const { BUCKETS_REGISTRY, bucketContext, handleBucketOp } = createBucketAccess({ db, ctx, tx });
+
+  // Connectors (OS-mediated external services, HTTP and MCP): integrations/connectors.ts.
+  const {
+    MCP_REGISTRY,
+    CONNECTORS_REGISTRY,
+    listConnectors,
+    proposeConnector,
+    reportConnector,
+    handleConnectorRegister,
+    handleConnectorRemove,
+    handleConnectorOp,
+  } = createConnectors({ db, entities, ctx, broadcast, logActivity, tx });
+
+  // Scheduled app runs: the background runner and the sweep that wakes apps whose interval has passed: runtime/schedule-sweep.ts.
+  const { runner, sweepScheduled } = createScheduleSweep({
+    db,
+    entities,
+    broadcast,
+    notifyOwner,
+    logActivity,
+    scheduler,
+    appGrants,
+    handleAppKvSet,
+    handleData,
+    handleAiAsk,
+    handleNetGet,
+    handleNetPost,
+    handleNetRequest,
+    handleFileOp,
+    handleBucketOp,
+    handleConnectorOp,
+    tx,
+  });
+
+  // Streaming from an external bucket through signed URLs, and bucket registration: integrations/bucket-media.ts.
+  const { handleBucketMediaUrl, handleBucketMedia, handleBucketRegister } = createBucketMedia({
+    ctx,
+    logActivity,
+    mediaSecret,
+    safeKey,
+    BUCKETS_REGISTRY,
+    bucketContext,
+    tx,
+  });
+
+  // What the master does with a stored file (read, edit, revert, process, import, export): files/ai-ops.ts.
+  const { startFileRead, startFileEdit, startRevert, startFileProcess, startImport, startExport, startExportPdf } = createFileOps({
+    entities,
+    broadcast,
+    logActivity,
+    sayDone,
+    tx,
+  });
+
+  // The three mediation sockets a service container gets (data, net, bucket): services/sockets.ts.
+  const { openDataSocket, closeDataSocket, openNetSocket, closeNetSocket, openBucketSocket, closeBucketSocket } = createServiceSockets({
+    logActivity,
+    handleData,
+    BUCKETS_REGISTRY,
+    tx,
+  });
+
+  // The vault's owner-facing side and the service tier (launch, state, secrets, build, modify, config, catalog): services/services.ts.
+  const {
+    launchApprovedService,
+    serviceState,
+    vaultItems,
+    offerSecrets,
+    askSecrets,
+    handleSecretSet,
+    handleSecretDelete,
+    serviceReport,
+    resumeAllServices,
+    startServiceBuild,
+    startServiceModify,
+    restartService,
+    setServiceConfig,
+    startCatalogService,
+  } = createServices({
+    db,
+    entities,
+    ctx,
+    broadcast,
+    logActivity,
+    builds,
+    BUCKETS_REGISTRY,
+    MCP_REGISTRY,
+    CONNECTORS_REGISTRY,
+    reportConnector,
+    openDataSocket,
+    closeDataSocket,
+    openNetSocket,
+    closeNetSocket,
+    openBucketSocket,
+    closeBucketSocket,
+    tx,
+  });
+
+  // Deleting an app and the full reset (both owner-signed): apps/admin.ts.
+  const { handleDelete, handlePurge } = createAppAdmin({
+    db,
+    entities,
+    storedLang,
+    broadcast,
+    logActivity,
+    orphanedTypes,
+    patchShell,
+    removeWidgetsForApp,
+    tx,
+  });
+
+  // Carrying out one validated action of the master's plan: master/dispatch.ts.
+  const { dispatchAction } = createDispatch({
+    db,
+    entities,
+    contextStore,
+    broadcast,
+    sayDone,
+    push,
+    setNotifyTiming,
+    setNotifySource,
+    logActivity,
+    designInflight,
+    handleRequest,
+    startBuild,
+    cancelBuild,
+    amendBuild,
+    startReview,
+    startRedesign,
+    handleDataEdit,
+    handleDataDelete,
+    handleOrganizeFiles,
+    handleDesignGet,
+    handleDesignGenerate,
+    handleDesignPromote,
+    patchShell,
+    workspaceOp,
+    addWidget,
+    removeWidget,
+    restoreWidgetsForApp,
+    resizeWidget,
+    moveWidget,
+    TASK_RUN_USD,
+    tasks,
+    setTask,
+    proposeConnector,
+    startFileRead,
+    startFileEdit,
+    startRevert,
+    startFileProcess,
+    startImport,
+    startExportPdf,
+    closeDataSocket,
+    closeNetSocket,
+    closeBucketSocket,
+    askSecrets,
+    startServiceBuild,
+    startServiceModify,
+    restartService,
+    setServiceConfig,
+    startCatalogService,
+    tx,
+  });
+
+  // One chat turn: gather what the master needs to know, ask it for a plan, carry the plan out: master/turn.ts.
+  const { handleSay } = createMasterTurn({
+    db,
+    entities,
+    reviewStore,
+    broadcast,
+    notifyTiming,
+    notifySources,
+    allowResearch,
+    activityRing,
+    logActivity,
+    appsForContext,
+    awaitingForMaster,
+    buildsForMaster,
+    writeActiveSkin,
+    dispatchAction,
+    waitingDesigns,
+    tasks,
+    BUCKETS_REGISTRY,
+    listConnectors,
+    serviceState,
+    tx,
+  });
+
+  // The owner's signed approval of a pending build, service or capability change: approvals/approvals.ts.
+  const { handleApproval } = createApprovals({
+    db,
+    ctx,
+    broadcast,
+    logActivity,
+    verifyAndReport,
+    pinAppWidget,
+    launchApprovedService,
+    serviceState,
+    offerSecrets,
+    serviceReport,
+    tx,
+  });
+
+  // The HTTP server: the service proxy and every route: http/routes.ts.
+  const { server } = createHttpServer({
+    db,
+    entities,
+    ctx,
+    contextStore,
+    builder,
+    sseClients,
+    broadcast,
+    push,
+    setPresence,
+    notifyTiming,
+    setNotifyTiming,
+    notifySources,
+    setNotifySource,
+    notifState,
+    markNotifsRead,
+    notifyOwner,
+    handleAppNotify,
+    activityRing,
+    logActivity,
+    handleGetModels,
+    handleSetModels,
+    handlePictureUrl: appPictures.handlePictureUrl,
+    handlePicture: appPictures.handlePicture,
+    handleGetPictures: pictures.handleGetPictures,
+    handleSetPictures: pictures.handleSetPictures,
+    handleGetPictureModels: pictures.handleGetPictureModels,
+    runBackup,
+    builds,
+    runNightly,
+    runDistill,
+    shellState,
+    handleShellCommit,
+    patchShell,
+    workspaceOp,
+    buildingList,
+    trackedRequest,
+    importApp,
+    healApp,
+    cancelBuild,
+    amendBuild,
+    pendingSkins,
+    readActiveSkin,
+    writeActiveSkin,
+    startRedesign,
+    startRepair,
+    handleExportEntity,
+    handleDataDelete,
+    handleDataCatalog,
+    handleDataList,
+    handleDataRestore,
+    handleDataItem,
+    handleAppKvGet,
+    handleAppKvSet,
+    handleOrganizeFiles,
+    handleData,
+    handleDesignSave,
+    handleDesignGet,
+    handleDesignList,
+    handleDesignDelete,
+    handleDesignGenerate,
+    handleDesignPromote,
+    handleAiAsk,
+    handleNetGet,
+    handleNetPost,
+    handleNetRequest,
+    handleFileOp,
+    TASK_RUN_USD,
+    tasks,
+    decideTask,
+    setTask,
+    handleUpload,
+    handleUploadToApp,
+    handleUploadInit,
+    handleUploadPart,
+    handleUploadComplete,
+    handleUploadAbort,
+    handleAppMediaUrl,
+    handleAppMedia,
+    handleBucketOp,
+    listConnectors,
+    handleConnectorRegister,
+    handleConnectorRemove,
+    handleConnectorOp,
+    runner,
+    handleBucketMediaUrl,
+    handleBucketMedia,
+    handleBucketRegister,
+    startExport,
+    serviceState,
+    vaultItems,
+    handleSecretSet,
+    handleSecretDelete,
+    restartService,
+    handleDelete,
+    handlePurge,
+    handleSay,
+    handleApproval,
+    tx,
+  });
+
+  return { server, db, ctx, broadcast, entities, runner, sweepScheduled, tasks, flushHeld };
+};

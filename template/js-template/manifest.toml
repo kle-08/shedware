@@ -1,0 +1,8 @@
+id = "js-template"
+name = { en = "JS starter", vi = "Khởi tạo JS" }
+version = "0.1.0"
+tier = "view"
+lang = "js"
+
+[capabilities]
+storage = "own"

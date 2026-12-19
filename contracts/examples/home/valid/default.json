@@ -1,0 +1,9 @@
+{
+  "updated_by": "agent",
+  "slots": [
+    { "id": "yt-new", "region": "top", "order": 0 },
+    { "id": "now-playing", "region": "main", "order": 0 },
+    { "id": "library", "region": "main", "order": 1 },
+    { "id": "system-status", "region": "bottom", "order": 0 }
+  ]
+}

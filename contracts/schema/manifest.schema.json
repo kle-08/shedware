@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pai:os/manifest.schema.json",
+  "title": "App manifest (Step 0 subset)",
+  "description": "Validates the parsed form of manifest.toml. Unknown fields are rejected (spec 5.4).",
+  "type": "object",
+  "required": ["id", "name", "version", "tier", "capabilities"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "name": {
+      "type": "object",
+      "required": ["en", "vi"],
+      "additionalProperties": false,
+      "properties": {
+        "en": { "type": "string", "minLength": 1 },
+        "vi": { "type": "string", "minLength": 1 }
+      }
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "tier": { "enum": ["cards", "view"] },
+    "capabilities": {
+      "type": "object",
+      "required": ["storage", "notify"],
+      "additionalProperties": false,
+      "properties": {
+        "storage": {
+          "oneOf": [
+            { "const": "own" },
+            { "const": false }
+          ]
+        },
+        "notify": { "type": "boolean" },
+        "canvas": { "type": "boolean" },
+        "data": {
+          "type": "object",
+          "description": "Entity-layer access by TYPE (entity-layer E0). An app is a lens over these types; '*' is not allowed for an app (master only).",
+          "additionalProperties": false,
+          "properties": {
+            "read": { "type": "array", "items": { "type": "string" } },
+            "write": { "type": "array", "items": { "type": "string" } },
+            "subscribe": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "scratch": {
+          "type": "boolean",
+          "description": "Small per-app private store for UI state only (narrowed successor to storage)."
+        },
+        "ai": {
+          "type": "object",
+          "description": "Host-mediated LLM access (ai capability). Owner-approved; the host picks the provider/model from the tier.",
+          "additionalProperties": false,
+          "properties": {
+            "tier": { "enum": ["fast", "smart"] },
+            "daily_cap": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "net": {
+          "type": "object",
+          "description": "Host-mediated HTTP GET (net capability). Owner-approved host allowlist; the host performs the request and injects any vault key. The app never touches the network or a key.",
+          "additionalProperties": false,
+          "properties": {
+            "hosts": { "type": "array", "items": { "type": "string" } },
+            "daily_cap": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "files": {
+          "type": "object",
+          "description": "Host-mediated blob storage on R2 (files capability). Private keys live in the app's own sandbox (apps/<id>/, auto-derived from caller identity); a key under shared/<type>/ reaches a shared namespace tied to an entity type. Owner-approved; the app never touches R2 or a key.",
+          "additionalProperties": false,
+          "properties": {
+            "daily_cap": { "type": "integer", "minimum": 1 },
+            "shared": {
+              "type": "object",
+              "description": "Grants to reach OTHER apps' data via a type-scoped shared namespace. Empty = the app only sees its own private folder.",
+              "additionalProperties": false,
+              "properties": {
+                "read": { "type": "array", "items": { "type": "string" } },
+                "write": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

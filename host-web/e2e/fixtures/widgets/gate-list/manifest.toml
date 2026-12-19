@@ -1,0 +1,5 @@
+id = "gate-list"
+name = { en = "Today", vi = "Today" }
+version = "0.1.0"
+tier = "view"
+widget_size = "wide"

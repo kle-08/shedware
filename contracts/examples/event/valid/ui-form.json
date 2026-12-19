@@ -1,0 +1,6 @@
+{
+  "card_id": "settings",
+  "action_id": "save",
+  "values": { "dark": true, "size": "m" },
+  "ts": "2026-11-02T08:01:30Z"
+}

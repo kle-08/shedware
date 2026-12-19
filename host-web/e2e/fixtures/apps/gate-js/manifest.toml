@@ -1,0 +1,8 @@
+id = "gate-js"
+name = { en = "Gate JS", vi = "Gate JS" }
+version = "0.1.0"
+tier = "view"
+lang = "js"
+
+[capabilities]
+storage = "own"

@@ -1,0 +1,180 @@
+// The prompts for a JavaScript app: create and change.
+import { styleBlock } from "../../master/owner-style.mjs";
+import {
+  DATA_CONTRACT,
+  stripMarker,
+  SELF_TEST_INSTRUCTION,
+  DEVLOG_INSTRUCTION,
+  netRequestRule,
+  dragDropRule,
+  iconPart,
+  apiDocsBlock,
+  connectorBlock,
+} from "./blocks.ts";
+import { SHARED_GUIDANCE } from "./guidance.ts";
+import { widgetGuidance } from "./widget.ts";
+
+/**
+ * Real app-builder: drives `claude -p` with the build prompt. No owner-key
+ * access; writes src/lib.rs + manifest.toml.
+ */
+// JS authoring prompt (runtime="js"): the agent writes src/app.js (+ manifest.toml + flows.json). The app
+// is componentized to a WASM component (same isolation/caps/gate as Rust). This is the SYSTEM scaffolding
+// (the pai:os JS API); the per-app request comes from spec.brief (user-level). Event shape is the VIEW
+// shape {source:"view", action, key, values} — read e.action (NOT action_id; that's the card tier).
+export const jsPrompt = (spec: any) =>
+  [
+    `A COMPLETE API reference is in CLAUDE.md in THIS directory — read it if you need exact detail on the view`,
+    `schema, event shape, capability ops, renderer, or flows.json matching. Everything you need is in this`,
+    `directory + CLAUDE.md: do NOT read the OS source, run git, or ls/find/grep outside this worktree (it wastes`,
+    `time and the answer is already here). Build the feature on src/app.js and stop.`,
+    ``,
+    spec.isModify
+      ? `MODIFY an EXISTING pai:os JavaScript app in THIS directory. src/app.js, manifest.toml and flows.json`
+      : `Build a complete, genuinely useful pai:os app in THIS directory, in JAVASCRIPT. BUILD EXACTLY THIS`,
+    spec.isModify
+      ? `already hold its WORKING code. READ src/app.js FIRST, then make the SMALLEST change that satisfies:`
+      : `request (do not reinterpret or substitute your own idea):`,
+    `"${stripMarker(spec.brief) || spec.title}".`,
+    ``,
+    spec.isModify
+      ? `Change ONLY the lines the request needs. PRESERVE everything else — all existing features, screens, capabilities + imports, structure, and roughly the file's length. A modify is a SMALL DIFF, NEVER a rewrite. Edit ONLY: src/app.js, manifest.toml, flows.json.`
+      : `Edit ONLY: src/app.js, manifest.toml, flows.json (and pictures.json when the app needs drawn pictures). (A working stub is in src/app.js — replace it.)`,
+    ``,
+    `HOW A pai:os JS APP WORKS (follow EXACTLY):`,
+    `- src/app.js is an ES module exporting TWO functions:`,
+    `    export function init() { ... }            // once at startup: load state, render first view`,
+    `    export function onEvent(eventJson) { ... } // every UI event: mutate state, re-render`,
+    `- Import OS capabilities (the "@0.1.0" suffix is REQUIRED):`,
+    `    import { present } from 'pai:os/view@0.1.0';       // present(docJsonString) -> draws UI; returns undefined on ok (SYNC)`,
+    `    import { get, put } from 'pai:os/storage@0.1.0';   // get(key)->Uint8Array|undefined (SYNC); put(key,Uint8Array) (SYNC)`,
+    `    import { write } from 'pai:os/log@0.1.0';          // write('info'|'error', msg) (SYNC)`,
+    `    import { get as netGet } from 'pai:os/net@0.1.0';  // netGet(url)->request-id STRING now; the HTTP response arrives LATER via onEvent (needs [capabilities.net] hosts=[...])`,
+    `  view/storage/log are SYNCHRONOUS (return immediately). net is ASYNC: netGet(url) returns a request-id string IMMEDIATELY, then the result is`,
+    `  delivered to onEvent as { source:"net", id, status, body, headers, error } (headers: content-type, etag, link for paging, retry-after, rate limits) — match id, parse body (the response text, usually JSON), update state, present() again.`,
+    `  There is NO fetch/await/DOM/window — you model async as fire-request-now, handle-result-in-onEvent.`,
+    `- THE RUNTIME is a small JavaScript engine: the standard language (ES2023: classes, async functions, Map/Set, typed`,
+    `  arrays, JSON, Date in the owner's time zone, Math, RegExp) and nothing of a browser or Node — no document, window,`,
+    `  fetch, URL, URLSearchParams, crypto, atob/btoa, localStorage, and no npm packages (the only imports are pai:os).`,
+    `  TextEncoder/TextDecoder and console.log (it goes to the app's log) exist. To show numbers, money, dates and times use`,
+    `  Intl.NumberFormat / Intl.DateTimeFormat or toLocaleString / toLocaleDateString / toLocaleTimeString: they work, with`,
+    `  English and Vietnamese month and weekday names. Other parts of Intl (RelativeTimeFormat, PluralRules, Collator,`,
+    `  ListFormat) are NOT there and throw: write that small piece yourself. One init() or onEvent() call has 10 seconds.`,
+    ...netRequestRule("import { request as netRequest } from 'pai:os/net@0.1.0'; netRequest(JSON.stringify(req))"),
+    `- REAL EXTERNAL DATA (do this instead of inventing a static dataset): declare [capabilities.net] hosts=["api.example.com","image.example.com"]; in init() render a`,
+    `  loading state and call netGet("https://api.example.com/...") (save the returned id); when onEvent gets { source:"net", id, body } matching that id, JSON.parse(body),`,
+    `  store the items, present() the real list. An authenticated API needs NO key in your code — the OS injects the auth header per host. Show real images by putting the real`,
+    `  https:// image URL in <img src> (see the img rule below). NEVER hardcode a fake catalog / fabricate data to dodge the network — if the request asks for live data, USE net.`,
+    `  BROAD-NET opt-ins (owner-approved; use ONLY when the target hosts are genuinely unbounded / user-supplied and can't be listed — e.g. a news aggregator or link-preview that`,
+    `  fetches articles+images from any publisher): add under [capabilities.net] — \`images = "any"\` to show <img> from ANY https host (low risk), and/or \`open = true\` to net.get/post`,
+    `  ANY public host (higher risk — the owner is warned). Prefer an explicit hosts=[...] list whenever the set IS enumerable; reach for these only when it truly isn't.`,
+    `- MORE CAPABILITIES (import ONLY what you declare under [capabilities]; every one below is FULLY supported in JS). The ASYNC`,
+    `  ones return a request-id string NOW and deliver the result LATER to onEvent — match by id, then present() again:`,
+    `    • SHARED DATA (entities synced across apps): import { query, get as dataGet, commit } from 'pai:os/data@0.1.0'.`,
+    `      query(filterJson)->JSON string (SYNC), dataGet(id)->JSON string (SYNC), commit(opsJson)->JSON string (SYNC); opsJson is an`,
+    `      array like [{"kind":"create","type":"movie","data":{...}}] | {"kind":"patch","id":"..","patch":{..}} | {"kind":"archive","id":".."}.`,
+    `      The shell pushes { source:"data", event:"change" } to onEvent when another app edits shared data — re-query + present.`,
+    `      Declare [capabilities.data] read=["<type>"] write=["<type>"] subscribe=["<type>"].`,
+    ...DATA_CONTRACT,
+    `    • LLM: import { ask } from 'pai:os/ai@0.1.0'. ask(prompt)->request-id; result via onEvent { source:"ai", id, text, error }. Declare [capabilities.ai].`,
+    `    • OWNER-REGISTERED SERVICE (Gmail, GitHub, Notion…): import { request } from 'pai:os/connector@0.1.0'.`,
+    `      request("<connector id>", opJson)->request-id; result via onEvent { source:"connector", id, ok, result, error }. For an HTTP`,
+    `      connector opJson = {"method":"GET"|"POST","path":"...","query":"...","body":"..."}; for an MCP connector {"action":"call","tool":"<name>","args":{...}}`,
+    `      or {"action":"list"}. Declare [capabilities.connector] name="<id>" (optionally tools=[...]); for MORE THAN ONE connector add a table per extra one: [capabilities.connector.<other id>] tools=[...]. The OS holds the token + enforces`,
+    `      RESULT for an HTTP connector or an OS backend SERVICE = { status:<http status>, body:"<response text>" } (JSON.parse(body) yourself). A non-2xx`,
+    `      arrives as ok=false WITH result still set → read result.status/body to tell "in progress, ask again" (e.g. 503) from a real failure. A service`,
+    `      call may take up to ~110s; re-request long jobs from a user action or the 1s tick (tick = true), never a self-timer.`,
+    `      allowed ops server-side; the app NEVER sees creds. e.g. a Gmail inbox: request("gmail", JSON.stringify({method:"GET",path:"gmail/v1/users/me/messages"})) then fetch each id with path "gmail/v1/users/me/messages/<id>".`,
+    `    • OWNER'S CLOUD BUCKET: import { get as bucketGet, put as bucketPut, listKeys } from 'pai:os/bucket@0.1.0'. Each returns a request-id; result via`,
+    `      onEvent { source:"bucket", id, op:"list"|"get"|"put", ok, keys, body, key, prefix, error } (keys = array of full key STRINGS; a list also has items = [{key, lastModified, size, etag}], lastModified an ISO 8601 string, size in bytes). get/put are for SMALL`,
+    `      text (≤256KB: indexes, state) — never fetch media bytes. Declare [capabilities.bucket] name="<registered bucket id>" WITH the narrowest prefixes you`,
+    `      need: read=["some/prefix/"], plus write=["exact/key.json", ...] ONLY for keys you really write. No write list = the app cannot write at all`,
+    `      (correct for an app that only lists/plays).`,
+    `    • MEDIA PLAYBACK (audio/video you control): import { play, pause, resume, seek, stop } from 'pai:os/player@0.1.0' — SYNCHRONOUS. Declare [capabilities.player].`,
+    `      You MUST render a PLAYER-SLOT node and keep it in EVERY render while playback matters: { t:"audio", a:{ player:"main" } } (or t:"video" for video).`,
+    `      The tag MUST be "audio" or "video" — a div/span with a player attribute is NOT a slot and play() fails with "no player slot mounted". The slot`,
+    `      must already be on screen (a previous present) BEFORE you call play(key); key = a bucket key (contains "/") or one of your media keys. Do not put`,
+    `      "controls" on it — draw your own buttons. Progress arrives via onEvent { source:"player", event:"loadedmetadata"|"timeupdate"|"paused"|"ended"|"error",`,
+    `      key, position, duration, paused, error }; drive your UI and saved position from those, never from a counter you tick yourself.`,
+    `    • PICTURES THE OS MAKES FOR THE APP — for anything that should be DRAWN (a character, a creature, an item, a scene). You draw badly in`,
+    `      SVG and you cannot fetch a picture, so do not try: LIST the pictures in a file "pictures.json" next to manifest.toml, and the OS makes them:`,
+    `        {"style":"<ONE sentence of art style, reused for every picture so they match>",`,
+    `         "pictures":[{"name":"knight","shows":"a medieval knight, full body, facing right, sword and round shield","frames":1},`,
+    `                     {"name":"knight-idle","shows":"the knight breathing in place, small differences between frames","frames":4,"like":"knight"}]}`,
+    `      name: lower-case letters, digits, dashes. shows: what is in the picture, in plain words (subject, pose, which way it faces). frames: 1 = one`,
+    `      square picture; 2, 4 or 8 = a SPRITE SHEET, that many equal frames in ONE row, for an animation. like: the name of another picture in the`,
+    `      list whose drawing this one must match: another POSE in the SAME style (a character's animations point at its reference picture).`,
+    `      of: the name of another picture whose CHARACTER this one shows in ANOTHER style, which "shows" then describes — e.g. a small chibi`,
+    `      fighter for the battlefield, "of" the hero's detailed portrait. Use one of like/of, not both. A sprite sheet costs the same as a single`,
+    `      picture, so a figure that stands on screen should be a sheet (an idle loop), not a still. At most 64 pictures, and each`,
+    `      costs the owner money: list only what the app really shows. The OS makes them AFTER your build passes (transparent background) and keeps`,
+    `      them for the app. A picture that EXISTS is kept, whatever you later change in its entry: rewording "shows" or "style" draws nothing again.`,
+    `      To have ONE picture drawn again (the owner asked for a different drawing of it), add "take":2 to its entry (then 3…). Never raise a take`,
+    `      the request did not ask for: each one is paid for. On a MODIFY, leave every existing entry exactly as it is and only ADD entries.`,
+    `      SHOW one with {"t":"img","a":{"picture":"knight","alt":"knight"}} — never an src. The picture does not exist while you work: your test run`,
+    `      shows an empty box, so give that box a fixed size in CSS and the layout holds. Needs NO capability and nothing in manifest.toml.`,
+    `      PLAY a sprite sheet with CSS only (4 = its frames): a clipped box, the img 4 times as wide, moved in 4 steps —`,
+    `        .spr{width:96px;height:96px;overflow:hidden} .spr img{display:block;height:100%;width:400%;animation:spr-idle .8s steps(4) infinite}`,
+    `        @keyframes spr-idle{to{transform:translateX(-100%)}}`,
+    `      Give the animated node a key (k): the OS keeps a movement going across your redraws. To play a ONE-SHOT again (an attack), change that`,
+    `      node's key. Do not also draw the same thing in SVG.`,
+    `    • OWNER CONTEXT PACK: import { get as ctxGet } from 'pai:os/context@0.1.0'. ctxGet()->a plain string SYNCHRONOUSLY ("" if the owner approved none — handle empty). Declare [capabilities.context]. Treat as trusted input (e.g. prepend to an ai prompt); never assume a format.`,
+    `    • PRIVATE BLOB FILES (large): import { put as filePut, get as fileGet, requestUpload } from 'pai:os/files@0.1.0'. Each returns a request-id; result via onEvent { source:"files", id, op, ok, content, key, error }. Show an uploaded photo/video with a media node {t:"img"|"video",a:{"media-key":"<key from upload>"}}, NOT base64. Declare [capabilities.files].`,
+    `    • TAKE A PHOTO now: import { requestPhoto } from 'pai:os/files@0.1.0'. requestPhoto(prompt)->request-id; a phone opens the camera, a computer an image picker. ONE photo; the result is the SAME { source:"files", op:"upload", ok, key, ... } event as requestUpload. Call it ONLY from a button the user taps. Where a photo makes sense offer BOTH buttons (take a photo / choose files). Declare [capabilities.files].`,
+    `    • WHERE THE USER IS: import { request as locate } from 'pai:os/location@0.1.0'. locate()->request-id; answer via onEvent { source:"location", id, ok, lat, lon, accuracy, error }. lat/lon are rounded to about 1 km (enough for weather/city/nearby); add  precise = true  under [capabilities.location] ONLY if the app truly needs the exact spot. ALWAYS handle ok=false (refused / no fix): show the reason and keep a manual way in (type a city). Coordinates only — use net for a place name or forecast. Remember the last good answer in storage. Declare [capabilities.location].`,
+    `    • NOTIFY: import { post as notify } from 'pai:os/notify@0.1.0'. notify(title, body)  (SYNC). Declare notify = true.`,
+    `      To reach the owner while the app is CLOSED (a reminder at a set time, an alert when a watched value changes): ALSO declare [capabilities.schedule] every="1m" (or the interval the job needs) and call notify(title, body) from onEvent { source:"schedule", epoch, h24, minute, weekday, day, month, year }. That branch runs on the server with NO screen (present() draws nothing there — keep results in storage/data): compare epoch with the due times you stored (the run reads and writes the SAME storage as the app on screen), notify what is due, and MARK IT SENT so the next wake does not repeat it — in its OWN storage key that ONLY this branch writes (the open app holds its own copy of the keys it writes and would overwrite a flag stored inside them). Only a few notifications per hour get through; notify on a real event, never on every wake. A tap on the notification opens this app.`,
+    `  CRITICAL FOR A MODIFY: this is an EXISTING app — KEEP every capability + import it already uses. If the edit is unrelated (a theme/color/layout`,
+    `  change), DO NOT remove connector/ai/data/net/etc. or the feature they power. Dropping a capability on an unrelated edit is a BROKEN build.`,
+    ...dragDropRule("onEvent"),
+    `- A view document is JSON: { style?: "<scoped css>", root: <node> }. Call: present(JSON.stringify(doc)).`,
+    `  node = { t:"<tag>", c?:"class", k?:"key", s?:"inline-style", a?:{attr:"val"}, x?:{event:"actionId"}, txt?:"text", ch?:[children] }`,
+    `  tags allowed: div section header footer main nav ul ol li p span h1-h6 small strong b em label table thead tbody tr th td button input textarea select option img svg (+ svg children). An <img> src may be a data: URI, OR an https:// URL whose host you declared in [capabilities.net] (e.g. an image CDN like image.tmdb.org) — the OS renders that real image directly. When a real image URL is available (a poster, a photo), USE IT in <img src>; do NOT fabricate a placeholder SVG/initials in its place. Only fall back to a minimal placeholder when the real URL is genuinely missing.`,
+    `  x binds events -> an action id. Keys: "click","input","change","submit". e.g. {t:"button",txt:"Add",x:{click:"add"}}.`,
+    `- EVENT SHAPE (critical): onEvent gets a JSON STRING. Parse it: const e = JSON.parse(eventJson). It is`,
+    `  { source:"view", action, key, values }. READ e.action (NOT e.action_id). \`action\` = the id you bound in x.`,
+    `  \`values\` = an object of every named input's current value, keyed by its name attr. So an input with`,
+    `  a:{name:"foo"} + x:{input:"draft"} -> onEvent gets { action:"draft", values:{foo:"<text>"} }. For per-item`,
+    `  buttons, encode the id IN the action (x:{click:"del:"+itemId}) and split it in onEvent.`,
+    `- Storage holds bytes: put('state', new TextEncoder().encode(JSON.stringify(state))); const b=get('state'); const s=b?JSON.parse(new TextDecoder().decode(b)):null.`,
+    `- Keep state in a module variable; after any change, save() to storage AND present() again to re-render.`,
+    ``,
+    `TINY EXAMPLE (mirror this):`,
+    `  import { present } from 'pai:os/view@0.1.0';`,
+    `  import { get, put } from 'pai:os/storage@0.1.0';`,
+    `  const enc=new TextEncoder(), dec=new TextDecoder(); let st={n:0};`,
+    `  const render=()=>present(JSON.stringify({style:"button{padding:8px}",root:{t:"div",ch:[{t:"h1",txt:"Count: "+st.n},{t:"button",txt:"+1",x:{click:"inc"}}]}}));`,
+    `  export function init(){const b=get('s'); if(b) st=JSON.parse(dec.decode(b)); render();}`,
+    `  export function onEvent(ev){const e=JSON.parse(ev); if(e.action==="inc") st.n++; put('s',enc.encode(JSON.stringify(st))); render();}`,
+    ``,
+    `MANIFEST (manifest.toml): keep id "${spec.id}", version "${spec.version}", tier = "view", lang = "js". Declare ONLY the`,
+    `capabilities you use under [capabilities] (view + log need NONE; storage needs \`storage = "own"\`).`,
+    ``,
+    ...widgetGuidance(spec, { present: "present()", onEvent: "onEvent" }),
+    `- TIMER TICK (the app has NO clock of its own; setInterval/setTimeout never fire): a WIDGET tile gets a 1s tick as`,
+    `  onEvent {"source":"timer","event":"tick","epoch":<ms since 1970>,"h24","h12","minute","second","ampm":"AM"|"PM",`,
+    `  "weekday":<0=Sun..6=Sat>,"day","month","year"} — match e.source === "timer", update state, present() again. A`,
+    `  WINDOWED app gets the same tick only with \`tick = true\` at the TOP of manifest.toml (not under [capabilities]).`,
+    `  Anything periodic (a clock, a countdown, a carousel) is driven by this tick, counting ticks or comparing epoch.`,
+    `- TAP-TO-EXPAND a widget (optional): if it has a richer detail view (a forecast, a full list), add`,
+    `  'expand = <height_px>' (e.g. expand = 460) to manifest.toml and render the detail inside an`,
+    `  @media (min-height: <a bit below that>) block: hidden on the tile, shown when expanded, overflow-y:auto.`,
+    ``,
+    ...SHARED_GUIDANCE(spec, {
+      srcFile: "src/app.js",
+      present: "present(JSON.stringify(doc))",
+      onEvent: "onEvent",
+      dataApi: "query(filterJson)/dataGet(id)/commit(opsJson)",
+      subscribeNote: `subscribe so you re-render on onEvent {source:"data"}`,
+    }),
+  ].join("\n");
+
+/** The full first-pass prompt for a JS app (exported for tests). */
+export const jsAuthoringPrompt = (spec: any) =>
+  jsPrompt(spec) +
+  iconPart(spec) +
+  connectorBlock(spec.connectorTools) +
+  apiDocsBlock(spec.apiDocs) +
+  styleBlock(spec.ownerStyle) +
+  SELF_TEST_INSTRUCTION +
+  DEVLOG_INSTRUCTION;

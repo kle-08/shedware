@@ -1,0 +1,43 @@
+# PAI-OS — one-command run.  `cp .env.example .env`, put ONE model key in it, then `docker compose up`.
+#
+# SECURITY: every route needs a session from a PAIRED device: the first browser to load the shell becomes the
+# owner's device, and any later one needs a pairing code (docs/security-claims.md). Until that first pairing
+# the API is open to whoever reaches the port, so the ports are bound to 127.0.0.1 by DEFAULT and nothing is
+# exposed. To reach it from a phone, put it on a private network (Tailscale: serve BOTH ports over HTTPS and
+# set PAI_ALLOWED_ORIGINS, docs/install-ubuntu.md). Do NOT bind these to 0.0.0.0 on a public machine.
+services:
+  pai-os:
+    build:
+      context: .
+      # The image build pulls the Rust toolchain + crates; some Docker bridge networks mangle those
+      # downloads (rustup returned a non-standard error). Build on the host network, which works.
+      network: host
+      args:
+        # Set "true" to bundle aider (the non-Claude build agent, ~0.9GB) for OpenAI/Ollama app builds.
+        # Leave "false" when using the default Claude backend.
+        INSTALL_AIDER: "false"
+    image: pai-os:local
+    ports:
+      - "127.0.0.1:8787:8787"   # PWA (open this in the browser)
+      - "127.0.0.1:8790:8790"   # orchestrator API
+    env_file:
+      - .env
+    volumes:
+      - pai-data:/data                              # vault (keys+secrets+blobs), Claude creds, SQLite DB
+      - pai-registry:/app/orchestrator/registry     # installed apps, designs, device key
+      - pai-web-apps:/app/host-web/apps             # the installed apps as the shell serves them
+    # bwrap (the build cage) needs user namespaces + an unrestricted seccomp profile inside the container.
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+    cap_add:
+      - SYS_ADMIN
+      # NET_ADMIN (inside the container's own network namespace): the cage cuts the network for the scripts that
+      # process your files and for the PDF renderer; without it those cages cannot start (AUDIT.md B51).
+      - NET_ADMIN
+    restart: unless-stopped
+
+volumes:
+  pai-data:
+  pai-registry:
+  pai-web-apps:

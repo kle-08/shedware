@@ -1,0 +1,4 @@
+{"w":64,"h":64,"ops":[
+ {"op":"clear","color":"#101820"},
+ {"op":"sprite","x":10,"y":10,"scale":6,"palette":{"y":"#ffd43b","k":"#000000"},"rows":[" yy ","yyyy","ykky","yyyy"]}
+]}

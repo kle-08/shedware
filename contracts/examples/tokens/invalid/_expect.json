@@ -1,0 +1,6 @@
+{
+  "small-font.toml": "/font/base_size",
+  "bad-hex.toml": "/color/bg",
+  "missing-mode.toml": "mode",
+  "unknown-font-field.toml": "additional"
+}

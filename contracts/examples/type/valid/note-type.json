@@ -1,0 +1,11 @@
+{
+  "name": "note",
+  "version": 1,
+  "description": "Văn bản tự do (kiểu lõi).",
+  "json_schema": {
+    "type": "object",
+    "required": ["text"],
+    "properties": { "text": { "type": "string" } }
+  },
+  "sensitivity": "normal"
+}

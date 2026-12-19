@@ -1,0 +1,9 @@
+id = "canvas-app"
+name = { en = "Canvas app", vi = "App canvas" }
+version = "0.1.0"
+tier = "cards"
+
+[capabilities]
+storage = "own"
+notify = false
+canvas = true

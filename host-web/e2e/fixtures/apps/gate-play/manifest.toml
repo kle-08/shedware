@@ -1,0 +1,4 @@
+id = "gate-play"
+name = { en = "Gate Play", vi = "Gate Play" }
+version = "0.1.0"
+tier = "view"

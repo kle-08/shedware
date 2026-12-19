@@ -1,0 +1,338 @@
+// Connectors (docs/connector.md): external services an app reaches only through the OS. Registration is owner-signed; each call is checked against the app's declared connector capability.
+// Moved out of server.mjs verbatim (AUDIT.md Phase 3).
+import { rowCaps } from "../lib/app-caps.ts";
+import type { CoreDeps } from "../types/os.ts";
+import { writeJsonAtomic } from "../lib/json-file.ts";
+import { isPaired, verifyDevice } from "../security/devices.ts";
+import { log } from "../lib/log.ts";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { connectorGrants } from "../runtime/capabilities.mjs";
+import { paths } from "../config/paths.ts";
+import { handleMcpConnectorOp } from "./connector-mcp.mjs";
+import { callService as connectorCallService } from "./connector-client.mjs";
+import {
+  methodAllowed as connMethodAllowed,
+  pathAllowed as connPathAllowed,
+  getConnectorReg,
+  resolveConnectorCfg,
+} from "./connector-registry.mjs";
+import { ALL_GRANTS } from "../storage/entities.mjs";
+import { verifyWith } from "../security/keys.mjs";
+import { readJsonOr } from "../lib/json-file.ts";
+import {
+  getMcpReg,
+  loadMcps,
+  recHost as mcpHost,
+  missingSecrets as mcpMissingSecrets,
+  regHash as mcpRegHash,
+  secretNames as mcpSecretNames,
+  normalizeReg as normalizeMcpReg,
+  removeMcpReg,
+  saveMcpReg,
+} from "./mcps.mjs";
+import { listServices } from "../runtime/services.mjs";
+
+// What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
+type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx"> & {
+  ctx: any;
+};
+
+/** The paired device's public key: owner-only routes are signed by it. */
+const DEVICE_PUB = paths.state("PAI_DEVICE_PUB", "device.pub");
+
+export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx }: Deps) => {
+  // connector (docs/connector.md): OS-mediated external service. Resolve the app's declared connector cap,
+  // match the requested id, route to the registered backend (MCP first, then OAuth-HTTP), enforcing the app's
+  // allow (intersected server-side with the registry allow). Creds/token stay in the vault; the app never sees
+  // them. Dev-bootstrap the registry (registry/mcp.json or connectors.json) + vault secrets; an owner-signed
+  // /connector/register is a small follow-up.
+  const MCP_REGISTRY = paths.registry("mcp.json");
+  const CONNECTORS_REGISTRY = paths.registry("connectors.json");
+  const appConnectorCap = (appId: any, name: any) => {
+    const row = appId ? db.latestVersion(appId) : null;
+    let caps = {};
+    try {
+      caps = rowCaps(row);
+    } catch {
+      /* not there or not valid JSON: keep the default */
+    }
+    const grants = connectorGrants(caps);
+    if (!grants.length) return { error: tx("err.cap.connector") };
+    const cap = grants.find((g) => g.name === name);
+    if (!cap) return { error: tx("err.connector.only", { list: grants.map((g) => `"${g.name}"`).join(", ") }) };
+    return { cap };
+  };
+  // ── Connector registration from inside the product (docs/connector.md) ─────────────────────────
+  // Only the HTTP transport (a remote MCP server): no code runs on this machine, so the owner's signature
+  // over the record (host + auth secret NAME + allowed tools) is the whole gate. A stdio connector runs a
+  // local command and stays a deliberate, hands-on registration (registry file), never proposed here.
+  const MCP_TOOLS_CACHE = paths.registry("mcp-tools.json");
+  const loadToolsCache = () => readJsonOr(MCP_TOOLS_CACHE, {}) || {};
+  const cachedTools = (id: any) => loadToolsCache()[id]?.tools || [];
+  /** List a connector's tools (a real call) and cache them so the master + build agents know what it offers. */
+  const probeConnector = async (id: any) => {
+    const rec = getMcpReg(MCP_REGISTRY, id);
+    if (!rec) return { ok: false, error: tx("err.connector.unregistered") };
+    const r = await handleMcpConnectorOp({ rec, op: { action: "list" } });
+    if (!r.ok) return { ok: false, error: r.error };
+    const tools = (r.tools || [])
+      .slice(0, 80)
+      .map((t) => ({ name: String(t.name), description: String(t.description || "").slice(0, 300), inputSchema: t.inputSchema || null }));
+    const all = loadToolsCache();
+    all[id] = { ts: new Date().toISOString(), tools };
+    try {
+      writeJsonAtomic(MCP_TOOLS_CACHE, all);
+    } catch (e) {
+      log.warn("integrations/connectors", "writeFileSync failed", e);
+    }
+    return { ok: true, tools };
+  };
+  /** Every connector an app could name: MCP records + OAuth-HTTP records + services exposing one. No secrets. */
+  const listConnectors = () => [
+    ...Object.values(loadMcps(MCP_REGISTRY)).map((rec: any) => ({
+      id: rec.id,
+      kind: rec.transport === "http" ? "mcp-http" : "mcp-stdio",
+      host: mcpHost(rec) || null,
+      allow: rec.allow?.tools || [],
+      secrets: mcpSecretNames(rec),
+      missing: mcpMissingSecrets(rec),
+      tools: cachedTools(rec.id).map((t: any) => ({ name: t.name, description: t.description })),
+    })),
+    ...(() => {
+      try {
+        return Object.values(JSON.parse(readFileSync(CONNECTORS_REGISTRY, "utf8")) || {});
+      } catch {
+        return [];
+      }
+    })().map((c: any) => ({
+      id: c.id,
+      kind: "http-api",
+      host: (() => {
+        try {
+          return new URL(c.base_url).hostname;
+        } catch {
+          return null;
+        }
+      })(),
+      allow: c.allow?.paths || [],
+      secrets: [],
+      missing: [],
+      tools: [],
+    })),
+    ...listServices()
+      .filter((x) => x.connector)
+      .map((x) => ({ id: x.connector, kind: "service", host: null, allow: [], secrets: [], missing: [], tools: [], service: x.id })),
+  ];
+  /** The connector ids an app's request text or current caps refer to → tool lists for the build agent. */
+  const connectorToolsFor = (text: any, caps: any) => {
+    const hay = String(text || "").toLowerCase();
+    return (Object.values(loadMcps(MCP_REGISTRY)) as any[])
+      .filter(
+        (rec) =>
+          connectorGrants(caps).some((g) => g.name === rec.id) ||
+          new RegExp(`(^|[^a-z0-9-])${rec.id.replace(/[^a-z0-9-]/g, "")}([^a-z0-9-]|$)`).test(hay),
+      )
+      .map((rec) => ({
+        id: rec.id,
+        tools: cachedTools(rec.id).filter(
+          (t: any) =>
+            !rec.allow?.tools?.length ||
+            rec.allow.tools.some((p: any) => p === t.name || (p.endsWith("*") && t.name.startsWith(p.slice(0, -1)))),
+        ),
+      }))
+      .filter((c) => c.tools.length);
+  };
+  ctx.connectorTools = connectorToolsFor;
+  // The master proposes; nothing is stored until the owner signs the exact record shown on the card.
+  const proposeConnector = (action: any) => {
+    const norm: any = normalizeMcpReg({
+      id: action.id,
+      transport: "http",
+      url: action.url,
+      ...(action.auth ? { auth: action.auth } : {}),
+      allow: { tools: action.tools || [] },
+    });
+    if (!norm.ok) {
+      broadcast({ type: "reply", text: tx("connector.propose.failed", { error: norm.error }) });
+      return { tool: "propose_connector", status: "noop", error: norm.error };
+    }
+    const clash = listConnectors().find((c) => c.id === norm.rec.id && c.kind !== "mcp-http");
+    if (clash) {
+      broadcast({ type: "reply", text: tx("connector.propose.clash", { id: norm.rec.id, kind: clash.kind }) });
+      return { tool: "propose_connector", status: "noop", error: "id in use" };
+    }
+    return {
+      tool: "propose_connector",
+      status: "connector_proposal",
+      record: norm.rec,
+      hash: mcpRegHash(norm.rec),
+      host: mcpHost(norm.rec),
+      secrets: mcpSecretNames(norm.rec),
+      replaces: !!getMcpReg(MCP_REGISTRY, norm.rec.id),
+    };
+  };
+  /** After a connector is usable: list its tools once and tell the owner in chat. */
+  const reportConnector = async (id: any) => {
+    const r: any = await probeConnector(id);
+    const text = r.ok
+      ? tx("connector.ready", {
+          id,
+          n: r.tools.length,
+          tools: r.tools.length
+            ? " (" +
+              r.tools
+                .slice(0, 8)
+                .map((t: any) => t.name)
+                .join(", ") +
+              (r.tools.length > 8 ? ", …" : "") +
+              ")"
+            : "",
+        })
+      : tx("connector.unreachable", { id, error: r.error });
+    logActivity(
+      "connector",
+      r.ok ? `Connector ${id}: ${r.tools.length} tool` : tx("connector.error.log", { id, error: String(r.error).slice(0, 120) }),
+    );
+    try {
+      entities.commit({
+        actor: "master",
+        grants: ALL_GRANTS,
+        ops: [{ kind: "create", type: "utterance", data: { role: "os", text, actions: [] } }],
+      });
+    } catch (e) {
+      log.warn("integrations/connectors", "entities.commit failed", e);
+    }
+    broadcast({ type: "reply", text });
+    return r;
+  };
+  const handleConnectorRegister = async (body: any) => {
+    if (!isPaired()) return { ok: false, error: "no paired device" };
+    const norm: any = normalizeMcpReg(body.record);
+    if (!norm.ok) return { ok: false, error: norm.error };
+    if (norm.rec.transport !== "http") return { ok: false, error: tx("err.connector.httpOnly") };
+    if (listConnectors().some((c) => c.id === norm.rec.id && c.kind !== "mcp-http"))
+      return { ok: false, error: tx("err.connector.nameUsed") };
+    if (!verifyDevice(`register-mcp:${mcpRegHash(norm.rec)}`, body.signature)) return { ok: false, error: "bad device signature" };
+    saveMcpReg(MCP_REGISTRY, norm.rec);
+    logActivity("connector", tx("connector.registered", { id: norm.rec.id, host: mcpHost(norm.rec) }));
+    const missing = mcpMissingSecrets(norm.rec);
+    if (missing.length) broadcast({ type: "job-result", result: { status: "need_secrets", connector: norm.rec.id, names: missing } });
+    else reportConnector(norm.rec.id).catch(() => {});
+    return { ok: true, id: norm.rec.id, missing };
+  };
+  const handleConnectorRemove = async (body: any) => {
+    if (!isPaired()) return { ok: false, error: "no paired device" };
+    const id = String(body.id || "");
+    const rec = getMcpReg(MCP_REGISTRY, id);
+    if (!rec) return { ok: false, error: tx("err.connector.unregistered") };
+    if (!verifyDevice(`remove-connector:${id}`, body.signature)) return { ok: false, error: "bad device signature" };
+    removeMcpReg(MCP_REGISTRY, id);
+    const all = loadToolsCache();
+    delete all[id];
+    try {
+      writeJsonAtomic(MCP_TOOLS_CACHE, all);
+    } catch (e) {
+      log.warn("integrations/connectors", "writeFileSync failed", e);
+    }
+    logActivity("connector", tx("connector.removed", { id }));
+    return { ok: true, id };
+  };
+  const handleConnectorOp = async (body: any) => {
+    const appId = String(body.app_id || "");
+    const name = String(body.connector || "");
+    const ac: any = appConnectorCap(appId, name);
+    if (ac.error) return { ok: false, error: ac.error };
+    let op: Record<string, any> = {};
+    try {
+      op = JSON.parse(body.op || "{}");
+    } catch {
+      return { ok: false, error: tx("err.connector.opJson") };
+    }
+    const mcpRec = getMcpReg(MCP_REGISTRY, name);
+    if (mcpRec) {
+      const r = await handleMcpConnectorOp({ rec: mcpRec, appAllow: ac.cap.allow, op });
+      return r.ok ? { ok: true, result: r.result ?? null, tools: r.tools } : { ok: false, error: r.error };
+    }
+    const httpRec = getConnectorReg(CONNECTORS_REGISTRY, name);
+    if (httpRec) {
+      const resolved = resolveConnectorCfg(httpRec);
+      if (!resolved.ok) return { ok: false, error: resolved.error };
+      const method = String(op.method || "GET"),
+        path = String(op.path || "");
+      if (!connMethodAllowed(httpRec.allow, method) || !connPathAllowed(httpRec.allow, path))
+        return { ok: false, error: tx("err.connector.notAllowed") };
+      const r = await (connectorCallService as any)(resolved.cfg, {
+        method,
+        path,
+        query: op.query,
+        body: op.body,
+        contentType: op.content_type,
+      });
+      // Return the HTTP payload under `result` (NOT `body`) — the client bridge (sandbox.js → on_event)
+      // forwards only `result`/`error`, same shape as the MCP path. `result` carries {status, body} so the
+      // app can branch on the HTTP status and parse the body itself. A non-2xx is still ok:false.
+      return { ok: r.ok, result: { status: r.status, body: r.body }, error: r.error };
+    }
+    // A connector can also be one of the OS's OWN services: an approved service that declared
+    // [connector] name="<id>" is reachable by apps holding that connector cap, through the same
+    // op shape + result shape as an HTTP connector. Local only (127.0.0.1:hostPort), no token.
+    const svc = listServices().find((x) => x.enabled && x.connector === name);
+    if (svc) {
+      const method = String(op.method || "GET").toUpperCase(),
+        path = String(op.path || "");
+      if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) return { ok: false, error: tx("err.method.invalid") };
+      const r = await callLocalService(svc.hostPort, { method, path, query: op.query, body: op.body, contentType: op.content_type });
+      return { ok: r.ok, result: { status: r.status, body: r.body }, error: r.error };
+    }
+    return { ok: false, error: tx("err.connector.unregistered.named", { name }) };
+  };
+  // One bounded HTTP call to a service container (text response ≤ 1 MiB, ≤ 110s).
+  const callLocalService = (hostPort: any, { method, path, query = "", body = "", contentType }: any) =>
+    new Promise<any>((resolve) => {
+      const q = query ? (String(query).startsWith("?") ? query : "?" + query) : "";
+      const payload = body && method !== "GET" ? Buffer.from(typeof body === "string" ? body : JSON.stringify(body)) : null;
+      const req = httpRequest(
+        {
+          host: "127.0.0.1",
+          port: hostPort,
+          method,
+          path: "/" + String(path).replace(/^\/+/, "") + q,
+          timeout: 110000,
+          headers: payload ? { "content-type": contentType || "application/json", "content-length": payload.length } : {},
+        },
+        (res) => {
+          const chunks: any[] = [];
+          let size = 0;
+          res.on("data", (c) => {
+            size += c.length;
+            if (size <= 1 << 20) chunks.push(c);
+          });
+          res.on("end", () => {
+            const st = res.statusCode || 0;
+            resolve({
+              ok: st >= 200 && st < 300,
+              status: st,
+              body: Buffer.concat(chunks).toString("utf8"),
+              ...(st >= 200 && st < 300 ? {} : { error: tx("err.service.http", { status: st }) }),
+            });
+          });
+        },
+      );
+      req.on("timeout", () => req.destroy(new Error("timeout")));
+      req.on("error", (e) =>
+        resolve({ ok: false, status: 0, error: tx("err.service.unreachable", { error: String(e.message || e).slice(0, 80) }) }),
+      );
+      req.end(payload || undefined);
+    });
+  return {
+    MCP_REGISTRY,
+    CONNECTORS_REGISTRY,
+    listConnectors,
+    proposeConnector,
+    reportConnector,
+    handleConnectorRegister,
+    handleConnectorRemove,
+    handleConnectorOp,
+  };
+};

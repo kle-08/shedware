@@ -1,0 +1,8 @@
+id = "gate-drop"
+name = { en = "Gate Drop", vi = "Gate Drop" }
+version = "0.1.0"
+tier = "view"
+lang = "js"
+
+[capabilities]
+accepts = ["text"]

@@ -1,0 +1,294 @@
+// pai:os@0.1.0 — host <-> app contract for Step 0 (tier "cards").
+//
+// Size limits below are part of the contract. They MUST be checked on BOTH
+// sides of the boundary. When a limit is exceeded the host returns an `Err`
+// string to the app; it MUST NEVER crash the host (LLM OS audit lesson F2).
+//
+// Step 0 deliberately omits `net`, `ai`, and `audio`. Those are added later
+// through the tier-3 capability process, never silently.
+
+package pai:os@0.1.0;
+
+/// Rendering the card tree. The host validates the tree against
+/// `contracts/schema/cards.schema.json` before drawing.
+interface ui {
+  /// Render a card tree. `tree` is JSON per cards.schema.json.
+  /// Limit: 262144 bytes (256 KiB). Over the limit -> Err, host stays up.
+  render: func(tree: string) -> result<_, string>;
+}
+
+/// Per-app key/value storage. Scope is ALWAYS the current app; an app can
+/// never name or reach another app's data.
+interface storage {
+  /// One page of a `list` result.
+  record list-page {
+    keys: list<string>,
+    /// Opaque cursor for the next page, or none when the listing is complete.
+    cursor: option<string>,
+  }
+
+  /// Returns none when the key is absent. Err only on a boundary violation.
+  get: func(key: string) -> result<option<list<u8>>, string>;
+
+  /// Limit: value <= 65536 bytes (64 KiB); total per app <= 5242880 bytes
+  /// (5 MiB). Over either limit -> Err.
+  put: func(key: string, value: list<u8>) -> result<_, string>;
+
+  /// Deleting a missing key is not an error.
+  delete: func(key: string) -> result<_, string>;
+
+  /// Paginated listing of keys under `prefix`. `limit` is capped at 1000 by
+  /// the host. Pass the previous page's cursor to continue.
+  /// (Named `list-keys` because `list` is a reserved WIT keyword.)
+  list-keys: func(prefix: string, cursor: option<string>, limit: u32) -> result<list-page, string>;
+}
+
+/// Local notifications. Fire-and-forget; the host truncates over-limit text.
+interface notify {
+  /// `title` truncated to 200 bytes, `body` to 2000 bytes by the host.
+  post: func(title: string, body: string, card-id: option<string>);
+}
+
+/// Diagnostic logging. Requires no capability.
+interface log {
+  enum level { debug, info, warn, error }
+  /// `message` truncated to 8192 bytes by the host.
+  write: func(level: level, message: string);
+}
+
+/// Freestyle UI (tier "view"). The app pushes one view document at a time as a
+/// validated node tree + a scoped stylesheet; a trusted in-iframe renderer
+/// sanitizes it (allowlist tags/attrs/CSS, construct-don't-parse, no innerHTML,
+/// no `on*`) and draws it inside the app's own opaque-origin sandboxed iframe —
+/// so the app still only emits data, never runs JS, touches the real DOM, or
+/// reaches the network. Pointer/input arrives via `on-event`, same as cards.
+/// Needs no capability (like `ui`); selected by `tier = "view"` in the manifest.
+/// See docs/view-layer.md.
+interface view {
+  /// Present one view. `doc` is JSON {style?, root} per view.schema.json.
+  /// Limit: 262144 bytes (256 KiB). Over the limit -> Err, host stays up.
+  present: func(doc: string) -> result<_, string>;
+}
+
+/// Free-drawing surface (tier "canvas"). The app pushes one frame at a time as
+/// a list of high-level draw ops; the host renders them. The app still only
+/// emits data — it never touches pixels, the DOM, or the network. Pointer and
+/// timer `tick` input arrive via `on-event`. Requires the `canvas` capability.
+interface canvas {
+  /// Present one frame. `scene` is JSON {w,h,ops:[...]} per canvas.schema.json.
+  /// Limit: 262144 bytes. Over the limit -> the frame is dropped, host stays up.
+  present: func(scene: string);
+}
+
+/// Shared, typed entity store (entity-layer E0; see docs/design/entity-layer.md). An app
+/// is a *lens*: it reads/writes entities of the TYPES granted in
+/// `[capabilities.data]`, never "its own blob". The host checks the type on every
+/// op and stamps `provenance.created_by = app:<id>`. Data outlives the app. These
+/// interfaces are defined now (contract) and wired into the world/host at E1/E2 —
+/// not imported by `world app` yet, so Step-0 host-test keeps building.
+interface data {
+  /// Query entities. `filter` is JSON {type, where?, limit?, cursor?} per the
+  /// data-layer contract; the host rejects a filter touching an ungranted type.
+  /// Result is a JSON page {items:[entity...], cursor?}. Paginated + size-limited.
+  query: func(filter: string) -> result<string, string>;
+
+  /// Fetch one entity by id as JSON (entity.schema.json). none when absent.
+  get: func(id: string) -> result<option<string>, string>;
+
+  /// Apply a batch of ops. `ops` is JSON [op...] per oplog.schema.json (the app
+  /// omits op_id/ts/actor/provenance — the host fills them). The host checks
+  /// write permission by type and appends to the oplog. Returns JSON of results.
+  /// Limit: one entity <= 65536 bytes. Over the limit -> Err, host stays up.
+  commit: func(ops: string) -> result<string, string>;
+
+  /// Subscribe to changes matching `filter` (same shape as query). Change events
+  /// arrive via `on-event`. Only granted types are delivered.
+  subscribe: func(filter: string) -> result<string, string>;
+}
+
+/// Small per-app private store for UI state ONLY (which tab is open, draft text) —
+/// the narrowed successor to `storage`. Not for user data; that belongs in `data`.
+interface scratch {
+  /// none when the key is absent. Err only on a boundary violation.
+  get: func(key: string) -> result<option<string>, string>;
+  /// Limit: value <= 65536 bytes; total per app <= 1048576 bytes (1 MiB). Over -> Err.
+  set: func(key: string, value: string) -> result<_, string>;
+  /// Deleting a missing key is not an error.
+  delete: func(key: string) -> result<_, string>;
+}
+
+/// LLM access, host-mediated (capability `ai`; see docs/design/ai-capability.md). The app
+/// NEVER touches the network or a key — it asks, the host (orchestrator) calls the
+/// configured provider and returns the answer asynchronously. Provider/model is the
+/// host's choice from the app's granted tier; keys live only on the VM.
+interface ai {
+  /// Ask the model. Returns a request-id immediately; the answer arrives via on-event
+  /// as {"source":"ai","id":<request-id>,"text":...} or {...,"error":...}.
+  /// Limit: prompt <= 32768 bytes. Over the limit -> Err, host stays up.
+  ask: func(prompt: string) -> result<string, string>;
+}
+
+/// Host-mediated HTTP (capability `net`). The app NEVER touches the network
+/// or a key — it asks, the host (orchestrator) performs the request against an
+/// owner-approved host allowlist and returns the answer asynchronously. A per-host
+/// key (if the API needs one) lives only on the VM vault and is injected by the
+/// host; the app never sees it. Same shape as `ai`.
+interface net {
+  /// GET a URL. Returns a request-id immediately; the response arrives via on-event
+  /// as {"source":"net","id":<request-id>,"status":<int>,"body":<string>} or
+  /// {...,"error":...}. Only https, and only a host in the app's granted allowlist.
+  /// Limit: url <= 2048 bytes. Over the limit -> Err, host stays up.
+  get: func(url: string) -> result<string, string>;
+
+  /// A request with a method, the app's own headers and a body. `req` is a JSON object:
+  ///   {"method":"GET"|"POST"|"PUT"|"PATCH"|"DELETE", "url":"https://…",
+  ///    "headers"?:{"<name>":"<value>",…}, "body"?:"<string>"}
+  /// Returns a request-id; the response arrives exactly like get()'s:
+  /// {"source":"net","id":<request-id>,"status":<int>,"body":<string>} or {...,"error":...}.
+  /// Reading (GET) needs the `net` grant. Any other method WRITES to the host and needs
+  /// `write = true` in [capabilities.net], which the owner approves separately; without it the
+  /// result carries an error. The host adds authentication from its vault: the app can neither
+  /// set nor read it (authorization, cookie and hop headers are refused). `body` is a string —
+  /// serialise JSON yourself and say so with a "content-type" header (default application/json).
+  /// Limit: the whole `req` <= 300000 bytes, url <= 2048. Over the limit -> Err, host stays up.
+  request: func(req: string) -> result<string, string>;
+}
+
+/// Host-mediated blob storage (capability `files`; see docs/files-capability.md).
+/// The app NEVER touches R2 or a key — it asks, the host (orchestrator) performs the
+/// op against the app's OWN private namespace (keys are stored under apps/<id>/, the
+/// host derives the prefix from the caller's identity — the app cannot name another
+/// app's folder). A key beginning "shared/<type>/" reaches a shared namespace tied to
+/// an entity TYPE; the owner grants read/write per type in [capabilities.files.shared].
+/// Deleting the app nukes its private namespace; shared data belongs to the type and
+/// outlives the app. Content crosses the boundary as a STRING (text, or base64 the app
+/// chose) — same async shape as `net`/`ai`. Results arrive via on-event as
+/// {"source":"files","id":<request-id>,"op":...,"ok":bool,"content"?:string,"keys"?:[...],"error"?:string}.
+interface files {
+  /// Write a value. Returns a request-id; the ack arrives via on-event.
+  /// Limit: key <= 1024 bytes, content <= 1048576 bytes (1 MiB). Over -> Err.
+  put: func(key: string, content: string) -> result<string, string>;
+  /// Read a value. Returns a request-id; the content (or found=false) arrives via on-event.
+  get: func(key: string) -> result<string, string>;
+  /// Delete a value. Returns a request-id; deleting a missing key is not an error.
+  delete: func(key: string) -> result<string, string>;
+  /// List keys under a prefix (private, or a "shared/<type>/" prefix). Returns a
+  /// request-id; the key list arrives via on-event. (Named list-keys; `list` is reserved.)
+  list-keys: func(prefix: string) -> result<string, string>;
+  /// Ask the trusted shell to let the user pick a file from their device; it lands in THIS app's
+  /// PRIVATE namespace (not a shared file entity — master/other apps don't see it). The app never
+  /// touches the picker/FS. Returns a request-id; the result arrives via on-event
+  /// {source:"files", op:"upload", ok, key, name, mime, size, error} — then read it with get(key).
+  /// `prompt` is a short hint shown to the user. Owner picks + device-signs each upload.
+  request-upload: func(prompt: string) -> result<string, string>;
+  /// Ask the trusted shell for ONE photo taken now: on a phone this opens the camera, on a computer (no
+  /// camera path) an image picker. Same result as request-upload — on-event {source:"files", op:"upload",
+  /// ok, key, name, mime, size, error} carrying the id returned here — and the photo lands in this app's
+  /// private namespace. Must be called from a user's tap (the device refuses otherwise).
+  request-photo: func(prompt: string) -> result<string, string>;
+}
+
+/// Host-mediated access to an OWNER-REGISTERED external cloud bucket (capability `bucket`; see
+/// docs/design/external-bucket.md). The app NEVER holds creds or does SigV4 — it names keys, the host
+/// (orchestrator) signs the S3/R2 request server-side against the bucket the owner registered and the
+/// app declared in [capabilities.bucket]. Same async shape as `net`/`files`: each op returns a
+/// request-id; the result arrives via on-event as
+/// {"source":"bucket","id":<request-id>,"op":...,"ok":bool,"body"?:string,"keys"?:[...],"key"?:string,"prefix"?:string,"error"?:string}.
+/// get/put are for SMALL objects (JSON/text/markdown) — body is capped at 262144 bytes (256 KiB) through
+/// WASM; LARGE media (audio/video) must use a media node with "bucket-key", never `get`.
+interface bucket {
+  /// Read a small object. Returns a request-id; the body arrives via on-event.
+  /// Limit: key <= 1024 bytes; body <= 256 KiB (over -> result carries an error).
+  get: func(key: string) -> result<string, string>;
+  /// List keys under `prefix` (ListObjectsV2, <= 1000 keys). Returns a request-id; keys via on-event.
+  /// (Named `list-keys` because `list` is a reserved WIT keyword; it IS the spec's bucket `list`.)
+  list-keys: func(prefix: string) -> result<string, string>;
+  /// Write a small object. Returns a request-id; the ack arrives via on-event.
+  /// Limit: key <= 1024 bytes, content <= 256 KiB. Over -> Err.
+  put: func(key: string, content: string, content-type: string) -> result<string, string>;
+}
+
+/// App-controlled media playback (capability `player`; see docs/design/player.md). UNLIKE net/bucket/files, these
+/// ops are SYNCHRONOUS: sdk.js runs INSIDE the app's sandboxed iframe, so it drives the managed media
+/// element directly (no parent round-trip). The app emits a player-slot node `{"t":"video"|"audio",
+/// "a":{"player":"<slot>"}}` where the managed element mounts; it then controls playback via this
+/// interface and re-renders from playback events delivered through on-event as
+/// {"source":"player","event":"timeupdate"|"ended"|"playing"|"paused"|"loadedmetadata"|"error",
+///  "position"?:f64,"duration"?:f64,"paused"?:bool,"key"?:string,"error"?:string}.
+/// The media BYTES still flow through the existing media-key/bucket-key -> minted OS media URL path
+/// (gated by the app's files/bucket cap) — `player` only CONTROLS the element, so it is NOT sensitive.
+interface player {
+  /// Load + start playing the media at `key` (a files media-key OR a bucket-key the app can access via its
+  /// files/bucket cap). Resolves the key to the OS media URL, sets the managed element's src, and plays.
+  /// Err if no cap provides the key or no player slot is mounted.
+  play: func(key: string) -> result<_, string>;
+  /// Pause the managed element (keeps src + position). Err if no slot is mounted.
+  pause: func() -> result<_, string>;
+  /// Resume playback of the managed element. Err if no slot is mounted / nothing loaded.
+  resume: func() -> result<_, string>;
+  /// Seek to `seconds` into the current media. Err if no slot is mounted / nothing loaded.
+  seek: func(seconds: f64) -> result<_, string>;
+  /// Pause and clear the src (stops the stream). Err if no slot is mounted.
+  stop: func() -> result<_, string>;
+}
+
+/// OS-mediated access to an owner-registered external service (capability `connector`; docs/connector.md).
+/// One generic async op, shaped by the connector's backend. ASYNC like net/bucket: returns a request-id;
+/// the result arrives via on-event {"source":"connector","id":...,"ok":bool,"result"|"body"|"error":...}.
+/// `op` is a JSON object:
+///   MCP backend:  {"action":"list"} | {"action":"call","tool":"<name>","args":{...}}
+///   HTTP backend: {"method":"GET","path":"...","query":"...","body":"..."}
+/// The OS holds the server connection + token (vault); the app never sees creds and may only call the tools
+/// its grant (registry allow ∩ manifest allow) permits.
+interface connector {
+  /// Call a registered connector by id with a JSON `op`. Returns a request-id; result via on-event.
+  request: func(connector: string, op: string) -> result<string, string>;
+}
+
+/// Owner-approved context pack for this app (capability `context`; docs/context.md). The master DRAFTS a
+/// pack (writing style, preferences, persona) from what it knows; the owner reviews/edits/approves it; the
+/// app receives ONLY that approved pack here. SYNCHRONOUS — the shell loads the pack into the app at start,
+/// so get() reads it directly. The app NEVER sees the owner's raw memory, only this curated string.
+interface context {
+  /// The owner-approved context pack for this app (a string; usually a short markdown/prose brief). "" if the
+  /// owner hasn't approved one.
+  get: func() -> result<string, string>;
+}
+
+/// Where the owner's device is (capability `location`; docs/device.md). Only the trusted shell can ask the
+/// device, so the app asks the shell. Async like `net`: request() returns a request-id; the answer arrives
+/// via on-event as {"source":"location","id":<request-id>,"ok":bool,"lat"?:number,"lon"?:number,
+/// "accuracy"?:number (metres),"error"?:string}. Coordinates are rounded to about 1 km unless the manifest
+/// declares precise = true. The owner approves the capability, and their device asks them once more.
+interface location {
+  /// Ask for the device's current position. Returns a request-id; the result arrives via on-event.
+  request: func() -> result<string, string>;
+}
+
+/// The app world for Step 0. An app imports only what the host links for the
+/// capabilities granted in its manifest; importing an ungranted interface
+/// means the app fails to instantiate (checked by host-test at M1).
+world app {
+  import ui;
+  import view;
+  import storage;
+  import notify;
+  import log;
+  import canvas;
+  import data;
+  import scratch;
+  import ai;
+  import net;
+  import files;
+  import bucket;
+  import player;
+  import connector;
+  import context;
+  import location;
+
+  /// Called once after instantiation. Err aborts the install.
+  export init: func() -> result<_, string>;
+
+  /// Delivers a UI or player event as JSON (see event.schema.json).
+  export on-event: func(event: string);
+}

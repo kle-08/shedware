@@ -1,0 +1,5 @@
+{
+  "bad-tag.json": "/root/t",
+  "extra-field.json": "additionalProperties",
+  "missing-root.json": "root"
+}

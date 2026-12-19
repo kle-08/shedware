@@ -1,0 +1,16 @@
+{
+  "name": "Personal AI OS",
+  "short_name": "PAI OS",
+  "description": "Thiết bị tiêu thụ thành phẩm do AI làm ra",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#0f1317",
+  "theme_color": "#0f1317",
+  "lang": "vi",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

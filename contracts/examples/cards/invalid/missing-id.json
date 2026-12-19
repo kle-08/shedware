@@ -1,0 +1,6 @@
+{
+  "type": "screen",
+  "cards": [
+    { "type": "info", "body": "Thiếu id" }
+  ]
+}

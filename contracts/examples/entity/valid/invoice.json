@@ -1,0 +1,11 @@
+{
+  "id": "ent_01J8ZX9BBCDEFGHJKMNPQRSTVW",
+  "type": "invoice",
+  "type_version": 1,
+  "data": { "vendor": "Công ty A", "total": 1250000, "currency": "VND" },
+  "links": [ { "rel": "refers_to", "to": "ent_01J8ZX9ABCDEFGHJKMNPQRSTVW" } ],
+  "provenance": { "created_by": "app:ke-toan" },
+  "status": "active",
+  "created_at": "2026-11-13T10:01:00Z",
+  "updated_at": "2026-11-13T10:01:00Z"
+}

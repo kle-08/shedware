@@ -1,0 +1,6 @@
+{
+  "updated_by": "owner",
+  "slots": [
+    { "id": "shopping-list", "region": "main", "order": 0 }
+  ]
+}

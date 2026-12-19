@@ -1,0 +1,7 @@
+{
+  "unknown-type.json": "/cards/0/type",
+  "missing-id.json": "required",
+  "bad-action-kind.json": "/kind",
+  "stray-field.json": "unevaluated",
+  "decision-no-items.json": "items"
+}

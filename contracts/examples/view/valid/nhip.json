@@ -1,0 +1,27 @@
+{
+  "style": ".app{font-family:system-ui;color:#14120c}.hero{display:flex;gap:9px;align-items:flex-end}.big{font-size:62px;font-weight:850}.bar{flex:1;background:#eee;border-radius:7px}.bar.today{background:#3a33e0}",
+  "root": {
+    "t": "section",
+    "c": "app",
+    "ch": [
+      {
+        "t": "div",
+        "c": "hero",
+        "ch": [
+          { "t": "div", "c": "big", "txt": "4" },
+          { "t": "div", "c": "bar today", "s": "height:95%" },
+          { "t": "button", "c": "add", "x": { "click": "add" }, "txt": "Thêm buổi" }
+        ]
+      },
+      {
+        "t": "ul",
+        "c": "list",
+        "ch": [
+          { "t": "li", "k": "s1", "txt": "Chạy bộ 6km" },
+          { "t": "li", "k": "s2", "txt": "Đẩy ngực + vai" }
+        ]
+      },
+      { "t": "input", "a": { "name": "note", "placeholder": "Ghi chú buổi tập" } }
+    ]
+  }
+}

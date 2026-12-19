@@ -1,0 +1,7 @@
+- when: bluetooth.connected("Headphones")
+  if: network.offline
+  do: player.open("offline-queue")
+  risk: safe
+- when: airplane.on
+  do: theme.set("dark-large")
+  risk: safe

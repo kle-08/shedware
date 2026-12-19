@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pai:os/view.schema.json",
+  "title": "View document (tier \"view\")",
+  "description": "A freestyle UI as a validated node tree + a scoped stylesheet. The host CONSTRUCTS DOM from this allowlist (never parses app HTML) and draws it inside the app's own sandboxed iframe. Unknown tags/attrs are dropped by the renderer; the CSS and inline styles are sanitized per docs/view-layer.md §7. This schema is the pre-install gate (host-test fuzz).",
+  "type": "object",
+  "required": ["root"],
+  "additionalProperties": false,
+  "properties": {
+    "style": {
+      "type": "string",
+      "description": "Scoped stylesheet; the renderer sanitizes it (property + value allowlist). Bound: 65536 bytes.",
+      "maxLength": 65536
+    },
+    "root": { "$ref": "#/$defs/node" }
+  },
+  "$defs": {
+    "node": {
+      "type": "object",
+      "required": ["t"],
+      "additionalProperties": false,
+      "properties": {
+        "t": {
+          "description": "Element tag — must be in the allowlist (docs/view-layer.md §7).",
+          "enum": [
+            "div", "section", "header", "footer", "main", "nav", "aside", "article",
+            "figure", "figcaption", "ul", "ol", "li", "p", "span",
+            "h1", "h2", "h3", "h4", "h5", "h6",
+            "small", "strong", "b", "em", "i", "u", "s", "code", "pre", "blockquote",
+            "hr", "br", "label",
+            "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption",
+            "button", "input", "textarea", "select", "option",
+            "img", "video", "audio",
+            "svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "text"
+          ]
+        },
+        "c": { "type": "string", "description": "class attribute", "maxLength": 2048 },
+        "k": { "type": "string", "description": "stable key for reconcile", "maxLength": 256 },
+        "s": { "type": "string", "description": "inline style; sanitized per-declaration", "maxLength": 4096 },
+        "a": {
+          "type": "object",
+          "description": "Extra allowlisted attributes (string values); unknown ones are dropped by the renderer.",
+          "additionalProperties": { "type": "string" }
+        },
+        "x": {
+          "type": "object",
+          "description": "Action bindings: event -> action id delivered to the app via on-event.",
+          "additionalProperties": { "type": "string" },
+          "propertyNames": { "enum": ["click", "change", "submit", "input"] }
+        },
+        "txt": { "type": "string", "description": "text content for a leaf", "maxLength": 65536 },
+        "ch": {
+          "type": "array",
+          "description": "child nodes",
+          "items": { "$ref": "#/$defs/node" }
+        }
+      }
+    }
+  }
+}

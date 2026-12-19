@@ -1,0 +1,3 @@
+- when: airplane.on
+  do: theme.set("dark")
+  risk: medium

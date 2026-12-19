@@ -1,0 +1,21 @@
+# data, generated and vendored files
+node_modules
+orchestrator/registry
+orchestrator/workspace
+orchestrator/trash
+orchestrator/backups
+orchestrator/.cargo-targets
+orchestrator/prompt-snapshots
+orchestrator/tests/prompt-snapshots
+host-web/apps
+host-web/js/wasi-shim.js
+host-web/system
+template
+target
+scratchpad
+*.md
+*.json
+*.html
+*.css
+# the baseline skin: the skin builder edits its source text and hands it to the agent as the reference
+host-web/js/skin.js

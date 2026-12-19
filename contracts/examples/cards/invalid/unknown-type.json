@@ -1,0 +1,6 @@
+{
+  "type": "screen",
+  "cards": [
+    { "id": "x", "type": "widget", "title": "Không hợp lệ" }
+  ]
+}

@@ -1,0 +1,14 @@
+# Keep the build context small AND never bake the owner's data/secrets into the image.
+.git
+**/node_modules
+**/target
+scratchpad
+orchestrator/registry
+# Build worktrees are the owner's apps in progress — per-machine, never part of the product.
+orchestrator/workspace
+orchestrator/*.db
+orchestrator/*.db-*
+**/*.log
+.env
+host-test/fixtures/bundles
+host-web/apps

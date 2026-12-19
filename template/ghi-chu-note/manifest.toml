@@ -1,0 +1,13 @@
+id = "ghi-chu"
+name = { en = "Notes", vi = "Ghi chú" }
+version = "0.1.0"
+tier = "view"
+
+[capabilities]
+storage = false
+notify = false
+
+[capabilities.data]
+read = ["note"]
+write = ["note"]
+subscribe = ["note"]

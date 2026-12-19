@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pai:os/home.schema.json",
+  "title": "Home screen layout",
+  "description": "Validates system/config/home.json: which cards appear on the home screen and where (spec 7.3).",
+  "type": "object",
+  "required": ["slots"],
+  "additionalProperties": false,
+  "properties": {
+    "updated_by": { "enum": ["agent", "owner"] },
+    "slots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "region"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "region": { "enum": ["top", "main", "bottom"] },
+          "order": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

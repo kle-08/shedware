@@ -1,0 +1,23 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen-rt = { version = "0.44.0", features = ["bitflags"] }
+dlmalloc = { version = "0.2", features = ["global"] }
+
+[package.metadata.component]
+package = "pai:flappy"
+
+[package.metadata.component.target]
+path = "../../contracts/wit"
+world = "app"
+
+[package.metadata.component.dependencies]
+
+[profile.release]
+opt-level = "s"

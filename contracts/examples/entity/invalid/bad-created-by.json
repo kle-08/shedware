@@ -1,0 +1,10 @@
+{
+  "id": "ent_01J8ZX9ABCDEFGHJKMNPQRSTVW",
+  "type": "note",
+  "type_version": 1,
+  "data": { "text": "created_by rỗng sau dấu hai chấm" },
+  "provenance": { "created_by": "app:" },
+  "status": "active",
+  "created_at": "2026-11-13T10:00:00Z",
+  "updated_at": "2026-11-13T10:00:00Z"
+}

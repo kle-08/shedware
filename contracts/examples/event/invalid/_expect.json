@@ -1,0 +1,6 @@
+{
+  "ui-missing-ts.json": "ts",
+  "player-bad-event.json": "/event",
+  "mixed-shape.json": "additional",
+  "bad-ts.json": "date-time"
+}

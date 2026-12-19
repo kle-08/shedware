@@ -1,0 +1,59 @@
+{
+  "type": "screen",
+  "cards": [
+    {
+      "id": "status",
+      "type": "info",
+      "title": "Tình trạng",
+      "body": "Đồng bộ xong.",
+      "status": "ok",
+      "stats": [{ "label": "App", "value": 4 }, { "label": "Thẻ", "value": "12" }]
+    },
+    {
+      "id": "pick",
+      "type": "decision",
+      "items": [{ "id": "i1", "title": "Mục 1" }],
+      "actions": [{ "id": "ok", "label": "OK", "kind": "primary" }],
+      "undo": false
+    },
+    {
+      "id": "song",
+      "type": "media",
+      "title": "Bài hát",
+      "media": { "src": "r2://music/a.m4a", "kind": "audio", "duration_s": 210, "position_s": 0 },
+      "artwork": "r2://music/a.webp"
+    },
+    {
+      "id": "report",
+      "type": "doc",
+      "title": "Báo cáo",
+      "blocks": [
+        { "type": "heading", "text": "Tổng quan", "level": 2 },
+        { "type": "paragraph", "text": "Nội dung." },
+        { "type": "list", "ordered": false, "items": ["a", "b"] },
+        { "type": "table", "headers": ["H1", "H2"], "rows": [["1", "2"]] },
+        { "type": "chart", "kind": "bar", "series": [{ "label": "T1", "value": 3 }] },
+        { "type": "quote", "text": "Trích dẫn", "cite": "Ai đó" }
+      ]
+    },
+    {
+      "id": "lib",
+      "type": "collection",
+      "layout": "grid",
+      "ordered": true,
+      "sort": "recent",
+      "filters": [{ "id": "all", "label": "Tất cả" }],
+      "items": [{ "id": "c1", "title": "Chương 1", "progress": 0.5, "badge": "mới" }]
+    },
+    {
+      "id": "settings",
+      "type": "form",
+      "title": "Cài đặt",
+      "fields": [
+        { "id": "dark", "kind": "toggle", "label": "Chế độ tối", "value": true },
+        { "id": "size", "kind": "select", "label": "Cỡ chữ", "value": "m", "options": [{ "value": "m", "label": "Vừa" }] }
+      ],
+      "submit": { "id": "save", "label": "Lưu" }
+    }
+  ]
+}

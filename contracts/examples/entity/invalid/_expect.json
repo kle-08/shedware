@@ -1,0 +1,7 @@
+{
+  "missing-provenance.json": "provenance",
+  "bad-id.json": "/id",
+  "bad-created-by.json": "/provenance/created_by",
+  "bad-status.json": "/status",
+  "stray-field.json": "additional"
+}

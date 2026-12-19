@@ -1,0 +1,92 @@
+// What the master is told on one turn. Every field is optional for the caller; `withDefaults` fills the
+// rest. Shapes are the ones `server.mjs` builds in `handleSay` — kept loose where the prompt only prints them.
+import { langName as languageName, osLang } from "../../i18n/i18n.mjs";
+
+export type AppRef = { id: string; name?: string };
+export type Turn = { role: string; text: string; appId?: string };
+export type Widget = { id?: string; title?: string; widget?: string | null; type?: string | null; size?: string | null };
+export type Workspace = { name: string; kind: string; active?: boolean; widgets: Widget[] };
+/** `shown`: an attached picture that travels inside this message, so the master sees it. */
+export type FileRef = { id: string; name: string; mime?: string; summary?: string; shown?: boolean };
+export type DesignRef = { id: string; name?: string; targetAppId?: string | null };
+export type NotifySource = { id: string; name: string; on: boolean };
+export type NotifyTiming = { quiet: { from: string; to: string } | null; gap: number } | null;
+export type TaskRef = { id: string; title: string; every: string; status: string; last?: { ok?: boolean; title?: string } | null };
+export type ConnectorRef = {
+  id: string;
+  kind: string;
+  host?: string;
+  service?: string;
+  missing?: string[];
+  tools?: { name: string }[];
+  [key: string]: unknown;
+};
+export type ServiceRef = { id: string; stub?: boolean; [key: string]: any };
+export type Diagnostics = {
+  recent?: { kind: string; text: string }[];
+  openApp?: { name: string; source?: string; total?: number } | null;
+  review?: string;
+} | null;
+
+export type MasterContext = {
+  apps: AppRef[];
+  openApp: string | null;
+  message: string;
+  recent: Turn[];
+  facts: string[];
+  appStyle: string[];
+  connectors: ConnectorRef[];
+  files: FileRef[];
+  layout: Workspace[];
+  trash: AppRef[];
+  building: string[];
+  awaiting: string[];
+  notifications: NotifySource[];
+  notifyTiming: NotifyTiming;
+  tasks: TaskRef[];
+  attached: FileRef | FileRef[] | null;
+  services: ServiceRef[];
+  buckets: string[];
+  diagnostics: Diagnostics;
+  lang: string;
+  /** The owner's region as a model reads it ("country US, currency USD, …"), or "". */
+  region: string;
+  designOpen: string | null;
+  designs: DesignRef[];
+  /** Appended near the end: web research findings, or the retry nudge. */
+  extra: string;
+};
+
+/** A context with `langName` resolved — what every section receives. */
+export type SectionContext = MasterContext & { langName: string };
+
+export const withDefaults = (input: Partial<MasterContext>): SectionContext => {
+  const c: MasterContext = {
+    apps: [],
+    openApp: null,
+    message: "",
+    recent: [],
+    facts: [],
+    appStyle: [],
+    connectors: [],
+    files: [],
+    layout: [],
+    trash: [],
+    building: [],
+    awaiting: [],
+    notifications: [],
+    notifyTiming: null,
+    tasks: [],
+    attached: null,
+    services: [],
+    buckets: [],
+    diagnostics: null,
+    lang: osLang(),
+    region: "",
+    designOpen: null,
+    designs: [],
+    extra: "",
+    ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)),
+  };
+  return { ...c, langName: languageName(c.lang) }; // config-driven reply language (shell.lang)
+};

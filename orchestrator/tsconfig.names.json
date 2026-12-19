@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "checkJs": true, "strict": false, "noImplicitAny": false },
+  "include": ["**/*.mjs", "**/*.ts"],
+  "exclude": ["node_modules", "workspace", "registry", "trash", "backups", ".cargo-targets", "tests", "test-all.mjs", "prompt-snapshots", "evals", "scripts"]
+}

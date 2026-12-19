@@ -1,0 +1,43 @@
+/* ── Phone mode (narrow/touch) — CORE responsive. Window-manager OFF, apps full-screen, chat = overlay,
+   Home is default. One codebase: app.js toggles `.phone` on #os via matchMedia. Spec: docs/phone-mode.md.
+   MUST use #id + !important: the @media(max-width:720px) reflow above and skins both style #rail/#may/#ws
+   with #id !important rules that otherwise beat a plain `.os.phone .rail` class selector (same reason the
+   .may / #rail !important rules above exist). Keep these authoritative over that older narrow layer. ── */
+#os.phone #rail { display: none !important; }                        /* rail → (drawer, later); hidden for now */
+#os.phone .rail-reveal { display: none !important; }                 /* a skin's "reveal the rail" tab is meaningless on phone (rail is hidden) — kill the stray ‹ edge handle */
+#os.phone .pane.app-pane {                                           /* every app window becomes full-screen */
+  position: fixed !important; inset: 0 !important; left: 0 !important; top: 0 !important;
+  width: 100% !important; height: 100% !important;
+  border: 0 !important; border-radius: 0 !important; box-shadow: none !important; z-index: 40;
+}
+#os.phone .pane.app-pane .pane-resize { display: none !important; } /* no resize handle */
+#os.phone #may { display: none !important; }                         /* chat hidden by default → Home shows */
+#os.phone.chat-open #may {                                           /* chat opened via the FAB → full-screen overlay */
+  display: flex !important; position: fixed !important; inset: 0 !important; left: 0 !important; top: 0 !important;
+  width: 100% !important; height: 100% !important; z-index: 50; border: 0 !important; border-radius: 0 !important;
+}
+#os.phone .may-show { display: flex !important; }                    /* the 💬 chat FAB is always reachable on phone */
+/* phone app top-bar: drop the drag grip, maximize, and id tag (no WM on phone, keep it clean) */
+#os.phone .pane.app-pane .grip, #os.phone .pane.app-pane .max-btn, #os.phone .pane.app-pane .tag { display: none !important; }
+
+/* Phone top bar: compact + fits 390px. The window-manager-only buttons (tiling, chat-dock) are dropped
+   (no windows / no dockable chat on phone). Launcher / Files / Skins stay reachable until the drawer lands. */
+#os.phone .os-top { padding: 8px 10px !important; gap: 8px !important; }
+#os.phone .os-top .spacer { display: none !important; }
+#os.phone #tile-btn, #os.phone #clock { display: none !important; }
+#os.phone .brand { flex: 0 1 auto; min-width: 0; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 48%; }
+/* The activity line is dropped on a phone (the same list is the "Hoạt động" tab in the chat panel); the
+   notification bell takes its place and leads the group of icons on the right. Its box spans the screen. */
+#os.phone .activity-wrap { display: none !important; }
+#os.phone .notif-wrap { margin-left: auto !important; position: static !important; }
+#os.phone .notif-btn .notif-latest { display: none !important; } /* no room for the preview: the bell and its dot */
+#os.phone .notif-panel { position: fixed !important; left: 8px !important; right: 8px !important; top: 52px !important; width: auto !important; max-height: 70vh !important; }
+
+/* Phone home widgets: the same board; app.js drops it to 4 (or 2) fluid columns when the stage is narrow. */
+#os.phone .w-board { padding: 0 2px; }
+
+/* secrets form (service needs keys): the chat column is narrow, so each name sits above its masked input */
+.secret-row { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.secret-name { font: 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; opacity: .85; }
+.secret-input { width: 100%; box-sizing: border-box; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line, rgba(128,128,128,.35)); background: transparent; color: inherit; font: inherit; }
+.secret-input:focus-visible { outline: 2px solid var(--accent, #6aa0ff); outline-offset: 1px; }

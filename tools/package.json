@@ -1,0 +1,17 @@
+{
+  "name": "pai-os-contracts-tools",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Contract example validator for personal-ai-os (M0).",
+  "scripts": {
+    "validate": "node validate-examples.mjs"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "smol-toml": "^1.3.1",
+    "yaml": "^2.5.1"
+  }
+}

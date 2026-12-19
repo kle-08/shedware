@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pai:os/event.schema.json",
+  "title": "Event delivered to on-event",
+  "description": "Either a UI action event or an OS player event (spec 5.4).",
+  "oneOf": [
+    { "$ref": "#/$defs/uiEvent" },
+    { "$ref": "#/$defs/playerEvent" }
+  ],
+  "$defs": {
+    "uiEvent": {
+      "type": "object",
+      "required": ["card_id", "action_id", "ts"],
+      "additionalProperties": false,
+      "properties": {
+        "card_id": { "type": "string", "minLength": 1 },
+        "action_id": { "type": "string", "minLength": 1 },
+        "item_id": { "type": ["string", "null"] },
+        "values": {
+          "type": ["object", "null"],
+          "additionalProperties": { "type": ["string", "boolean", "number", "null"] }
+        },
+        "ts": { "type": "string", "format": "date-time" }
+      }
+    },
+    "playerEvent": {
+      "type": "object",
+      "required": ["source", "event"],
+      "additionalProperties": false,
+      "properties": {
+        "source": { "const": "audio" },
+        "event": { "enum": ["started", "progress", "paused", "ended"] },
+        "index": { "type": "integer", "minimum": 0 },
+        "position_s": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "invoice",
+  "version": 1,
+  "json_schema": { "type": "object" },
+  "sensitivity": "normal",
+  "owner_app": "ke-toan"
+}

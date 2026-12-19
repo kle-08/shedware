@@ -1,0 +1,12 @@
+id = "ti-gia"
+name = { en = "Exchange rates", vi = "Tỉ giá" }
+version = "0.1.0"
+tier = "view"
+
+[capabilities]
+storage = "own"
+notify = false
+
+[capabilities.net]
+hosts = ["frankfurter.app"]
+daily_cap = 100

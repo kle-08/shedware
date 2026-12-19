@@ -1,0 +1,33 @@
+{
+  "name": "pai-os-orchestrator",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Orchestrator: request queue, app-builder pipeline, signing, publish.",
+  "scripts": {
+    "test": "node test-all.mjs",
+    "test:local": "node test-all.mjs --local",
+    "test:pipeline": "node tests/test.mjs",
+    "typecheck": "tsc -p .",
+    "format": "cd .. && orchestrator/node_modules/.bin/prettier --write \"orchestrator/**/*.{mjs,ts}\" \"host-web/js/*.{js,mjs}\" \"host-web/*.{js,mjs}\" \"host-web/e2e/*.mjs\" \"tools/**/*.mjs\"",
+    "format:check": "cd .. && orchestrator/node_modules/.bin/prettier --check \"orchestrator/**/*.{mjs,ts}\" \"host-web/js/*.{js,mjs}\" \"host-web/*.{js,mjs}\" \"host-web/e2e/*.mjs\" \"tools/**/*.mjs\"",
+    "start": "node run.mjs"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "smol-toml": "^1.3.1",
+    "yaml": "^2.5.1"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "devDependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "@types/node": "^22.20.8",
+    "esbuild": "0.28.2",
+    "prettier": "^3.10.2",
+    "quickjs-emscripten-core": "0.32.0",
+    "typescript": "^7.0.2"
+  }
+}

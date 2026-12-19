@@ -1,0 +1,8 @@
+id = "x"
+name = { en = "X" }
+version = "0.1.0"
+tier = "cards"
+
+[capabilities]
+storage = "own"
+notify = true

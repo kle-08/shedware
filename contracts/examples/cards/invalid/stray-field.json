@@ -1,0 +1,6 @@
+{
+  "type": "screen",
+  "cards": [
+    { "id": "c", "type": "info", "body": "Trường lạ", "color": "#fff" }
+  ]
+}

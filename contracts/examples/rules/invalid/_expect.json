@@ -1,0 +1,5 @@
+{
+  "arbitrary-action.yaml": "/0/do",
+  "bad-risk.yaml": "/0/risk",
+  "missing-do.yaml": "do"
+}

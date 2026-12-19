@@ -1,0 +1,5 @@
+{
+  "bad-sensitivity.json": "/sensitivity",
+  "missing-schema.json": "json_schema",
+  "stray-field.json": "additional"
+}

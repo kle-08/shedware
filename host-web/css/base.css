@@ -1,0 +1,143 @@
+:root {
+  --ground: #070a0e; --bg: #0a0e14; --surface: #0e141b; --surface-2: #141b24;
+  --line: rgba(255,255,255,0.07); --line-2: rgba(255,255,255,0.13);
+  --fg: #f2f4f6; --muted: #8a94a3; --faint: #58626f;
+  --accent: #4c9aff; --accent-dim: rgba(76,154,255,0.14); --good: #3fb950; --warn: #d6a019; --error: #ff6b6b;
+  --sans: "Be Vietnam Pro", -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  --wallpaper: linear-gradient(162deg, #0c1322, #080b12 70%);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--ground); color: var(--fg); font-family: var(--sans); -webkit-font-smoothing: antialiased; overflow: hidden; }
+
+.os { height: 100vh; display: flex; flex-direction: column; }
+/* The light colours go on the ROOT, where the dark ones are (not on #os): text that inherits its colour from
+   <body>, the palette handed to apps (read from the root), sheets attached to <body> and the owner's own
+   palette (inline on the root, which must still win) all read the root. On #os only, the first three stayed
+   dark-mode and the palette was ignored. */
+:root:has(.os.light) { --bg: #f4f6f9; --surface: #fff; --surface-2: #eef1f5; --fg: #10151c; --muted: #51606f; --faint: #8a97a6; --line: rgba(0,0,0,0.08); --line-2: rgba(0,0,0,0.14); --ground: #e9edf2; }
+
+.os-top { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--line); background: var(--surface); flex: none; }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 0.9rem; }
+.brand .orb { width: 11px; height: 11px; border-radius: 50%; background: radial-gradient(circle at 30% 30%, #7db4ff, var(--accent)); box-shadow: 0 0 10px var(--accent-dim); }
+.brand .sep { color: var(--faint); font-weight: 400; } .brand .ws-name { color: var(--muted); font-weight: 500; }
+.os-top .spacer { flex: 1; } .os-top .clock { color: var(--faint); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+
+/* Activity chip (latest OS action) + dropdown log */
+.activity-wrap { position: relative; display: flex; align-items: center; }
+.activity-chip { display: flex; align-items: center; gap: 7px; max-width: 340px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; color: var(--muted); font-size: 0.72rem; cursor: pointer; }
+.activity-chip:hover { border-color: var(--line-2); }
+.activity-chip .act-latest { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-chip .act-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+.activity-chip.quiet .act-dot { background: var(--faint); }
+.activity-panel { position: absolute; top: calc(100% + 7px); left: 0; z-index: 9500; width: min(460px, 86vw); max-height: 60vh; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 50px rgba(0,0,0,0.42); }
+.activity-panel[hidden] { display: none; }
+.activity-panel .ap-head { padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 0.8rem; position: sticky; top: 0; background: var(--surface); }
+.activity-panel .ap-list { padding: 6px; }
+.activity-panel .ap-empty { padding: 16px; color: var(--muted); font-size: 0.8rem; text-align: center; }
+.act-row { display: flex; gap: 10px; padding: 7px 10px; border-radius: 8px; font-size: 0.78rem; }
+.act-row:hover { background: var(--bg); }
+/* Notification inbox (top bar bell) */
+.notif-wrap { position: relative; display: flex; align-items: center; }
+.notif-btn { position: relative; max-width: 260px; cursor: pointer; font: inherit; font-size: 0.78rem; }
+.notif-btn .notif-ic { display: grid; place-items: center; flex: none; }
+.notif-btn .notif-ic svg { width: 15px; height: 15px; }
+.notif-btn .notif-latest { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.notif-btn.has-unread .notif-latest { color: var(--fg); }
+.notif-btn.empty .notif-latest { display: none; }
+.notif-btn .notif-unread { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.notif-btn .notif-unread[hidden] { display: none; }
+.notif-panel .notif-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.notif-readall { background: none; border: 0; color: var(--accent); font: inherit; font-size: 0.74rem; font-weight: 600; cursor: pointer; padding: 2px 4px; }
+.notif-readall[hidden] { display: none; }
+.notif-row { display: grid; grid-template-columns: 8px 1fr auto; align-items: start; gap: 10px; width: 100%; text-align: left; background: none; border: 0; color: inherit; font: inherit; padding: 9px 10px; border-radius: 8px; cursor: pointer; }
+.notif-row:hover { background: var(--bg); }
+.notif-row .notif-dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 6px; background: transparent; }
+.notif-row.unread .notif-dot { background: var(--accent); }
+.notif-row .notif-title { font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
+.notif-row.unread .notif-title { color: var(--fg); font-weight: 600; }
+.notif-row .notif-body { font-size: 0.76rem; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+.act-when { color: var(--faint); flex: none; min-width: 48px; font-variant-numeric: tabular-nums; }
+.act-text { color: var(--fg); }
+/* Máy panel header: status line + Hội thoại/Hoạt động tabs + conversation search (chat-frame mockup). */
+.may-id { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.may-id .ttl { font-weight: 600; }
+.may-status { font-size: 0.68rem; color: var(--muted); }
+.may-head .pane-ctrl { margin-left: auto; }
+.may-tabs { display: flex; gap: 2px; padding: 6px 11px 0; border-bottom: 1px solid var(--line); }
+.may-tab { appearance: none; border: 0; background: transparent; color: var(--muted); font: inherit; font-weight: 600; font-size: 0.82rem; padding: 6px 10px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; display: inline-flex; align-items: center; gap: 5px; }
+.may-tab.active { color: var(--fg); border-bottom-color: var(--accent); }
+.tab-badge { background: var(--accent); color: #06131f; font-size: 0.62rem; font-weight: 700; border-radius: 999px; padding: 0 5px; min-width: 15px; text-align: center; }
+.may-searchbar { padding: 6px 11px; border-bottom: 1px solid var(--line); }
+.may-search-input { width: 100%; padding: 7px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; font-size: 0.85rem; }
+.may-activity { flex: 1; overflow-y: auto; padding: 6px; }
+.may-activity .ap-empty { color: var(--faint); font-size: 0.8rem; padding: 10px; }
+.icon-btn { appearance: none; border: 1px solid var(--line-2); background: var(--surface); color: var(--muted); cursor: pointer; border-radius: 7px; width: 28px; height: 28px; font-size: 0.85rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+.icon-btn:hover { color: var(--fg); } .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Vector chrome icons (replace emoji) — sized inside the round/square buttons. */
+.icon-btn svg { width: 16px; height: 16px; display: block; }
+.pane-head .grip svg { width: 14px; height: 14px; display: block; }
+.may-compose .snd svg { width: 18px; height: 18px; display: block; }
+
+.ws-body { flex: 1; display: flex; min-height: 0; }
+.os.dock-bottom .ws-body { flex-direction: column; }
+.ws-body > .rail { order: 0; } .ws-body > .stagewrap { order: 1; } .ws-body > .may { order: 2; }
+.os.dock-hidden .may { display: none !important; } /* !important so a skin's own .may rule can't un-hide the chat */
+
+.rail { width: 182px; flex: none; border-right: 1px solid var(--line); background: var(--surface); padding: 12px 9px; display: flex; flex-direction: column; gap: 3px; overflow-y: auto; }
+.rail .eyebrow { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.11em; color: var(--faint); font-weight: 600; padding: 2px 8px 7px; }
+.wsitem { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 9px; cursor: pointer; font-size: 0.85rem; color: var(--muted); border: 1px solid transparent; }
+.wsitem .ic { width: 20px; height: 20px; border-radius: 6px; background: var(--surface-2); display: grid; place-items: center; font-size: 0.72rem; flex: none; }
+.wsitem.active { background: var(--accent-dim); color: var(--fg); border-color: rgba(76,154,255,0.3); }
+.wsitem.active .ic { background: var(--accent); color: #06131f; }
+.rail-purge { margin-top: auto; align-self: stretch; padding: 7px 10px; border-radius: 9px; background: transparent; border: 1px solid var(--line-2); color: var(--muted); font: inherit; font-size: 0.74rem; cursor: pointer; }
+.rail-purge:hover { border-color: var(--danger, #e5484d); color: var(--danger, #e5484d); }
+
+.stagewrap { flex: 1; min-width: 0; min-height: 0; position: relative; }
+.stage { position: absolute; inset: 0; overflow: auto; padding: 14px; }
+.stage.work { display: grid; grid-template-columns: repeat(2, 1fr); grid-auto-rows: minmax(150px, 1fr); gap: 12px; }
+/* Home content is centred while it fits and starts at the top (and scrolls) once it is taller than the stage.
+   Auto margins do that; justify-content:center would push the overflow off the top where no scroll reaches it. */
+.stage.home { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 28px; background: var(--wallpaper); }
+.stage.home > :first-child { margin-top: auto; }
+.stage.home > :last-child { margin-bottom: auto; }
+/* CORE-owned photo wallpaper (skin-independent). Backmost fixed layer + a legibility scrim; when on,
+   force the shell's opaque surfaces transparent so the image shows through regardless of the skin. */
+#os-bg { position: fixed; inset: 0; z-index: -1; background-size: cover; background-position: center; background-repeat: no-repeat; pointer-events: none; }
+#os-bg::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,0.3); }
+.os.light #os-bg::after { background: rgba(255,255,255,0.18); }
+#os.has-bg-image, #os.has-bg-image .stagewrap, #os.has-bg-image .stage, #os.has-bg-image .stage.home { background: transparent !important; }
+/* The page itself too. A look that paints html and body ("html,body{background:…}") gives <html> a background of
+   its own; <body>'s is then no longer the canvas but a box, drawn ABOVE the z-index:-1 photo layer, and the
+   picture is hidden behind one flat colour (AUDIT.md B65). The layer keeps the ground colour while the picture loads. */
+:root:has(#os.has-bg-image), :root:has(#os.has-bg-image) body { background: transparent !important; }
+:root:has(#os.has-bg-image) #os-bg { background-color: var(--ground); }
+/* Dev-only "Purge" (wipe everything) — hidden at the CORE level so it can't sit in the rail of ANY
+   skin (current or future) where it's easy to hit by accident. doPurge still exists if ever needed. */
+.rail-purge { display: none !important; }
+
+/* The shell's own controls give a little under a press, when things move. */
+html[data-motion="on"] :is(.modal-btn, .set-btn, .icon-btn, .run-chip, .app-card, .seg-opt, .ctx-opt, .settings-tab, .file-cell):active { transform: scale(0.96); }
+html[data-motion="on"] :is(.modal-btn, .set-btn, .run-chip, .app-card, .seg-opt, .ctx-opt) { transition: transform 0.08s ease; }
+
+/* A place with nothing to show yet, or that cannot show it (dom.js stateView): said in the middle of the
+   place, never a blank one. The ring turns only when things move; still, it is a ring with a gap. */
+.state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 100%; box-sizing: border-box; padding: 28px 22px; text-align: center; color: var(--fg); }
+.state-ic { width: 30px; height: 30px; border-radius: 50%; box-sizing: border-box; margin-bottom: 4px; }
+.state-loading .state-ic { border: 3px solid color-mix(in srgb, var(--fg) 16%, transparent); border-top-color: var(--accent); }
+html[data-motion="on"] .state-loading .state-ic { animation: state-turn 0.9s linear infinite; }
+@keyframes state-turn { to { transform: rotate(360deg); } }
+.state-error .state-ic { border: 2px solid var(--error); position: relative; }
+.state-error .state-ic::before { content: "!"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--error); font-weight: 700; font-size: 0.95rem; }
+.state-empty .state-ic { border: 2px dashed color-mix(in srgb, var(--fg) 30%, transparent); }
+.state-title { font-weight: 650; font-size: 0.98rem; overflow-wrap: anywhere; }
+.state-body { color: var(--muted); font-size: 0.86rem; max-width: 46ch; line-height: 1.45; }
+.state-detail { color: var(--faint, var(--muted)); font: 0.74rem/1.4 ui-monospace, monospace; max-width: 60ch; max-height: 6.5em; overflow: auto; overflow-wrap: anywhere; user-select: text; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; text-align: left; }
+.state-acts { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
+html[data-motion="on"] .state { animation: state-in 0.18s ease; }
+@keyframes state-in { from { opacity: 0; } }
+/* The small "reading…" and "nothing here" lines of a list. */
+.data-loading, .mem-empty, .ap-empty { padding: 14px 10px; text-align: center; color: var(--muted); font-size: 0.84rem; }
+html[data-motion="on"] .data-loading { animation: state-pulse 1s ease-in-out infinite; }
+@keyframes state-pulse { 50% { opacity: 0.35; } }

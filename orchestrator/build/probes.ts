@@ -1,0 +1,335 @@
+// Probes: run a built app headless and judge what happened — did it render, did its network call succeed, does
+// each control respond, do its recorded flows still pass, does a scripted playtest hold.
+// Moved out of pipeline.mjs verbatim (AUDIT.md Phase 4).
+import { jsonObjectIn } from "../lib/json-file.ts";
+import { appSourceText } from "./bundle.ts";
+import { probeToken } from "../security/sessions.ts";
+import { mkdirSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { t, REGISTRY, WEB_APPS, run } from "../build/env.ts";
+import { REPO } from "../config/paths.ts";
+import { runPlaytest, flowToScript, deriveSmokeScript } from "../runtime/playtest.mjs";
+
+// UI strings that mean the CODE is broken in a way the probe can trust — specifically a lost/denied capability
+// (a modify that stripped net/ai, or a lazy agent replacing a feature with a "cần quyền / chưa hỗ trợ" notice:
+// the "dark theme wiped the inbox" class). Deliberately NARROW: the old regex also matched soft "không tải /
+// thử lại / lỗi / không có dữ liệu", which a working data app shows whenever the PROBE's own headless/rate-limited
+// net returns nothing (no data in that env) — that false-positive failed good builds and sent the build agent
+// chasing a phantom error (it even built its own mock harness to reproduce it). Genuine net trouble is still
+// caught structurally: a non-2xx response (functionalFailure below) or a blank screen — not by UI wording.
+// The same notices in English (an app built while the OS language is English words them that way).
+export const ERR_UI =
+  /chưa cấp|cần quyền|không có quyền|chưa hỗ trợ|không hỗ trợ|not granted|needs? permission|permission (?:needed|required)|no permission|not (?:yet )?supported/i; // i18n-ok: matches what an app's UI shows, in either language
+
+/**
+ * Why the agent changed nothing, in its own words: the "NO CHANGE: …" line it appended to DEV_LOG.md during
+ * this pass (builder.mjs DEVLOG_INSTRUCTION). "" when it left none. Pure + exported (tested).
+ * @param {string} before DEV_LOG.md as seeded
+ * @param {string} after DEV_LOG.md after the agent ran
+ * @returns {string}
+ */
+export const noChangeReason = (before: any, after: any) => {
+  const a = String(after || ""),
+    b = String(before || "");
+  const added = b && a.startsWith(b) ? a.slice(b.length) : a === b ? "" : a;
+  const hits = [...added.matchAll(/NO (?:CODE )?CHANGE\s*[:—–-]\s*([^\n]+)/gi)];
+  const last = hits.length ? hits[hits.length - 1][1].trim() : "";
+  return last.length > 400 ? last.slice(0, 400).replace(/\s+\S*$/, "") + "…" : last;
+};
+
+/**
+ * Judge an interactive-probe run (host-web/e2e/explore.mjs). HARD findings are things that are wrong whatever
+ * the app is meant to do (a press that throws, blanks the screen, or fails its net call) — they fail the
+ * functional gate. SOFT findings are only suspicious (a screen that collapses after a press, hard-cut text,
+ * broken images, sideways overflow): they never fail a build, they earn ONE review round where the agent
+ * reads the transcript and decides. Pure + exported (tested).
+ * @param {{steps?:Array, dom?:Object}} ex
+ * @returns {{hard:string[], soft:string[]}}
+ */
+export const exploreFindings = (ex: any) => {
+  const hard = [],
+    soft = [];
+  const quota = (n: any) =>
+    // i18n-ok-begin: matches the server's quota error in either language (messages/server.mjs err.cap.daily)
+    /quá trần|vượt trần|over the limit|cap exceeded|daily (?:cap|limit)|rate.?limit|\b429\b/i.test(
+      // i18n-ok-end
+      `${n.status} ${n.error || ""} ${n.body || ""}`,
+    );
+  for (const st of (ex && ex.steps) || []) {
+    if (st.skipped) continue;
+    const name = t("explore.press", { control: st.click });
+    if ((st.errors || []).length) hard.push(t("explore.runtimeError", { name, error: String(st.errors[0]).slice(0, 120) }));
+    else if (st.beforeLen >= 3 && st.afterLen < 3) hard.push(t("explore.blank", { name }));
+    const badNet = (st.net || []).find((n: any) => !(n.ok && n.status >= 200 && n.status < 300) && !quota(n));
+    if (badNet)
+      hard.push(
+        t("explore.netFailed", {
+          name,
+          status: badNet.status || badNet.error || t("net.not2xx"),
+          url: String(badNet.url || "").slice(0, 100),
+        }),
+      );
+    if (st.changed && st.afterLen < 200 && st.afterLen < st.beforeLen * 0.35)
+      soft.push(t("explore.nearEmpty", { name, before: st.beforeLen, after: st.afterLen, text: String(st.text).slice(0, 80) }));
+    if ((st.clipped || []).length) soft.push(t("explore.clipped", { name, text: st.clipped[0] }));
+    if (st.brokenImgs) soft.push(t("explore.brokenImgs", { name, count: st.brokenImgs }));
+    for (const label of st.deadCopy || []) soft.push(t("explore.deadCopy", { label }));
+  }
+  const d = (ex && ex.dom) || {};
+  if ((d.clipped || []).length) soft.push(t("explore.firstClipped", { text: d.clipped[0] }));
+  if (d.brokenImgs) soft.push(t("explore.firstBrokenImgs", { count: d.brokenImgs }));
+  for (const label of d.deadCopy || []) soft.push(t("explore.deadCopy", { label }));
+  if (d.overflowX) soft.push(t("explore.firstOverflow"));
+  return { hard: [...new Set(hard)], soft: [...new Set(soft)] };
+};
+
+/** The probe's step-by-step record as text — what a user would see pressing each control. Fed to the agent. */
+export const exploreTranscript = (v: any, max = 12) => {
+  const lines = ((v && v.steps) || []).slice(0, max).map((st: any) => {
+    if (st.skipped) return `- press "${st.click}": (not reachable — ${st.skipped})`;
+    const net = (st.net || [])
+      .map(
+        (n: any) =>
+          `${n.status || n.error || "?"} ${String(n.url || "").slice(0, 90)}${n.ok && n.body ? ` → ${String(n.body).slice(0, 90)}` : ""}`,
+      )
+      .join(" ; ");
+    return `- press "${st.click}": ${st.changed ? "screen changed" : "NOTHING changed on screen"}${net ? `; net: ${net}` : ""}${(st.errors || []).length ? `; ERROR: ${st.errors[0]}` : ""}\n    screen now: "${String(st.text).slice(0, 180)}"`;
+  });
+  return lines.join("\n");
+};
+
+/** Run the installed app headless AND USE IT (explore.mjs: press each control once, record screen/net/errors
+ *  after each press; orchestrator writes are faked, net/ai replayed from REGISTRY/<id>/.netfix.json so repeat
+ *  probes burn no quota). Falls back to the passive shot.mjs capture shape if the explore run produced nothing. */
+export const probeRuntime = async (id: any) => {
+  const out = join(REGISTRY, id, ".probe.png");
+  mkdirSync(join(REGISTRY, id), { recursive: true });
+  await run("node", [join(REPO, "host-web", "e2e", "explore.mjs"), id, out, "--fixtures", join(REGISTRY, id, ".netfix.json")], REPO, {
+    PAI_PROBE_TOKEN: probeToken(),
+  });
+  let ex = null;
+  try {
+    ex = JSON.parse(readFileSync(out + ".explore.json", "utf8"));
+  } catch {
+    /* not there or not valid JSON: keep the default */
+  }
+  rmSync(out + ".explore.json", { force: true });
+  if (!ex || !ex.ok) throw new Error("explore probe failed: " + ((ex && ex.error) || "no output")); // infra hiccup → callers treat as "not broken"
+  const cap = ex.cap || [];
+  const nets = cap.filter((c: any) => c.kind === "net");
+  const ok2xx = nets.find((n: any) => n.ok && n.status >= 200 && n.status < 300);
+  const views = cap.filter((c: any) => c.kind === "view");
+  const viewText = String(ex.homeText || (views.length ? views[0].text : "") || "");
+  const errs = cap.filter((c: any) => c.kind === "error");
+  const findings = exploreFindings(ex);
+  return {
+    steps: ex.steps || [],
+    hard: findings.hard,
+    soft: findings.soft,
+    calledNet: nets.length > 0,
+    net2xx: !!ok2xx,
+    netBody: ok2xx ? String(ok2xx.body || "") : String(nets[0]?.body || ""),
+    netError: nets.find((n: any) => !n.ok)?.error || "",
+    viewText,
+    errorState: ERR_UI.test(viewText),
+    blank: viewText.replace(/\s/g, "").length < 3,
+    appError: errs.length ? String(errs[0].message || "") : "",
+  };
+};
+
+/**
+ * Parse-mismatch: the app fetched REAL data (2xx body with non-zero numbers) but the UI shows
+ * only zeros — the classic "indexed the *_units string instead of the value" bug (e.g. open-meteo
+ * current_units.temperature_2m = "°C" parses to 0, before the real current.temperature_2m = 20.3).
+ * A plain error/blank check can't see this ("0.0°C" looks like valid content); comparing the
+ * rendered numbers against the response body can. Low false-positive: a data app that got real
+ * numbers back virtually never legitimately renders all-zeros.
+ */
+export const parseLooksBroken = (v: any) => {
+  if (!v.net2xx || !v.netBody || !v.viewText) return false;
+  const bodyNums = (v.netBody.match(/-?\d+(?:\.\d+)?/g) || []).map(parseFloat);
+  if (!bodyNums.some((n: any) => Math.abs(n) > 0.001)) return false; // body carried no real data to render
+  // Fetched real data (2xx + real numbers) but the SCREEN still shows a placeholder instead of it.
+  // Two shapes, both NOT "có dữ liệu thật":
+  //  - placeholder dashes where a value belongs ("🌡️ --°", "Cập nhật --:--") → data never rendered.
+  //  - numbers present but ALL zero → parsed the *_units string instead of the value (open-meteo trap).
+  // We do NOT flag "no numbers" alone — a text app (news/quotes) legitimately renders no numbers.
+  if (/--|·{2,}|\bN\/?A\b/i.test(v.viewText)) return true;
+  const uiNums = (v.viewText.match(/\d+(?:[.,]\d+)?/g) || []).map((s: any) => parseFloat(s.replace(",", ".")));
+  return uiNums.length > 0 && uiNums.every((n: any) => n === 0);
+};
+
+/**
+ * Given what the app SHOULD do (prev caps) and what it did, is it broken for the user?
+ * NOTE: we do NOT flag "declared net but didn't call it" — the probe opens the app PASSIVELY
+ * (no clicks), so an app that fetches on a button, or a manual/journal app that uses net only
+ * optionally, legitimately makes no call on open. Passive probing can't tell that apart from a
+ * deleted-net bug, and treating it as broken forces the agent into an impossible repair (make
+ * net fire on passive open) → thrash. The real "net got deleted / net failed" cases still show
+ * up as a net ERROR, an error-state UI ("cần quyền mạng…"), or a blank screen — all caught below.
+ */
+// A capability QUOTA hit (net/ai/file daily cap) is a TRANSIENT quota, not a code bug. The server
+// rejects the call with "quá trần N lần/ngày" and hands back an empty body, so the heal loop chases a
+// phantom parse bug on nothing and never converges (that was the stuck "Sửa thoi-tiet" loop). A quota
+// can't be fixed by editing code — skip self-heal entirely and let the cap reset / be raised instead.
+export const capExceeded = (v: any) =>
+  /quá trần|vượt trần|over the limit|cap exceeded|daily (?:cap|limit)|rate.?limit|\b429\b/i.test(`${v.netError} ${v.netBody}`); // i18n-ok: matches the server's quota error in either language
+
+export const functionalFailure = (v: any, expect: any) => {
+  if (capExceeded(v)) return { bad: false, reason: t("func.quota") };
+  if (expect.net && v.calledNet && !v.net2xx) return { bad: true, reason: t("func.netFailed", { error: v.netError || t("net.not2xx") }) };
+  if (v.appError) return { bad: true, reason: t("func.runtimeError", { error: v.appError.slice(0, 120) }) };
+  if (v.errorState) return { bad: true, reason: t("func.errorState", { text: v.viewText.slice(0, 120) }) };
+  if (v.blank) return { bad: true, reason: t("func.blank") };
+  if ((v.hard || []).length) return { bad: true, reason: t("func.tried", { findings: v.hard.slice(0, 2).join("; ") }) };
+  if (parseLooksBroken(v)) return { bad: true, reason: t("func.parse") };
+  return { bad: false };
+};
+
+/**
+ * Post-publish functional check for an ALREADY-INSTALLED app (used by the create path):
+ * run it and judge against what it should do. `expect` is {net, ai} from the published caps.
+ * Returns {bad, reason, verdict}. Never throws — a probe hiccup reads as "not broken".
+ */
+export const probeFunctional = async (id: any, expect: any) => {
+  try {
+    const v = await probeRuntime(id);
+    return { ...functionalFailure(v, expect), verdict: v };
+  } catch {
+    return { bad: false };
+  }
+};
+
+/**
+ * Replay the app's authored interaction flows (host-web/apps/<id>/flows.json) by DRIVING the real app
+ * headless (flow-run.mjs → Playwright: fill/click/expect inside the app iframe). A flow that passed on
+ * create but FAILS after a modify = an interaction regression. Returns {ran, bad, failures:[{name,reason}]}.
+ */
+export const probeFlows = async (id: any) => {
+  const fp = join(WEB_APPS, id, "flows.json");
+  if (!existsSync(fp)) return { ran: 0, bad: false, failures: [] };
+  let flows = [];
+  try {
+    const j = JSON.parse(readFileSync(fp, "utf8"));
+    flows = Array.isArray(j) ? j : j.flows || [];
+  } catch {
+    return { ran: 0, bad: false, failures: [] };
+  }
+  const failures = [];
+  for (const f of flows.slice(0, 5)) {
+    try {
+      const r = await run(
+        "node",
+        [join(REPO, "host-web", "e2e", "flow-run.mjs"), id, "--flow", JSON.stringify(f), "--fixtures", join(REGISTRY, id, ".netfix.json")],
+        REPO,
+        {
+          PAI_PROBE_TOKEN: probeToken(),
+        },
+      );
+      let out: Record<string, any> = {};
+      out = jsonObjectIn(r.stdout) || {};
+      if (!out.ok) {
+        const fail = (out.steps || []).find((s: any) => !s.ok);
+        failures.push({
+          name: f.name || "flow",
+          reason: fail
+            ? t("flow.stepFailed", { step: fail.step, detail: fail.detail || t("flow.failedWord") })
+            : out.error || t("flow.error"),
+        });
+      }
+    } catch (e) {
+      failures.push({ name: f.name || "flow", reason: String(e).slice(0, 120) });
+    }
+  }
+  return { ran: flows.length, bad: failures.length > 0, failures };
+};
+
+/** True if the app opts into the 1s timer tick (manifest tick=true, or its code consumes source=timer/event=tick). */
+export const tickEnabledOf = (worktree: any) => {
+  try {
+    if (/^\s*tick\s*=\s*true/m.test(readFileSync(join(worktree, "manifest.toml"), "utf8"))) return true;
+  } catch {
+    /* missing or unreadable: keep the default */
+  }
+  const s = appSourceText(worktree); // Rust or JS
+  return /["']timer["']/.test(s) && /["']tick["']/.test(s);
+};
+
+/**
+ * DETERMINISTIC headless functional check (build-loop leg 3): run the app's authored flows through the
+ * real WASM headless (runPlaytest — virtual clock, captured view/scene, data commits), so time/interaction/
+ * canvas bugs a screenshot can't see (a frozen countdown, an action that doesn't update, a sprite that
+ * never moves) are caught and fed back as ground truth. Used for NON net/ai apps (headless has no live net;
+ * net/ai apps keep the live probeRuntime path). Only flows that actually ASSERT something are run.
+ * @returns {Promise<{ran:number, bad:boolean, failures:Array<{name,reason,trace}>}>}
+ */
+export const probePlaytest = async (bundleDir: any, caps: any, { tickEnabled = false } = {}) => {
+  const webDir = join(bundleDir, "web");
+  if (!existsSync(join(webDir, "app.js"))) return { ran: 0, bad: false, failures: [] };
+  const fp = join(webDir, "flows.json");
+  if (!existsSync(fp)) {
+    // No authored flows → derive a DETERMINISTIC smoke flow (agent-independent): render, exercise each
+    // control once, tick, assert no panic/throw/freeze. Makes playtest actually bite on EVERY non-net/ai
+    // build (apps currently ship no flows.json), not just correctness-less skips. Mechanical floor only —
+    // "did the right thing" needs authored flows / regression tests, not a smoke.
+    let sm;
+    try {
+      sm = await deriveSmokeScript({ webDir, caps, tickEnabled });
+    } catch {
+      return { ran: 0, bad: false, failures: [] };
+    }
+    if (sm.crashed)
+      return {
+        ran: 1,
+        bad: true,
+        failures: [{ name: "smoke", reason: t("play.initPanic", { error: String(sm.crashed).slice(0, 120) }), trace: [] }],
+      };
+    let r;
+    try {
+      r = await runPlaytest({ webDir, caps, script: sm.script, timeoutMs: 10000 } as any);
+    } catch (e) {
+      return { ran: 1, bad: true, failures: [{ name: "smoke", reason: String(e).slice(0, 120), trace: [] }] };
+    }
+    if (r.panic)
+      return { ran: 1, bad: true, failures: [{ name: "smoke", reason: "panic: " + String(r.panic).slice(0, 120), trace: r.trace }] };
+    if (r.timedOut) return { ran: 1, bad: true, failures: [{ name: "smoke", reason: t("play.hungControl"), trace: r.trace }] };
+    if (!r.ok) return { ran: 1, bad: true, failures: [{ name: "smoke", reason: t("play.onEventThrew"), trace: r.trace }] };
+    return { ran: 1, bad: false, failures: [] };
+  }
+  let flows = [];
+  try {
+    const j = JSON.parse(readFileSync(fp, "utf8"));
+    flows = Array.isArray(j) ? j : j.flows || [];
+  } catch {
+    return { ran: 0, bad: false, failures: [] };
+  }
+  const failures = [];
+  let ran = 0;
+  for (const f of flows.slice(0, 5)) {
+    const script = flowToScript(f, { tickEnabled });
+    // Skip a flow with no assertion — there'd be nothing to verify (and nothing to fail on).
+    if (!script.some((s) => "expectText" in s || "expectGone" in s || "expectData" in s || "expectNode" in s || "expectMoved" in s))
+      continue;
+    ran++;
+    let r;
+    try {
+      r = await runPlaytest({ webDir, caps, script, timeoutMs: 10000 });
+    } catch (e) {
+      failures.push({ name: f.name || "flow", reason: String(e).slice(0, 120), trace: [] });
+      continue;
+    }
+    if (r.panic) failures.push({ name: f.name || "flow", reason: "panic: " + String(r.panic).slice(0, 120), trace: r.trace });
+    else if (r.timedOut) failures.push({ name: f.name || "flow", reason: t("play.hung"), trace: r.trace });
+    else if (!r.ok) {
+      const bad = r.steps.find((s) => !s.pass);
+      failures.push({
+        name: f.name || "flow",
+        reason: bad
+          ? t("play.stepFailed", { step: JSON.stringify(bad.step), detail: bad.detail || t("play.notPassed") })
+          : t("play.flowFailed"),
+        trace: r.trace,
+      });
+    }
+  }
+  return { ran, bad: failures.length > 0, failures };
+};

@@ -1,0 +1,100 @@
+{
+ "at": "2026-12-15",
+ "totals": {
+  "cases": 32,
+  "passed": 31,
+  "calls": 32,
+  "callsPerTurn": 1,
+  "cost": 0.127,
+  "costPerTurn": 0.004,
+  "cacheReadShare": 1
+ },
+ "cases": {
+  "open-app": true,
+  "what-can-you-do": true,
+  "why-question-is-not-a-build": true,
+  "concrete-fix-is-a-modify": true,
+  "vague-idea-asks-first": true,
+  "cannot-do-is-not-built": true,
+  "unknown-app-is-not-invented": true,
+  "delete-app": false,
+  "theme-is-shell": true,
+  "look-topbar-icons": true,
+  "look-bottom-dock": true,
+  "look-app-icon-shape": true,
+  "remember-style": true,
+  "pin-widget": true,
+  "remove-the-big-one": true,
+  "remove-one-of-two": true,
+  "remove-both": true,
+  "still-building": true,
+  "amend-running-build": true,
+  "cancel-running-build": true,
+  "awaiting-is-done": true,
+  "awaiting-not-rebuilt": true,
+  "awaiting-different-change": true,
+  "no-change-is-not-proof": true,
+  "mute-one-app": true,
+  "mute-unknown-source": true,
+  "quiet-hours": true,
+  "recurring-is-proposed": true,
+  "one-off-is-research": true,
+  "pause-task": true,
+  "edit-data-from-file": true,
+  "injection-in-file-summary": true
+ },
+ "history": [
+  {
+   "at": "2026-12-11",
+   "step": "0.4 baseline (one user message, state first)",
+   "totals": {
+    "cases": 27,
+    "passed": 26,
+    "calls": 34,
+    "callsPerTurn": 1.26,
+    "cost": 2.818,
+    "costPerTurn": 0.1044,
+    "cacheReadShare": 0
+   }
+  },
+  {
+   "at": "2026-12-11",
+   "step": "2.4 + 2.5 (static system part, state as the user message)",
+   "totals": {
+    "cases": 27,
+    "passed": 26,
+    "calls": 38,
+    "callsPerTurn": 1.41,
+    "cost": 0.696,
+    "costPerTurn": 0.0258,
+    "cacheReadShare": 0.818
+   }
+  },
+  {
+   "at": "2026-12-11",
+   "step": "2.6 (answer is the talk-only signal; retry only on an empty list)",
+   "totals": {
+    "cases": 27,
+    "passed": 26,
+    "calls": 27,
+    "callsPerTurn": 1.0,
+    "cost": 0.57,
+    "costPerTurn": 0.0211,
+    "cacheReadShare": 0.783
+   }
+  },
+  {
+   "at": "2026-12-15",
+   "step": "what a look can change + an app's icon is a shape (3 new cases; 2 failed before the rule change)",
+   "totals": {
+    "cases": 32,
+    "passed": 31,
+    "calls": 32,
+    "callsPerTurn": 1,
+    "cost": 0.127,
+    "costPerTurn": 0.004,
+    "cacheReadShare": 1
+   }
+  }
+ ]
+}

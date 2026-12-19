@@ -1,0 +1,5 @@
+{
+  "bad-region.json": "/slots/0/region",
+  "missing-region.json": "region",
+  "stray-field.json": "additional"
+}

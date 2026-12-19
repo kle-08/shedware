@@ -1,0 +1,8 @@
+{
+  "op_id": "op_01J8ZX9DBCDEFGHJKMNPQRSTVW",
+  "ts": "2026-11-13T10:00:00Z",
+  "actor": "owner",
+  "kind": "create",
+  "target": "ent_01J8ZX9ABCDEFGHJKMNPQRSTVW",
+  "payload": { "type": "note", "data": { "text": "Gọi thợ điện thứ 5" } }
+}

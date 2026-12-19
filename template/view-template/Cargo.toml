@@ -1,0 +1,25 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen-rt = { version = "0.44.0", features = ["bitflags"] }
+# Thin pai:os SDK: JSON + view builder + event readers + the no_std runtime (allocator/panic/mem*).
+# Path is absolutized into each build worktree by pipeline.createWorktree.
+pai-sdk = { path = "../pai-sdk" }
+
+[package.metadata.component]
+package = "pai:app"
+
+[package.metadata.component.target]
+path = "../../contracts/wit"
+world = "app"
+
+[package.metadata.component.dependencies]
+
+[profile.release]
+opt-level = "s"

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pai:os/oplog.schema.json",
+  "title": "Oplog entry (entity-layer E0)",
+  "description": "One append-only change. The current state of an entity is the fold of its oplog; the entity snapshot is a cache. `inverse` enables undo (docs/design/entity-layer.md 2.2).",
+  "type": "object",
+  "required": ["op_id", "ts", "actor", "kind", "target"],
+  "additionalProperties": false,
+  "properties": {
+    "op_id": {
+      "type": "string",
+      "pattern": "^op_[0-9A-Za-z]{26}$"
+    },
+    "ts": { "type": "string", "format": "date-time" },
+    "actor": {
+      "type": "string",
+      "pattern": "^(owner|master|app:[a-z0-9][a-z0-9-]*|adapter:[a-z0-9][a-z0-9-]*)$"
+    },
+    "kind": {
+      "enum": ["create", "patch", "link", "unlink", "archive"]
+    },
+    "target": {
+      "type": "string",
+      "pattern": "^ent_[0-9A-Za-z]{26}$"
+    },
+    "payload": { "type": "object" },
+    "inverse": { "type": "object" },
+    "reason": { "type": "string" }
+  }
+}

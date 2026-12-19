@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(~/.config/pai-os/**)",
+      "Bash(cat ~/.config/pai-os/*)"
+    ]
+  }
+}

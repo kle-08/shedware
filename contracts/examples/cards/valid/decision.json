@@ -1,0 +1,19 @@
+{
+  "type": "screen",
+  "cards": [
+    {
+      "id": "yt-new",
+      "type": "decision",
+      "title": "3 video mới",
+      "items": [
+        { "id": "abc123", "title": "Nhà Lê sơ...", "subtitle": "Kênh Sử", "meta": "42:10" }
+      ],
+      "actions": [
+        { "id": "save", "label": "Để sau", "kind": "primary" },
+        { "id": "skip", "label": "Bỏ qua", "kind": "secondary" }
+      ],
+      "gestures": { "swipe_right": "save", "swipe_left": "skip" },
+      "undo": true
+    }
+  ]
+}

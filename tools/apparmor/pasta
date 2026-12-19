@@ -1,0 +1,9 @@
+# PAI-OS: let pasta create its user namespace (the cage of a local MCP server reaches the network through it).
+# Ubuntu ships a profile for passt only. Installed by tools/install-ubuntu.sh into /etc/apparmor.d/.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile pasta /usr/bin/pasta{,.avx2} flags=(unconfined) {
+  userns,
+  include if exists <local/pasta>
+}

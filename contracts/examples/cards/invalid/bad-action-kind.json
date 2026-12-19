@@ -1,0 +1,11 @@
+{
+  "type": "screen",
+  "cards": [
+    {
+      "id": "c",
+      "type": "info",
+      "body": "Kind sai",
+      "actions": [{ "id": "a", "label": "A", "kind": "danger" }]
+    }
+  ]
+}

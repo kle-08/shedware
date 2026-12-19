@@ -1,0 +1,8 @@
+id = "infinite-loop"
+name = { en = "Infinite loop", vi = "Vòng lặp vô hạn" }
+version = "0.1.0"
+tier = "cards"
+
+[capabilities]
+storage = false
+notify = false

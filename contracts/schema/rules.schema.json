@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pai:os/rules.schema.json",
+  "title": "Automation rules",
+  "description": "Validates system/config/rules.yaml (spec 7.4). A rule may only use triggers, conditions, and actions from the catalog; there is no arbitrary-code action. Each rule carries a risk label.",
+  "type": "array",
+  "items": { "$ref": "#/$defs/rule" },
+  "$defs": {
+    "rule": {
+      "type": "object",
+      "required": ["when", "do", "risk"],
+      "additionalProperties": false,
+      "properties": {
+        "when": { "$ref": "#/$defs/trigger" },
+        "if": { "$ref": "#/$defs/condition" },
+        "do": { "$ref": "#/$defs/action" },
+        "risk": { "enum": ["safe", "needs_approval"] }
+      }
+    },
+    "trigger": {
+      "type": "string",
+      "description": "Catalog trigger, optionally with arguments, e.g. bluetooth.connected(\"Headphones\").",
+      "pattern": "^(bluetooth\\.connected|airplane\\.(on|off)|charging\\.(start|stop)|time\\.at)(\\(.*\\))?$"
+    },
+    "condition": {
+      "type": "string",
+      "description": "Catalog boolean condition, e.g. network.offline.",
+      "pattern": "^(network\\.(online|offline)|charging\\.(active|inactive))$"
+    },
+    "action": {
+      "type": "string",
+      "description": "Catalog action with arguments, e.g. player.open(\"offline-queue\").",
+      "pattern": "^(player\\.(open|pause|resume)|theme\\.set|notify\\.post)\\(.*\\)$"
+    }
+  }
+}

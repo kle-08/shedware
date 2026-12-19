@@ -1,0 +1,1111 @@
+// Shell: an LLM-managed tiling workspace (docs/design/shell.md). Everything is data —
+// workspaces/panels/theme/background are entities read from the orchestrator; the
+// "Máy" panel is the one chat surface. Reuses the app sandbox, card/canvas
+// renderers, bundle verification, and the device key.
+// The PRESENTATION layer (S5). All infra + security + signing comes from the KERNEL via
+// OS.* — the presentation never imports sandbox/verify/device/store directly. (renderers
+// are pure view helpers, fine to import.) See docs/design/shell-self-update.md.
+import { applyMotion, move } from "./motion.js";
+import { renderDevices, revealPairingCode } from "./devices-ui.js";
+import { OS } from "./kernel.js";
+import { renderTree } from "./renderer.js";
+import { drawScene } from "./canvas.js";
+// The SKIN (regenerable look: chrome + rail + stage/home/widgets) is a separate module the
+// master may rewrite (S5 Phase 3, tiers 0-2). This CORE owns everything functional and feeds
+// the skin a `core` services object. The baseline skin is imported statically (the dev floor);
+// a master-built skin version is loaded by URL at boot (loadSkin). `skin` is set in boot.
+import { initSkin as baselineInitSkin } from "./skin.js";
+import { missingDesigns, anySince } from "./reconcile.js";
+import { I18N, t, applyI18n, getLang, setLang } from "./i18n.js";
+import {
+  sizeBox,
+  boardCols,
+  isWidgetSize,
+  layoutPanels,
+  isFree,
+  resolveWant,
+  CELL,
+  GAP,
+  DEFAULT_APP_SIZE,
+  DEFAULT_LENS_SIZE,
+} from "./widget-sizes.mjs";
+import { S } from "./state.js";
+import {
+  PAGE_ID,
+  closeActivity,
+  closeNotifs,
+  loadNotifs,
+  markNotifsRead,
+  pushActivity,
+  renderActivity,
+  renderAttention,
+  renderNotifs,
+  sayPresence,
+  toggleActivity,
+  toggleNotifs,
+} from "./activity.js";
+import { ORCH_URL, api, openChatSettings, rePairDevice, showModelName } from "./api.js";
+import { findInstalled } from "./app-sheet.js";
+import { actionCard, surfacePending } from "./cards.js";
+import {
+  afterActivityChange,
+  afterDockChange,
+  appReadyCard,
+  applyMaySize,
+  bubble,
+  buildCardPhase,
+  chatObserver,
+  chatToEnd,
+  clearBuildCard,
+  clearDesignProgressCard,
+  designCard,
+  filterThread,
+  handleResult,
+  layoutChat,
+  onSay,
+  phaseLabel,
+  pinChatEndAtBoot,
+  reconcileBuildCard,
+  renderResearch,
+  setMayStatus,
+  setupMayResize,
+  setupScrollEnd,
+  showMayTab,
+  syncDesignCards,
+  sysLine,
+  toggleMaySearch,
+  updateActBadge,
+} from "./chat.js";
+import { applyPhoneClass, designWins, isPhone, openDesignPreview, renderDesignBar, toggleTile } from "./design-pane.js";
+import { $, el, toast } from "./dom.js";
+import { clearPending, closeFiles, renderFiles, setPending, toggleFiles, uploadToFolder } from "./files-ui.js";
+import { appIconEl, closeLauncher, installedApps, nameOf, toggleLauncher } from "./launcher.js";
+import { pushRefresh } from "./push-ui.js";
+import { observeRail } from "./rail.js";
+import { IC, askConfirm, lineIcon, pill, setRow, smallBtn } from "./settings.js";
+import { openApp } from "./share-dnd.js";
+import { getShellState, pushThemeToApps, shellCommit, shellQuery } from "./shell-state.js";
+import { browserRegion } from "./region.js";
+import { browserLang } from "./lang.js";
+import { mountWidgetApp, renderStageFresh, showActiveStage } from "./stage.js";
+import { openAppById, renderTasks } from "./tasks-ui.js";
+import { clearWidgetApps, layoutBoard, resolveWants, widgetApps, withBoard } from "./widgets.js";
+import { appsForChange } from "./data-refresh.js";
+import { appWins, renderCtxChip, restoreSession, syncWsWindows, sysCard } from "./windows.js";
+// ---------- purge (dev reset, triggered from the rail) ----------
+const doPurge = async () => {
+  if (!(await askConfirm({ title: t("purge.title"), body: t("purge.body"), ok: t("purge.ok"), danger: true }))) return;
+  const run = () => OS.sign("purge:all").then((signature) => api("/purge", { signature }));
+  try {
+    let r = await run();
+    if (!r.ok && /device signature/i.test(r.error || "")) {
+      await rePairDevice(ORCH_URL);
+      r = await run();
+    }
+    if (r.ok) {
+      localStorage.removeItem("pai-session");
+      location.reload();
+    } else sysLine(t("purge.fail", { err: r.error || "" }), "error");
+  } catch (e) {
+    sysLine(t("purge.fail", { err: e }), "error");
+  }
+};
+export const activeWs = () => S.workspaces.find((w) => w.name === S.shell.active) || S.workspaces[0];
+
+// CORE-owned wallpaper-image layer — skin-independent. A fixed backmost div painted from an uploaded
+// file; when active, a kernel-level CSS rule forces the skin's opaque surfaces transparent so the photo
+// shows through under ANY skin (no skin rebuild needed). Turned on by shell.background === "image:<file_id>".
+const ensureBgLayer = () => {
+  let bg = document.getElementById("os-bg");
+  if (!bg) {
+    bg = document.createElement("div");
+    bg.id = "os-bg";
+    bg.setAttribute("aria-hidden", "true");
+    document.body.insertBefore(bg, document.body.firstChild);
+  }
+  return bg;
+};
+const applyBgImage = () => {
+  const bg = ensureBgLayer();
+  const v = typeof S.shell.background === "string" ? S.shell.background.trim() : "";
+  // "image:<id>" = one fixed wallpaper. "random:<id>,<id>,…" = pick a RANDOM one each time the shell
+  // loads (a skin can't do this — CORE re-asserts the wallpaper after the skin, so rotation lives here).
+  let id = null;
+  const mi = v.match(/^image:(.+)$/);
+  const mr = v.match(/^random:(.+)$/);
+  if (mi) id = mi[1].trim();
+  else if (mr) {
+    const ids = mr[1]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (ids.length) id = ids[Math.floor(Math.random() * ids.length)];
+  }
+  if (id) {
+    bg.style.backgroundImage = `url("${ORCH_URL}/file/blob/${encodeURIComponent(id)}")`;
+    $("#os")?.classList.add("has-bg-image");
+  } else {
+    bg.style.backgroundImage = "";
+    $("#os")?.classList.remove("has-bg-image");
+  }
+  // Prewarm the WHOLE rotation into the SW cache (once) so every future random pick is instant — not just
+  // the one shown now. Image() requests match the CSS background request the SW caches.
+  if (mr && !S.bgPrewarmed) {
+    S.bgPrewarmed = true;
+    for (const wid of mr[1]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean))
+      new Image().src = `${ORCH_URL}/file/blob/${encodeURIComponent(wid)}`;
+  }
+};
+// Everything about the shell EXCEPT where tiles sit on the board (panel.at / panel.want). Two states with the
+// same key differ only in tile places — which needs the board re-laid out, not the stage rebuilt.
+const shellKeyWithoutPlaces = (settings, wss) =>
+  JSON.stringify([
+    settings,
+    (wss || []).map((w) => ({ ...w, panels: (w.panels || []).map(({ at: _a, want: _w, br: _b, ...rest }) => rest) })),
+  ]);
+const refreshShell = async () => {
+  const before = shellKeyWithoutPlaces(S.shell, S.workspaces);
+  const beforeNoActive = shellKeyWithoutPlaces({ ...S.shell, active: "" }, S.workspaces);
+  try {
+    const s = await getShellState();
+    S.shell = { ...S.shell, ...s.settings };
+    setLang(S.shell.lang);
+    S.workspaces = s.workspaces || [];
+  } catch {
+    /* offline: keep current */
+  }
+  // Only tile places changed (a drag, or a move the master asked for): move the tiles. Do NOT re-render the
+  // stage — that tears down and relaunches every widget app, and each relaunch refetches its data (a news
+  // widget burned its API quota on tile drags).
+  const onlyActiveChanged =
+    beforeNoActive === shellKeyWithoutPlaces({ ...S.shell, active: "" }, S.workspaces) && S.stageWs !== (activeWs()?.id || null);
+  const boards = [...document.querySelectorAll("#stage .w-board")];
+  if (boards.length && before === shellKeyWithoutPlaces(S.shell, S.workspaces)) {
+    for (const row of boards) {
+      layoutBoard(row);
+      resolveWants(row).catch(() => {});
+    }
+    return;
+  }
+  applyI18n(); // translate CORE chrome to shell.lang (runs on boot + every shell-change)
+  S.skin.applyChrome();
+  applyMotion();
+  applyBgImage(); // re-assert AFTER the skin sets its wallpaper, so a photo bg wins under any skin
+  pushThemeToApps(); // theme may have changed → recolor open app windows live (widgets re-mount below)
+  S.skin.renderRail();
+  // Only the workspace on screen changed (the assistant switched it): show its kept stage, relaunch nothing.
+  if (onlyActiveChanged) await showActiveStage();
+  else await renderStageFresh();
+  syncWsWindows(); // the active workspace may have changed (the assistant switched it)
+};
+export const switchWs = (name) => {
+  // The new workspace slides in from the side it stands on in the rail (below the old one: from the right),
+  // so going there and back reads as moving between places.
+  const order = S.workspaces.map((w) => w.name);
+  const dir = order.indexOf(name) >= order.indexOf(S.shell.active) ? 1 : -1;
+  if (name !== S.shell.active)
+    move(
+      $("#stagewrap"),
+      [
+        { opacity: 0, transform: `translateX(${dir * 28}px)` },
+        { opacity: 1, transform: "none" },
+      ],
+      220,
+    );
+  S.shell.active = name;
+  shellCommit([{ kind: "patch", id: shellId(), patch: { active: name } }]).catch(() => {});
+  S.skin.renderRail();
+  showActiveStage()
+    .catch(() => {})
+    .then(() => syncWsWindows()); // its kept stage if it has one: widgets do not relaunch
+  syncWsWindows(); // each workspace shows its own windows
+};
+export const shellId = () => S._shellId;
+// The first time the OS is opened it takes what the browser says (js/region.js): the language, when nobody
+// chose one yet (the seed marks it "default"), and the owner's region. Once — after that both are the owner's,
+// changed in Settings.
+const adoptBrowserDefaults = async () => {
+  const patch = {};
+  if (S.shell.langFrom === "default") Object.assign(patch, { lang: browserLang(), langFrom: "browser" });
+  if (!S.shell.region || typeof S.shell.region !== "object") patch.region = browserRegion();
+  if (!Object.keys(patch).length || !shellId()) return;
+  try {
+    await shellCommit([{ kind: "patch", id: shellId(), patch }]);
+    const langChanged = patch.lang && patch.lang !== S.shell.lang;
+    Object.assign(S.shell, patch);
+    setLang(S.shell.lang);
+    if (langChanged) location.reload(); // the screen was drawn in the seed's language
+  } catch {
+    /* the orchestrator is unreachable or refused: try again next time */
+  }
+};
+
+// The skin list (Settings → Configurations). Lists the dev baseline + every known/available skin, marks
+// the active one, and previews+applies on tap — so the owner can ALWAYS change the shell or go back to the
+// original, not only when a transient offer card happens to be sitting in the chat.
+export const renderSkinList = async (grid, onPick) => {
+  grid.replaceChildren(el("div", "set-empty", t("skins.loading")));
+  let pend = [];
+  try {
+    const r = await api("/skins");
+    pend = (r && r.pending) || [];
+  } catch {
+    /* the orchestrator is unreachable or refused: what is on screen stays as it is */
+  }
+  const active = activeSkinId();
+  const seen = new Set();
+  const items = [SKIN_BASELINE];
+  for (const s of [...pend, ...skinVersions()]) {
+    if (!s || !s.id || s.id === "baseline" || seen.has(s.id)) continue;
+    seen.add(s.id);
+    items.push(s);
+  }
+  grid.replaceChildren();
+  for (const s of items) {
+    const isActive = s.id === active;
+    const rendered = s.id === S._renderedSkinId; // actually showing on screen right now
+    const r = setRow(s.label || s.id, s.id === "baseline" ? t("skins.baseline.desc") : "");
+    if (isActive) r.title.append(pill(t(rendered ? "skins.active" : "skins.unloaded"), rendered ? "ok" : "warn"));
+    // Active AND rendered → nothing to do. Active but NOT rendered (a transient load miss) → retry,
+    // not a dead "in use". Otherwise "use".
+    const settled = isActive && rendered;
+    const use = smallBtn(
+      t(settled ? "skins.btn.active" : isActive ? "skins.btn.retry" : s.id === "baseline" ? "skins.btn.baseline" : "skins.btn.use"),
+      settled ? "" : "primary",
+    );
+    use.disabled = settled;
+    use.onclick = () => {
+      onPick?.();
+      if (s.id !== "baseline") {
+        previewSkin(s.id, s.label);
+        return;
+      } // preview → owner-confirm apply → caches locally → sticks
+      skinLsSet("skin.active", "baseline");
+      api("/skin/applied", { id: "baseline" }).catch(() => {});
+      // Inside a review only the frame would reload: the shell that owns the review does it instead.
+      if (inSkinReview()) tellReviewHost("baseline", "baseline");
+      else location.reload();
+    };
+    r.side.append(use);
+    grid.append(r.row);
+  }
+};
+// ---------- SSE ----------
+export const subscribe = () => {
+  OS.subscribe(async (d) => {
+    if (d.type === "sse-open") {
+      // (Re)connected. The FIRST open is boot (boot already loaded activity + pending). A LATER open is a
+      // reconnect → events during the gap were lost (SSE has no replay) → re-sync so a build that finished
+      // while disconnected still shows up (activity feed + any approval card).
+      if (S.sseOpened) {
+        try {
+          S.activity = (await api("/activity")).items || [];
+          renderActivity();
+          afterActivityChange();
+        } catch {
+          /* the orchestrator is unreachable or refused: what is on screen stays as it is */
+        }
+        try {
+          await surfacePending();
+        } catch {
+          /* best effort: a failure here must not stop what follows */
+        }
+        try {
+          await loadNotifs();
+        } catch {
+          /* best effort: a failure here must not stop what follows */
+        }
+        try {
+          await reconcileBuildCard();
+        } catch {
+          /* best effort: a failure here must not stop what follows */
+        } // clear a build card orphaned by a build that finished during the gap
+        try {
+          await syncDesignCards();
+        } catch {
+          /* best effort: a failure here must not stop what follows */
+        } // a design that finished during the gap: show its card now, not after a reload
+        try {
+          renderStageFresh();
+        } catch {
+          /* best effort: a failure here must not stop what follows */
+        } // reflect version/widget changes missed during the gap
+        // Reload any OPEN app whose installed version changed while disconnected — else a modify that
+        // published a new build (e.g. a toolbar/toggle change) shows the STALE old version. This was the
+        // "sửa xong mà không thấy đổi" bug: the 'version' reload broadcast was lost in the SSE gap.
+        for (const [id, w] of appWins) {
+          if (id.startsWith("__design__")) continue;
+          try {
+            const m = await findInstalled(id);
+            if (m?.version && w.manifest?.version && m.version !== w.manifest.version) openApp(m, `${m.version}-${Date.now()}`);
+          } catch {
+            /* the orchestrator is unreachable or refused: what is on screen stays as it is */
+          }
+        }
+      }
+      S.sseOpened = true;
+      return;
+    }
+    if (d.type === "reply") {
+      if (d.text) {
+        S.lastReply = d.text;
+        if (document.hidden) {
+          S.chatUnseen++;
+          renderAttention();
+        }
+        S.progressLine = null; // a reply concludes the build — next build starts a fresh line
+        if (Array.isArray(d.sources) && d.sources.length)
+          renderResearch(d.text, d.sources, d.research_secs); // web-research answer: header + text + source cards
+        else bubble("os", d.text); // the master's reply is an OS bubble (same as reload), not a system line
+      }
+    } else if (d.type === "progress") {
+      // Drive the rich build card if one is open; otherwise fall back to the single collapsed line.
+      if (S.buildCard && S.buildCard.wrap.isConnected) {
+        buildCardPhase(d.phase, d.round, d.total);
+      } else {
+        const txt = "⚙️ " + (d.round != null ? t("prog.round", { round: d.round, total: d.total }) : "") + phaseLabel("prog", d.phase);
+        if (S.progressLine && S.progressLine.isConnected) S.progressLine.querySelector(".b").textContent = txt;
+        else S.progressLine = sysLine(txt, "muted");
+      }
+    } else if (d.type === "shell-change") {
+      // A background-only change (e.g. a deleted wallpaper image dropped from the rotation) only needs the
+      // wallpaper layer repainted — NOT a full refreshShell, which remounts the stage + widget iframes (the
+      // visible flash). Any other change (layout/theme/workspace) still does the full refresh.
+      const keys = Array.isArray(d.keys) ? d.keys : null;
+      // dock + background are chrome-only → re-apply chrome/wallpaper WITHOUT renderStage (which remounts
+      // widget iframes and looks like a page reload). Anything else (theme/workspace/panels) → full refresh.
+      if (keys && keys.length && keys.every((k) => k === "dock" || k === "background")) {
+        try {
+          const s = await getShellState();
+          S.shell = { ...S.shell, ...s.settings };
+          setLang(S.shell.lang);
+        } catch {
+          /* the orchestrator is unreachable or refused: what is on screen stays as it is */
+        }
+        S.skin.applyChrome();
+        applyMotion();
+        afterDockChange();
+        applyBgImage();
+      } else {
+        refreshShell();
+      }
+    } else if (d.type === "data-change") {
+      // A file-only change (owner upload) doesn't appear on home widgets, so DON'T tear down + remount
+      // the whole stage (that's the "shell reloads on every upload" flicker) — just refresh the files view.
+      const fileOnly = Array.isArray(d.kinds) && d.kinds.length > 0 && d.kinds.every((k) => k === "file");
+      // Only re-render the stage when the change actually FEEDS it: a declarative lens widget
+      // (count/list) reading the changed entity type, or a shell/workspace structural change.
+      // An app autosaving its own private data (e.g. Sổ tay memo on every keystroke) must NOT tear
+      // down + remount the stage — that remounts the clock/weather iframes and flashes the shell.
+      const ws = activeWs();
+      let affectsStage = true;
+      if (Array.isArray(d.ops)) {
+        const lensTypes = new Set((ws?.panels || []).filter((p) => p.source && !p.source.app && p.source.type).map((p) => p.source.type));
+        affectsStage = d.ops.some((o) => o.type === "workspace" || o.type === "shell" || lensTypes.has(o.type));
+      }
+      if (!fileOnly && affectsStage && (ws?.kind === "home" || ws?.panels?.length)) renderStageFresh();
+      // A home tile that runs an app reads shared data too: hand it the fresh data, as a window gets it (the
+      // tile stays mounted — no redraw of the stage). Only the tiles whose app reads a type that changed, so an
+      // app saving on every keystroke does not make every tile query again. A stage that was just redrawn
+      // mounts its tiles anew, with fresh data.
+      else if (!fileOnly) for (const h of appsForChange(widgetApps.values(), d.ops)) h.refreshData?.();
+      for (const w of appWins.values()) w.handle?.refreshData?.();
+      if (!$("#files").hidden) renderFiles(); // a new upload lands as a `file` entity
+    } else if (d.type === "design-update") {
+      clearDesignProgressCard(); // the mock finished → drop the in-progress card
+      // A draft was (re)generated. If its pane is open → update it live; else open the preview pane.
+      const rec = designWins.get(d.id);
+      const fresh = await api("/design/get", { id: d.id });
+      if (!fresh || !fresh.ok) {
+        /* draft gone */
+      } else if (rec) {
+        rec.draft = fresh;
+        rec.handle.updatePreview({ screens: fresh.screens || [], transitions: fresh.transitions || {}, start: fresh.start });
+        renderDesignBar(rec);
+      } else openDesignPreview(fresh);
+    } else if (d.type === "design-ready") {
+      clearDesignProgressCard(); // the mock finished → replace the in-progress card with the real design card
+      // New design finished → drop a persistent card in the chat (it also lives in history via its utterance).
+      designCard(d.id, d.name);
+    } else if (d.type === "activity") {
+      if (d.item) pushActivity(d.item);
+    } else if (d.type === "file-answer") {
+      const v = d.result || {};
+      if (v.ok) (sysLine(`📄 ${v.name}:`, "muted"), sysLine(v.text || t("common.empty.paren")));
+      else sysLine(t("file.answer.fail", { name: v.name || "", err: v.error || "" }), "error");
+    } else if (d.type === "file-changed") {
+      if (!$("#files").hidden) renderFiles(); // an edit/revert bumped a file version
+    } else if (d.type === "registry") {
+      /* app list changes handled on demand */
+    } else if (d.type === "notification") {
+      if (d.item) {
+        S.notifs = [d.item, ...S.notifs.filter((n) => n.id !== d.item.id)].slice(0, 200);
+        renderNotifs();
+        toast(d.item.title, d.item.body);
+      }
+    } else if (d.type === "pair-request") {
+      // Another device asks to be paired. The owner confirms on THIS one (a signature) before the code to
+      // type on it is fetched and shown.
+      const label = String(d.label || "?").slice(0, 40);
+      const code = await revealPairingCode(t("dev.code.asked", { label }));
+      if (code) OS.showPairingCode({ label, code });
+    } else if (d.type === "devices") {
+      document.getElementById("pair-show")?.remove(); // it was paired (or one was removed): the code is spent
+      const pane = /** @type {HTMLElement} */ (document.querySelector('.settings-pane[data-pane="devices"]'));
+      if (pane && !pane.hidden) renderDevices(pane);
+    } else if (d.type === "tasks") {
+      const pane = /** @type {HTMLElement} */ (document.querySelector('.settings-pane[data-pane="tasks"]'));
+      if (pane && !pane.hidden) renderTasks(pane); // the list is on screen: a run just finished or a task changed
+    } else if (d.type === "notifications") {
+      await loadNotifs(); // read state changed on another device
+    } else if (d.type === "job-result") {
+      // A background build finished — show its outcome (approval card, publish
+      // toast, "exists → open", or failure) exactly as a sync result would.
+      if (d.result) await handleResult(d.result);
+    } else if (d.type === "version") {
+      const m = await findInstalled(d.app);
+      appReadyCard(d.app, m ? nameOf(m) : d.app); // "<app> đã sẵn sàng · Mở tile" (replaces the in-progress card)
+      if (m && appWins.has(d.app)) openApp(m, `${d.version}-${Date.now()}`); // refresh an already-open window
+      renderStageFresh(); // a widget panel may reference the just-installed app — mount it now
+    } else if (d.type === "escalated") {
+      clearBuildCard();
+      sysLine(t("heal.escalated"), "error");
+    } else if (d.type === "skin") {
+      // A new SKIN version was built — register it and offer a preview (never auto-apply).
+      registerSkinVersion(d.id, d.label);
+      skinOfferCard(d.id, d.label);
+    }
+  });
+};
+
+// ---------- skin versioning (the regenerable look is a versioned artifact) ----------
+// The active skin is a pointer (localStorage skin.active) into a registry (skin.versions);
+// the dev-shipped baseline (skin.js) is the guaranteed floor. A master-built skin is loaded
+// by URL (it registers globalThis.__PAI_SKIN). On load/build failure the core reverts the
+// pointer to the baseline and reloads — the skin-level mirror of the kernel's Phase-2 recovery
+// (the kernel still guards the CORE; this guards the SKIN). See docs/design/shell-self-update.md.
+const SKIN_BASELINE = {
+  id: "baseline",
+  get label() {
+    return t("skins.baseline");
+  },
+  url: "js/skin.js",
+  status: "good",
+  origin: "dev",
+};
+const skinLs = (k, d) => {
+  try {
+    const v = localStorage.getItem(k);
+    return v == null ? d : JSON.parse(v);
+  } catch {
+    return d;
+  }
+};
+const skinLsSet = (k, v) => {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch {
+    /* storage is unavailable (private mode, quota): go on without it */
+  }
+};
+const skinVersions = () => [SKIN_BASELINE, ...skinLs("skin.versions", []).filter((v) => v && v.id && v.id !== "baseline")];
+const skinById = (id) => skinVersions().find((v) => v.id === id) || SKIN_BASELINE;
+export const activeSkinId = () => skinLs("skin.active", "baseline");
+// Preview: ?skin=<id> forces a skin version WITHOUT changing the active pointer or marking it good.
+const previewSkinId = () => new URLSearchParams(location.search).get("skin");
+// A skin is handed the active workspace as kind "home" whatever it was created as: every workspace is a full
+// space (greeting, app icons, widget board) drawn by the skin's one home layout. getWorkspaces() keeps the real kind.
+const coreServices = () => ({
+  getShell: () => S.shell,
+  getWorkspaces: () => S.workspaces,
+  activeWs: () => {
+    const w = activeWs();
+    return w ? { ...w, kind: "home" } : w;
+  },
+  switchWs,
+  doPurge,
+  clearWidgetApps,
+  mountWidgetApp,
+  shellQuery,
+  shellCommit,
+  sysCard,
+  listApps: installedApps,
+  openApp: openAppById,
+  appIconEl,
+  t,
+});
+// The applied skin's SOURCE is cached locally (localStorage) the first time it loads, so every
+// later boot runs it from cache — no orchestrator, no network needed. This is what makes an applied
+// shell PERSIST: it survives orchestrator restarts, offline, and SW cache churn. Skin ids are unique
+// per build, so a cached source is never stale.
+const skinSrcKey = (id) => "skin.src." + id;
+const cacheSkinSrc = async (v) => {
+  try {
+    const r = await fetch(v.url, { cache: "no-store" });
+    if (!r.ok) return null;
+    const src = await r.text();
+    try {
+      localStorage.setItem(skinSrcKey(v.id), src);
+    } catch {
+      /* storage is unavailable (private mode, quota): go on without it */
+    }
+    return src;
+  } catch {
+    return null;
+  }
+};
+const loadSkinSrc = async (v) => {
+  let src = null;
+  try {
+    src = localStorage.getItem(skinSrcKey(v.id));
+  } catch {
+    /* storage is unavailable (private mode, quota): go on without it */
+  }
+  if (src == null) src = await cacheSkinSrc(v); // not cached yet → fetch once + remember
+  return src; // null = not cached AND fetch failed → transient
+};
+// Returns { fn } when the module loaded (fn may be null if it loaded but errored during eval),
+// or { transient: true } when the source couldn't be fetched AND isn't cached — NOT the skin's
+// fault, so it must not mark the skin failed or revert the pointer.
+const loadSkinModule = async (v) => {
+  if (v.id === "baseline") return { fn: baselineInitSkin };
+  const src = await loadSkinSrc(v);
+  if (src == null) return { transient: true };
+  globalThis.__PAI_SKIN = null; // clear first so a prior/stale value can't masquerade as this load
+  return await new Promise((res) => {
+    // Load from a blob (same-origin blob: URL) — allowed by CSP (script-src blob:) and immune to
+    // the http-orchestrator/https-shell mixed-content block that a cross-origin <script src> hits.
+    const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+    const s = document.createElement("script");
+    s.type = "module";
+    s.src = url;
+    s.onload = () => {
+      URL.revokeObjectURL(url);
+      res({ fn: globalThis.__PAI_SKIN || null });
+    };
+    s.onerror = () => {
+      URL.revokeObjectURL(url);
+      res({ fn: null });
+    }; // ran from blob → error = real
+    document.body.append(s);
+  });
+};
+const buildSkin = (initFn) => {
+  const s = initFn(coreServices());
+  if (!s || typeof s.applyChrome !== "function" || typeof s.renderRail !== "function" || typeof s.renderStage !== "function")
+    throw new Error("bad skin shape");
+  s.applyChrome(); // probe: proves the skin executes without throwing before we commit to it
+  return withBoard(s);
+};
+const revertSkin = () => {
+  const n = (Number(sessionStorage.getItem("skin.attempts")) || 0) + 1;
+  try {
+    sessionStorage.setItem("skin.attempts", String(n));
+  } catch {
+    /* storage is unavailable (private mode, quota): go on without it */
+  }
+  skinLsSet("skin.active", "baseline");
+  if (n <= 2) location.reload(); // else stop reloading; baseline loads inline below
+};
+const baselineOnly = () => {
+  S._renderedSkinId = "baseline";
+  S.skin = withBoard(baselineInitSkin(coreServices()));
+  S.skin.applyChrome();
+  applyMotion();
+};
+const loadSkin = async () => {
+  const preview = previewSkinId();
+  const v = preview ? skinById(preview) : skinById(activeSkinId());
+  let r = { transient: true };
+  try {
+    r = await loadSkinModule(v);
+  } catch {
+    r = { transient: true };
+  }
+  if (r.fn) {
+    try {
+      S.skin = buildSkin(r.fn);
+      S._renderedSkinId = v.id;
+      if (!preview && v.id !== "baseline") {
+        // a master skin just proved it loads + builds
+        try {
+          sessionStorage.setItem("skin.attempts", "0");
+        } catch {
+          /* storage is unavailable (private mode, quota): go on without it */
+        }
+        const list = skinLs("skin.versions", []);
+        const hit = list.find((x) => x.id === v.id);
+        if (hit && hit.status !== "good") {
+          hit.status = "good";
+          skinLsSet("skin.versions", list);
+        }
+      }
+      return;
+    } catch {
+      /* loaded but buildSkin threw → REAL broken skin, fall through to revert */
+    }
+  } else if (r.transient && v.id !== "baseline" && !preview) {
+    // The skin FILE couldn't be fetched (orchestrator restarting / offline / cache miss). The skin
+    // itself is fine — do NOT mark it failed and do NOT revert the pointer. Show baseline for THIS
+    // boot; the skin list in Settings shows it as "đã chọn (chưa tải) — Dùng lại", and a good load caches it.
+    console.warn(`[skin] ${v.id} did not load (transient) — keeping the choice, showing the baseline skin for now.`);
+    baselineOnly();
+    return;
+  }
+  // REAL failure (loaded but errored, or null on load): baseline is the floor; a failed PREVIEW must
+  // not disturb the real pointer. A failed ACTIVE master skin → record it (repair offer next boot),
+  // mark it failed, revert the pointer + reload.
+  if (v.id !== "baseline" && !preview) {
+    skinLsSet("skin.failed", { id: v.id, label: v.label });
+    const list = skinLs("skin.versions", []);
+    const hit = list.find((x) => x.id === v.id);
+    if (hit) {
+      hit.status = "failed";
+      skinLsSet("skin.versions", list);
+    }
+    revertSkin();
+  }
+  baselineOnly();
+};
+
+// A master-built skin arrived (SSE) → register it (so ?skin= preview + apply can find it).
+const skinVersionUrl = (id) => `${ORCH_URL}/presentations/${encodeURIComponent(id)}/skin.js`;
+const registerSkinVersion = (id, label) => {
+  if (!id) return;
+  const list = skinLs("skin.versions", []);
+  if (list.some((v) => v.id === id)) return;
+  list.push({ id, label: label || id, url: skinVersionUrl(id), status: "proposed", origin: "master" });
+  skinLsSet("skin.versions", list);
+};
+// Persisted decision log (localStorage) so a skin offer stays actionable ACROSS reloads until the
+// user decides, then leaves a read-only record. "Decided" = applied (it's the active skin) or
+// dismissed (logged here). The pending list itself is durable server-side (pending-skins.json).
+const skinDecisions = () => skinLs("skin.decisions", []);
+const recordSkinDecision = (id, label, decision) => {
+  const list = skinDecisions().filter((d) => d.id !== id);
+  list.push({ id, label: label || id, decision, ts: Date.now() });
+  while (list.length > 20) list.shift();
+  skinLsSet("skin.decisions", list);
+};
+const skinDecided = (id) => id === activeSkinId() || skinDecisions().some((d) => d.id === id);
+const skinOfferCard = (id, label) => {
+  for (const t of document.querySelectorAll("#may-thread .turn.skin-offer")) t.remove(); // only ONE offer at a time — a newer build supersedes the previous card (no pile-up)
+  const card = actionCard(t("skin.offer.title"), t("skin.offer.body", { name: label || id }));
+  const turn = card.closest(".turn");
+  if (turn) {
+    turn.classList.add("skin-offer");
+    turn.dataset.skin = id;
+  }
+  const row = el("div", "a-btns");
+  const view = el("button", "btn primary", t("skin.offer.view"));
+  const no = el("button", "btn secondary", t("common.dismiss"));
+  view.onclick = () => previewSkin(id, label);
+  no.onclick = () => dismissSkinOffer(id, label);
+  row.append(view, no);
+  card.append(row);
+};
+// A skin failed to load (it was reverted to baseline) → offer to RE-APPLY it first (a load
+// failure is often just transient — orchestrator restarting / cache miss), and only then to
+// repair it (orchestrator runs the repair-agent; the fixed version comes back as a skin offer).
+const skinFailedCard = (failed) => {
+  const card = actionCard(t("skin.failed.title"), t("skin.failed.body", { name: failed.label || failed.id }));
+  const row = el("div", "a-btns");
+  const retry = el("button", "btn primary", t("skins.btn.retry"));
+  const fix = el("button", "btn secondary", t("skin.failed.fix"));
+  const no = el("button", "btn secondary", t("common.dismiss"));
+  retry.onclick = () => previewSkin(failed.id, failed.label); // often a transient blip — just re-apply
+  fix.onclick = async () => {
+    fix.disabled = true;
+    no.disabled = true;
+    retry.disabled = true;
+    sysLine(t("skin.fixing"), "muted");
+    try {
+      await api("/skin/repair", { id: failed.id });
+    } catch (e) {
+      sysLine(t("skin.fixfail", { err: e }), "error");
+    }
+  };
+  no.onclick = () => card.closest(".turn")?.remove();
+  row.append(retry, fix, no);
+  card.append(row);
+};
+// The review frame is a whole shell in an iframe, so its own chat shows the same offer card and its own
+// skin list. There is only ever ONE review, owned by the top shell: a shell running inside a review hands every
+// "view this skin" / "drop this skin" to the shell that opened it instead of acting (or nesting) itself.
+const inSkinReview = () => !!previewSkinId() && window.parent !== window;
+const tellReviewHost = (op, id, label) => {
+  try {
+    window.parent.postMessage({ type: "pai-skin-review", op, id, label: label || id }, location.origin);
+  } catch {
+    /* best effort: a failure here must not stop what follows */
+  }
+};
+const closeSkinReview = () => {
+  if (S._review) {
+    S._review.ov.remove();
+    S._review = null;
+  }
+};
+/** Drop a skin offer: record it, clear its card, and close the review if that is the skin being reviewed. */
+const dismissSkinOffer = (id, label) => {
+  recordSkinDecision(id, label, "dismissed");
+  for (const t of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("#may-thread .turn.skin-offer")))
+    if (t.dataset.skin === id) t.remove();
+  if (inSkinReview()) {
+    tellReviewHost("dismiss", id, label);
+    return;
+  }
+  sysLine(t("skin.dismissed", { name: label || id }), "muted");
+  if (S._review && S._review.id === id) closeSkinReview();
+};
+window.addEventListener("message", (e) => {
+  const d = e.data;
+  if (!S._review || e.origin !== location.origin || e.source !== S._review.frame.contentWindow) return;
+  if (!d || d.type !== "pai-skin-review" || typeof d.id !== "string") return;
+  if (d.op === "open") previewSkin(d.id, typeof d.label === "string" ? d.label : d.id);
+  else if (d.op === "dismiss") dismissSkinOffer(d.id, typeof d.label === "string" ? d.label : d.id);
+  else if (d.op === "baseline") location.reload(); // the frame already moved the pointer to the original
+});
+// Preview a candidate skin in an isolated iframe shell (real apps + data, ?skin=) with an
+// Apply/Cancel bar. Apply is a kernel-gated owner signature (OS.confirm); only then does the
+// active pointer move. If the candidate were broken, Phase-3b-1 auto-revert still protects.
+const previewSkin = (id, label) => {
+  if (inSkinReview()) {
+    if (id !== previewSkinId()) tellReviewHost("open", id, label);
+    return;
+  } // already the skin on screen → nothing to open
+  if (S._review && S._review.id === id) return;
+  closeSkinReview(); // viewing another skin replaces the review, it never stacks
+  const ov = el("div", "skin-preview");
+  ov.setAttribute("style", "position:fixed;inset:0;z-index:2147483600;display:flex;flex-direction:column;background:#070b12");
+  const bar = el("div");
+  bar.setAttribute(
+    "style",
+    "display:flex;align-items:center;gap:12px;padding:10px 14px;background:#0f1726;color:#eaf0f8;border-bottom:1px solid rgba(255,255,255,0.12);font:600 14px/1.4 system-ui,sans-serif",
+  );
+  bar.append(el("span", null, t("skin.preview", { name: label || id })));
+  const btns = el("div", "a-btns");
+  btns.style.marginLeft = "auto";
+  const apply = el("button", "btn primary", t("common.apply"));
+  const cancel = el("button", "btn secondary", t("common.cancel"));
+  btns.append(cancel, apply);
+  bar.append(btns);
+  const frame = el("iframe");
+  frame.setAttribute("style", "flex:1;border:0;width:100%");
+  frame.src = `${location.pathname}?skin=${encodeURIComponent(id)}`;
+  ov.append(bar, frame);
+  document.body.append(ov);
+  S._review = { id, ov, frame };
+  cancel.onclick = closeSkinReview;
+  apply.onclick = async () => {
+    apply.disabled = true;
+    apply.textContent = "…";
+    const sig = await OS.confirm(t("skin.apply.title"), t("skin.apply.body", { name: label || id }), `apply-skin:${id}`);
+    if (!sig) {
+      apply.disabled = false;
+      apply.textContent = t("common.apply");
+      return;
+    }
+    skinLsSet("skin.active", id);
+    try {
+      sessionStorage.setItem("skin.attempts", "0");
+    } catch {
+      /* storage is unavailable (private mode, quota): go on without it */
+    }
+    await cacheSkinSrc(skinById(id)); // cache the source NOW so the very next boot loads it from local, not the network
+    recordSkinDecision(id, label, "applied"); // leave a read-only record + stop the offer re-appearing
+    try {
+      await api("/skin/applied", { id });
+    } catch (e) {
+      console.warn("[shell] could not tell the orchestrator which skin is applied", e);
+    } // tell the server so a redesign defaults to this skin
+    closeSkinReview();
+    location.reload(); // boot now loads the applied skin (3b-1 auto-revert guards the swap)
+  };
+};
+
+export const boot = async () => {
+  // Service worker is registered by the kernel (OS.boot), not here — the presentation owns
+  // none of the infra. See docs/design/shell-self-update.md.
+  // Load the active (or ?skin= preview) skin and wire it to this CORE's services; falls back
+  // to the dev baseline on failure. A master-built skin gets the same `core` contract.
+  await loadSkin();
+  const tick = () => {
+    const c = $("#clock");
+    if (c) c.textContent = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+  };
+  tick();
+  setInterval(tick, 20000);
+
+  // The command input is kernel-owned — we place it in the skin's compose row and handle
+  // what the typed text does (onSay). A regenerated skin can't drop/fake this surface.
+  OS.mountCommandBar($("#cmd-mount"), { onSubmit: onSay });
+  // Attach a file: 📎 button opens the picker; drag-drop onto the chat also works.
+  $("#attach-btn").addEventListener("click", () => $("#attach-input").click());
+  $("#attach-input").addEventListener("change", (e) => {
+    setPending([...(e.target.files || [])]);
+    e.target.value = "";
+  });
+  // Paste an image straight from the clipboard (e.g. a screenshot) → attach it like a picked file.
+  $("#say-input").addEventListener("paste", (e) => {
+    const imgs = [...(e.clipboardData?.items || [])]
+      .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+      .map((it) => it.getAsFile())
+      .filter(Boolean);
+    if (!imgs.length) return; // no image → let normal text paste through
+    e.preventDefault();
+    // Clipboard images usually arrive named "image.png" — stamp a unique name so repeated pastes don't collide.
+    const named = imgs.map(
+      (f, i) =>
+        new File(
+          [f],
+          f.name && f.name !== "image.png"
+            ? f.name
+            : `paste-${Date.now()}${imgs.length > 1 ? "-" + i : ""}.${f.type.split("/")[1] || "png"}`,
+          { type: f.type },
+        ),
+    );
+    setPending([...S.pendingFiles, ...named]);
+  });
+  $("#attach-clear").addEventListener("click", clearPending);
+  const may = $("#may");
+  const stop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  may.addEventListener("dragover", (e) => {
+    stop(e);
+    may.classList.add("drop");
+  });
+  may.addEventListener("dragleave", (e) => {
+    stop(e);
+    may.classList.remove("drop");
+  });
+  may.addEventListener("drop", (e) => {
+    stop(e);
+    may.classList.remove("drop");
+    setPending([...(e.dataTransfer?.files || [])]);
+  });
+  $("#tile-btn").addEventListener("click", toggleTile);
+  $("#apps-btn").addEventListener("click", toggleLauncher);
+  $("#files-btn").addEventListener("click", toggleFiles);
+  $("#activity-chip").addEventListener("click", toggleActivity);
+  // Máy panel tabs + status + conversation search (chat-frame mockup).
+  $("#tab-chat")?.addEventListener("click", () => showMayTab("chat"));
+  $("#tab-act")?.addEventListener("click", () => showMayTab("act"));
+  $("#may-search")?.addEventListener("click", toggleMaySearch);
+  $("#may-search-input")?.addEventListener("input", (e) => filterThread(e.target.value));
+  setMayStatus();
+  updateActBadge();
+  renderCtxChip();
+  window.addEventListener("resize", () => {
+    applyMaySize();
+    layoutChat();
+  });
+  $("#launcher-close").addEventListener("click", closeLauncher);
+  $("#launcher").addEventListener("click", (e) => {
+    if (e.target.id === "launcher") closeLauncher();
+  });
+  $("#files-close").addEventListener("click", closeFiles);
+  $("#files-upload").addEventListener("click", () => $("#files-upload-input").click());
+  $("#files-upload-input").addEventListener("change", (e) => {
+    const fs = [...(e.target.files || [])];
+    e.target.value = "";
+    uploadToFolder(fs);
+  });
+  $("#files").addEventListener("click", (e) => {
+    if (e.target.id === "files") closeFiles();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeLauncher();
+      closeFiles();
+      closeActivity();
+      closeNotifs();
+    }
+  });
+  document.addEventListener("click", (e) => {
+    if (!(/** @type {Element} */ (e.target).closest(".activity-wrap"))) closeActivity();
+    if (!(/** @type {Element} */ (e.target).closest(".notif-wrap"))) closeNotifs();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      S.chatUnseen = 0;
+      renderAttention();
+    }
+    sayPresence();
+  });
+  addEventListener("pagehide", () => {
+    try {
+      navigator.sendBeacon(ORCH_URL + "/presence", new Blob([JSON.stringify({ id: PAGE_ID, visible: false })], { type: "text/plain" }));
+    } catch {
+      /* best effort: the browser may refuse this, and nothing depends on it */
+    }
+  });
+  setInterval(() => {
+    if (!document.hidden) sayPresence();
+  }, 20000);
+  sayPresence();
+  $("#notif-ic")?.append(lineIcon(IC.bell));
+  $("#notif-btn")?.addEventListener("click", toggleNotifs);
+  $("#notif-readall")?.addEventListener("click", () => {
+    S.notifFresh = new Set();
+    markNotifsRead().then(renderNotifs);
+  });
+  loadNotifs();
+  $("#may-hide").addEventListener("click", () => {
+    if (isPhone()) {
+      document.getElementById("os").classList.remove("chat-open");
+      return;
+    }
+    S.shell.dock = "hidden";
+    S.skin.applyChrome();
+    applyMotion();
+    afterDockChange();
+    if (S._shellId) shellCommit([{ kind: "patch", id: S._shellId, patch: { dock: "hidden" } }]).catch(() => {});
+  });
+  $("#may-show").addEventListener("click", () => {
+    if (isPhone()) {
+      document.getElementById("os").classList.add("chat-open");
+      chatToEnd();
+      return;
+    }
+    S.shell.dock = "right";
+    S.skin.applyChrome();
+    applyMotion();
+    afterDockChange();
+    chatToEnd();
+    if (S._shellId) shellCommit([{ kind: "patch", id: S._shellId, patch: { dock: "right" } }]).catch(() => {});
+  });
+  $("#may-settings").addEventListener("click", openChatSettings);
+  showModelName();
+  observeRail(); // CORE Settings button at the bottom of the rail, re-asserted across skin re-renders
+  setupScrollEnd(); // "scroll to latest" button when the chat thread is scrolled up
+  applyPhoneClass(); // narrow/touch → phone mode (window-manager off, full-screen apps, chat overlay)
+  window.matchMedia("(max-width: 640px)").addEventListener("change", applyPhoneClass);
+
+  // The presentation has booted: its chrome is on the page and its controls are wired. Tell the kernel NOW.
+  // Everything below waits on the orchestrator (shell state, history, restoring apps, the skin list); the
+  // signal used to come after all of it, so on a slow connection the kernel's 10-second health check
+  // decided the interface had crashed, reverted it, and ended in safe mode (AUDIT.md B25). A slow or absent
+  // network is not a broken interface.
+  OS.ready();
+
+  // (No pairing here: the kernel signed this page in before it loaded the presentation — the first device is
+  // paired there, a later one types its code there. A second attempt from here did nothing for a paired
+  // device, and from a headless check of the OS's own it announced "a new device wants to pair" to every
+  // screen of the owner, over the app being checked.)
+  subscribe();
+  // Network-dependent boot: wrapped so being offline never looks like a presentation fault.
+  try {
+    await loadShellId();
+    await refreshShell();
+    await adoptBrowserDefaults();
+    try {
+      S.activity = (await api("/activity")).items || [];
+      renderActivity();
+      afterActivityChange();
+    } catch {
+      /* the orchestrator is unreachable or refused: what is on screen stays as it is */
+    }
+    await restoreSession();
+    const had = await loadHistory();
+    if (!had) sysLine(t("boot.ready"), "muted");
+    pinChatEndAtBoot();
+  } catch {
+    sysLine(t("boot.offline"), "error");
+  }
+  // AFTER history (so the approval card lands at the BOTTOM, visible) and OUTSIDE the try (so a boot
+  // hiccup above never skips it) — re-show any app/service awaiting the owner's signature.
+  await surfacePending();
+  setupMayResize(); // the chat panel is drag-resizable (remembers its size)
+  afterDockChange(); // dock class + remembered size + the panel floating over the stage
+  chatObserver?.observe($("#may"));
+  // Review/diagnose hook: open ANY installed app as a window by id (incl. widget-only apps that
+  // are hidden from the launcher), with full handlers (net/ai mediated). Used by the headless
+  // review harness so the OS can self-check functional bugs, not just visual/crash ones.
+  /** @type {any} */ (window).__openAppById = (id, opts) => {
+    S._reviewCap = opts && opts.capture ? [] : null;
+    return openAppById(id, opts && opts.bust);
+  };
+  /** @type {any} */ (window).__reviewCapture = () => S._reviewCap;
+  // A tapped notification opens its app: from the service worker when a page is already open, or as
+  // ?open=<app id> when the tap had to open the OS.
+  if ("serviceWorker" in navigator)
+    navigator.serviceWorker.addEventListener("message", (e) => {
+      if (e.data && e.data.type === "open-app" && e.data.app) openAppById(String(e.data.app));
+    });
+  const openParam = new URLSearchParams(location.search).get("open");
+  if (openParam) {
+    history.replaceState(null, "", location.pathname);
+    openAppById(openParam);
+  }
+  pushRefresh();
+  // A skin that broke last boot (reverted to baseline) → offer to repair it, once.
+  const failedSkin = skinLs("skin.failed", null);
+  if (failedSkin && failedSkin.id) {
+    skinLsSet("skin.failed", null);
+    skinFailedCard(failedSkin);
+  }
+  // Discover skins built while we were away (SSE `skin` missed during a minutes-long build /
+  // connection drop) → register them so the skin list in Settings lists them, and drop a one-time "new skin
+  // ready" notice. Restoring/changing/retrying a skin now all live in that list, not scattered cards.
+  try {
+    const r = await api("/skins");
+    const pending = r.ok ? r.pending || [] : []; // newest-first
+    for (const s of pending) if (s.id) registerSkinVersion(s.id, s.label); // register all so the skin list in Settings lists them
+    // Offer ONLY the latest build, and only while it is undecided. Not "the latest undecided one": that
+    // walked back through the list, so deciding the newest dug up an older forgotten build on the next
+    // reload, and the one after it on the reload after that. Older builds stay in the skin list in Settings.
+    const newest = pending.find((s) => s.id);
+    if (newest && !skinDecided(newest.id)) skinOfferCard(newest.id, newest.label);
+    // Decisions are tracked in localStorage (to filter resolved offers) but NOT re-printed every boot —
+    // that stacked up and ate the chat. The dismiss action still shows a one-off line in the moment.
+  } catch {
+    /* storage is unavailable (private mode, quota): go on without it */
+  }
+};
+
+// Restore the chat thread: the NEWEST utterances in chronological order (via /shell/history —
+// NOT /shell/query, which returns the OLDEST 30 and froze the thread on the first turns).
+const loadHistory = async () => {
+  try {
+    const r = await api("/shell/history");
+    if (!r.ok || !r.items.length) return false;
+    for (const e of r.items) {
+      if (e.data.design_id)
+        designCard(e.data.design_id, e.data.design_name, e.created_at); // persisted design card
+      else if (Array.isArray(e.data.sources) && e.data.sources.length)
+        renderResearch(e.data.text || "", e.data.sources, e.data.research_secs, e.created_at); // persisted research answer
+      else
+        bubble(
+          e.data.role === "user" ? "user" : "os",
+          e.data.text || "",
+          e.created_at,
+          (e.data.files || []).map((f) => ({
+            name: f.name,
+            mime: f.mime,
+            src: f.id ? `${ORCH_URL}/file/blob/${encodeURIComponent(f.id)}` : null,
+          })),
+        );
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// shell entity id (for patching settings) — fetch from a dedicated query
+const loadShellId = async () => {
+  try {
+    const r = await shellQuery({ type: "shell", limit: 1 });
+    if (r.ok && r.items[0]) S._shellId = r.items[0].id;
+  } catch {
+    /* the orchestrator is unreachable or refused: what is on screen stays as it is */
+  }
+};
+
+boot();

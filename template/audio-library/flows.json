@@ -1,0 +1,38 @@
+{
+  "app": "audio-library",
+  "summary": "End-to-end smoke of the external-bucket capability: list the library, read control JSON, stream one track, write back state.",
+  "bucket": "audio-library",
+  "flows": [
+    {
+      "id": "load-library",
+      "title": "Build the library from the bucket",
+      "steps": [
+        { "op": "bucket.list", "prefix": "audio/", "expect": "on-event {source:'bucket',op:'list',ok:true,keys:[...]} — the track list" },
+        { "op": "bucket.get", "key": "meta/library.json", "expect": "on-event {source:'bucket',op:'get',ok:true,body:'<json <=256KB>'} — titles/metadata" },
+        { "render": "a <ul> of track rows, each a click action 'play' carrying its data-key" }
+      ]
+    },
+    {
+      "id": "play-track",
+      "title": "Stream one track (bytes never cross WASM)",
+      "steps": [
+        { "ui": "click a track row", "action": "play", "values": { "data-key": "audio/<id>.m4a" } },
+        { "render": "a <video> media node a={\"bucket-key\":\"audio/<id>.m4a\",\"controls\":\"true\"}" },
+        { "shell": "resolves bucket-key → GET /bucket/audio-library/audio-library/media?key=... (Range-streamed 206)" }
+      ]
+    },
+    {
+      "id": "write-back-state",
+      "title": "Persist the last-played track",
+      "steps": [
+        { "op": "bucket.put", "key": "meta/state.json", "content": "{\"lastPlayed\":\"audio/<id>.m4a\"}", "content-type": "application/json", "note": "key is inside the declared write prefix; a key outside write=[...] is rejected host-side" },
+        { "expect": "on-event {source:'bucket',op:'put',ok:true}" }
+      ]
+    }
+  ],
+  "prerequisites": [
+    "Owner has device-signed-registered bucket id 'audio-library' (POST /bucket/register).",
+    "Vault (~/.config/pai-os/secrets.json) holds AUDIO_LIBRARY_R2_ACCESS_KEY + AUDIO_LIBRARY_R2_SECRET_KEY.",
+    "Owner approved the app's [capabilities.bucket] at publish (sensitive → device-sign)."
+  ]
+}

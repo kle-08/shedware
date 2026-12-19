@@ -1,0 +1,2 @@
+- when: airplane.on
+  risk: safe

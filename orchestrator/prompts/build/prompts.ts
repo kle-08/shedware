@@ -1,0 +1,68 @@
+// Every prompt handed to the build agent starts here: agentPrompt picks the one for the request and adds the
+// shared blocks; resumePrompt continues a build. The text lives in the files next to this one, by kind.
+// English text for a model. prompt-snapshot-test.mjs pins the rendered output.
+// Next (step 4.3, changes behaviour, gated): per-capability reference moved to files the agent reads on demand.
+import { styleBlock } from "../../master/owner-style.mjs";
+import {
+  ICON_INSTRUCTION,
+  wantsIcon,
+  SELF_TEST_INSTRUCTION,
+  DEVLOG_INSTRUCTION,
+  priorAttemptsBlock,
+  apiDocsBlock,
+  connectorBlock,
+} from "./blocks.ts";
+import { modifyPrompt, canvasPrompt, cardPrompt } from "./rust-other.ts";
+import { viewPrompt } from "./rust-view.ts";
+
+// modifyPrompt only when we actually seeded the current source to edit; otherwise
+// (e.g. app not in this DB, source not persisted) build fresh from the request.
+export const agentPrompt = (spec: any) => {
+  // ICON_INSTRUCTION (write icon.svg) is auto-added to CREATE builds. A MODIFY normally PRESERVES the prior
+  // icon (pipeline: prevIcon), so it isn't repeated — EXCEPT when the change is ABOUT the icon: then the agent
+  // must author a fresh icon.svg, else an app that never had one (no prevIcon) stays on the T/R text fallback.
+  const modifyWantsIcon = wantsIcon(spec);
+  const base =
+    spec.isModify && spec.seedSrc
+      ? modifyPrompt(spec) + (modifyWantsIcon ? ICON_INSTRUCTION : "")
+      : (spec.canvas ? canvasPrompt(spec) : spec.view ? viewPrompt(spec) : cardPrompt(spec)) + ICON_INSTRUCTION;
+  return (
+    base +
+    connectorBlock(spec.connectorTools) +
+    apiDocsBlock(spec.apiDocs) +
+    styleBlock(spec.ownerStyle) +
+    SELF_TEST_INSTRUCTION +
+    DEVLOG_INSTRUCTION +
+    (spec.devMemory ? "\n\n" + priorAttemptsBlock(spec.devMemory) : "")
+  );
+};
+
+export const resumePrompt = (spec: any, worktree: any) => {
+  const src = spec.runtime === "js" ? "src/app.js" : "src/lib.rs";
+  return (
+    [
+      `You built this app earlier in this conversation: version ${spec.resume.version}, which was published.`,
+      `The user now asks for a FURTHER change. You are in a FRESH working copy of the published app at a NEW`,
+      `path: ${worktree} — the earlier directory no longer exists, so use the files here. They can differ`,
+      `slightly from what you last wrote (automatic repair rounds may have run after you finished), so READ`,
+      `${src} again before editing.`,
+      ``,
+      `NEW REQUEST — make the smallest change that satisfies it, keeping everything else as it is:`,
+      `"${spec.changeText}"`,
+      ``,
+      `All the rules you were given for this app still apply (same files only, keep every capability and`,
+      `import, keep flows.json passing and extend it for what you change, no rewrite). In manifest.toml set`,
+      `version "${spec.version}" and keep id "${spec.id}".`,
+    ].join("\n") +
+    connectorBlock(spec.connectorTools) +
+    apiDocsBlock(spec.apiDocs) +
+    styleBlock(spec.ownerStyle)
+  ); // re-stated: a rule may have been added since the session began
+};
+
+export * from "./blocks.ts";
+export * from "./guidance.ts";
+export * from "./widget.ts";
+export * from "./rust-view.ts";
+export * from "./rust-other.ts";
+export * from "./js.ts";

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pai:os/tokens.schema.json",
+  "title": "System style tokens",
+  "description": "Validates the parsed form of system/config/tokens.toml (spec 5.5). Enforces a minimum font size and radius/spacing floors; the app style layer may not override these (checked at M5).",
+  "type": "object",
+  "required": ["mode", "color", "font", "spacing", "radius"],
+  "additionalProperties": false,
+  "properties": {
+    "mode": { "enum": ["light", "dark"] },
+    "color": {
+      "type": "object",
+      "required": ["bg", "fg", "accent"],
+      "additionalProperties": { "$ref": "#/$defs/hex" },
+      "properties": {
+        "bg": { "$ref": "#/$defs/hex" },
+        "fg": { "$ref": "#/$defs/hex" },
+        "accent": { "$ref": "#/$defs/hex" }
+      }
+    },
+    "font": {
+      "type": "object",
+      "required": ["family", "base_size", "scale"],
+      "additionalProperties": false,
+      "properties": {
+        "family": { "type": "string", "minLength": 1 },
+        "base_size": { "type": "integer", "minimum": 12, "maximum": 32 },
+        "scale": { "type": "number", "minimum": 1.0, "maximum": 2.0 }
+      }
+    },
+    "spacing": {
+      "type": "object",
+      "required": ["unit"],
+      "additionalProperties": false,
+      "properties": {
+        "unit": { "type": "integer", "minimum": 2, "maximum": 16 }
+      }
+    },
+    "radius": {
+      "type": "object",
+      "required": ["base"],
+      "additionalProperties": false,
+      "properties": {
+        "base": { "type": "integer", "minimum": 0, "maximum": 32 }
+      }
+    }
+  },
+  "$defs": {
+    "hex": {
+      "type": "string",
+      "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$"
+    }
+  }
+}

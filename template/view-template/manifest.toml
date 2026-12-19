@@ -1,0 +1,8 @@
+id = "view-template"
+name = { en = "View starter", vi = "Khởi tạo view" }
+version = "0.1.0"
+tier = "view"
+
+[capabilities]
+storage = "own"
+notify = false

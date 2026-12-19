@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pai:os/entity.schema.json",
+  "title": "Entity envelope (entity-layer E0)",
+  "description": "The minimal shared envelope for every entity. The core never interprets `data` — its shape is defined by the type's json_schema in the registry. Same envelope across all domains (docs/design/entity-layer.md 2.1).",
+  "type": "object",
+  "required": ["id", "type", "type_version", "data", "provenance", "status", "created_at", "updated_at"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^ent_[0-9A-Za-z]{26}$"
+    },
+    "type": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$"
+    },
+    "type_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "data": {
+      "type": "object"
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["rel", "to"],
+        "additionalProperties": false,
+        "properties": {
+          "rel": { "type": "string", "minLength": 1 },
+          "to": { "type": "string", "pattern": "^ent_[0-9A-Za-z]{26}$" }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "required": ["created_by"],
+      "additionalProperties": false,
+      "properties": {
+        "created_by": {
+          "type": "string",
+          "pattern": "^(owner|master|app:[a-z0-9][a-z0-9-]*|adapter:[a-z0-9][a-z0-9-]*)$"
+        }
+      }
+    },
+    "status": {
+      "enum": ["active", "archived"]
+    },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}
