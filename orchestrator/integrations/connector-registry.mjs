@@ -1,4 +1,4 @@
-// Connector REGISTRATION + vault resolve (docs/connector.md) — the generalization of buckets.mjs from "one
+// Connector REGISTRATION + vault resolve (docs/design/connector.md) — the generalization of buckets.mjs from "one
 // R2 bucket" to "any owner-authorized external service API". A record (orchestrator/registry/connectors.json)
 // names a service an app may reach: base_url + an OAuth2 auth block whose secret_refs are vault KEY NAMES
 // (never the tokens). Secrets resolve at CALL time, server-side, and never enter the registry, bundle, app,

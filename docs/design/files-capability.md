@@ -1,3 +1,6 @@
+> **Replaced on 2026-12-19 by [`docs/capabilities.md`](../capabilities.md) ("What an app can be granted"), written from the code.** This page was
+> first written 2026-11-16 and is kept as it was: parts of it are out of date (file names, limits, what is built).
+
 # `files` capability — host-mediated blob storage
 
 Apps store binary/large content (images, exports, caches) that doesn't fit the

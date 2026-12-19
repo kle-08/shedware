@@ -1,4 +1,4 @@
-// Connectors (docs/connector.md): external services an app reaches only through the OS. Registration is owner-signed; each call is checked against the app's declared connector capability.
+// Connectors (docs/design/connector.md): external services an app reaches only through the OS. Registration is owner-signed; each call is checked against the app's declared connector capability.
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3).
 import { rowCaps } from "../lib/app-caps.ts";
 import type { CoreDeps } from "../types/os.ts";
@@ -42,7 +42,7 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
 const DEVICE_PUB = paths.state("PAI_DEVICE_PUB", "device.pub");
 
 export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx }: Deps) => {
-  // connector (docs/connector.md): OS-mediated external service. Resolve the app's declared connector cap,
+  // connector (docs/design/connector.md): OS-mediated external service. Resolve the app's declared connector cap,
   // match the requested id, route to the registered backend (MCP first, then OAuth-HTTP), enforcing the app's
   // allow (intersected server-side with the registry allow). Creds/token stay in the vault; the app never sees
   // them. Dev-bootstrap the registry (registry/mcp.json or connectors.json) + vault secrets; an owner-signed
@@ -63,7 +63,7 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
     if (!cap) return { error: tx("err.connector.only", { list: grants.map((g) => `"${g.name}"`).join(", ") }) };
     return { cap };
   };
-  // ── Connector registration from inside the product (docs/connector.md) ─────────────────────────
+  // ── Connector registration from inside the product (docs/design/connector.md) ─────────────────────────
   // Only the HTTP transport (a remote MCP server): no code runs on this machine, so the owner's signature
   // over the record (host + auth secret NAME + allowed tools) is the whole gate. A stdio connector runs a
   // local command and stays a deliberate, hands-on registration (registry file), never proposed here.

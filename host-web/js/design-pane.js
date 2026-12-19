@@ -164,7 +164,7 @@ const promoteDesign = async (id, btn) => {
 
 // Phone mode (narrow/touch): below this width the desktop window-manager is OFF and the layout goes
 // full-screen / home-first (apps fill the screen, chat is an overlay). CSS keys off `.phone` on #os; JS
-// guards key off isPhone(). One codebase — see docs/phone-mode.md.
+// guards key off isPhone(). One codebase — see docs/design/phone-mode.md.
 export const isPhone = () => window.matchMedia("(max-width: 640px)").matches;
 
 export const applyPhoneClass = () => {

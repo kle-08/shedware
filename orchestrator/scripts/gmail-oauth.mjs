@@ -1,4 +1,4 @@
-// One-time Gmail OAuth bootstrap for the `gmail` connector (docs/connector.md).
+// One-time Gmail OAuth bootstrap for the `gmail` connector (docs/design/connector.md).
 //
 // Run ONCE by the owner to authorize the OS to read + send mail on their behalf:
 //   GMAIL_CLIENT_SECRET=… node orchestrator/scripts/gmail-oauth.mjs <client_id>

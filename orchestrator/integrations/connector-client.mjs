@@ -1,5 +1,5 @@
 import { safeConnectorPath } from "./connector-registry.mjs";
-// OAuth2 HTTP client for the connector cap (docs/connector.md). Injects the owner's bearer token into a call
+// OAuth2 HTTP client for the connector cap (docs/design/connector.md). Injects the owner's bearer token into a call
 // to a registered service; on a 401 (expired token) it refreshes the access token ONCE and retries — never
 // in a loop. The access/refresh tokens are never logged and never put in a value returned to the app (errors
 // are generic). Allow-enforcement lives in the server (registry allow ∩ app allow) BEFORE this is called.

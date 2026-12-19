@@ -1,3 +1,6 @@
+> **Replaced on 2026-12-19 by [`docs/shell.md`](../shell.md) ("The shell"), written from the code.** This page was
+> first written 2026-11-18 and is kept as it was: parts of it are out of date (file names, limits, what is built).
+
 # Skin runtime (nạp / cache / an toàn cho "mặt tiền" OS regen được)
 
 Chi tiết runtime của skin — bổ sung cho [design/shell-self-update.md](design/shell-self-update.md) (S5, mô hình

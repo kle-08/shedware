@@ -325,7 +325,7 @@ export const createBuildFlow = ({
         // noisy vision gate (which is what thrashed the weather app into deleting its net). The
         // probe RUNS it and checks did-it-call-net / 2xx / error-state / blank against the
         // published caps; the triggered modify runs buildVerify's capture-fed probe loop (real
-        // response body fed back + "don't delete net" guard + restore-on-fail). See self-check.md.
+        // response body fed back + "don't delete net" guard + restore-on-fail). See docs/design/self-check.md.
         const expect = { net: !!appCaps.net, ai: !!appCaps.ai };
         let ff: any = await probeFunctional(id, expect);
         let round = 0;

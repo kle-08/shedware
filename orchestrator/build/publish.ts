@@ -182,7 +182,7 @@ export const regenWebRegistry = () => {
 // or "fixed" a bug by deleting the feature and showing a "not supported" message. Compile/import/
 // fuzz checks can't see that; only RUNNING it can. The probe runs the app headless, captures what
 // it actually did (net response body + rendered UI text), and feeds that reality back to the agent
-// so it debugs from observation, not a blind guess. See docs/self-check.md.
+// so it debugs from observation, not a blind guess. See docs/design/self-check.md.
 
 export const probeInstall = (spec: any, bundleDir: any, sums: any) => installToWeb(spec, bundleDir, sums, { agent: signAs("agent", sums) });
 

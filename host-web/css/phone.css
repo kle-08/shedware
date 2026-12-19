@@ -1,5 +1,5 @@
 /* ── Phone mode (narrow/touch) — CORE responsive. Window-manager OFF, apps full-screen, chat = overlay,
-   Home is default. One codebase: app.js toggles `.phone` on #os via matchMedia. Spec: docs/phone-mode.md.
+   Home is default. One codebase: app.js toggles `.phone` on #os via matchMedia. Spec: docs/design/phone-mode.md.
    MUST use #id + !important: the @media(max-width:720px) reflow above and skins both style #rail/#may/#ws
    with #id !important rules that otherwise beat a plain `.os.phone .rail` class selector (same reason the
    .may / #rail !important rules above exist). Keep these authoritative over that older narrow layer. ── */

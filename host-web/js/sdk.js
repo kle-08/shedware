@@ -14,7 +14,7 @@ let widgetBox = null; // {name,w,h} — the fixed tile this widget was given (wi
 let widgetMode = false; // when mounted as a compact widget tile, clip overflow (no scrollbars)
 // Probe mode: during a headless review/repair run the shell asks the app to also post the
 // rendered text (the view lives in this opaque-origin iframe, so the shell can't read it
-// otherwise). Off in normal use — zero overhead/behaviour change; see docs/self-check.md.
+// otherwise). Off in normal use — zero overhead/behaviour change; see docs/design/self-check.md.
 let captureMode = false;
 let hostPost = null;
 
@@ -1607,7 +1607,7 @@ export async function start(d, post) {
     imports["pai:os/player"] = playerImpl;
   }
 
-  // Host-mediated external-service access (docs/connector.md). Async like net/bucket: request() returns a
+  // Host-mediated external-service access (docs/design/connector.md). Async like net/bucket: request() returns a
   // request-id; the shell routes to the connector's registered backend (MCP server or OAuth HTTP), enforces
   // the allowed tools/ops server-side, and posts back "connector-result" → on-event {source:"connector"}.
   if (caps.connector) {

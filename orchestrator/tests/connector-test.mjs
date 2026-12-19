@@ -1,4 +1,4 @@
-// Tests for the connector cap's core (docs/connector.md): OAuth refresh-on-401 (once, no loop), allow
+// Tests for the connector cap's core (docs/design/connector.md): OAuth refresh-on-401 (once, no loop), allow
 // enforcement, registry normalize/hash, and that tokens never leak into a returned value. All HTTP is MOCKED
 // (no real network — like bucket/playtest tests). Run: node orchestrator/tests/connector-test.mjs
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard

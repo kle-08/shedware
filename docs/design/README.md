@@ -24,3 +24,14 @@ built in. Half are in Vietnamese.
 | [media.md](media.md) | 2026-11-21 | In part |
 | [external-bucket.md](external-bucket.md) | 2026-11-26 | Yes; one statement about writing is wrong today (see its banner) |
 | [player.md](player.md) | 2026-11-27 | Yes |
+
+## Pages a newer one replaced
+
+Kept as they were; each says at its top which page replaced it.
+
+| Page | Replaced by |
+|---|---|
+| [widget-system.md](widget-system.md), [skin-runtime.md](skin-runtime.md), [phone-mode.md](phone-mode.md) | [`../shell.md`](../shell.md) |
+| [net-capability.md](net-capability.md), [net-post.md](net-post.md), [files-capability.md](files-capability.md), [file-upload.md](file-upload.md), [connector.md](connector.md) | [`../capabilities.md`](../capabilities.md) |
+| [self-check.md](self-check.md) | [`../build.md`](../build.md) |
+

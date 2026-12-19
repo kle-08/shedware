@@ -1,3 +1,6 @@
+> **Replaced on 2026-12-19 by [`docs/capabilities.md`](../capabilities.md) ("What an app can be granted"), written from the code.** This page was
+> first written 2026-11-28 and is kept as it was: parts of it are out of date (file names, limits, what is built).
+
 # Capability: `connector` — OS-mediated access to the owner's authorized external services
 
 ## Goal

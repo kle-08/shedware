@@ -104,7 +104,7 @@ Not enforced, and the largest things to know:
 | A session is not enough to add a device | ✔ since 2026-12-18 | The pairing code is shown only by `POST /devices/code`, against a paired device's signature made on the owner's click in the kernel's dialog. The event and the notice that announce a pairing request do not carry it. Before, any session could read the code and add a key of its own (S29). `tests/access-test`, `e2e/pairing`. The code is also printed in the orchestrator's log, for whoever has the machine |
 | A signature approves exactly one action | ✔ | It carries its time, is good for five minutes and is accepted once, by its time and bytes (`security/devices.ts` `verifyDevice`; `access-test`). The used list is in memory: a restart within the five minutes forgets it. `purge:all` is a constant message, bound only to its time |
 | The shell only signs after the owner's gesture | ✘ | The kernel's dialog ignores a click made by script, but the signing function is exported to the whole shell, and a skin runs in the same page (section 10) |
-| An installed bundle is the bundle that was signed | ◐ | The shell checks the signature over the bundle's checksum file; it does not check each file against those checksums |
+| An installed bundle is the bundle that was signed | ◐ | The shell checks the signature over the bundle's checksum file (`host-web/js/verify.js`). It does not check each file against those checksums. And `manifest.json`, where the shell reads an app's capabilities, is written at install and is not in the checksum file at all: the signature does not cover the list of grants the shell enforces. (The server's handlers read the capabilities from the registry row, not from that file.) |
 | Pairing cannot be blocked by a stranger | ✘ | Five wrong codes from anyone who reaches the port lock pairing for ten minutes, and can be repeated; a flood of session challenges clears the pending ones |
 | Spending and approval-like settings need a signature | ✘ | A session alone approves a recurring task, sets the picture budget (up to 1000 USD) and the models, approves a context pack, reverts an app |
 
@@ -186,11 +186,12 @@ has no `podman`: the tier does not exist there.
 2. A cage with the network on reaches loopback and abstract sockets (section 2).
 3. A scheduled run is isolated by its imports, not by the system; its memory is not capped (section 6).
 4. A service's code runs before it is approved, on a network where it reaches the other services (section 9).
-5. Media tokens: one secret for three kinds, an expiry that is not checked to be a number (section 7).
-6. Pairing can be locked by anyone who reaches the port (section 4).
-7. Budget, models and task approval need only a session (section 4).
-8. The frame can send GETs to any orchestrator path; the export's `<style>` can be closed (section 1).
-9. A turn that carries untrusted content dispatches every action (section 5): stated, not gated.
-10. The build agent holds a copy of the model sign-in, and the file reader can read it (section 2).
-11. Every master turn may be kept by the model CLI under its own folder, pictures included: its calls do not
+5. The shell does not check an installed app's files, or its list of grants, against what was signed (section 4).
+6. Media tokens: one secret for three kinds, an expiry that is not checked to be a number (section 7).
+7. Pairing can be locked by anyone who reaches the port (section 4).
+8. Budget, models and task approval need only a session (section 4).
+9. The frame can send GETs to any orchestrator path; the export's `<style>` can be closed (section 1).
+10. A turn that carries untrusted content dispatches every action (section 5): stated, not gated.
+11. The build agent holds a copy of the model sign-in, and the file reader can read it (section 2).
+12. Every master turn may be kept by the model CLI under its own folder, pictures included: its calls do not
     pass `--no-session-persistence`. Not confirmed either way.

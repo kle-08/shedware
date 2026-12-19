@@ -154,7 +154,7 @@ interface net {
   request: func(req: string) -> result<string, string>;
 }
 
-/// Host-mediated blob storage (capability `files`; see docs/files-capability.md).
+/// Host-mediated blob storage (capability `files`; see docs/design/files-capability.md).
 /// The app NEVER touches R2 or a key — it asks, the host (orchestrator) performs the
 /// op against the app's OWN private namespace (keys are stored under apps/<id>/, the
 /// host derives the prefix from the caller's identity — the app cannot name another
@@ -232,7 +232,7 @@ interface player {
   stop: func() -> result<_, string>;
 }
 
-/// OS-mediated access to an owner-registered external service (capability `connector`; docs/connector.md).
+/// OS-mediated access to an owner-registered external service (capability `connector`; docs/design/connector.md).
 /// One generic async op, shaped by the connector's backend. ASYNC like net/bucket: returns a request-id;
 /// the result arrives via on-event {"source":"connector","id":...,"ok":bool,"result"|"body"|"error":...}.
 /// `op` is a JSON object:

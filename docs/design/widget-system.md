@@ -1,3 +1,6 @@
+> **Replaced on 2026-12-19 by [`docs/shell.md`](../shell.md) ("The shell"), written from the code.** This page was
+> first written 2026-11-18 and is kept as it was: parts of it are out of date (file names, limits, what is built).
+
 # Widget system (home tiles: lăng kính dữ liệu + mini-app)
 
 Tài liệu hoá widget (trước đây tản trong `host-web/js/{app,skin,sdk}.js`). Widget = **ô nhỏ trên

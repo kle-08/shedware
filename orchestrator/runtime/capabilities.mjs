@@ -52,7 +52,7 @@ export const CAPABILITIES = [
   // element in-iframe (play/pause/seek) and forwards playback events; the media BYTES are already gated
   // by the files/bucket cap that holds the key. A plain [capabilities.player] declaration grants it.
   { name: "player", import: "pai:os/player@0.1.0", granted: (c) => !!c.player },
-  // connector: OS-mediated access to an OWNER-REGISTERED external service (docs/connector.md) — an MCP
+  // connector: OS-mediated access to an OWNER-REGISTERED external service (docs/design/connector.md) — an MCP
   // server (first-party or an aggregator) or an OAuth HTTP API the app names in its manifest. SENSITIVE —
   // the owner approves at publish. Tokens/creds live in the vault and never reach the app; the app only
   // names a connector id + (optionally) narrows which tools it may call.

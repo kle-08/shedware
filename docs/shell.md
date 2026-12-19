@@ -1,0 +1,380 @@
+# The shell
+
+The shell is the page the owner opens in a browser. It draws the screen (workspaces, tiles, app windows, the
+chat panel, Settings), runs each app in a sandboxed frame, and talks to the orchestrator, the server that holds
+the data and runs the model. It is JavaScript modules with JSDoc types and no build step: `host-web/index.html`
+loads `host-web/js/boot.js`, and the browser loads the rest by `import`. This page describes the code as it is.
+
+## 1. Where it is served from, and how it reaches the orchestrator
+
+### The web server: `host-web/serve.mjs`
+
+`node host-web/serve.mjs [port]` serves the shell on port 8787 by default, on `127.0.0.1` unless `HOST` says
+otherwise. `isServed` decides what is served; everything else is answered 404:
+
+- top-level files: `index.html`, `favicon.ico`, `manifest.webmanifest`, `sw.js`, `sandbox-probe.html`,
+  `sandbox-probe-worker.html`;
+- folders: `apps`, `css`, `js`, `icons`, `keys`, `system`; under `keys` only a file directly inside it whose
+  name ends in `.pub`. A path with a part that starts with a dot or contains a backslash is refused.
+
+Tests, tools and notes in `host-web/` are not in the list, so they are not served. `apps`, `keys` and `system`
+are written by the orchestrator; when `PAI_WEB_DIR` is set they are read from that folder, so a test server
+shows its own apps and keys.
+
+HTML answers carry a Content-Security-Policy built by `cspFor` from the request's `Host` header (`hostOf`
+accepts only a plain host name or address; anything else gets a `'self'`-only policy). `connect-src` and
+`script-src` allow the page's origin and the same host on any port: the orchestrator is on the same host, so
+it is reachable; another host is not. `script-src` allows one inline script, by its SHA-256 hash: the frame
+bootstrap `FRAME_BOOT` from `js/frame-boot.js`. `img-src` allows `data:`, `blob:`, the same host and any
+`https:` address. An app frame is a `srcdoc` frame and inherits this policy; `frameDoc` in `js/sandbox.js`
+writes its own stricter one.
+
+The hash is computed once, when the server starts. If `js/frame-boot.js` or `serve.mjs` changes after that
+(`staleSince`), a request for `index.html` gets a 503 page titled "Restart the web server" instead of the
+shell. Without it the browser would block the bootstrap of every app frame with no visible error.
+
+### The orchestrator's address and the session: `js/device.js`, `js/session.js`
+
+The address is `localStorage.orchUrl` if set, otherwise the page's protocol and host name with port 8790. The
+same expression is written in `js/kernel.js` (`ORCH_URL`), `js/api.js`, `js/session.js` and `js/safe-url.js`.
+`OS.api(path, body)` in `kernel.js` is the call helper: a GET, or a JSON POST when a body is given, that gives
+up after 180 seconds.
+
+There is no password. Each browser holds a device key: an Ed25519 key pair in IndexedDB (database
+`pai-os-device`) whose private key cannot be exported. `deviceSign(message)` signs `"<message>\n<time>"` and
+returns `"<time in ms>.<base64 signature>"`.
+
+`session.js` replaces `window.fetch` for requests to the orchestrator. To open a session it posts to
+`/session/challenge`, signs `session:<nonce>`, and posts the signature to `/session/open`. The answer holds a
+token, sent from then on as `authorization: Bearer <token>`. Opening a session also sets the `pai_session`
+cookie, which carries what cannot set a header: images, the event stream and beacons. A 401 answer opens a
+session again and repeats the request once.
+
+Before the screen is drawn, `sessionGate` reads `/health` and returns `ok` (signed in), `open` (nothing is
+paired yet, or the orchestrator reports `auth: false`), `offline` (no answer) or `locked` (a session is needed
+and this device is not paired). Only `locked` stops the shell: the pairing screen is shown instead.
+
+### Pairing a device
+
+Pairing registers a device's public key with the orchestrator (`pairDevice` posts it to `/pair`). The first
+device is accepted as it is. A later device needs a one-time code.
+
+- On the new device, `lockedScreen` in `kernel.js` shows "This device is not paired" and opens the code
+  dialog (`askPairingCode`), with up to three tries.
+- On a paired device, a `pair-request` event arrives. The owner confirms (`revealPairingCode` in
+  `js/devices-ui.js` signs `pair-code` in the kernel's confirm dialog and posts the signature to
+  `/devices/code`), and the code is shown (`OS.showPairingCode`).
+- Settings → Devices (`renderDevices`) reveals the code the same way, lists the paired devices, and removes
+  one. Removal is signed (`device-remove:<id>`) and is disabled while only one device is paired.
+
+### The event stream: `/events`
+
+`OS.subscribe` opens an `EventSource` on `<orchestrator>/events`. The stream has no replay: an event sent
+while the page was disconnected is lost. The kernel reopens the stream when nothing, not even the
+orchestrator's ping, has arrived for 50 seconds, and after a refused stream it opens a session first. On every
+open it hands the core an `sse-open` event. On any open after the first, `subscribe` in `js/app.js` reloads
+the activity list, pending approvals, notifications, the build card and design cards, redraws the stage, and
+reloads open app windows whose installed version changed. The events the core handles: `reply`, `progress`,
+`shell-change`, `data-change`, `design-update`, `design-ready`, `activity`, `file-answer`, `file-changed`,
+`notification`, `notifications`, `pair-request`, `devices`, `tasks`, `job-result`, `version`, `escalated`,
+`skin`.
+
+## 2. The three layers
+
+### The kernel: `js/boot.js`, `js/kernel.js`
+
+`boot.js` only calls `OS.boot()`. `kernel.js` exports one object, `OS`. Besides the API helper, the event
+stream and the pairing screens, the kernel owns:
+
+- **The command bar.** `OS.mountCommandBar(container, { onSubmit })` creates the message box (a `textarea`
+  with id `say-input`) and the send button. Enter sends, Shift+Enter adds a line. The bar has an inline
+  `display: flex`, so a stylesheet cannot hide it. The core places it and receives the text.
+- **Signing.** `OS.sign` is `deviceSign`. `OS.confirm(title, detail, message, danger)` draws its own dialog
+  with inline styles and returns a signature of `message`, or `null` on cancel. Its confirm button ignores a
+  click whose `isTrusted` is false, so `button.click()` or a dispatched event does not sign.
+- **Presentation versions, recovery and safe mode.** The presentation is `js/app.js` and what it imports. The
+  kernel keeps in `localStorage` a list of presentation versions (`pres.versions`), the active one
+  (`pres.active`) and the last one that started well (`pres.lastGood`). The built-in version, `baseline`, is
+  always in the list. `boot` loads the active version and starts a timer (10 seconds, or `pres.readyMs`).
+  The presentation must call `OS.ready()` in time, and `#os`, `#stage` and the command bar must then exist
+  (`anchorsPresent`). If not, `healthFail` points back to the last good version, or the baseline, and
+  reloads. When the baseline itself fails, or after more than two attempts in one tab, `safeMode` replaces
+  the page with the list of versions and a button to use each one marked good. `?safe` in the address goes
+  there directly. `app.js` calls `OS.ready()` once the screen is drawn and its controls are wired, before
+  any call that waits on the orchestrator, so a slow network is not taken for a broken presentation.
+
+### The core: everything else in `js/`
+
+The core is the presentation minus the skin: windows, the tile board, chat, cards, Settings, files, and the
+handlers behind each call an app makes. The header comments of `kernel.js` and `app.js` state that the core
+reaches signing, the sandbox and bundle verification through `OS.*`. This is a convention between modules of
+one page; nothing enforces it. The core keeps some things in its own hands whatever the skin does: the
+Settings and "new workspace" buttons in the rail (`observeRail` in `js/rail.js` puts them back whenever the
+rail is redrawn), the dock class on `#os` (`afterDockChange` in `js/chat.js`), the wallpaper picture layer
+(`applyBgImage` in `js/app.js`), the tile board's layout, written inline with `!important` (`layoutBoard` in
+`js/widgets.js`), and the chat panel's position over the stage (`layoutChat` in `js/chat.js`).
+
+### The skin: `js/skin.js` and skins a model writes
+
+A skin decides how the chrome, the rail and the stage look. The built-in one is `js/skin.js`; the orchestrator
+can produce others, written by a model. **Contract.** A skin is a function `initSkin(core)` that returns an
+object with three functions. `buildSkin` in `app.js` checks this, throws "bad skin shape" otherwise, and calls
+`applyChrome` once as a first test.
+
+| Function | What it does in the built-in skin |
+|---|---|
+| `applyChrome()` | sets the `light` class, the dock class, the palette variables and `--wallpaper` |
+| `renderRail()` | fills `#rail` with one `.wsitem` per workspace, its name in `.wname` |
+| `renderStage()` | fills `#stage`: the greeting, then one `.soft-row` with one tile per panel, each carrying `data-pid` |
+
+`core` is built by `coreServices` in `app.js`: `getShell`, `getWorkspaces`, `activeWs`, `switchWs`, `doPurge`,
+`clearWidgetApps`, `mountWidgetApp`, `shellQuery`, `shellCommit`, `sysCard`, `listApps`, `openApp`,
+`appIconEl`, `t`. The core depends on the names in the table: it finds workspaces in the rail by `.wsitem` and
+`.wname` (`wsItemAt` in `js/windows.js`) and turns each `.soft-row` into the tile board (`adoptWidgetBoards`).
+
+**Loading.** `loadSkin` in `app.js` runs at boot. The active skin is `localStorage` `skin.active`; the known
+skins are in `skin.versions`. A model-written skin is fetched from `<orchestrator>/presentations/<id>/skin.js`
+and run as a module script from a `blob:` address; the loader takes the init function from
+`globalThis.__PAI_SKIN`. The source is kept in `localStorage` (`skin.src.<id>`), so later boots need no network.
+
+**Preview.** `?skin=<id>` in the address loads that skin for this page only, without moving the pointer.
+`previewSkin` opens the whole shell again in a frame with that parameter, under a bar with Cancel and Apply.
+Apply calls `OS.confirm` with the message `apply-skin:<id>`. Only when it returns a signature does the shell
+set `skin.active`, store the source, tell the orchestrator (`/skin/applied`) and reload. The signature itself
+is not sent anywhere. Going back to the built-in skin, from the skin list in Settings, needs no confirm.
+
+**Failure.** If the source cannot be fetched and is not stored, the built-in skin is shown for this boot and
+the choice is kept. If the skin loads but its init function is missing, has the wrong shape or throws, the
+skin is marked `failed`, the pointer goes back to `baseline`, and the page reloads (at most twice in one tab).
+The next boot shows a chat card: try again, ask the orchestrator to repair it (`/skin/repair`), or dismiss.
+
+**A skin runs in the shell's own page.** It is not sandboxed. It can import any module of the shell,
+including `js/device.js`, and sign without a dialog; the `isTrusted` check in `OS.confirm` does not limit it.
+Previewing a skin runs it too. See [security-claims.md](security-claims.md), section 10.
+
+## 3. File map: `host-web/js`
+
+| File | What it owns |
+|---|---|
+| **Boot and kernel** | |
+| `boot.js` | Entry point: calls `OS.boot()`. |
+| `kernel.js` | The `OS` object: API helper, event stream, confirm dialog, pairing screens, command bar, presentation versions, safe mode. |
+| `device.js` | The device key in IndexedDB, `deviceSign`, `pairDevice`, `rePairDevice`. |
+| `session.js` | Opening a session, the `fetch` wrapper that adds the token, `sessionGate`. |
+| `verify.js` | Checks a bundle's `SHA256SUMS` against `SIGNATURES` with the `owner` and `agent` public keys from `keys/`. |
+| `lang.js` | The current language, `setLang`, `onLang`, `browserLang`, and `makeT`, which builds a translator from a table. |
+| **State and data** | |
+| `app.js` | The core's boot, event handling, workspace switching, wallpaper picture, skin loading, preview and apply, chat history. |
+| `state.js` | `S`, the one object of shared mutable state. |
+| `api.js` | Aliases of `OS` functions for the core, and the model picker under the message box. |
+| `shell-state.js` | Reading and committing the shell's settings, `themeVars`, `pushThemeToApps`. |
+| `store.js` | Per-app key/value storage in IndexedDB (database `pai-os`), the local copy. |
+| `reconcile.js` | Pure helpers that find design cards the stored history has and the thread lacks. |
+| `data-refresh.js` | `appsForChange`: which running apps are handed fresh data after a change. |
+| `region.js` | `browserRegion`: locale, time zone, country and currency from the browser's settings. |
+| `dom.js` | `$`, `el`, `stateView`, `toast`, `copyText`, and the markdown renderer for chat (builds nodes, no `innerHTML`). |
+| **Windows and stage** | |
+| `windows.js` | The set of open windows, focus, the context chip, a window's workspace, minimise, the saved session. |
+| `design-pane.js` | The design preview pane; also `setupAppWindow` (drag, resize, maximise), tile mode (`relayout`, `toggleTile`), `isPhone`. |
+| `share-dnd.js` | `openApp` (creates an app window), and dragging from one app window to another or onto the chat. |
+| `stage.js` | One stage element per workspace, `mountWidgetApp` (an app in a tile), expanding a tile. |
+| `widgets.js` | The tile board: layout, drag, saving places; the one-second tick for tile apps and for windows that ask for it. |
+| `widget-sizes.mjs` | The fixed tile sizes and the placement functions (`layoutPanels`, `isFree`, `resolveWant`). |
+| `rail.js` | The Settings and "new workspace" buttons in the rail, and a workspace's right-click menu (rename, delete). |
+| **Chat** | |
+| `chat.js` | The thread, sending (`onSay`), result handling, build, ready, design and research cards, tabs, search, panel size and position. |
+| `cards.js` | Cards that ask the owner for something: approval, checkpoint, service, connector, secrets, a file to open. |
+| `tasks-ui.js` | The task, context and delete cards, the task list in Settings, `openAppById`. |
+| `activity.js` | The activity list, the notification box, the tab title and icon badge, presence reports. |
+| **Apps and frames** | |
+| `sandbox.js` | `launchApp` and `launchPreview`: the sandboxed frame, its content policy, and the message bridge. |
+| `frame-boot.js` | `FRAME_BOOT`, the one inline script of an app frame. |
+| `sdk.js` | Runs inside the app frame: gives the app its host calls, draws its view, applies the theme. |
+| `bridge-guard.js` | `bridgeRefusal`: checks each message from a frame against the app's manifest and size limits. |
+| `app-host.js` | The handlers behind an app's calls (network, AI, storage, files, media, bucket, connector, copy, location, export). |
+| `renderer.js` | Draws a card tree sent by an app. |
+| `canvas.js` | Draws a list of drawing operations sent by an app onto a canvas. |
+| `safe-url.js` | `safeLink` and `safeMediaSrc`: which addresses from an app or a model the shell may load or link. |
+| `launcher.js` | The app grid, `installedApps`, app names and icons (`appIconEl` rebuilds an SVG from an allowlist). |
+| `app-sheet.js` | `findInstalled`, and the sheet of one app: versions, revert, delete. |
+| **Settings** | |
+| `settings.js` | The Settings dialog, its building blocks, the memory, configuration, data and keys sections; `askConfirm`, `askText`. |
+| `devices-ui.js` | The devices section and `revealPairingCode`. |
+| `push-ui.js` | The notifications section, and turning push on for this device. |
+| **Files** | |
+| `files-ui.js` | Attaching and uploading files, the files view, previews, signed delete. |
+| **Look** | |
+| `skin.js` | The built-in skin. |
+| `motion.js` | The motion setting, `applyMotion`, `move`, `towards`, `pressed`. |
+| `i18n.js` | The core's string table `I18N`, `t`, `applyI18n`. |
+| `theme.js` | Loads and applies a signed `system/config.json` (tokens, presets, rules). No other module imports it. |
+
+## 4. The screen
+
+`index.html` holds the fixed elements. The skin fills the rail and the stage; the core fills the rest.
+**Top bar** (`#topbar`): the brand and the active workspace's name, the activity chip (the latest line of what
+the OS did; a click opens the list), the notification bell and its box, the chips of minimised windows, the
+tile button, the apps button, the files button and a clock. **Rail** (`#rail`): the workspaces, drawn by the
+skin, then "new workspace" and Settings, added by the core. A right-click on a workspace opens a menu to
+rename or delete it, through the orchestrator's `/workspace` route; the `shell-change` event that follows
+redraws every open device.
+
+**Workspaces and the stage.** A workspace is a named space with its own panels (its tiles) and its own app
+windows. `js/stage.js` keeps one stage element per workspace: leaving a workspace hides its element and keeps
+its tile frames running; coming back shows it again (`showActiveStage`). When what a stage shows may have
+changed, all kept stages are dropped and the active one is drawn again (`renderStageFresh`).
+
+**The tile board.** Each `.soft-row` the skin draws becomes a grid of cells 80 px square, 12 px apart (`CELL`,
+`GAP` in `js/widget-sizes.mjs`). A tile has one of nine fixed sizes:
+
+| Name | Cells (columns × rows) | Pixels |
+|---|---|---|
+| `chip` | 2 × 1 | 172 × 80 |
+| `small` | 2 × 2 | 172 × 172 |
+| `strip` | 4 × 1 | 356 × 80 |
+| `wide` | 4 × 2 | 356 × 172 |
+| `tall` | 2 × 4 | 172 × 356 |
+| `large` | 4 × 4 | 356 × 356 |
+| `banner` | 6 × 2 | 540 × 172 |
+| `panel` | 6 × 4 | 540 × 356 |
+| `poster` | 4 × 6 | 356 × 540 |
+
+- **Size.** The size pinned on the panel, else the app's `widgetSize` in its manifest, else `wide`. A tile
+  drawn by the shell (a clock, a count, a list) defaults to `chip`. An app is told its box and fills it.
+- **Place.** A panel's `at` is its cell (`{c, r}`). `layoutPanels` keeps each tile where it was put when the
+  place fits and is free, and puts the others in the first free spot. A board at least four cells wide uses
+  exact 80 px columns; a narrower one uses four equal columns, or two under 300 px (`boardCols`).
+- **Drag.** A tile is grabbed by its grip, or anywhere on it for a shell-drawn tile or the tap layer of an
+  expandable tile once the pointer has moved 6 px. While held, the board shows its cells and the tile's
+  footprint, marked free or taken. A drop on a free place saves every tile's place to the workspace
+  (`pinBoard`); no other tile moves. A drop on a taken place changes nothing.
+- **Moves asked for in chat** arrive as `want` on a panel (`above`, `below`, `left_of`, `right_of`, `first`,
+  `last`). `resolveWants` turns each into a cell on the real board and saves it.
+- **Tap to expand.** Only for an app whose manifest declares `expand` (a height). A tap turns the tile into a
+  panel 340 px wide at that height; a tap outside closes it (`placeExpandedWidget` in `js/stage.js`).
+- **Tick.** Every second the shell sends each tile app a `timer` `tick` event with the time (`widgetTick`).
+
+**App windows.** An app has one window in the whole OS. `openApp` in `js/share-dnd.js` verifies the bundle's
+signature, then launches the app in a frame. A window belongs to the workspace it was opened in; windows of
+other workspaces are hidden, not closed. Dropping a window's title bar on a workspace in the rail moves it.
+
+- *Free windows*: drag by the title bar, resize by the corner handle (`setupAppWindow`). *Tile mode* (the
+  tile button): the workspace's windows fill the window area as a grid (`relayout`), with no drag or resize.
+- *Focus*: a press on a window, or inside its app, brings it to the front (`focusWin`). The focused app is the
+  one the next chat message is about; a chip above the message box shows it and lets the owner change it.
+- *Minimise* hides the window and keeps its frame running; a chip in the top bar brings it back. *Maximise*
+  fills the window area. *Close* removes the frame.
+- *The saved session*: `saveSession` in `js/windows.js` writes the open windows with their workspace, place,
+  size and state to `localStorage` (`pai-session`), per browser. `restoreSession` reopens them at boot.
+
+**The chat panel** (`#may`) floats over the stage on the right or at the bottom, can be hidden, and can be
+resized by its edge. It has two tabs (the conversation and the activity list), a search box that filters the
+turns on screen, and a button that picks the models. Files are attached with the button, by pasting an image,
+or by a drop on the panel. `onSay` in `js/chat.js` uploads the files, posts the message to `/say`, and passes
+each result to `handleResult`. Cards in the thread:
+
+- *Build* (`startBuildCard`): a live timer, the phases as `progress` events arrive, and a cancel button. When
+  the build ends, a "ready" card that opens the app replaces it.
+- *Approval* (`approvalCard` in `js/cards.js`): lists what each newly granted capability allows, with the
+  exact network hosts. A decision signs `<request id>:<bundle hash>:<decision>` and goes to `/approvals`.
+  There are cards too for a service, a connector, missing secrets, a recurring task and a context pack.
+- *Research sources* (`renderResearch`): the number of sources, the answer, and up to three source cards. A
+  source becomes a link only if `safeLink` accepts it.
+- *Design* (an in-progress card, then a card that opens the design preview pane) and *skin offer* (view or
+  dismiss a newly built skin). Pairing has no card: the code is asked for and shown in the kernel's dialogs.
+
+**The launcher** (the apps button): the installed apps from `apps/registry.json`, without apps marked
+`widget`. A click opens the app; the "⋯" on an app opens its sheet. **The app sheet** (`openAppSheet`) lists
+the app's versions, with a revert button on each one that is not current (`/app/revert`), and a delete button
+that goes through `OS.confirm` (`delete:<id>`). **The files view** (the files button): the owner's files, up
+to 200, newest first, grouped by folder when any file has one. Images get a small preview, loaded when the
+cell scrolls into view. A click opens a larger view. Upload and delete are signed by the device.
+
+**Settings** (`openSettings`) has seven sections: memory (facts the OS keeps about the owner), configuration
+(language, dark or light, chat position, motion, region, the picture budget and model, the skin list), data
+(every data type, with archive and restore), keys (names of stored secrets; values are entered or deleted with
+a signature and never shown), notifications, tasks and devices. Language, theme, chat position, motion and
+region are staged: nothing changes until Apply, which commits them and reloads the page.
+
+## 5. Motion and look
+
+**Motion** (`js/motion.js`). The setting `motion` has three values: `system` (follow the browser's "reduce
+motion"), `on` (always move) and `reduced` (never). `applyMotion` writes `data-motion="on"` or `"off"` on the
+`html` element, and the shell's stylesheets key their animations off it. Apps get the choice as `motion` in
+the theme they are handed (`themeVars` in `js/shell-state.js`). In the app frame, `sdk.js` leaves the app's
+CSS alone for `system`; for `on` and `reduced` it rewrites the `prefers-reduced-motion` conditions so they
+always or never hold, and for `reduced` it also cuts animation and transition times.
+
+**Theme.** `theme` is `dark` or `light`. An optional `palette` sets the roles `bg`, `surface`, `fg`, `accent`,
+`line` and `muted` as CSS variables. `themeVars` hands those six values to every running app and tile, and
+`pushThemeToApps` sends them again after a change. **Wallpaper.** The setting `background` can be a hex
+colour, a CSS gradient, a preset (`aurora`, `calm`, `none`) or `theme` (a gradient from the palette); the skin
+writes it to `--wallpaper`. The core handles two more forms under any skin (`applyBgImage`):
+`image:<file id>` shows one stored picture, and `random:<id>,<id>,…` picks one of them on each load.
+
+**Languages.** The shell speaks Vietnamese (`vi`) and English (`en`). The setting lives on the server; the
+last value is kept in `localStorage` (`pai.lang`) so the next boot starts in it, and the default is `en`.
+Every string the core draws comes from the table in `js/i18n.js` through `t(key, vars)`; elements in
+`index.html` carry `data-i18n` attributes, which `applyI18n` fills. See [i18n.md](i18n.md).
+
+## 6. Phone layout
+
+`isPhone` in `js/design-pane.js` is true when the window is at most 640 px wide. `applyPhoneClass` then sets
+the class `phone` on `#os`, and `css/phone.css` does the rest. The rail is hidden. Every app window fills the
+screen, with no grip, maximise button, id tag or resize handle, and cannot be dragged. The chat panel is
+hidden until the chat button is pressed, then fills the screen (class `chat-open`); opening an app closes it.
+The top bar drops the tile button, the clock and the activity chip. The tile board is the same board with
+four or two columns, by its width. Not built: `phone.css` marks a drawer for the rail as "later". Until then
+the workspace list, the "new workspace" button and the Settings button, which all live in the rail, are not
+on screen on a phone.
+
+## 7. The service worker: `host-web/sw.js`
+
+The kernel registers `sw.js` at boot. It keeps three caches:
+
+| Cache | Holds | Kept |
+|---|---|---|
+| `pai-shell-<SHELL_VERSION>` | the shell's files and app metadata (`registry.json`, each `manifest.json`) | deleted when the version changes |
+| `pai-apps` | app bundle files; each request carries the app's version as `?b=` | across releases, at most 600 entries |
+| `pai-blobs` | files from the orchestrator's `/file/blob/` route (wallpapers, pictures) | at most 80 entries |
+
+Shell files and app metadata are fetched from the network first; the cached copy is used when that fails. App
+bundle files and blobs are served from the cache once they are in it. Other requests to the orchestrator
+always go to the network and are not stored. `PRECACHE` lists every file of the shell; a file added under
+`js/` or `css/` must be added to it. `SHELL_VERSION` names the shell cache. The file's comment says to bump it
+when the shell changes: the new worker then fills a new cache and deletes the old one.
+
+**Notifications with no page open.** A `push` event shows a notification. An OS notice that arrives while a
+shell window is visible is closed again after four seconds, because the page already shows it. A tap focuses
+an open shell window, or opens the shell; for an app's notification it then opens that app. See
+[push.md](push.md).
+
+## 8. How the shell is tested
+
+`host-web/e2e` holds browser scripts that use Playwright with the system's Chrome (`browser.mjs`).
+`node host-web/e2e/run-all.mjs` (or `make shell-test`) runs the 29 scripts that assert, one at a time, each
+with a three-minute limit. The other files in the folder are screenshot tools and probes. Each script starts
+its own orchestrator and web server. `iso.mjs` gives that orchestrator a temporary folder for its data, keys
+and web files, turns services off, sets the language to English and turns the session check off
+(`pairing.mjs` turns it back on).
+
+- `skin-gate.mjs <skin.js>` loads a candidate skin as the active skin in a real shell. It fails if the skin
+  file was not fetched, the pointer went back to the baseline, the stage was not drawn, the command bar is
+  missing, or the page reported an error or a content-policy violation. It then measures the home in dark, in
+  light and with a wallpaper picture, and fails a skin that does not follow the mode or covers the picture.
+- `widget-board.mjs` pins tiles of several sizes and checks, on a desktop and a phone viewport: each tile has
+  its size and box, no two overlap, none leaves the board, the page does not scroll sideways, a drag lands
+  only on a free place, no other tile moves, a move asked as a wish is saved, and places survive a reload.
+
+## 9. Not built, or not checked
+
+- **Presentation versions.** The kernel can boot and roll back versions of the presentation, but no code in
+  the shell adds one to `pres.versions`. The safe-mode screen says automatic repair comes later.
+- **Skins are trusted code.** A skin is not sandboxed, nothing checks what it does once it runs, and the
+  apply signature is not verified by anyone. The rule that the core signs only through `OS.*` is not enforced.
+- **Event replay.** None: the shell reloads its lists on reconnect and polls while a build or design runs.
+- **Unused and missing.** Nothing loads `js/theme.js`. The phone has no drawer for the rail (section 6).
+- **App storage.** When a key differs between this browser and the orchestrator, the orchestrator's value
+  wins (`launchApp`). Scratch writes from a frame are accepted and not stored (`sandbox.js`).
+- **Tests.** `shell-smoke` is listed as stale in `run-all.mjs` and is not run, so what only it checked is not
+  checked: an app opened in a tile, and windows staying clear of the chat panel.

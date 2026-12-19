@@ -1,4 +1,4 @@
-// MCP connector REGISTRATION + vault resolve (docs/connector.md, MCP backend). A record (registry/mcp.json)
+// MCP connector REGISTRATION + vault resolve (docs/design/connector.md, MCP backend). A record (registry/mcp.json)
 // names an MCP server the OWNER authorized: how to launch it (stdio command/args), which env vars it needs
 // (env_refs → vault KEY NAMES, never the secrets), and which tools an app may call (allow). STRICT parse
 // (Octopus registry-conformance pattern): unknown fields rejected, required fields enforced, nothing silently

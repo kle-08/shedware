@@ -1,3 +1,6 @@
+> **Replaced on 2026-12-19 by [`docs/capabilities.md`](../capabilities.md) ("What an app can be granted"), written from the code.** This page was
+> first written 2026-11-21 and is kept as it was: parts of it are out of date (file names, limits, what is built).
+
 # files::request_upload — upload a device file INTO an app (private)
 
 Cho app **xin người dùng chọn một file từ máy**, file đó vào thẳng **namespace RIÊNG của app**

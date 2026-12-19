@@ -1,3 +1,6 @@
+> **Replaced on 2026-12-19 by [`docs/build.md`](../build.md) ("How an app is built"), written from the code.** This page was
+> first written 2026-11-18 and is kept as it was: parts of it are out of date (file names, limits, what is built).
+
 # Functional self-check: closing the debug loop
 
 A built app can pass every static gate — it compiles, imports ⊆ declared caps, survives a

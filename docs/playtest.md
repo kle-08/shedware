@@ -219,7 +219,7 @@ That baseline applies to any app for free; `flows.json` layers app-specific asse
 Because `runPlaytest(webDir, caps, script)` is a standalone module, it is the reusable "run + observe"
 primitive several other parts of the system want, not just the build loop:
 
-- **self-check / overnight-improver** (`docs/self-check.md`) — the closed-loop functional probe needs
+- **self-check / overnight-improver** (`docs/design/self-check.md`) — the closed-loop functional probe needs
   exactly this run+observe step.
 - **CI regression sweep** — after a shell/SDK/CORE change, replay *every installed app's* `flows.json`
   headless and fast to catch an app broken by the change (directly addresses the shared-CSS /

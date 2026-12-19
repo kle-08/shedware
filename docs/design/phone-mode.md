@@ -1,3 +1,6 @@
+> **Replaced on 2026-12-19 by [`docs/shell.md`](../shell.md) ("The shell"), written from the code.** This page was
+> first written 2026-12-04 and is kept as it was: parts of it are out of date (file names, limits, what is built).
+
 # Phone mode (narrow / touch responsive)
 
 PAI-OS runs a desktop window-manager: draggable / resizable / tiled app windows on a stage, a left

@@ -1,7 +1,7 @@
 # Nạp & hiểu tệp (owner upload → R2 → OS hiểu → xem/tìm)
 
 Status: **[BUILT] + verified**. Đây là **nửa chủ-sở-hữu** của chuyện file — khác với
-[files-capability.md](files-capability.md) (là capability cho **app** đọc/ghi blob trong
+[design/files-capability.md](design/files-capability.md) (là capability cho **app** đọc/ghi blob trong
 sandbox). Nguồn sự thật: `orchestrator/server.mjs` (upload/blob/show_file), `orchestrator/llm/docread.mjs`
 (đọc + index), entity type `file`.
 

@@ -294,7 +294,7 @@ export const runPlaytest = async ({
               },
         );
       } else if (m.type === "connector-op") {
-        // Connector (docs/connector.md): answer from the mock table, else a benign OK with null result so the
+        // Connector (docs/design/connector.md): answer from the mock table, else a benign OK with null result so the
         // pending request drains. Match by connector id + the op's tool/action/method (parsed from the JSON op).
         let opj = {};
         try {

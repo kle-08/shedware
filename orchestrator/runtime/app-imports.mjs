@@ -398,7 +398,7 @@ export const buildImports = ({
     };
   }
 
-  // connector (docs/connector.md): OS-mediated external service (an MCP server or an OAuth HTTP API the owner
+  // connector (docs/design/connector.md): OS-mediated external service (an MCP server or an OAuth HTTP API the owner
   // registered). Async like net/bucket: returns a request-id; the result arrives via on_event
   // {source:"connector"}. The OS routes by the connector's registered backend + enforces which tool/op is
   // allowed (registry allow ∩ manifest allow) and validates args; the app never sees creds.
