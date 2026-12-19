@@ -4,6 +4,9 @@
    with #id !important rules that otherwise beat a plain `.os.phone .rail` class selector (same reason the
    .may / #rail !important rules above exist). Keep these authoritative over that older narrow layer. ── */
 #os.phone #rail { display: none !important; }                        /* rail → (drawer, later); hidden for now */
+/* Settings lives in the rail; with the rail hidden a phone gets the same control in the top bar instead. */
+#settings-btn { display: none; }
+#os.phone #settings-btn { display: inline-flex !important; }
 #os.phone .rail-reveal { display: none !important; }                 /* a skin's "reveal the rail" tab is meaningless on phone (rail is hidden) — kill the stray ‹ edge handle */
 #os.phone .pane.app-pane {                                           /* every app window becomes full-screen */
   position: fixed !important; inset: 0 !important; left: 0 !important; top: 0 !important;

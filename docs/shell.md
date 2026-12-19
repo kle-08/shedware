@@ -325,8 +325,8 @@ screen, with no grip, maximise button, id tag or resize handle, and cannot be dr
 hidden until the chat button is pressed, then fills the screen (class `chat-open`); opening an app closes it.
 The top bar drops the tile button, the clock and the activity chip. The tile board is the same board with
 four or two columns, by its width. Not built: `phone.css` marks a drawer for the rail as "later". Until then
-the workspace list, the "new workspace" button and the Settings button, which all live in the rail, are not
-on screen on a phone.
+the workspace list and the "new workspace" button, which live in the rail, are not on screen on a phone.
+Settings is: the top bar shows its own Settings button (`#settings-btn`) in phone mode only.
 
 ## 7. The service worker: `host-web/sw.js`
 

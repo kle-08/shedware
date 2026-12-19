@@ -82,7 +82,7 @@ import { clearPending, closeFiles, renderFiles, setPending, toggleFiles, uploadT
 import { appIconEl, closeLauncher, installedApps, nameOf, toggleLauncher } from "./launcher.js";
 import { pushRefresh } from "./push-ui.js";
 import { observeRail } from "./rail.js";
-import { IC, askConfirm, lineIcon, pill, setRow, smallBtn } from "./settings.js";
+import { IC, askConfirm, lineIcon, openSettings, pill, setRow, smallBtn } from "./settings.js";
 import { openApp } from "./share-dnd.js";
 import { getShellState, pushThemeToApps, shellCommit, shellQuery } from "./shell-state.js";
 import { browserRegion } from "./region.js";
@@ -892,6 +892,7 @@ export const boot = async () => {
   $("#tile-btn").addEventListener("click", toggleTile);
   $("#apps-btn").addEventListener("click", toggleLauncher);
   $("#files-btn").addEventListener("click", toggleFiles);
+  $("#settings-btn").addEventListener("click", openSettings); // shown on a phone only, where the rail (and its Settings button) is hidden
   $("#activity-chip").addEventListener("click", toggleActivity);
   // Máy panel tabs + status + conversation search (chat-frame mockup).
   $("#tab-chat")?.addEventListener("click", () => showMayTab("chat"));
