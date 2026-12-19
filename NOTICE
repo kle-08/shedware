@@ -2,3 +2,7 @@ PAI-OS (Personal AI OS)
 Copyright 2026 Khoa Le
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software developed by others: the QuickJS engine (Fabrice Bellard, Charlie Gordon),
+quickjs-emscripten (Jake Teton-Landis) and parts of Emscripten's runtime, under the MIT licence. Their notices,
+and what else an app built by PAI-OS contains, are in THIRD-PARTY-NOTICES.md.

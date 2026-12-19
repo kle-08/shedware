@@ -15,7 +15,7 @@ it from the trash, packages the source kept beside it (`refreshOldJsBundle` in `
 | `prelude.guest.js` | Runs inside the engine before the app: `TextEncoder`/`TextDecoder`, a `console` that writes to the app's log, timer functions that never fire, and the part of `Intl` an app's screen needs. |
 | `build-loader.mjs` | Regenerates `app-loader.js` and `quickjs.wasm` from `bridge.mjs`, `prelude.guest.js` and the pinned engine packages. `--check` tells whether they are up to date (a test runs it). |
 | `app-loader.js` | Generated. The runtime bundled into one file, with a marker where an app's source goes. |
-| `quickjs.wasm` | The engine, copied from `@jitl/quickjs-wasmfile-release-sync`. |
+| `quickjs.wasm` | The engine, copied from `@jitl/quickjs-wasmfile-release-sync` (QuickJS, MIT). Its licence notices are in the header of `app-loader.js` and in `THIRD-PARTY-NOTICES.md` at the root. |
 | `package-app.ts` | Packages one app: its source into a copy of the loader, the engine beside it. Also the checks that need no run (does it parse, what does it import). |
 
 A packaged app is two files in the bundle's `web/` folder, `app.js` and `quickjs.wasm`, about 0.6 MB together. It
