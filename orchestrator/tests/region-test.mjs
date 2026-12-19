@@ -87,5 +87,18 @@ ok(master.includes("Owner's region") && master.includes("currency EUR"), "the ma
   ok(wrong.length === 0, "every pre-boot text in the page is the English entry of its key", wrong.join(", "));
 }
 
+// ── dates and times the shell draws follow the OS language (the `locale` entry), not one fixed locale ──
+{
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const dir = new URL("../../host-web/js/", import.meta.url);
+  const fixed = [];
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".js") && x !== "i18n.js")) {
+    const src = readFileSync(new URL(f, dir), "utf8");
+    const re = /toLocale(?:Time|Date)?String\(\s*["'`][A-Za-z-]+["'`]|toLocale(?:Time|Date)?String\([^)\n]*\?\s*"[a-z]{2}-[A-Z]{2}"/g;
+    for (const m of src.matchAll(re)) fixed.push(`${f}: ${m[0]}`);
+  }
+  ok(fixed.length === 0, "no shell file formats a date or a time in a fixed locale", fixed.join(" | "));
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);

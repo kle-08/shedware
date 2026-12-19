@@ -24,7 +24,7 @@ import { appWins, ctxAppId } from "./windows.js";
 export const fmtTs = (ts) => {
   const d = ts ? new Date(ts) : new Date();
   if (isNaN(d.getTime())) return "";
-  const hm = d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+  const hm = d.toLocaleTimeString(t("locale"), { hour: "2-digit", minute: "2-digit" });
   const sameDay = d.toDateString() === new Date().toDateString();
   return sameDay ? hm : `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")} ${hm}`;
 };

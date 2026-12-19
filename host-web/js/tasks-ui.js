@@ -1,7 +1,6 @@
 // Recurring tasks (docs/tasks.md): the approval card and the list in Settings.
 // Part of the shell presentation; split out of app.js verbatim (AUDIT.md Phase 6).
 import { t } from "./i18n.js";
-import { S } from "./state.js";
 import { api } from "./api.js";
 import { doDelete, findInstalled } from "./app-sheet.js";
 import { actionCard, approve } from "./cards.js";
@@ -108,7 +107,7 @@ export const renderTasks = async (container) => {
     const when =
       k.status === "active" && k.nextRun
         ? t("task.next", {
-            when: new Date(k.nextRun).toLocaleString(S.shell.lang === "en" ? "en-US" : "vi-VN", {
+            when: new Date(k.nextRun).toLocaleString(t("locale"), {
               hour: "2-digit",
               minute: "2-digit",
               day: "2-digit",

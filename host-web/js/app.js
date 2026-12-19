@@ -835,7 +835,7 @@ export const boot = async () => {
   await loadSkin();
   const tick = () => {
     const c = $("#clock");
-    if (c) c.textContent = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+    if (c) c.textContent = new Date().toLocaleTimeString(t("locale"), { hour: "2-digit", minute: "2-digit" });
   };
   tick();
   setInterval(tick, 20000);

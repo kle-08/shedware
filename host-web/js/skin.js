@@ -185,7 +185,7 @@ export const initSkin = (core) => {
       const val = el("span", "s-val");
       card.append(val);
       if (p.source?.widget === "clock") {
-        val.textContent = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+        val.textContent = new Date().toLocaleTimeString(t("locale"), { hour: "2-digit", minute: "2-digit" });
       } else {
         try {
           const r = await shellQuery({ type: p.source?.type, limit: 50 });

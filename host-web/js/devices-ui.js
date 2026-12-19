@@ -5,7 +5,6 @@ import { t } from "./i18n.js";
 import { el, toast } from "./dom.js";
 import { api } from "./api.js";
 import { setGroup, setHead, setRow, smallBtn } from "./settings.js";
-import { S } from "./state.js";
 
 /**
  * The code a new device must type. The orchestrator gives it only against this device's signature, made in
@@ -64,7 +63,7 @@ export const renderDevices = async (container) => {
   body.append(pair.wrap);
 
   const list = setGroup(t("dev.list"));
-  const when = (iso) => (iso ? new Date(iso).toLocaleDateString(S.shell.lang === "en" ? "en-US" : "vi-VN") : "");
+  const when = (iso) => (iso ? new Date(iso).toLocaleDateString(t("locale")) : "");
   for (const d of r.devices || []) {
     const name = `${d.label || t("dev.unnamed")}${d.current ? t("dev.this") : ""}`;
     const rm = smallBtn(t("dev.remove"));
