@@ -28,26 +28,40 @@ const BUILD_STEERING = ["build.rs", ".cargo", "rust-toolchain", "rust-toolchain.
  * @param dir the worktree
  * @param templatesDir where the templates are (a test passes its own)
  */
-export const rustSourceProblem = (dir: string, templatesDir: string = join(REPO, "template")): string | null => {
-  for (const name of BUILD_STEERING)
-    if (existsSync(join(dir, name)))
-      return `refused to compile: ${name} is not part of an app. Delete it. An app is src/lib.rs and manifest.toml; the OS decides how it is built.`;
+/**
+ * The template whose Cargo.toml this worktree holds, byte for byte, or null: a link, a missing file, or text
+ * that is no template's.
+ */
+export const templateOfWorktree = (dir: string, templatesDir: string = join(REPO, "template")): string | null => {
   let cargo: string;
   try {
     cargo = readPlainFile(join(dir, "Cargo.toml"), "utf8");
   } catch {
-    return "refused to compile: Cargo.toml is missing or is a link. Restore it as it was; an app does not change it.";
+    return null;
   }
-  let known: string[] = [];
   try {
-    known = readdirSync(templatesDir)
-      .map((t) => join(templatesDir, t, "Cargo.toml"))
-      .filter((f) => existsSync(f))
-      .map((f) => worktreeCargoToml(readFileSync(f, "utf8")));
+    for (const t of readdirSync(templatesDir)) {
+      const f = join(templatesDir, t, "Cargo.toml");
+      if (existsSync(f) && worktreeCargoToml(readFileSync(f, "utf8")) === cargo) return t;
+    }
   } catch {
     /* no templates folder: nothing is known, so nothing compiles */
   }
-  return known.includes(cargo)
+  return null;
+};
+
+export const rustSourceProblem = (dir: string, templatesDir: string = join(REPO, "template")): string | null => {
+  for (const name of BUILD_STEERING)
+    if (existsSync(join(dir, name)))
+      return `refused to compile: ${name} is not part of an app. Delete it. An app is src/lib.rs and manifest.toml; the OS decides how it is built.`;
+  if (!existsSync(join(dir, "Cargo.toml")))
+    return "refused to compile: Cargo.toml is missing or is a link. Restore it as it was; an app does not change it.";
+  try {
+    readPlainFile(join(dir, "Cargo.toml"), "utf8");
+  } catch {
+    return "refused to compile: Cargo.toml is missing or is a link. Restore it as it was; an app does not change it.";
+  }
+  return templateOfWorktree(dir, templatesDir)
     ? null
     : "refused to compile: Cargo.toml was changed. Restore it exactly as it was (no added dependency, build script or setting); an app does not change it.";
 };

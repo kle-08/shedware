@@ -55,6 +55,9 @@ const HERE = resolve(new URL(".", import.meta.url).pathname);
 const allowed = (p) => {
   const a = resolve(String(p));
   if (a === TMP || a.startsWith(TMP + "/") || a.startsWith("/dev/") || a.startsWith("/proc/")) return true;
+  // The compiler's cache (build/env.ts TARGETS): cargo fills it in every test that builds, and on a machine
+  // that never built, the OS makes the folder before it can show it to the caged compile.
+  if (a.startsWith(resolve(HERE, "..", ".cargo-targets") + "/")) return true;
   return (
     UPDATING &&
     (a.startsWith(HERE + "/") ||

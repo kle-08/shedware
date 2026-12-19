@@ -26,6 +26,7 @@ services:
       - pai-data:/data                              # vault (keys+secrets+blobs), Claude creds, SQLite DB
       - pai-registry:/app/orchestrator/registry     # installed apps, designs, device key
       - pai-web-apps:/app/host-web/apps             # the installed apps as the shell serves them
+      - pai-trash:/app/orchestrator/trash           # deleted apps, kept a month so they can be restored
     # bwrap (the build cage) needs user namespaces + an unrestricted seccomp profile inside the container.
     security_opt:
       - seccomp:unconfined
@@ -41,3 +42,4 @@ volumes:
   pai-data:
   pai-registry:
   pai-web-apps:
+  pai-trash:

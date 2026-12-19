@@ -14,7 +14,7 @@ docker compose up        # add -d to run detached
 
 > The compose file builds on the **host network** (`build.network: host`) because some Docker bridge
 > networks break the Rust-toolchain download during the image build. If you build the image by hand, use
-> `docker build --network=host -t pai-os:local .`. The build pulls Rust + Chromium and is ~3.1 GB
+> `docker build --network=host -t pai-os:local .`. The build pulls Rust + Chromium and is about 4.7 GB (measured 2026-12-19)
 > (the runtime *is* a build environment, so the Rust→WASM toolchain can't be stripped out).
 
 Then open **http://127.0.0.1:8787**.
@@ -66,22 +66,20 @@ From source, the OS runs as an ordinary user.
 - **The service tier** (containers the OS builds and runs for an app): the image has no `podman`. Asking for
   a service is answered with "no container runtime". To use services, run the OS from source.
 - **Local (stdio) MCP connectors**: see Notes.
-- The compile of a Rust app runs in the cage with the network off since 2026-12-18; that has not been run in
-  the image yet.
 
 ## Persistence
 
-Three named volumes hold the state:
+Four named volumes hold the state:
 
 - `pai-data` → `/data`: owner signing keys and the vault (`~/.config/pai-os/secrets.json`), the local blob
   store, the model CLI's sign-in (`~/.claude`), and the SQLite database.
 - `pai-registry` → the registry: every version of every app, designs, the device keys.
-- `pai-web-apps` → the installed apps as the shell serves them. (Added 2026-12-19: before, they lived in the
-  container itself, and `docker compose down` followed by `up` left the registry saying apps were installed
-  with nothing to serve. Found by reading the code; not yet tried with a real container.)
+- `pai-web-apps` → the installed apps as the shell serves them.
+- `pai-trash` → deleted apps, kept a month so they can be restored.
 
-Back these up to keep your apps and data. `docker compose down` keeps them; `down -v` deletes them. Deleted
-apps kept for restore (the trash) are not on a volume.
+Back these up to keep your apps and data. `docker compose down` keeps them; `down -v` deletes them.
+(Tried on 2026-12-19 with a container taken down and up again: files in the first three were kept. Before
+that day installed apps and the trash lived in the container itself and did not survive it.)
 
 ## Notes
 

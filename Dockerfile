@@ -78,6 +78,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 COPY template /app/template
 RUN cd /app/template/empty-app && nice -n 19 cargo component build --release \
  && cargo clean || echo "template warm build skipped"
+# …and the crates of EVERY Rust template: the OS compiles an app in a cage with no network, so what a template
+# needs must already be in the cargo home. (The OS fetches them itself before a build when they are missing,
+# but an image that works with no network at all is better.)
+RUN for t in /app/template/*/; do [ -f "$t/Cargo.toml" ] && (cd "$t" && cargo fetch) || true; done
 
 COPY orchestrator/package.json orchestrator/package-lock.json /app/orchestrator/
 COPY tools/package.json tools/package-lock.json /app/tools/

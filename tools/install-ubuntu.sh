@@ -101,6 +101,8 @@ user() {
   (cd "$REPO/host-web/e2e" && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --silent)
   step "a first app build, so that the owner's first one does not start by downloading crates"
   (cd "$REPO/template/empty-app" && cargo component build --release 2>&1 | tail -1 && cargo clean >/dev/null 2>&1) || echo "(skipped)"
+  step "the crates of every Rust template (an app is compiled in a cage with no network)"
+  for t in "$REPO"/template/*/; do [ -f "$t/Cargo.toml" ] && (cd "$t" && cargo fetch >/dev/null 2>&1) || true; done
   check
   cat <<MSG
 

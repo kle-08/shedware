@@ -1,10 +1,12 @@
 // The toolchain steps: compile a worktree (Rust or JavaScript) to a component, check that it imports only what its
 // capabilities allow, transpile it for the browser, and fuzz it in the test host.
 // Moved out of pipeline.mjs verbatim (AUDIT.md Phase 4).
-import { cpSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { log } from "../lib/log.ts";
 import { t, HOST_TEST, run, runCaged } from "../build/env.ts";
-import { isJsWorktree, rustSourceProblem } from "../build/worktree.ts";
+import { isJsWorktree, rustSourceProblem, templateOfWorktree, worktreeCargoToml } from "../build/worktree.ts";
 import { cargoHome } from "../build/sandbox.mjs";
 import { allowedImports, canonImport } from "../runtime/capabilities.mjs";
 import { REPO } from "../config/paths.ts";
@@ -34,18 +36,68 @@ export const buildJsWorktree = async (dir: any, targetDir: any) => {
 /** Is this build artifact a packaged JavaScript app (runtime/js-engine) rather than a WebAssembly component? */
 const isJsPackage = (artifact: any) => String(artifact).endsWith(".js");
 
+const warmed = new Map<string, Promise<void>>();
+/**
+ * Have the crates a template needs in the cargo home, so that the caged compile, which has no network, finds
+ * them. The download runs as the OS itself with the network on, and is safe to: it works on a throwaway COPY
+ * of the OS's own template (its Cargo.toml and its lock file, never anything an agent wrote), and fetching
+ * runs no code. Once per template and process. A failure is not an error here: the compile then says what is
+ * missing.
+ *
+ * Without this, a machine whose cargo home was never filled could build no Rust app at all once the compile
+ * went offline: found in the Docker image on 2026-12-19, where only the smallest template had been built.
+ */
+export const warmCrates = (template: string, templatesDir: string = join(REPO, "template")): Promise<void> => {
+  const key = `${templatesDir}\0${template}`;
+  let p = warmed.get(key);
+  if (!p) {
+    p = (async () => {
+      const copy = mkdtempSync(join(tmpdir(), "pai-crates-"));
+      try {
+        cpSync(join(templatesDir, template), copy, {
+          recursive: true,
+          filter: (src) => !src.includes(`${sep}target${sep}`) && !src.endsWith(`${sep}target`),
+        });
+        const cargo = join(copy, "Cargo.toml");
+        writeFileSync(cargo, worktreeCargoToml(readFileSync(cargo, "utf8")));
+        const r = await run("cargo", ["fetch"], copy);
+        if (!r.ok) log.warn("build", `could not fetch the crates of template "${template}": ${String(r.stderr).slice(-200)}`);
+      } catch (e) {
+        log.warn("build", `could not fetch the crates of template "${template}"`, e);
+      } finally {
+        rmSync(copy, { recursive: true, force: true });
+      }
+    })();
+    warmed.set(key, p);
+  }
+  return p;
+};
+
 /**
  * Compile a worktree. A Rust one is compiled IN THE CAGE with the network off (build/env.ts `runCaged`): what
  * it compiles was written by a build agent, and a compiler does what its input says: it reads the files the
  * source includes and runs the build script it finds. It is refused first when the worktree holds anything
  * that steers the build (rustSourceProblem); the reason goes back to the agent as the build's error.
- * The crates come from the cargo home, shown as a layer whose writes vanish; nothing is fetched.
+ *
+ * The crates come from the cargo home, shown as a layer whose writes vanish; nothing is fetched in the cage.
+ * So before it, the OS fetches what the worktree's template needs (warmCrates), and puts the template's own
+ * lock file in the worktree: the agent's cargo may have written one that names versions the cargo home does
+ * not hold.
  */
 export const buildWorktree = async (dir: any, targetDir: any) => {
   if (isJsWorktree(dir)) return buildJsWorktree(dir, targetDir);
   const wasm = join(targetDir, "wasm32-wasip1", "release", "app.wasm");
   const why = rustSourceProblem(dir);
   if (why) return { ok: false, wasm, log: why };
+  const template = templateOfWorktree(dir);
+  if (template) {
+    const lock = join(REPO, "template", template, "Cargo.lock");
+    if (existsSync(lock)) {
+      rmSync(join(dir, "Cargo.lock"), { force: true }); // whatever it is (a link too): replaced by the OS's own
+      cpSync(lock, join(dir, "Cargo.lock"));
+    }
+    await warmCrates(template);
+  }
   mkdirSync(targetDir, { recursive: true });
   const r = await runCaged("cargo", ["component", "build", "--release"], dir, {
     env: { CARGO_TARGET_DIR: targetDir, CARGO_NET_OFFLINE: "true" },
