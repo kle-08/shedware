@@ -2,12 +2,17 @@
 // canvas (game), card apps, AND widget-only apps (hidden from the launcher). Opens via the
 // core's __openAppById hook (full handlers → net/ai mediated through the running orchestrator),
 // not the launcher, so a net widget like a weather tile renders its real state.
+// The app is LOOKED AT, nothing more: every write it makes (its storage, its data, a file, a network call
+// that changes something) is answered locally and never reaches the orchestrator (probe-guard.mjs). Without
+// that, the picture taken during a build ran the app for real before the owner ever opened it — an app that
+// adds sample records on its first run stored its "samples added" mark there, and then opened empty.
 // Usage: node shot.mjs <appId> <outPath> [port]  (port "0"/omitted = ephemeral)
 // PAI_SHOT_SKIN=<path to a skin.js>: draw the shell with that look, as the owner's browser does. The look in use
 // is a pointer in the OWNER'S browser; a fresh headless one has none and showed every app on the default dark
 // palette, whatever the owner had applied. Beside the picture goes <outPath>.theme.json: the palette the app
 // was actually handed (the OS colour variables) and whether it is a light one.
 import { launchBrowser } from "./browser.mjs";
+import { createProbeGuard } from "./probe-guard.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -56,6 +61,7 @@ if (process.env.PAI_SHOT_ORCH)
       localStorage.setItem("orchUrl", u);
     } catch {}
   }, process.env.PAI_SHOT_ORCH);
+await context.route("**/*", createProbeGuard({}));
 const page = await context.newPage();
 let ok = false;
 try {

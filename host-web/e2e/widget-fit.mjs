@@ -6,6 +6,7 @@
 // Prints one JSON line: {ok, renders, fits, size, w, h, overflowW, overflowH, clipped, narrow, withData, shot, error}.
 // Usage: node widget-fit.mjs <appId> [port] [shotPng] [--size <name>] [--fixtures <file.json>]
 import { launchBrowser } from "./browser.mjs";
+import { createProbeGuard } from "./probe-guard.mjs";
 import { sizeBox, narrowBox, isWidgetSize, DEFAULT_APP_SIZE } from "../js/widget-sizes.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -69,6 +70,7 @@ try {
    */
   const measure = async (box, shot) => {
     const ctx = await browser.newContext({ viewport: { width: 720, height: 720 } });
+    await ctx.route("**/*", createProbeGuard({ fixtures })); // a measured tile writes nothing to the owner's instance
     const page = await ctx.newPage();
     try {
       await page.goto(`http://localhost:${actualPort}`, { waitUntil: "load" });

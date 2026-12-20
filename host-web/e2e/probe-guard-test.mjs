@@ -78,5 +78,20 @@ ok(d.fallback === 1, "blank: what is not the app's own state is still read for r
 d = await run(blank, "POST", "/data/commit", { ops: [] });
 ok(d.fulfilled?.probe === true, "blank: writes are still answered locally");
 
+// An app's storage write is a write: an app that marks "samples added" on its first run must not have that
+// mark stored by a check that ran it before the owner did.
+d = await run(plain, "POST", "/app/kv/set", { app_id: "a", key: "samples-added", value: "MQ==" });
+ok(d.fulfilled?.probe === true && d.fallback === 0 && d.fetched === 0, "an app's storage write is answered locally and never sent");
+
+// Every script the orchestrator runs against an installed app goes through the guard. shot.mjs did not: the
+// picture taken during a build ran the app for real, before approval and before the owner's first open.
+{
+  const { readFileSync } = await import("node:fs");
+  for (const f of ["shot.mjs", "explore.mjs", "flow-run.mjs", "widget-fit.mjs"]) {
+    const src = readFileSync(new URL("./" + f, import.meta.url), "utf8");
+    ok(/\.route\("\*\*\/\*",\s*(guard|createProbeGuard\()/.test(src), `${f} opens the app behind the guard`);
+  }
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);
