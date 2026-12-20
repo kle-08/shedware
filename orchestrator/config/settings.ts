@@ -41,7 +41,7 @@ export const SETTINGS: Record<string, Setting> = {
   PAI_AGENT_ECHO_MS: { default: 1 * MIN, doc: "How long to wait for a live agent to acknowledge an amendment." },
   PAI_AGENT_RESUME_MS: { default: 45 * MIN, doc: "How old an agent session may be and still be resumed." },
   PAI_BUILD_SLOTS: { default: 3, doc: "Builds that may compile at the same time." },
-  PAI_POLISH_ROUNDS: { default: "", doc: "Fix a number of screenshot-and-critique rounds for canvas apps (unset: decided per request)." },
+  PAI_POLISH_ROUNDS: { default: "", doc: "The number of screenshot-and-critique rounds a new canvas app gets (unset: 2)." },
   PAI_REVIEW_FIX_ROUNDS: {
     default: 1,
     doc: "Repair rounds after an install when a check finds the app broken (trial run, data probe, its flows). 0 = none, and no design review of a new app's preview either.",

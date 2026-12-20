@@ -9,7 +9,7 @@ import { actLine, timeAgo } from "./activity.js";
 import { api } from "./api.js";
 import { findInstalled } from "./app-sheet.js";
 import { activeSkinId } from "./app.js";
-import { approvalCard, checkpointCard, connectorCard, secretsCard, serviceApprovalCard, showFileCard, surfacePending } from "./cards.js";
+import { approvalCard, connectorCard, secretsCard, serviceApprovalCard, showFileCard, surfacePending } from "./cards.js";
 import { designWins, isPhone, relayout } from "./design-pane.js";
 import { $, copyText, el, renderMarkdown, toast } from "./dom.js";
 import { clearPending, openFiles, uploadFile } from "./files-ui.js";
@@ -519,8 +519,6 @@ export const handleResult = async (r) => {
     sysLine(t("res.reading", { name: r.name || t("common.file") }), "muted");
   } else if (r.status === "published") {
     toast(t("res.published"), r.spec?.id || "");
-  } else if (r.status === "awaiting_feedback") {
-    checkpointCard(r);
   } else if (r.status === "awaiting_approval") {
     (r.kind === "service" ? serviceApprovalCard : approvalCard)(r);
   } else if (r.status === "confirm_delete") {

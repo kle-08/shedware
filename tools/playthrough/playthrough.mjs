@@ -104,7 +104,7 @@ const boot = async () => {
     `docker run -d --name ${NAME} -p 127.0.0.1:${OPORT}:8790 -p 127.0.0.1:${WPORT}:8787 ` +
       `-e AGENT=1 -e PAI_VIEW_RUNTIME=js -e PAI_FIRST_LANG=en ${LIVE_NET ? "" : "-e PAI_NET_MOCK=1 "}` + // the mock only knows weather and news
       `-e PAI_MASTER_MODEL=sonnet -e PAI_AGENT_MODEL=sonnet ` + // builds on sonnet
-      (SCENARIO === "regress" ? `-e PAI_POLISH_ROUNDS=0 ` : "") + // a game goes straight to its checkpoint
+      (SCENARIO === "regress" ? `-e PAI_POLISH_ROUNDS=0 ` : "") + // a game is built without the picture-and-critic rounds
       `-e PAI_CHROME_PATH=/usr/bin/google-chrome ` + // so the flow-gate browser launches
       `--security-opt seccomp=unconfined --security-opt apparmor=unconfined --cap-add SYS_ADMIN --cap-add NET_ADMIN pai-os:local`,
   );
@@ -1174,17 +1174,18 @@ const tinyPdf = (lines) => {
   out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(out);
 };
-// Ask for a game: it stops at a checkpoint with its preview installed, waiting for the owner. Returns that entry.
-const gameToCheckpoint = async (text) => {
+// Ask for a game and wait for its build to end. A game ends like any other app: installed, or — when it asks
+// for something the owner must approve — waiting with nothing installed. Returns what waits (or null).
+const gameBuilt = async (text) => {
   const known = new Set(((await api("/pending")).pending || []).map((p) => p.request_id));
   const res = await say({ text });
   logSay(text, res);
-  // A game takes a while (the agent tries it out itself): wait for the build to show up, then for its checkpoint.
+  // A game takes a while (pictures of it are judged and it is fixed): wait for the build to show up, then to end.
   for (let i = 0; i < 30 && !((await api("/building")).building || []).length; i++) await sleep(1000);
   for (let i = 0; i < 360; i++) {
     const p = ((await api("/pending")).pending || []).find((x) => !known.has(x.request_id));
     if (p) return p;
-    if (i > 5 && !((await api("/building")).building || []).length) break; // it ended without a checkpoint
+    if (i > 5 && !((await api("/building")).building || []).length) break;
     await sleep(5000);
   }
   return ((await api("/pending")).pending || []).find((p) => !known.has(p.request_id)) || null;
@@ -1311,11 +1312,20 @@ const regress = async () => {
     );
   });
 
-  console.log("\n=== previews: a game is refused; a restart in the middle of a preview ===");
-  await step("refuse a game at its checkpoint", async () => {
+  console.log("\n=== a game ends like any other app: no preview is left on the shell ===");
+  await step("a game is built", async () => {
     const before = new Set((await registry()).map((a) => a.app_id));
-    const p = await gameToCheckpoint("make me a small game: catch the falling stars with a basket I move left and right, with a score");
-    if (!p) return check("preview-refused-leaves-nothing", false, "the game never reached a checkpoint");
+    const p = await gameBuilt("make me a small game: catch the falling stars with a basket I move left and right, with a score");
+    if (!p) {
+      // Nothing to approve: it was installed like any app.
+      const made = (await registry()).filter((a) => !before.has(a.app_id));
+      return check(
+        "game-installed-like-any-app",
+        made.length === 1 && boxHas(`/app/host-web/apps/${made[0].app_id}/manifest.json`),
+        made.length ? `${made[0].app_id} is installed` : "no game was installed and nothing waits for approval",
+      );
+    }
+    // It waits for an approval: until then nothing of it is on the shell (a game used to sit there as a preview).
     const id = p.spec?.id || p.name;
     const shown = boxHas(`/app/host-web/apps/${id}/manifest.json`);
     const r = await api("/approvals", {
@@ -1328,40 +1338,9 @@ const regress = async () => {
     const still = boxHas(`/app/host-web/apps/${id}/manifest.json`);
     const listed = (await registry()).some((a) => a.app_id === id && !before.has(id));
     check(
-      "preview-refused-leaves-nothing",
-      shown && !r.ok && !still && !listed,
-      `${id}: preview ${shown ? "was shown" : "was NOT shown"}; after the refusal ${still ? "its files are STILL installed" : "its files are gone"}, ${listed ? "LISTED as an app" : "not listed"}`,
-    );
-  });
-  await step("restart during a preview", async () => {
-    const p = await gameToCheckpoint("make me a small game: a paddle and a bouncing ball, count how many times I hit it");
-    if (!p) return check("preview-gone-after-restart", false, "the game never reached a checkpoint");
-    const id = p.spec?.id || p.name;
-    const shown = boxHas(`/app/host-web/apps/${id}/manifest.json`);
-    const up = await restartBox();
-    // By design a checkpoint survives a restart WITH its preview (the approval is stored on disk); a preview
-    // with no approval behind it is taken back. The broken states are the mixed ones.
-    const still = boxHas(`/app/host-web/apps/${id}/manifest.json`);
-    const waiting = ((await api("/pending")).pending || []).find((x) => (x.spec?.id || x.name) === id) || null;
-    check(
-      "preview-and-approval-agree-after-restart",
-      up && shown && still === !!waiting && !(await rowOf(id)),
-      `${id}: after the restart the preview is ${still ? "installed" : "gone"} and its approval is ${waiting ? "still waiting" : "gone"}${still === !!waiting ? "" : " — they DISAGREE"}`,
-    );
-    if (!waiting) return;
-    // …and that kept checkpoint can still be refused, which takes the preview away.
-    const r = await api("/approvals", {
-      request_id: waiting.request_id,
-      bundle_hash: waiting.bundleHash,
-      decision: "reject",
-      signature: signMsg(`${waiting.request_id}:${waiting.bundleHash}:reject`),
-    });
-    await sleep(1500);
-    const after = boxHas(`/app/host-web/apps/${id}/manifest.json`);
-    check(
-      "checkpoint-kept-over-restart-can-be-refused",
-      !r.ok && !after && !(await rowOf(id)),
-      `${id}: refused after the restart → ${after ? "its files are STILL installed" : "its files are gone"}`,
+      "game-waiting-for-approval-is-not-installed",
+      !shown && !r.ok && !still && !listed,
+      `${id}: while it waited its files were ${shown ? "INSTALLED" : "not installed"}; after the refusal ${still ? "its files are INSTALLED" : "nothing is installed"}, ${listed ? "LISTED as an app" : "not listed"}`,
     );
   });
 

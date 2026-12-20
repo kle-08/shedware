@@ -516,16 +516,6 @@ export const I18N = {
   "res.forgot": { vi: "✓ đã xoá {n} ghi chú", en: "✓ removed {n} {n|note|notes}" },
   "res.forgot.none": { vi: "Không thấy ghi chú khớp", en: "No matching note found" },
   "res.renamed": { vi: "Đã đổi tên", en: "Renamed" },
-  "cp.title": { vi: "Chơi thử: {name}", en: "Try it out: {name}" },
-  "cp.body": {
-    vi: "Ưng thì Duyệt; muốn sửa thì ghi rồi Mài tiếp.",
-    en: "Happy with it? Approve. To change something, write it below and press Refine.",
-  },
-  "cp.note.ph": { vi: "Muốn sửa gì? (để trống nếu ưng)", en: "What should change? (leave empty if you like it)" },
-  "cp.refine": { vi: "Mài tiếp", en: "Refine" },
-  "cp.neednote": { vi: "Ghi góp ý trước đã", en: "Write your feedback first" },
-  "cp.refined": { vi: "Đã mài theo góp ý", en: "Refined with your feedback" },
-  "cp.refinefail": { vi: "Mài không được", en: "Could not refine" },
   "grant.percap": { vi: " · {n}/ngày", en: " · {n}/day" },
   "grant.net.open": {
     vi: "🌐 MẠNG MỞ RỘNG — gọi ra MỌI trang web công khai [rủi ro CAO: app có thể gửi/đọc dữ liệu tới bất kỳ đâu]",

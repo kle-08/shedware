@@ -64,34 +64,35 @@ try {
   check("a preview over an installed app puts the installed version back", installed("old-app") === "published");
   dropSnapshot(snap);
 
-  // A preview that outlived its process: rolled back at start — unless a waiting checkpoint still holds it.
+  // A preview that outlived its process is rolled back at start. No waiting request holds one any more (a
+  // game used to wait at a try-out step with its preview installed).
   const orphan = snapshotInstall("orphan-app");
   fakeInstall("orphan-app", "preview");
-  fakeInstall("held-app", "published");
-  const held = snapshotInstall("held-app", "@checkpoint");
-  fakeInstall("held-app", "preview");
-  const rolled = rollbackOrphanPreviews(new Set([held.marker]));
+  const rolled = rollbackOrphanPreviews();
   check(
-    "start-up rolls back a preview nobody holds",
+    "start-up rolls back a preview left on the shell",
     rolled.join() === "orphan-app" && !existsSync(installDir("orphan-app")) && !existsSync(orphan.marker),
   );
-  check("start-up leaves the preview of a checkpoint that still waits", installed("held-app") === "preview" && existsSync(held.marker));
 
-  // ── B5: rejecting a checkpoint takes its preview back ──
+  // ── B5: a request stored by a version that still had the try-out step (a preview installed while it
+  // waited) is still finished properly: rejecting it takes the preview back ──
+  fakeInstall("held-app", "published");
+  const held = snapshotInstall("held-app");
+  fakeInstall("held-app", "preview");
   ctx.pending.set(71, { kind: "checkpoint", spec: { id: "held-app" }, bundleHash: "h71", snap: held });
   const bad = finalizeApproval(ctx, 71, { decision: "reject", signature: "0.AAAA" }, device.publicKey);
   check("a rejection with a bad signature changes nothing", !bad.ok && installed("held-app") === "preview" && ctx.pending.has(71));
   const rej = finalizeApproval(ctx, 71, { decision: "reject", signature: deviceSign("71:h71:reject") }, device.publicKey);
   check(
-    "rejecting a checkpoint puts the previous version back",
+    "rejecting such a request puts the previous version back",
     !rej.ok && installed("held-app") === "published" && !ctx.pending.has(71) && !existsSync(held.marker),
     rej.error,
   );
-  const fresh = snapshotInstall("fresh-game", "@checkpoint");
+  const fresh = snapshotInstall("fresh-game");
   fakeInstall("fresh-game", "preview");
   ctx.pending.set(72, { kind: "checkpoint", spec: { id: "fresh-game" }, bundleHash: "h72", snap: fresh });
   finalizeApproval(ctx, 72, { decision: "reject", signature: deviceSign("72:h72:reject") }, device.publicKey);
-  check("rejecting the checkpoint of a NEW game leaves nothing installed", !existsSync(installDir("fresh-game")));
+  check("…and for a NEW game leaves nothing installed", !existsSync(installDir("fresh-game")));
 
   // ── B6: the game path runs the first-pass checks ──
   // A builder that is "an agent" (not the mock, so the scope check applies) and plants a build script.
@@ -100,7 +101,7 @@ try {
     writeFileSync(join(worktree, "build.rs"), "fn main() {}\n");
   };
   const game = cards(specFromRequest({ kind: "create_app", text: "Danh sách thử", name: "thu-game" }, undefined));
-  const scoped = await buildWithFeedback(ctx, game, planting, { rounds: 0, keep: true });
+  const scoped = await buildWithFeedback(ctx, game, planting, { rounds: 0 });
   check(
     "game path: a file outside the allowed set fails the build",
     scoped.ok === false && /build\.rs/.test(scoped.error || ""),
@@ -117,7 +118,7 @@ try {
   const same = cards(specFromRequest({ kind: "modify_app", app_id: base.id, text: "nothing really" }, prev));
   same.title = base.title;
   same.seedSrc = latestSource(base.id, prev);
-  const noop = await buildWithFeedback(ctx, same, mockBuilder, { rounds: 0, keep: true });
+  const noop = await buildWithFeedback(ctx, same, mockBuilder, { rounds: 0 });
   check(
     "game path: a modify that changes nothing is reported as no change",
     noop.ok === false && noop.noChange === true,
@@ -130,12 +131,43 @@ try {
   let threw = false;
   await buildWithFeedback(ctx, dying, mockBuilder, {
     rounds: 0,
-    keep: true,
     onProgress: (p) => {
       if (p.phase === "review") throw new Error("boom after the preview");
     },
   }).catch(() => (threw = true));
   check("game path: a build that throws after installing its preview leaves nothing installed", threw && !existsSync(installDir(dying.id)));
+
+  // A game build that PASSES hands back a bundle and nothing else: no preview stays on the shell and no
+  // worktree is kept for a try-out step. What happens next is the caller's, as for any app.
+  const passing = cards(specFromRequest({ kind: "create_app", text: "Danh sách qua", name: "qua" }, undefined));
+  const passed = await buildWithFeedback(ctx, passing, mockBuilder, { rounds: 0 });
+  check(
+    "game path: a build that passes returns its bundle and leaves no preview installed",
+    passed.ok === true &&
+      existsSync(passed.bundleDir) &&
+      !existsSync(installDir(passing.id)) &&
+      !("worktree" in passed) &&
+      !("snap" in passed),
+    JSON.stringify(passed).slice(0, 160),
+  );
+  // The whole pipeline, for a new game: it ends installed or waiting for an ordinary approval — never at a
+  // try-out step ("awaiting_feedback" with a refine box, which was a second chat).
+  {
+    const { process_ } = await import("../build/pipeline.mjs");
+    process.env.PAI_POLISH_ROUNDS = "0";
+    const rid = db.enqueue("create_app", "a small game: catch the falling stars", null);
+    const res = await process_(ctx, { ...db.getRequest(rid), name: "sao-roi", surface: "canvas" }, mockBuilder);
+    delete process.env.PAI_POLISH_ROUNDS;
+    const waiting = ctx.pending.get(rid);
+    check(
+      "a new game ends like any app: installed, or waiting for an ordinary approval",
+      res.spec?.canvas === true &&
+        (res.status === "published" ||
+          (res.status === "awaiting_approval" && waiting && !waiting.kind && !waiting.snap && !waiting.worktree)),
+      `${res.status} ${res.error || ""}`,
+    );
+    check("…with no preview on the shell while an approval waits", res.status === "published" || !existsSync(installDir("sao-roi")));
+  }
 
   // ── B14: an app that uses bucket / player (and connector, context, location) is really fuzzed ──
   {

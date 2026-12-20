@@ -136,9 +136,8 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     lang: () => storedLang(),
   };
   // No build is running yet, so a preview still recorded on disk belongs to a build that died with the last
-  // process: take it back off the shell. A checkpoint that still waits for the owner keeps its preview.
-  const heldPreviews = new Set([...ctx.pending.values()].map((p) => p?.snap?.marker).filter(Boolean));
-  const rolledBack = rollbackOrphanPreviews(heldPreviews);
+  // process: take it back off the shell. (A build that waits for the owner's approval has no preview installed.)
+  const rolledBack = rollbackOrphanPreviews();
   if (rolledBack.length) log.info("boot", `took ${rolledBack.length} unfinished preview(s) back off the shell: ${rolledBack.join(", ")}`);
   // Per-app owner-approved context packs (docs/context.md). The master DRAFTS a pack (propose_context);
   // the owner reviews/edits/approves in an app card; only then is it stored here and served at app launch.

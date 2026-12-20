@@ -196,13 +196,12 @@ const SNAPS = join(REGISTRY, ".snaps");
 
 /**
  * Remember what is installed for `id` before a preview is installed over it. A marker file is written too, so
- * a preview that outlives the orchestrator (a crash, a restart while a checkpoint waits for the owner) can
- * still be taken back at the next start — see `rollbackOrphanPreviews`.
- * `slot` keeps two snapshots of one app apart: a checkpoint keeps its own for as long as it waits.
+ * a preview that outlives the orchestrator (a crash) can still be taken back at the next start — see
+ * `rollbackOrphanPreviews`.
  */
-export const snapshotInstall = (id: string, slot = ""): InstallSnapshot => {
+export const snapshotInstall = (id: string): InstallSnapshot => {
   const src = join(WEB_APPS, id);
-  const dir = join(SNAPS, id + slot);
+  const dir = join(SNAPS, id);
   const marker = dir + ".json";
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(SNAPS, { recursive: true });
@@ -235,17 +234,15 @@ export const dropSnapshot = (snap: InstallSnapshot | null) => {
 
 /**
  * At start no build is running, so a snapshot still on disk belongs to a preview nobody will settle — the
- * build died with the process — unless a checkpoint that is still waiting for the owner holds it (`held`:
- * the markers of those; pending approvals survive a restart). Take the others back.
+ * build died with the process. Take it back. (A build that waits for the owner's approval holds no preview.)
  * @returns the app ids that were rolled back
  */
-export const rollbackOrphanPreviews = (held: Set<string> = new Set()): string[] => {
+export const rollbackOrphanPreviews = (): string[] => {
   const out: string[] = [];
   if (!existsSync(SNAPS)) return out;
   for (const f of readdirSync(SNAPS)) {
     if (!f.endsWith(".json")) continue;
     const marker = join(SNAPS, f);
-    if (held.has(marker)) continue;
     try {
       const m = JSON.parse(readFileSync(marker, "utf8"));
       const snap: InstallSnapshot = { id: String(m.id), dir: m.had ? marker.slice(0, -5) : null, marker };

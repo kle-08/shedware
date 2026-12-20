@@ -186,7 +186,6 @@ its repairs leaves the app installed and tells the owner. An imported app is che
 | `cancelled` | The owner stopped it before `commitPoint` | As `failed` |
 | `published` | Signed and installed | The signed bundle, the install in the shell, a database row, a commit in the app's history |
 | `awaiting_approval` | Built; waits for the owner's signature | The unsigned bundle and a pending entry. Not installed |
-| `awaiting_feedback` | A canvas app at its checkpoint | The bundle, an agent-signed preview installed, a snapshot of the previous install, the worktree, a pending entry. Any other preview found at start-up is taken back (`rollbackOrphanPreviews`) |
 | `needs_owner` | An unattended build that would need approval | An unsigned bundle folder. Not installed, nothing pending |
 | `healed`, `escalated`, `busy`, `unknown_app` | Answers of a repair (section 7) | `healed` is a published version |
 
@@ -196,14 +195,15 @@ its repairs leaves the app installed and tells the owner. An imported app is che
 design round; may be signed by the agent alone. A modify soon after the build that produced the installed
 version continues that agent session (`resumableSession`).
 
-**Canvas app.** `process_` sends a canvas app to `buildWithFeedback` unless the request says
+**Canvas app.** `process_` sends a NEW canvas app to `buildWithFeedback` unless the request says
 `polish: false` or is unattended. After the agent pass and the first-pass gate, each round runs `roundBuild`
 (compile, imports, transpile, fuzz; up to 2 fix prompts), installs an agent-signed preview, takes a
-screenshot, and asks a model to judge it (`critique`); the agent gets the issues. A create runs up to 2
-such rounds (`PAI_POLISH_ROUNDS`), a modify none. The build then stops at a *checkpoint*: status
-`awaiting_feedback`, preview installed, worktree kept. The owner tries the app and sends a note
-(`POST /refine`, `refine`, `refineRound`: one agent run, rebuild, new preview) or signs. A rejection
-restores what was installed before.
+screenshot, and asks a model to judge it (`critique`); the agent gets the issues. Up to 2 such rounds
+(`PAI_POLISH_ROUNDS`). The preview is taken back when the rounds end, and the bundle goes on like any other
+app's: signed and installed, or left waiting for the owner's approval. A change to a canvas app is built like
+a change to any app (`buildVerify`). There is no try-out step: a game used to stop at a preview with a
+"refine" box until the owner signed (`awaiting_feedback`, `POST /refine`); what to change next is now said
+in the chat, and a version that is not wanted is reverted.
 
 **Import.** `importBuilder` (`build/import.ts`) copies a folder with a JavaScript view app into the
 worktree in place of the agent pass. No model is called. See [import-app.md](import-app.md).

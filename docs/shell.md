@@ -184,7 +184,7 @@ Previewing a skin runs it too. See [security-claims.md](security-claims.md), sec
 | `icons.js` | The line icons every control draws (`lineIcon`, `IC`, `glyph`). No control uses a character or an emoji as its picture. |
 | **Chat** | |
 | `chat.js` | The thread, sending (`onSay`), result handling, build, ready, design and research cards, tabs, search, panel size and position. |
-| `cards.js` | Cards that ask the owner for something: approval, checkpoint, service, connector, secrets, a file to open. |
+| `cards.js` | Cards that ask the owner for something: approval, service, connector, secrets, a file to open. |
 | `tasks-ui.js` | The task, context and delete cards, the task list in Settings, `openAppById`. |
 | `activity.js` | The activity list, the notification box, the tab title and icon badge, presence reports. |
 | **Apps and frames** | |

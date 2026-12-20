@@ -48,7 +48,7 @@ import { paths } from "../config/paths.ts";
 import { applyMemoryOps, currentMemory } from "../master/distill.mjs";
 import { ALL_GRANTS } from "../storage/entities.mjs";
 import { runFuzzScan, scanCandidates, staleApps } from "../build/improver.mjs";
-import { refine, revertApp } from "../build/pipeline.mjs";
+import { revertApp } from "../build/pipeline.mjs";
 import { loadR2, del as r2del, getBytes as r2getBytes } from "../storage/r2.mjs";
 import { THUMB_MAX, dropThumbs, getThumb, handleThumbPut } from "../files/thumbs.ts";
 import { getService, listServices, statusService, stopService } from "../runtime/services.mjs";
@@ -455,7 +455,7 @@ export const createHttpServer = ({
           const caps = p.spec?.capabilities || {};
           out.push({
             request_id,
-            kind: p.kind || "app",
+            kind: "app",
             bundleHash: p.bundleHash,
             spec: { id: p.spec?.id, name: p.spec?.name },
             caps,
@@ -635,13 +635,6 @@ export const createHttpServer = ({
       const b = await body().catch(() => ({}));
       if (b.app_id) db.bumpAppUsage(b.app_id, new Date().toISOString());
       return send(200, { ok: true });
-    },
-    "POST /refine": async ({ body, send }) => {
-      const b = await body();
-      const r = await (refine as any)(ctx, b.request_id, b.note || "", {
-        onProgress: (p: any) => broadcast({ type: "progress", id: b.request_id, ...p }),
-      });
-      return send(200, r);
     },
     // Open, and says nothing private: is it up, is a device paired, how many builds are running (what a
     // script needs to know before it restarts the orchestrator). `session` tells the caller whether the token

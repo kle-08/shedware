@@ -22,45 +22,6 @@ export const actionCard = (title, bodyText) => {
   return card;
 };
 
-export const checkpointCard = (res) => {
-  // One card per request: the live result and a re-read of what is waiting (/pending) both report it.
-  if (res.request_id != null && document.querySelector(`[data-req="${res.request_id}"]`)) return;
-  openAppById(res.preview || res.spec?.id, res.bundleHash);
-  const card = actionCard(
-    t("cp.title", { name: res.spec?.name?.[S.shell.lang] || res.spec?.name?.vi || res.spec?.id || "" }),
-    t("cp.body"),
-  );
-  if (res.request_id != null) card.dataset.req = String(res.request_id);
-  const note = el("input", "a-note");
-  note.placeholder = t("cp.note.ph");
-  const row = el("div", "a-btns");
-  const mai = el("button", "btn secondary", t("cp.refine"));
-  const ok = el("button", "btn primary", t("common.approve"));
-  const no = el("button", "btn destructive", t("common.reject"));
-  mai.onclick = async () => {
-    if (!note.value.trim()) return toast(t("cp.neednote"));
-    [mai, ok, no].forEach((b) => (b.disabled = true));
-    const rr = await api("/refine", { request_id: res.request_id, note: note.value.trim() });
-    if (rr.ok) {
-      res.bundleHash = rr.bundleHash;
-      note.value = "";
-      openAppById(rr.preview || res.spec?.id, `${rr.bundleHash}-${Date.now()}`);
-      toast(t("cp.refined"));
-    } else toast(t("cp.refinefail"), rr.error || "");
-    [mai, ok, no].forEach((b) => (b.disabled = false));
-  };
-  ok.onclick = () => {
-    card.remove();
-    approve(res, "approve");
-  };
-  no.onclick = () => {
-    card.remove();
-    approve(res, "reject");
-  };
-  row.append(mai, ok, no);
-  card.append(note, row);
-};
-
 // Spell out WHAT each newly-gained sensitive capability actually grants — most importantly the
 // exact net hosts — so the owner gives real consent, not a blind "allow network".
 const grantDetail = (caps, added) => {
@@ -149,10 +110,7 @@ export const approvalCard = (res) => {
 export const surfacePending = async () => {
   try {
     const r = await api("/pending");
-    // A game waiting at its try-out checkpoint is the SAME request as its try-out card: it used to get a plain
-    // approval card as well, and approving on one made the other fail with "no pending request".
-    for (const p of (r && r.pending) || [])
-      (p.kind === "service" ? serviceApprovalCard : p.kind === "checkpoint" ? checkpointCard : approvalCard)(p);
+    for (const p of (r && r.pending) || []) (p.kind === "service" ? serviceApprovalCard : approvalCard)(p);
   } catch {
     /* the orchestrator is unreachable or refused: what is on screen stays as it is */
   }

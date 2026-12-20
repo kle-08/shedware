@@ -127,8 +127,8 @@ Master được **hỏi lại** khi chưa chắc (trả `actions: []` + `reply` 
 
 | tool            | tham số              | thực thi (tất định)                           | guardrail |
 |-----------------|----------------------|-----------------------------------------------|-----------|
-| `create_app`    | `text`               | `process_` tạo mới                            | game → mài+checkpoint; app thẻ → checkpoint/duyệt |
-| `modify_app`    | `app_id`, `text`     | `process_` sửa (seed từ source bản trước)     | luôn qua checkpoint; thêm quyền → cần owner duyệt |
+| `create_app`    | `text`               | `process_` tạo mới                            | game mới → OS tự mài vài vòng; rồi như mọi app: cài luôn, hoặc chờ owner duyệt nếu xin quyền nhạy cảm |
+| `modify_app`    | `app_id`, `text`     | `process_` sửa (seed từ source bản trước)     | cài luôn; thêm quyền nhạy cảm → cần owner duyệt |
 | `design_app`    | `text`, `draft_id`?  | vẽ bản thiết kế (mock, không build); có `draft_id` = vẽ lại bản đang mở | không cài gì |
 | `build_design`  | `draft_id`, `text`?  | dựng app thật từ bản thiết kế, đúng đường của nút "OK, làm thật"; `text` = thay đổi nhỏ chủ nói kèm lúc ra lệnh, đi thẳng vào lệnh build (không vẽ lại mock), lưu trên bản nháp ở `ownerChanges` | `draft_id` phải là bản OS liệt kê (đang mở / đang chờ); master không thấy nội dung thiết kế nên cấm `create_app`/`modify_app` để "áp" thiết kế |
 | `customize`     | `text`               | pipeline `customize` (theme)                  | đổi policy → cần owner ký |
@@ -160,14 +160,15 @@ trò chuyện" mà không cần tiến trình sống dai.
 
 - Ô "Gửi" trên cùng thành **ô hội thoại với OS**: hiện lời master, không còn luật
   `MODIFY_RE`/`CUSTOMIZE_RE` đoán ý ở client — việc định tuyến dời hẳn về master.
-- Giữ nguyên **panel checkpoint** (chơi thử + note + Mài tiếp/Duyệt) cho kết quả
-  của `create_app`/`modify_app`.
+- ~~Giữ nguyên **panel checkpoint** (chơi thử + note + Mài tiếp/Duyệt)~~ — đã bỏ 2026-12-19: game build
+  xong đi như mọi app (cài luôn hoặc thẻ duyệt quyền); muốn sửa tiếp thì nói với master, không ưng thì quay
+  về bản trước. Các chỗ khác trong tài liệu này còn nhắc "checkpoint" là thiết kế cũ.
 - Gửi kèm `open_app` (app đang mở) trong mỗi request để master có ngữ cảnh.
 
 ## 9. Tái dùng vs làm mới
 
-**Tái dùng nguyên:** pipeline (`buildVerify`/`buildWithFeedback`/`refineRound`),
-ký (`keys.mjs`), checkpoint + refine, `customize`, `heal` (tự động, không qua
+**Tái dùng nguyên:** pipeline (`buildVerify`/`buildWithFeedback`),
+ký (`keys.mjs`), `customize`, `heal` (tự động, không qua
 master), verify.js thiết bị, model cost split sonnet.
 
 **Làm mới:**

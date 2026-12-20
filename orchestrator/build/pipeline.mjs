@@ -578,23 +578,17 @@ const critique = async (imgBasename, request) => {
 /**
  * Build a canvas app, then iterate: run → screenshot → vision critic → fix, up
  * to `rounds` (early-stop when the critic is satisfied). Emits progress. Returns
- * the final built+verified bundle (unsigned), same shape as buildVerify.
+ * the final built+verified bundle (unsigned), same shape as buildVerify. The preview it installs to take its
+ * pictures never outlives it: what happens to the bundle next (installed, or shown to the owner for approval)
+ * is decided by the caller, as for every other app.
  */
-// A checkpoint keeps its own snapshot while it waits for the owner, apart from the one a later build of the
-// same app may take ("@" cannot appear in an app id).
-const CHECKPOINT_SLOT = "@checkpoint";
-
-export const buildWithFeedback = async (ctx, spec, builder, { rounds = 2, note = "", keep = false, onProgress = () => {} } = {}) => {
+export const buildWithFeedback = async (ctx, spec, builder, { rounds = 2, note = "", onProgress = () => {} } = {}) => {
   log.info("build", `${spec.id} v${spec.version} canvas=${spec.canvas} rounds=${rounds} — making worktree`);
   const worktree = createWorktree(spec);
   const targetDir = await acquireTarget();
   log.info("build", `${spec.id} — got build slot, agent writing…`);
   mkdirSync(SHOTS_DIR, { recursive: true });
-  let lastShot = "";
   let snap = null; // the live install as it was before this build's first preview
-  // True once the preview and the worktree belong to the owner's checkpoint: from then on the approval
-  // (finalizeApproval) settles them, not this function.
-  let handedOver = false;
   const canFix = builder !== mockBuilder;
   const scopeBaseline = snapshotSource(worktree); // the source BEFORE the agent edits, for the first-pass gate
   const logBefore = devLogOf(worktree);
@@ -626,11 +620,10 @@ export const buildWithFeedback = async (ctx, spec, builder, { rounds = 2, note =
       if (!bi.ok) return { ok: false, error: bi.error };
       // Agent-sign + install so the screenshotter can launch it (device won't see
       // it until the final publish emits a version event).
-      if (!snap) snap = snapshotInstall(spec.id, keep ? CHECKPOINT_SLOT : "");
+      if (!snap) snap = snapshotInstall(spec.id);
       installToWeb(spec, bi.bundleDir, bi.sums, { agent: signAs("agent", bi.sums) });
       const shot = join(SHOTS_DIR, `${spec.id}-round-${r}.png`);
       await screenshotApp(spec.id, shot);
-      lastShot = shot;
       final = bi;
       onProgress({ round: r, total: rounds, phase: "review", shot });
       if (r === rounds) break;
@@ -656,73 +649,23 @@ export const buildWithFeedback = async (ctx, spec, builder, { rounds = 2, note =
       );
     }
     throwIfCancelled();
-    handedOver = keep;
-    return { ok: true, bundleDir: final.bundleDir, sums: final.sums, bundleHash: final.bundleHash, worktree, shot: lastShot, snap };
+    return { ok: true, bundleDir: final.bundleDir, sums: final.sums, bundleHash: final.bundleHash };
   } finally {
     releaseTarget(targetDir);
-    // Every exit but a checkpoint hand-over — failed, cancelled, thrown, or a plain build the caller will
-    // publish — takes the preview back off the shell (the previous version returns; for a new app nothing
-    // stays) and removes the worktree. (A failed or thrown game build used to leave an agent-signed preview
-    // installed with no version behind it — AUDIT.md B5/B6.)
-    if (!handedOver) {
-      settlePreview(snap);
-      rmSync(worktree, { recursive: true, force: true });
-    }
-  }
-};
-
-/**
- * One human-steered refine round (checkpoint loop): run the agent once with the
- * player's note on the persisted worktree, rebuild, reinstall an agent-signed
- * preview, screenshot. Re-acquires a target dir so it doesn't hold a pool slot
- * while the player is thinking between checkpoints.
- */
-export const refineRound = async (spec, worktree, prevShot, note, { onProgress = () => {} } = {}) => {
-  const targetDir = await acquireTarget();
-  mkdirSync(SHOTS_DIR, { recursive: true });
-  try {
-    onProgress({ phase: "improving", issues: note ? [note] : [] });
-    await runAgentPrompt(
-      worktree,
-      (prevShot ? `Current screenshot of your game: ${prevShot}\nRead that image to SEE it.\n` : "") +
-        `Request: "${spec.title}". The player played it and asks for this change:\n- ${note}\n` +
-        `Apply it concretely. Use the sprite op for characters. Keep it building; no_std; only canvas/storage/log.`,
-      onProgress,
-      undefined,
-      undefined,
-      false,
-      targetDir,
-    ).catch(() => {});
-    let bi = await roundBuild(spec, worktree, targetDir);
-    let tries = 0;
-    while (!bi.ok && tries < 2) {
-      await runAgentPrompt(
-        worktree,
-        roundFixPrompt(bi.error) + keepLanguageNote(spec),
-        () => {},
-        undefined,
-        undefined,
-        false,
-        targetDir,
-      ).catch(() => {});
-      bi = await roundBuild(spec, worktree, targetDir);
-      tries++;
-    }
-    if (!bi.ok) return { ok: false, error: bi.error };
-    installToWeb(spec, bi.bundleDir, bi.sums, { agent: signAs("agent", bi.sums) });
-    const shot = join(SHOTS_DIR, `${spec.id}-refine-${sha256hex(bi.sums).slice(0, 8)}.png`);
-    await screenshotApp(spec.id, shot);
-    onProgress({ phase: "review", shot });
-    return { ok: true, bundleDir: bi.bundleDir, sums: bi.sums, bundleHash: bi.bundleHash, shot };
-  } finally {
-    releaseTarget(targetDir);
+    // Every exit — passed, failed, cancelled, thrown — takes the preview back off the shell (the previous
+    // version returns; for a new app nothing stays) and removes the worktree. A build that passed is installed
+    // again by publishBundle once it is signed. (A failed or thrown game build used to leave an agent-signed
+    // preview installed with no version behind it — AUDIT.md B5/B6.)
+    settlePreview(snap);
+    rmSync(worktree, { recursive: true, force: true });
   }
 };
 
 /**
  * Full pipeline for one request. When owner approval is needed, leaves the
  * built bundle pending and returns { status:'awaiting_approval' }.
- * Opt-in `request.polish` runs the feedback loop for canvas apps.
+ * A NEW canvas app (a game) gets the screenshot-and-critique rounds first; after them it is signed, installed
+ * or sent for approval exactly like any other app.
  */
 export const process_ = async (ctx, request, builderIn, { onProgress } = {}) => {
   // An import: the folder is the "builder" (build/import.ts). Everything after it is the same build.
@@ -799,52 +742,17 @@ export const process_ = async (ctx, request, builderIn, { onProgress } = {}) => 
     }
   }
 
-  // Auto-polish games (canvas): they benefit most and the user expects a game to
-  // take longer. Card apps (lists/notes/…) stay one-shot — fast and already good.
-  // `request.polish === false` can force one-shot even for a game.
-  // An unattended pass (the nightly improver) never takes this path: it ends at a preview installed for a
-  // player to try, and there is nobody to try it.
-  const doPolish = spec.canvas && request.polish !== false && !request.unattended;
-  if (doPolish) {
-    // A modify is a targeted edit — skip the auto vision-critic/improve rounds and
-    // go straight to the human checkpoint (the owner judges it, and may ask for another round).
-    // Only a fresh create runs polish rounds (needs iteration to look good).
-    const envRounds = Number(settings.raw("PAI_POLISH_ROUNDS"));
-    const rounds = spec.isModify ? 0 : Number.isFinite(envRounds) ? envRounds : 2;
-    const bv = await buildWithFeedback(ctx, spec, builder, {
-      rounds,
-      note: request.note || "",
-      keep: true,
-      onProgress,
-    });
-    if (bv.noChange) return { status: "no_change", spec, reason: bv.reason || "" };
-    if (!bv.ok) return { status: "failed", error: bv.error, spec };
-    // Human checkpoint: the agent-signed preview is installed; let the player try
-    // it, send notes ("Mài tiếp" → /refine), then approve to publish. `snap` is what was installed before:
-    // a rejection puts it back.
-    ctx.pending.set(request.id, {
-      spec,
-      snap: bv.snap,
-      worktree: bv.worktree,
-      bundleDir: bv.bundleDir,
-      bundleHash: bv.bundleHash,
-      prevCaps,
-      shot: bv.shot,
-      kind: "checkpoint",
-    });
-    return {
-      status: "awaiting_feedback",
-      spec,
-      bundleHash: bv.bundleHash,
-      preview: spec.id,
-      caps: capsOf(spec),
-      capsAdded: capsAdded(prevCaps, capsOf(spec), { foreignTypes: foreignTypesOf(spec) }),
-    };
-  }
+  // A NEW game (canvas) gets automatic polish rounds: a picture of it, a critic, a fix — it benefits most and
+  // the user expects a game to take longer. A change to a game is a targeted edit and is built like a change
+  // to any other app. `request.polish === false` forces the plain path for a new game too. There is no
+  // try-out step for the owner any more: a game used to stop at a preview with a "refine" box, which was a
+  // second place to say what the chat already takes; what to change next is said to the assistant, and a
+  // version that is not wanted is reverted.
+  const doPolish = spec.canvas && !spec.isModify && request.polish !== false && !request.unattended;
 
   // Card apps (and anything non-polish): emit one progress beat so the device
   // isn't left silent while cargo builds.
-  onProgress?.({ phase: "building" });
+  if (!doPolish) onProgress?.({ phase: "building" });
   // Functional probe only for a modify of an app that already has net/ai (where blind "fixes"
   // thrash — fetched-but-mis-parsed, or feature deleted). The expectation comes from the PREVIOUS
   // caps, so a build that silently drops net is caught as "didn't call net", not accepted.
@@ -871,7 +779,14 @@ export const process_ = async (ctx, request, builderIn, { onProgress } = {}) => 
         return outcome;
       }
     : null;
-  const bv = await buildVerify(spec, builder, { onProgress, probe, design, pictures: makePictures, reprompt: ctx.reprompt });
+  const envRounds = Number(settings.raw("PAI_POLISH_ROUNDS"));
+  const bv = doPolish
+    ? await buildWithFeedback(ctx, spec, builder, {
+        rounds: Number.isFinite(envRounds) ? envRounds : 2,
+        note: request.note || "",
+        onProgress,
+      })
+    : await buildVerify(spec, builder, { onProgress, probe, design, pictures: makePictures, reprompt: ctx.reprompt });
   if (bv.noChange) return { status: "no_change", spec, reason: bv.reason || "" };
   if (!bv.ok) return { status: "failed", error: bv.error, spec };
   const pictures = bv.pictures || null;
@@ -1012,27 +927,13 @@ export const capsAdded = (prev, next, scope = {}) => {
   return added;
 };
 
-/**
- * One refine round at a human checkpoint (games only): apply the player's note,
- * rebuild, reinstall the agent-signed preview. The request stays pending so the
- * player can refine again or approve.
- */
-export const refine = async (ctx, requestId, note, { onProgress = () => {} } = {}) => {
-  const pending = ctx.pending.get(requestId);
-  if (!pending || pending.kind !== "checkpoint") return { ok: false, error: "no checkpoint for this request" };
-  const rr = await refineRound(pending.spec, pending.worktree, pending.shot, note, { onProgress });
-  if (!rr.ok) return { ok: false, error: rr.error };
-  pending.bundleDir = rr.bundleDir;
-  pending.bundleHash = rr.bundleHash;
-  pending.shot = rr.shot;
-  return { ok: true, status: "awaiting_feedback", bundleHash: rr.bundleHash, preview: pending.spec.id, spec: pending.spec };
-};
-
 /** Owner approval: verify the device signature, owner-sign, publish. */
 export const finalizeApproval = (ctx, requestId, approval, devicePubPem) => {
   const pending = ctx.pending.get(requestId);
   if (!pending) return { ok: false, error: "no pending request" };
   const message = `${requestId}:${pending.bundleHash}:${approval.decision}`;
+  // `worktree` and `snap` are only on an entry stored by a version that still had the game try-out step (a
+  // preview installed while the request waited): such an entry is finished the way it was then.
   const cleanup = () => {
     if (pending.worktree) rmSync(pending.worktree, { recursive: true, force: true });
     ctx.pending.delete(requestId);
@@ -1041,14 +942,10 @@ export const finalizeApproval = (ctx, requestId, approval, devicePubPem) => {
     return { ok: false, error: "bad device signature" };
   }
   if (approval.decision !== "approve") {
-    // A checkpoint's preview is installed: take it back off the shell (the previous version returns; a new
-    // app leaves nothing). It used to stay installed after a rejection — AUDIT.md B5.
     settlePreview(pending.snap);
     cleanup();
     return { ok: false, error: "rejected by owner" };
   }
-  // Forget the snapshot BEFORE publishing: should the process die in between, the approved bundle stays
-  // rather than being rolled back at the next start.
   dropSnapshot(pending.snap);
   const sums = sha256sums(bundleFiles(pending.bundleDir));
   const signatures = { agent: signAs("agent", sums), owner: signAs("owner", sums) };

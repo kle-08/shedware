@@ -635,12 +635,10 @@ export const createBuildFlow = ({
   // What the master is told about each running build (so it can pick cancel_build / amend_build).
   /** Builds that are finished and only wait for the owner to sign the approval card — for the master. */
   const awaitingForMaster = () =>
-    [...ctx.pending.entries()]
-      .filter(([, p]) => p.kind !== "checkpoint")
-      .map(
-        ([id, p]) =>
-          `${p.kind === "service" ? "service " : ""}${p.spec?.id || p.svc?.id || "?"} — built, waiting for the owner to approve (request ${id})`,
-      );
+    [...ctx.pending.entries()].map(
+      ([id, p]) =>
+        `${p.kind === "service" ? "service " : ""}${p.spec?.id || p.svc?.id || "?"} — built, waiting for the owner to approve (request ${id})`,
+    );
   const buildsForMaster = () =>
     builds
       .list()
