@@ -231,6 +231,38 @@ try {
       "desktop: app tiles mounted their app",
       st.tiles.filter((t) => t.pid.startsWith("w-b-app")).every((t) => t.framed),
     );
+  // The grip of a lens tile is in its corner (the tile keeps room for it). On an app's tile the corner is the
+  // app's (it often writes its title there): the grip is a short bar on the middle of the top edge.
+  {
+    const gripBox = (sel) =>
+      desk.page.evaluate((q) => {
+        const t = document.querySelector(q),
+          g = t && t.querySelector(":scope > .wgrip");
+        if (!g) return null;
+        const a = t.getBoundingClientRect(),
+          b = g.getBoundingClientRect(),
+          bar = getComputedStyle(g, "::before");
+        return {
+          left: Math.round(b.left - a.left),
+          top: Math.round(b.top - a.top),
+          h: Math.round(b.height),
+          offCentre: Math.round(Math.abs(b.left + b.width / 2 - (a.left + a.width / 2))),
+          bar: parseFloat(bar.height) || 0,
+          text: Math.round(parseFloat(getComputedStyle(g).fontSize)),
+          opacity: Number(getComputedStyle(g).opacity),
+        };
+      }, sel);
+    const lens = await gripBox('.w-tile[data-pid="w-b-clock"]');
+    check("grip: in the corner of a lens tile", !!lens && lens.left <= 8 && lens.top <= 8 && lens.text > 0, JSON.stringify(lens));
+    if (await desk.page.locator(".w-board > .w-tile.soft-app").count()) {
+      const app = await gripBox(".w-board > .w-tile.soft-app");
+      check(
+        "grip: on an app tile, a thin bar on the middle of the top edge (the corner is the app's)",
+        !!app && app.offCentre <= 2 && app.top <= 1 && app.h <= 16 && app.bar > 0 && app.bar <= 6 && app.text === 0 && app.opacity > 0.3,
+        JSON.stringify(app),
+      );
+    }
+  }
   if (SHOTS) await desk.page.screenshot({ path: join(SHOTS, "board-desktop.png") });
 
   // ── moving tiles: each sits at a cell; a move changes that one tile and nothing else ──

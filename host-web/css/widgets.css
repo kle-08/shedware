@@ -51,9 +51,16 @@
 #os .w-board > .w-tile { position: relative; }
 #os .w-board > .w-tile:not(.w-expanded) { width: auto !important; height: auto !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; margin: 0 !important; box-sizing: border-box; overflow: hidden; transition: none; }
 #os .w-board > .w-tile.soft:not(.soft-app) { padding: 8px 14px 8px 40px; justify-content: center; gap: 3px; cursor: grab; }
-/* The grip: a clear handle at the top-left of every tile (stronger on hover). */
+/* The grip: a clear handle at the top-left of a tile (stronger on hover); an app tile moves it (below). */
 #os .w-board .wgrip { touch-action: none; cursor: grab; position: absolute; top: 5px; left: 5px; z-index: 3; margin: 0; padding: 4px 7px; font-size: 0.8rem; line-height: 1; border-radius: 7px; color: var(--fg); background: color-mix(in srgb, var(--bg, #000) 62%, transparent); opacity: 0.5 !important; transition: opacity .15s; }
+/* On an app's tile the corner belongs to the app (it often writes its title there), so the grip is a short bar
+   on the middle of the top edge instead: thin enough to sit in the app's own padding. A lens tile keeps room
+   for the corner grip (padding above). Not shown-on-hover only: a pointer inside an app's frame does not
+   reliably count as pointing at the tile, and a touch screen has no hover at all. */
+#os .w-board > .w-tile.soft-app > .wgrip { top: 0; left: 50%; transform: translateX(-50%); width: 48px; height: 14px; padding: 0; font-size: 0; background: none; border-radius: 0; }
+#os .w-board > .w-tile.soft-app > .wgrip::before { content: ""; position: absolute; left: 10px; right: 10px; top: 4px; height: 4px; border-radius: 2px; background: var(--fg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg, #000) 55%, transparent); }
 #os .w-board > .w-tile:hover > .wgrip { opacity: 1 !important; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
+#os .w-board > .w-tile.soft-app:hover > .wgrip { box-shadow: none; }
 /* While a tile is held: it rides with the pointer above the board, and the grid shows (app.js builds
    .w-cells: one .w-cell per cell, plus .w-foot = where the held tile would land). */
 #os .w-board.reordering { user-select: none; cursor: grabbing; }
