@@ -10,7 +10,10 @@ is not published; each finding is described at the place that cites it.
 
 ## What this is
 
-A personal OS where an AI builds the apps. Four parts:
+Shedware: a self-hosted runtime where an AI agent builds small apps for one owner. It was called PAI-OS
+until 2026-12-19, and identifiers a running install depends on keep that spelling on purpose: the `PAI_*`
+settings, the `pai:os` interface namespace, the `pai-os` service units, `~/.config/pai-os`. Do not rename
+them. Four parts:
 
 - `orchestrator/`: the server (Node ≥ 22.5, TypeScript run without a build step). It talks to the models,
   builds apps in a cage, stores data, and mediates everything an app may do.
@@ -22,22 +25,41 @@ You are developing the platform. You are not the build agent the orchestrator ru
 
 ## Checks
 
-Run from `orchestrator/` unless noted. A change is not done until these pass.
+Paths are from the repository root. A change is not done until the checks that apply pass.
 
 | Command | What | When |
 |---|---|---|
-| `node test-all.mjs` | fast set, no network or model (seconds) | after every change |
-| `npm run test:local` | adds the tests that need this machine's tools, such as the cage and cargo (~90 s) | before every commit |
-| `node ../host-web/e2e/run-all.mjs` | the shell in a real browser (needs Chrome, minutes) | when `host-web/` or a route it calls changed |
-| `make check` (repo root) | contracts and `host-test` | when `contracts/` or `host-test/` changed |
-| `node ../tools/i18n-lint.mjs` | must print 0 | when a user-facing string changed |
-| `npm run format` | Prettier, the only way to format | before every commit |
+| `node orchestrator/test-all.mjs` | the fast set, no network or model (seconds) | after every change |
+| `npm run test:local` (in `orchestrator/`) | adds the tests that need this machine's tools: the cage, cargo, Chrome, the type check and the format check (~90 s) | before every commit |
+| `node host-web/e2e/run-all.mjs` | the shell in a real browser (needs Chrome, minutes) | when `host-web/` or a route it calls changed |
+| `make check` | contracts and `host-test`; needs the Rust toolchain (`cargo-component`, `wasm-tools`) and takes minutes | when `contracts/` or `host-test/` changed |
+| `node tools/i18n-lint.mjs` | must print 0 | when a user-facing string changed |
 
-Paid tests (`agent-test`, `e2e-turn-test`, `service-e2e-test`) and `tools/playthrough/playthrough.mjs` call real models and
-cost money. Run them only when the owner of the machine asks.
+Format with `npm run format` (in `orchestrator/`), the only way to format; `npm run format:check` and the
+`format-test` in the local set check it. Without the full toolchain, run what you can and say in the pull
+request what you did not run.
+
+Paid tests (`agent-test`, `e2e-turn-test`, `service-e2e-test`), `orchestrator/evals/` and
+`tools/playthrough/playthrough.mjs` call real models and cost money. Run them only when whoever pays for the
+model usage has agreed to it.
 
 Passing tests are not proof that an app works. For a change to what apps can do, say what was run for real
 (a build, a playthrough) and what was not.
+
+## Files to update with a change
+
+Tests catch most of these, after the fact. Do them in the same commit.
+
+- **A shell file changed:** bump `SHELL_VERSION` in `host-web/sw.js`, or browsers keep the old copy. A new file
+  under `host-web/js/` or `host-web/css/` also goes in `PRECACHE` in that file.
+- **A route changed:** `node tools/routes-doc.mjs` rewrites `docs/routes.md` (`routes-doc-test`). A route
+  whose answer changes shape: `node orchestrator/tests/server-smoke-test.mjs --update` (`server-smoke-test`).
+- **A setting or a state path changed:** `node tools/config-doc.mjs` rewrites `docs/configuration.md`
+  (`config-settings-test`).
+- **A prompt changed on purpose:** `node orchestrator/tests/prompt-snapshot-test.mjs --update`; the snapshot's
+  diff is the review of the wording.
+- **What the project can claim changed:** `docs/security-claims.md`. A page in `docs/` that the change makes
+  wrong: fix it, or mark it in `docs/README.md`.
 
 ## Rules
 
@@ -48,9 +70,10 @@ Passing tests are not proof that an app works. For a change to what apps can do,
 - Do not loosen code that checks permissions, signatures, sessions, the cage (`build/sandbox.mjs`) or the
   network guard (`integrations/net.mjs`) without the maintainer's explicit approval. A model call that uses
   tools goes through `llm/claude-once.ts`, in the cage. Nothing runs unconfined as a fallback: refuse instead.
-- Everything an app sends to the host is untrusted: bound its size, validate it on the host side, answer an
-  error instead of crashing.
-- Never pass `--no-sandbox` to a browser.
+- Everything an app or a service sends to the host is untrusted: bound its size, validate it on the host side,
+  answer an error instead of crashing.
+- Never pass `--no-sandbox` to a browser in new code. (One existing place does, inside the cage:
+  `storage/export.mjs`. It is a known finding, not a precedent.)
 - Never commit secrets, logs, databases or anything from `orchestrator/registry`, `workspace`, `trash`,
   `backups` or `host-web/apps`.
 
@@ -58,19 +81,20 @@ Passing tests are not proof that an app works. For a change to what apps can do,
 
 - Never open the data of a running install (those folders, `*.db`, `*.log`) to test or debug. Tests use
   throwaway folders: the first import of every test file is `./test-env.mjs`.
-- A test box never borrows from the machine it runs on (apps, keys, language). It builds its own, in English
-  (`PAI_FIRST_LANG=en`).
+- A test box (a throwaway instance started by a test, a playthrough or by hand to try something) never
+  borrows from the machine it runs on: no apps, keys or language from a real install. It builds its own, in
+  English (`PAI_FIRST_LANG=en`).
 
 **Code.**
 
 - Orchestrator: TypeScript that Node can strip (no enums, no namespaces). Shell: JavaScript with JSDoc.
-  Arrow functions, ES modules; a dynamic `import()` only to load an app's bundle.
-- Prompts sent to models are in English. Every string a user reads goes through the i18n tables
-  (`docs/i18n.md`), in every language the OS speaks.
+  Arrow functions, ES modules. A dynamic `import()` is for loading an app's bundle, and in tests for loading a
+  module after `test-env.mjs` has set the environment.
+- Prompts sent to models are in English. Every string a user reads goes through the i18n tables, in every
+  language the OS speaks (today Vietnamese and English, `LANGS` in `i18n/i18n.mjs`). The rules are in
+  `docs/i18n.md` (in Vietnamese); `tools/i18n-lint.mjs` catches a hard-coded Vietnamese string.
 - State paths come from `config/paths.ts` and settings from `config/settings.ts`: never build one by hand or
   read `process.env.PAI_*` directly.
-- Format only with `npm run format`. A Prettier run with your own glob reformats files that are excluded on
-  purpose.
 - An interface an app can call exists in three places that must agree: `contracts/`, the browser SDK
   (`host-web/js/sdk.js`) and the server-side runtime (`runtime/app-imports.mjs`). Tests compare them; when you
   add to one, add to all.
@@ -82,7 +106,7 @@ Passing tests are not proof that an app works. For a change to what apps can do,
 - Messages say what changed and why, in plain words. No attribution trailers.
 - Never push straight to `main`, and never rewrite history that was shared.
 
-**Pull requests** (from the day the repository has a remote; until then, commits on `main`).
+**Pull requests.**
 
 - Every change goes through a pull request, the maintainer's included.
 - A pull request links the issue it resolves. A typo, a doc fix or a change of a few lines needs no issue.
@@ -90,7 +114,7 @@ Passing tests are not proof that an app works. For a change to what apps can do,
 - Its description says which checks were run, what was not run, and how AI was used (the template has the
   three lines). A pull request opened by an agent names the person who answers for it.
 - Before a merge: the checks pass, and someone other than the author has reviewed it: a person, or a
-  different model from the one that wrote it.
+  different model from the one that wrote it. For a pull request from outside, the maintainer arranges that.
 - New findings and new work are issues.
 
 **Reporting.**
@@ -100,13 +124,17 @@ Passing tests are not proof that an app works. For a change to what apps can do,
 
 ## Things that have bitten us
 
-- **Two servers.** The shell's web server (`host-web/serve.mjs`) is a separate process from the orchestrator.
-  After a change to `serve.mjs` or `host-web/js/frame-boot.js`, restart it too, or every app frame is blocked.
+- **Two servers.** On a machine that runs an install, the shell's web server (`host-web/serve.mjs`) is a
+  separate process from the orchestrator. After a change to `serve.mjs` or `host-web/js/frame-boot.js`,
+  restart it too, or every app frame is blocked.
 - **Stale test processes.** Never `pkill -f` on a pattern that matches your own command.
 - **A gate that never ran.** Twice a check passed everything because it was not really running (a fuzz host
   missing interfaces, a skin gate loading a 404). When you add a check, prove it fails on a bad input.
-- **Experiments.** `orchestrator/experiments/` and `*-verify.mjs` scripts act on real folders: do not import or
-  run them; `node --check` only.
+- **A check that wrote for real.** The screenshot taken during a build opened the app with its writes going to
+  the real store, so an app's "first run" happened before the owner saw it. Every script that opens an
+  installed app goes through `host-web/e2e/probe-guard.mjs`.
+- **Experiments.** `orchestrator/experiments/` and the `orchestrator/*-verify.mjs` scripts are kept as records
+  of how a piece was first proven; they act on real folders. Do not import or run them; `node --check` only.
 
 ## Contributions made with AI
 
