@@ -58,7 +58,7 @@
    for the corner grip (padding above). Not shown-on-hover only: a pointer inside an app's frame does not
    reliably count as pointing at the tile, and a touch screen has no hover at all. */
 #os .w-board > .w-tile.soft-app > .wgrip { top: 0; left: 50%; transform: translateX(-50%); width: 48px; height: 14px; padding: 0; font-size: 0; background: none; border-radius: 0; }
-#os .w-board > .w-tile.soft-app > .wgrip::before { content: ""; position: absolute; left: 10px; right: 10px; top: 4px; height: 4px; border-radius: 2px; background: var(--fg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg, #000) 55%, transparent); }
+#os .w-board > .w-tile.soft-app > .wgrip::before { content: ""; position: absolute; left: 10px; right: 10px; top: 2px; height: 3px; border-radius: 2px; background: var(--fg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg, #000) 55%, transparent); }
 #os .w-board > .w-tile:hover > .wgrip { opacity: 1 !important; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
 #os .w-board > .w-tile.soft-app:hover > .wgrip { box-shadow: none; }
 /* While a tile is held: it rides with the pointer above the board, and the grid shows (app.js builds
