@@ -20,10 +20,13 @@ const USUAL = [
  */
 // A probe started by the orchestrator gets PAI_PROBE_TOKEN: its pages are not a paired device, so without it
 // their calls to the orchestrator (an app's network or AI request during a probe) would be refused. Only
-// requests to the orchestrator's port get the header — never the pages an app loads from elsewhere.
-// The orchestrator is where the shell looks for it: the page's host, port 8790 (js/kernel.js). A test that
-// runs its own orchestrator elsewhere says so with PAI_PROBE_ORCH_PORT.
-const ORCH_RE = new RegExp(`^https?://[^/]+:${Number(process.env.PAI_PROBE_ORCH_PORT) || 8790}/`);
+// requests to the orchestrator get the header — never the pages an app loads from elsewhere.
+// The orchestrator is where the shell looks for it: the page's host, port 8790 (js/kernel.js), and a probe's
+// page is always served from this machine. So the header goes to a LOOPBACK host on that port and nowhere else.
+// (It used to go to ANY host on port 8790: an image an unapproved preview asked for, at
+// https://<anyone>:8790/, received a session that never expires.) A test that runs its own orchestrator
+// elsewhere says so with PAI_PROBE_ORCH_PORT.
+const ORCH_RE = new RegExp(`^https?://(localhost|127\\.0\\.0\\.1|\\[::1\\]):${Number(process.env.PAI_PROBE_ORCH_PORT) || 8790}/`);
 
 /**
  * The headers a probe's request must go out with: the probe token is added for the orchestrator only.

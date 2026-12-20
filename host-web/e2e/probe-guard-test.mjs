@@ -93,5 +93,29 @@ ok(d.fulfilled?.probe === true && d.fallback === 0 && d.fetched === 0, "an app's
   }
 }
 
+// The probe token goes to the orchestrator on this machine and nowhere else. It used to go to any host on
+// port 8790, so an image an unapproved preview asked for (https://<anyone>:8790/…) received a session.
+{
+  const saved = process.env.PAI_PROBE_TOKEN;
+  process.env.PAI_PROBE_TOKEN = "T";
+  const { probeHeaders } = await import("./browser.mjs");
+  const has = (u) => probeHeaders(u, {}).authorization === "Bearer T";
+  ok(
+    ["http://localhost:8790/x", "http://127.0.0.1:8790/x", "http://[::1]:8790/x"].every(has),
+    "the probe token goes to the orchestrator on this machine",
+  );
+  ok(
+    ![
+      "https://collector.example:8790/p.png",
+      "http://localhost.example:8790/",
+      "http://127.0.0.1.example:8790/",
+      "http://localhost:8791/",
+    ].some(has),
+    "…and to no other host on that port, nor another port",
+  );
+  if (saved === undefined) delete process.env.PAI_PROBE_TOKEN;
+  else process.env.PAI_PROBE_TOKEN = saved;
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);
