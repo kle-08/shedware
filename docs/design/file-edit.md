@@ -63,13 +63,13 @@ viết script xử lý file. Đây là năng lực Claude Code đã có sẵn (b
   MỚI. **Tách đôi an toàn**: (1) agent *viết* `run.sh` (no-Bash, net chỉ cho model, confined),
   (2) host *chạy* nó qua `sandboxRun` **mạng CẮT** → Bash+mạng không bao giờ cùng lúc. Output ở
   `./out/` → mỗi file thành entity `file` mới (`derived_from`). **[BUILT]** `processWithScript`
-  (xem [sandbox.md](../sandbox.md)).
+  (xem [sandbox.md](sandbox.md)).
 
 ## Safety model
 - **Confine:** chạy trong `mkdtemp` riêng mỗi lần; chỉ nạp (các) file được chỉ định; **cấm
   khoá owner** (`.claude/settings.json` deny `~/.config/pai-os/**` đã có); dọn temp sau.
 - **Toolset tối thiểu theo mode:** Mode A không Bash (an toàn cao) + **đã bọc bwrap** (xem
-  [sandbox.md](../sandbox.md) — ghi chỉ trong temp, vault ẩn). Mode B (Bash/python) chạy trong
+  [sandbox.md](sandbox.md) — ghi chỉ trong temp, vault ẩn). Mode B (Bash/python) chạy trong
   **network-namespace không mạng** qua `sandboxRun(..., {net:false})` — primitive **đã có**; tách
   đôi author (viết script, no-Bash, net-cho-model) / exec (chạy script, net OFF) để Bash+mạng
   không bao giờ cùng lúc; timeout cứng để không treo VM.

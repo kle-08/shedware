@@ -1,4 +1,4 @@
-// Cap-contract test — the "a capability can't escape its grant" harness (docs/security-model.md).
+// Cap-contract test — the "a capability can't escape its grant" harness (docs/security-claims.md).
 // This is the safety net that makes ADDING a capability contributable: it adversarially probes every
 // framework-enforced invariant so a new/edited cap that leaks authority fails CI, not in production.
 // Pure unit tests over the exported enforcement fns — no WASM/toolchain/network. Run with node 22.

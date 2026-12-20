@@ -3,7 +3,7 @@
 
 # Skin runtime (nạp / cache / an toàn cho "mặt tiền" OS regen được)
 
-Chi tiết runtime của skin — bổ sung cho [design/shell-self-update.md](design/shell-self-update.md) (S5, mô hình
+Chi tiết runtime của skin — bổ sung cho [design/shell-self-update.md](shell-self-update.md) (S5, mô hình
 kernel›core›skin). Doc này gom phần **nạp + cache + tự-hồi + picker** (nhiều thứ thêm ở phiên sau S5).
 Nguồn sự thật = `host-web/js/app.js` + `host-web/js/kernel.js` + `host-web/js/skin.js` (baseline).
 

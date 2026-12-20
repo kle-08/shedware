@@ -361,8 +361,8 @@ app, empties the entity and usage tables, and deletes what it lists under `uploa
 a copy in the file store at `backups/<file>`; copies in the store are never pruned.
 
 A backup therefore holds every `file` record, with its summary, tags and store keys, and holds **no file
-bytes**: not the owner's uploads, not any version, not apps' files, not previews. It does not hold the
-`app_kv` table (apps' key-value storage) either. With the folder store, the bytes exist once, in that folder.
+bytes**: not the owner's uploads, not any version, not apps' files, not previews. With the folder store,
+the bytes exist once, in that folder.
 With a bucket configured, the dump of all entities is sent to it: [security-claims.md](security-claims.md)
 section 6, "A backup stays on the machine".
 

@@ -333,7 +333,7 @@ export const reservedDataTypesIn = (tomlText) => {
 };
 
 // Entity types an app's `data` capability can NEVER touch — they hold the owner's private data or OS
-// internals, and data grants don't filter by owner. (See security-model.md; red-team finding #1.)
+// internals, and data grants don't filter by owner. (docs/security-claims.md section 1; red-team finding #1.)
 export const RESERVED_DATA_TYPES = new Set(["note", "file", "shell", "workspace", "utterance", "skin", "presentation", "request", "job"]);
 
 /**

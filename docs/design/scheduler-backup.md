@@ -15,7 +15,7 @@ job an toàn.
 `runNow`, `stop`. `lastRun` persist ở `registry/scheduler.json` (restart không spam job).
 - `hour` (0–23) **ghim giờ** cho job (vd pass đêm 03:00) — chỉ nổ trong giờ đó,
   **trừ khi quá hạn** (lỡ ~2 chu kỳ, vd VM tắt lúc đó) thì catch-up bất kể giờ.
-- Job registered: `backup` (24h) + `nightly` (20h, hour=3 → [design/overnight-improver.md](design/overnight-improver.md)).
+- Job registered: `backup` (24h) + `nightly` (20h, hour=3 → [design/overnight-improver.md](overnight-improver.md)).
 
 ## Backup (`backup.mjs`)
 

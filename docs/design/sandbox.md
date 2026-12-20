@@ -1,9 +1,13 @@
+> **Replaced on 2026-12-20 by section 2 of [`security-claims.md`](../security-claims.md). Kept as it was written; it is not a description of the code today.**
+> Several statements in it are no longer true.
+> What is true now: the reference pages listed in [`docs/README.md`](../README.md).
+
 # OS sandbox (bwrap) — confine compute bán-tin-cậy trên VM
 
 Lớp cô lập **cấp hệ điều hành, nhẹ** cho các tiến trình ngắn bán-tin-cậy chạy trên VM:
 bước **agent-viết-file** (`claude -p`) và (sắp tới) **Mode B** xử lý file bằng script.
 Nguồn sự thật = `orchestrator/build/sandbox.mjs`. Đây là **bạn song sinh nhẹ** của container
-(`services.mjs`/podman — xem [design/service-tier.md](design/service-tier.md)): cùng một ý "không tin thì
+(`services.mjs`/podman — xem [design/service-tier.md](service-tier.md)): cùng một ý "không tin thì
 nhốt", hai trọng lượng.
 
 | | bwrap (doc này) | podman (service-tier) |

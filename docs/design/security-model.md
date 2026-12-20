@@ -1,3 +1,7 @@
+> **Replaced on 2026-12-20 by [`security-claims.md`](../security-claims.md). Kept as it was written; it is not a description of the code today.**
+> Several statements in it are no longer true.
+> What is true now: the reference pages listed in [`docs/README.md`](../README.md).
+
 # Security & capability model (how Shedware stays safe)
 
 Gom lại cốt lõi an toàn (trước đây tản trong design/decisions.md + code). Nguyên tắc: **mọi thẩm quyền

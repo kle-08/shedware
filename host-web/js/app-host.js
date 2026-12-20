@@ -359,7 +359,7 @@ export const hCopy = async (_manifest, text) => {
   toast((await copyText(String(text))) ? t("app.copied") : t("app.copyfail"));
 };
 
-// A home tile asked to open its app (docs/view-layer.md §open). Like copy, only while the owner's tap is still
+// A home tile asked to open its app (docs/view-layer.md section 4). Like copy, only while the owner's tap is still
 // fresh, so a tile cannot open windows on its own. It opens the tile's OWN app, never another one.
 export const hOpenApp = async (manifest, item) => {
   if (navigator.userActivation && !navigator.userActivation.isActive) return;

@@ -70,7 +70,7 @@ export const createFileOps = ({ entities, broadcast, logActivity, sayDone, tx }:
     return { tool: "revert_file", status: r.ok ? "reverted" : "failed", name: r.name, error: r.error };
   };
   // Mode B: process file(s) by having an agent WRITE a script, then running it in the bwrap
-  // sandbox with the network CUT (see docs/sandbox.md). Produces NEW file entities. Background
+  // sandbox with the network CUT (see docs/security-claims.md section 2). Produces NEW file entities. Background
   // (model + script run take a while); result over SSE.
   const startFileProcess = (fileIds: any, instruction: any) => {
     const ids = Array.isArray(fileIds) ? fileIds.filter((x) => typeof x === "string") : [];

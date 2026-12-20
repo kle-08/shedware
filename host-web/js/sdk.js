@@ -23,7 +23,7 @@ let hostPost = null;
 // CONSTRUCT DOM from an allowlist (never innerHTML, never set on* handlers), so
 // the app stays declarative — it cannot run JS. The iframe sandbox + CSP
 // (default-src 'none') is the hard network/escape boundary; this keeps the app
-// from escalating to script. See docs/view-layer.md §6–7.
+// from escalating to script. See docs/view-layer.md section 3.
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const VIEW_TAGS = new Set([
@@ -286,7 +286,7 @@ const buildViewNode = (node, fire, inSvg, counters) => {
     }
   }
   const bound = [];
-  // In-app copy (docs/view-layer.md §copy): the app cannot touch the clipboard, so a "copy" control is
+  // In-app copy (docs/view-layer.md section 4): the app cannot touch the clipboard, so a "copy" control is
   // DECLARED — `copy` carries the text, `copy-from` names an input whose CURRENT value is the text — and the
   // OS does the copying on the owner's tap. Bound BEFORE the node's own action: that action may re-render
   // synchronously, and `copy-from` must read the input as it was when the owner tapped.
@@ -302,7 +302,7 @@ const buildViewNode = (node, fire, inSvg, counters) => {
     if (captureMode) e.setAttribute("data-pai-copy", "1");
     bound.push(["click", ch]);
   }
-  // Open the app from its home tile (docs/view-layer.md §open): a tile cannot open a window, so the node
+  // Open the app from its home tile (docs/view-layer.md section 4): a tile cannot open a window, so the node
   // DECLARES it — `open-app` holds the item to open at ("" = just open the app) — and the shell opens this
   // app's own window on the owner's tap. Bound only in a tile (a window has nothing to open).
   const openItem = node.a && typeof node.a["open-app"] === "string" ? node.a["open-app"] : null;

@@ -5,7 +5,7 @@ device feature is a narrow request the app makes of the shell, gated by the app'
 
 | what | app side | grant | who else asks the owner |
 |---|---|---|---|
-| copy text out | `copy` / `copy-from` on a view node (view-layer.md §8) | none — the owner's tap is the grant | nobody |
+| copy text out | `copy` / `copy-from` on a view node (view-layer.md section 4) | none — the owner's tap is the grant | nobody |
 | location | `location::request()` → `on_event {source:"location", id, ok, lat, lon, accuracy, error}` | `[capabilities.location]`, sensitive (owner signs) | the browser, once per origin |
 | take a photo | `files::request-photo(prompt)` → the `files` upload event | `[capabilities.files]` (already sensitive) | the phone's own camera screen |
 

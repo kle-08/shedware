@@ -321,8 +321,8 @@ The language is part of `load` only (`lang`). `sandbox.js` has no message for a 
 ### From view document to DOM
 
 `view.present` in `sdk.js` refuses a document over 262144 characters, parses it, and calls `renderView`. The
-node shape (`t`, `c`, `k`, `s`, `a`, `x`, `txt`, `ch`) is described in [docs/view-layer.md](view-layer.md);
-that page is being revised. `buildViewNode` builds each element with `document.createElement`. It never sets
+node shape (`t`, `c`, `k`, `s`, `a`, `x`, `txt`, `ch`) is described in [docs/view-layer.md](view-layer.md),
+with its allowlists and limits. `buildViewNode` builds each element with `document.createElement`. It never sets
 HTML text and never sets an `on…` attribute.
 
 - **Allowlists.** A tag must be in `VIEW_TAGS`, an attribute must pass `attrAllowed`, and an `input` type

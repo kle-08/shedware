@@ -1,4 +1,4 @@
-// Per-app DURABLE git repo = the build loop's cross-session memory (build-loop leg 2, docs/playtest.md).
+// Per-app DURABLE git repo = the build loop's cross-session memory (build-loop leg 2, docs/design/playtest.md).
 // Each app gets a standalone git repo at REGISTRY/<id>/repo that accumulates every published version's
 // source + a DEV_LOG.md the build agent appends ("what I changed and why, what dead-end I hit"). A later
 // modify reads `git log` + the DEV_LOG tail, so the agent recovers what past sessions tried instead of

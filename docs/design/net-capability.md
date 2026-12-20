@@ -5,7 +5,7 @@
 
 Status: **[BUILT] + verified end-to-end**. Nguồn sự thật: `orchestrator/integrations/net.mjs`,
 `orchestrator/runtime/capabilities.mjs` (registry), `contracts/wit/world.wit` (`interface net`).
-Bám đúng khuôn `ai` ([design/ai-capability.md](design/ai-capability.md)): host làm hộ, async qua
+Bám đúng khuôn `ai` ([design/ai-capability.md](ai-capability.md)): host làm hộ, async qua
 on-event, owner duyệt, key/mạng không vào app.
 
 ## Luồng

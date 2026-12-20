@@ -178,7 +178,7 @@ impl pai::os::view::Host for State {
     // Mirrors ui::render: bound the size, parse JSON, validate against the view
     // schema. A view app that emits a malformed/oversize view is caught here at
     // fuzz time (schema_error/limit_error feed the fault report), exactly like a
-    // bad card tree — the pre-install safety net (docs/view-layer.md §10).
+    // bad card tree — the pre-install safety net (docs/view-layer.md section 1).
     fn present(&mut self, doc: String) -> Result<(), String> {
         let bytes = doc.len();
         if bytes > TREE_MAX {

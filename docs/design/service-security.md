@@ -7,7 +7,7 @@
 Khoá nốt lỗ an toàn của service tier: service là **code server do AI viết**, chạy nền, có thể đụng
 dữ liệu + khoá của chủ. Ba thứ khớp nhau để việc đó an toàn mà **KHÔNG cần chủ review code**.
 Nguồn sự thật: `orchestrator/{services,service-build,server}.mjs`. Bổ sung cho
-[design/service-tier.md](design/service-tier.md) + [design/service-data.md](design/service-data.md).
+[design/service-tier.md](service-tier.md) + [design/service-data.md](service-data.md).
 
 ## Nguyên tắc: duyệt "chạm được gì", không duyệt "viết gì"
 Chủ duyệt **capability envelope** — danh sách nhỏ, hữu hạn: service **chạm được** dữ liệu gì,

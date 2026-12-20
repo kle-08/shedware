@@ -38,4 +38,6 @@ Kept as they were; each says at its top which page replaced it.
 | [file-ingest.md](file-ingest.md) | [`../files.md`](../files.md) |
 | [scheduler-backup.md](scheduler-backup.md), [schedule.md](schedule.md) | [`../background-jobs.md`](../background-jobs.md) |
 | [service-security.md](service-security.md) | [`../services.md`](../services.md) |
+| [security-model.md](security-model.md), [sandbox.md](sandbox.md) | [`../security-claims.md`](../security-claims.md) |
+| [view-layer.md](view-layer.md), [data-contracts.md](data-contracts.md), [playtest.md](playtest.md) | The pages of the same names in [`../`](../README.md) |
 

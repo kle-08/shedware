@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "pai:os/view.schema.json",
   "title": "View document (tier \"view\")",
-  "description": "A freestyle UI as a validated node tree + a scoped stylesheet. The host CONSTRUCTS DOM from this allowlist (never parses app HTML) and draws it inside the app's own sandboxed iframe. Unknown tags/attrs are dropped by the renderer; the CSS and inline styles are sanitized per docs/view-layer.md §7. This schema is the pre-install gate (host-test fuzz).",
+  "description": "A freestyle UI as a validated node tree + a scoped stylesheet. The host CONSTRUCTS DOM from this allowlist (never parses app HTML) and draws it inside the app's own sandboxed iframe. Unknown tags/attrs are dropped by the renderer; the CSS and inline styles are sanitized per docs/view-layer.md section 3. This schema is the pre-install gate (host-test fuzz).",
   "type": "object",
   "required": ["root"],
   "additionalProperties": false,
@@ -21,7 +21,7 @@
       "additionalProperties": false,
       "properties": {
         "t": {
-          "description": "Element tag — must be in the allowlist (docs/view-layer.md §7).",
+          "description": "Element tag — must be in the allowlist (docs/view-layer.md section 3).",
           "enum": [
             "div", "section", "header", "footer", "main", "nav", "aside", "article",
             "figure", "figcaption", "ul", "ol", "li", "p", "span",

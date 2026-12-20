@@ -145,7 +145,7 @@ export const revertFile = ({ entities, grants, broadcast = (..._args) => {}, log
 // ── Mode B — process file(s) with a script (author → exec, split so Bash and network
 //    are NEVER held together). Step 1: an agent WRITES run.sh (no Bash, net only to reach
 //    the model, writes confined to the temp dir). Step 2: the host RUNS run.sh in a bwrap
-//    sandbox with the NETWORK CUT. See docs/sandbox.md.
+//    sandbox with the NETWORK CUT. See docs/security-claims.md section 2.
 const SCRIPT_MS = settings.num("PAI_FILE_PROCESS_MS");
 
 const MIME_BY_EXT = {
