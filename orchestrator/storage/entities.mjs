@@ -5,6 +5,7 @@
 import { settings } from "../config/settings.ts";
 import { randomBytes } from "node:crypto";
 import { checkRecord, declFromSchema, toStoredSchema } from "../data/contracts.ts";
+import { RESERVED_DATA_TYPES } from "../runtime/capabilities.mjs";
 import { makeT, osLang, normLang, LANGS } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 
@@ -112,6 +113,8 @@ export const makeEntities = (sdb) => {
      */
     declareTypes(owner, decls) {
       for (const name of Object.keys(decls || {})) {
+        // Never an OS type, whatever the build gate let through: its contract would bind the owner's own writes.
+        if (RESERVED_DATA_TYPES.has(name)) return { ok: false, error: `type ${name} belongs to the OS` };
         const prev = api.declaration(name);
         if (prev && prev.owner !== owner) return { ok: false, error: `type ${name} is owned by the app ${prev.owner}` };
       }

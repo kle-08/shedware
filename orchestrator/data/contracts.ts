@@ -13,6 +13,7 @@
 // The kinds are a small fixed set, like a database's column types: the OS knows nothing about invoices, it
 // keeps what the app says.
 import { parse as parseToml } from "smol-toml";
+import { RESERVED_DATA_TYPES } from "../runtime/capabilities.mjs";
 
 export type FieldSpec = { kind: string; optional: boolean; ref?: string; of?: string; values?: string[] };
 export type TypeDecl = { description: string; fields: Record<string, FieldSpec>; example?: Record<string, unknown> };
@@ -255,6 +256,14 @@ export const contractProblems = (
   const out = [...errors];
   const byName = new Map(declared.map((d) => [d.name, d]));
   for (const [name, decl] of Object.entries(types)) {
+    // The OS's own types (the owner's notes, the chat, files, the shell). An app that declared one became its
+    // owner at install, and the master's next note was then refused against the app's declaration.
+    if (RESERVED_DATA_TYPES.has(name)) {
+      out.push(
+        `data type "${name}" belongs to the OS (the owner's memory, files, the chat, the shell): an app cannot declare it. Pick a name of this app's own, such as "${appId.replace(/-/g, "_")}_${name}".`,
+      );
+      continue;
+    }
     const prev = byName.get(name);
     if (prev && prev.owner !== appId) {
       out.push(

@@ -297,5 +297,39 @@ fields.rate = "integer"
   );
 }
 
+// ── an app cannot declare one of the OS's own types ──
+// It used to pass the gate, and install made the app the owner of "note": the master's next note was then
+// checked against the app's declaration and refused.
+{
+  const toml = `id = "taker"\n[data.types.note]\nfields.title = "text"\nfields.priority = "integer"\n`;
+  const probs = contractProblems(toml, "taker", ["note"], [], {}, null);
+  ok(
+    probs.some((p) => /"note" belongs to the OS/.test(p)),
+    "the build gate refuses an app that declares note",
+    probs.join(" | "),
+  );
+  const { openDb } = await import("../storage/db.mjs");
+  const { makeEntities, ALL_GRANTS } = await import("../storage/entities.mjs");
+  const { rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const dbPath = join(tmpdir(), `pai-contracts-${process.pid}.db`);
+  try {
+    const E = makeEntities(openDb(dbPath)._db);
+    E.seedCoreTypes();
+    const r = E.declareTypes("taker", parseDataTypes(toml).types);
+    ok(r.ok === false && /belongs to the OS/.test(r.error), "…and install refuses it too", JSON.stringify(r));
+    ok(E.declaration("note") === null, "note keeps no app's declaration");
+    const c = E.commit({
+      actor: "master",
+      grants: ALL_GRANTS,
+      ops: [{ kind: "create", type: "note", data: { text: "the owner likes tea" } }],
+    });
+    ok(c.ok, "the master can still store a note", JSON.stringify(c).slice(0, 160));
+  } finally {
+    rmSync(dbPath, { force: true });
+  }
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);
