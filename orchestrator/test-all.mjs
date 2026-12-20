@@ -79,6 +79,7 @@ const FAST = [
   "routes-doc-test",
   "sched-runtime-test",
   "tasks-test",
+  "notif-settle-test",
   "widget-size-test",
 ];
 /** Need this machine's tools (cargo, bwrap, pasta, chrome) or start an in-process orchestrator. Run with

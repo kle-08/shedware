@@ -26,7 +26,17 @@ type Prefs = { muted?: string[]; quiet?: Quiet | null; gap?: number };
 /** What goes to a device. */
 type Note = { title: string; body?: string; app?: string | null; tag?: string | null; os?: boolean };
 /** One line of the inbox. */
-type InboxItem = { id: string; ts: string; source: string; app: string | null; title: string; body: string; read: boolean };
+type InboxItem = {
+  id: string;
+  ts: string;
+  source: string;
+  app: string | null;
+  title: string;
+  body: string;
+  read: boolean;
+  /** What the notice is about ("approval-<app id>"), so it can be settled when that thing is over. */
+  tag?: string | null;
+};
 type Source = { id: string; kind: string; name: string; on: boolean };
 type NotifyArgs = Note & { source: string; push?: boolean; unbounded?: boolean; perHour?: number; perDay?: number };
 type NotifyResult = {
@@ -243,6 +253,24 @@ export const createNotifications = ({ db, entities, broadcast, tx }: Deps) => {
     return { ok: true, changed, unread: list.filter((n) => !n.read).length };
   };
   /**
+   * The thing a notice asked for is done (the approval it announced was given or refused): every unread notice
+   * with that tag becomes read. Without this the bell kept saying "Approval needed" after the owner had approved.
+   */
+  const settleNotifs = (tag: string) => {
+    const list = loadNotifs();
+    let changed = 0;
+    for (const n of list)
+      if (!n.read && tag && n.tag === tag) {
+        n.read = true;
+        changed++;
+      }
+    if (changed) {
+      saveNotifs(list);
+      broadcast({ type: "notifications" });
+    }
+    return { ok: true, changed };
+  };
+  /**
    * One notification for the owner: kept in the inbox, shown on any open page, and — unless `push` is false
    * (the owner is looking at the app that raised it) — sent to their devices.
    */
@@ -278,6 +306,7 @@ export const createNotifications = ({ db, entities, broadcast, tx }: Deps) => {
       title: String(title || "").slice(0, 120),
       body: String(body || "").slice(0, 600),
       read: false,
+      ...(tag ? { tag: String(tag).slice(0, 120) } : {}),
     };
     saveNotifs([item, ...loadNotifs()]);
     broadcast({ type: "notification", item });
@@ -327,6 +356,7 @@ export const createNotifications = ({ db, entities, broadcast, tx }: Deps) => {
     setNotifySource,
     notifState,
     markNotifsRead,
+    settleNotifs,
     notifyOwner,
     handleAppNotify,
   };

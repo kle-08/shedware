@@ -1,6 +1,7 @@
 // Approvals: a build that gained a sensitive capability, a service envelope or a customization waits here until the owner's device signs it; only then is it installed or launched.
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3).
 import type { createBuildFlow } from "../build/flow.ts";
+import type { createNotifications } from "../notify/notifications.ts";
 import type { createServices } from "../services/services.ts";
 import type { createShellLayout } from "../shell/layout.ts";
 import type { CoreDeps } from "../types/os.ts";
@@ -20,6 +21,7 @@ type Deps = Pick<CoreDeps, "db" | "broadcast" | "logActivity" | "tx"> & {
   serviceState: ReturnType<typeof createServices>["serviceState"];
   offerSecrets: ReturnType<typeof createServices>["offerSecrets"];
   serviceReport: ReturnType<typeof createServices>["serviceReport"];
+  settleNotifs: ReturnType<typeof createNotifications>["settleNotifs"];
 };
 
 /** The paired device's public key: owner-only routes are signed by it. */
@@ -36,6 +38,7 @@ export const createApprovals = ({
   serviceState,
   offerSecrets,
   serviceReport,
+  settleNotifs,
   tx,
 }: Deps) => {
   const handleApproval = async (body: any) => {
@@ -80,6 +83,9 @@ export const createApprovals = ({
 
     // The pipeline re-checks the signature against ONE key: hand it the paired device that signed.
     const r = finalizeApproval(ctx, body.request_id, body, deviceKeyFor(expectMsg, body.signature) || pairedDevices()[0].pub);
+    // Approved or refused, the request is over: the "approval needed" notice for this app is settled with it.
+    // (A bad signature leaves the request waiting, and the notice with it.)
+    if (!ctx.pending.has(body.request_id) && pending.spec?.id) settleNotifs("approval-" + pending.spec.id);
     if (r.ok) {
       db.setStatus(body.request_id, "published", r);
       logActivity("build", tx("build.approved", { name: r.spec.nameVi || r.spec.id })); // feed was stuck on "chờ duyệt"

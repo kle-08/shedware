@@ -25,7 +25,9 @@ orchestrator in `registry/notifications.json` (`PAI_NOTIF_FILE`, newest 200) and
 top bar, unread until the owner opens the box. One list for all devices; `GET /notifications`,
 `POST /notifications/read {ids?}`. An app ON SCREEN (window or widget) that calls `notify::post` goes the
 same way through `POST /notify/app` — kept and toasted, but not pushed to devices, since the owner is in
-front of it. A tap on an app's entry opens that app.
+front of it. A tap on an app's entry opens that app. The "approval needed" notice of a build is marked read by
+the orchestrator once the owner approves or refuses that build (`settleNotifs`), so the bell does not go on
+asking for something already done.
 
 ## Chat messages, and the browser tab
 

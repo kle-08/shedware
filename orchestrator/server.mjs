@@ -176,6 +176,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     setNotifySource,
     notifState,
     markNotifsRead,
+    settleNotifs,
     notifyOwner,
     handleAppNotify,
   } = createNotifications({ db, entities, broadcast, tx });
@@ -733,6 +734,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     serviceState,
     offerSecrets,
     serviceReport,
+    settleNotifs,
     tx,
   });
 
