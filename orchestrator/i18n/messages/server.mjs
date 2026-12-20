@@ -73,6 +73,10 @@ export const MESSAGES = {
     en: "Backup: {entities} entities + {oplog} oplog rows → {file}{where}",
   },
   "nightly.count": { vi: "Lượt cải thiện đêm: {n} app", en: "Nightly improvement pass: {n} app(s)" },
+  "nightly.noAgent": {
+    vi: "Lượt cải thiện đêm: bỏ qua, OS đang chạy không có agent dựng app (AGENT=1)",
+    en: "Nightly improvement pass: skipped, the OS is running without a build agent (AGENT=1)",
+  },
   "nightly.none": { vi: "Lượt cải thiện đêm: không có app nào cần sửa", en: "Nightly improvement pass: no app needs work" },
   "nightly.improving": { vi: "Cải thiện {name} ({reasons})…", en: "Improving {name} ({reasons})…" },
   "nightly.improved": { vi: "{name}: đã cải thiện → v{version}, đang xem lại…", en: "{name}: improved → v{version}, reviewing…" },
@@ -622,6 +626,10 @@ export const MESSAGES = {
   "context.approved": { vi: "Context cho {name}: đã duyệt ({n} ký tự)", en: "Context for {name}: approved ({n} characters)" },
   "context.removed": { vi: "Context cho {name}: đã xoá", en: "Context for {name}: removed" },
   "heal.start": { vi: "Tự sửa {app} (lỗi lúc chạy)", en: "Self-repairing {app} (runtime error)" },
+  "heal.noAgent": {
+    vi: "{app}: báo lỗi lúc chạy, nhưng OS đang chạy không có agent dựng app nên không tự sửa",
+    en: "{app}: reported a runtime error, but the OS is running without a build agent, so nothing was repaired",
+  },
   "heal.done": { vi: "{app}: đã sửa xong", en: "{app}: repaired" },
   "heal.escalated": { vi: "{app}: sửa mãi không được, cần bạn xem", en: "{app}: couldn't repair it, needs the owner" },
   "pair.first": { vi: "Đã ghép thiết bị đầu tiên", en: "The first device was paired" },

@@ -574,6 +574,12 @@ export const createBuildFlow = ({
   // can see and cancel it.
   const healApp = async (report: any) => {
     const id = String(report.app_id);
+    // A self-repair rewrites an installed app with nobody watching. The stand-in builder (no AGENT=1) would
+    // write the starter template over it and publish that: without a real agent there is no repair.
+    if (!useAgent) {
+      logActivity("heal", tx("heal.noAgent", { app: id }));
+      return { status: "no_agent", app: id };
+    }
     if (inflight.has(id)) return { status: "busy", app: id };
     inflight.add(id);
     const name = db.appName(id) || id;

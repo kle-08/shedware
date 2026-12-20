@@ -221,7 +221,11 @@ host list; a hung app stopped at the time limit; the sweep's timing; a notificat
 
 ## 5. The nightly improvement pass
 
-`runNightly` does three things, in order.
+`runNightly` does three things, in order. It needs a real build agent: in an orchestrator started without
+`AGENT=1` it writes one line to the activity feed and does nothing (`tests/unattended-agent-test.mjs`). The
+stand-in builder of such an orchestrator does not edit an app, it writes the starter template over it; until
+2026-12-20 the pass would have published that. The same rule holds for a self-repair after a runtime error
+(`healApp` in `build/flow.ts`).
 
 **It picks apps.** `scanCandidates` (`build/improver.mjs`) lists every installed app for which one of these
 is true:
@@ -261,9 +265,7 @@ calls of [build.md](build.md) section 9, plus one review call (`PAI_AGENT_MODEL`
 publish. The daily repair limit `PAI_HEAL_PER_DAY` does not count nightly builds.
 
 **What it does not get.** No checks after the install, no place in the build ledger, no cancel
-([build.md](build.md) section 10). The job does not look at which builder is in use: in an orchestrator
-started without `AGENT=1` the "improvement" is the mock builder's template. That case was read in the code
-(`build/mock-builder.ts`) and not run.
+([build.md](build.md) section 10).
 
 [`design/overnight-improver.md`](design/overnight-improver.md) is the plan this was built from; it is not
 reference.

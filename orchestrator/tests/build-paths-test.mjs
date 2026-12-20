@@ -458,6 +458,7 @@ try {
     db,
     ctx: { ...ctx, specFromReport: (...a) => ({ ...cards(specFromReport(...a)), quantity: false }) },
     builder: slow,
+    useAgent: true, // `slow` stands in for a real agent: with the stand-in builder there is no self-repair at all
     inflight,
     builds,
     entities: {},

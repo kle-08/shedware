@@ -232,6 +232,13 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   const designInflight = new Set(); // keys of designs currently being mocked — dedup rapid duplicate design_app
   const NIGHTLY_MAX = settings.num("PAI_NIGHTLY_MAX");
   const runNightly = async () => {
+    // The stand-in builder (an orchestrator started without AGENT=1) does not edit an app: it writes the
+    // starter template over whatever is there. A pass that "improves" installed apps with it would replace
+    // each one by the template and publish that, with nobody watching. No agent, no pass.
+    if (!useAgent) {
+      logActivity("improve", tx("nightly.noAgent"));
+      return { skipped: "no_agent" };
+    }
     const candidates = scanCandidates(db)
       .filter((c) => !inflight.has(c.app_id))
       .slice(0, NIGHTLY_MAX);
@@ -845,5 +852,5 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     tx,
   });
 
-  return { server, db, ctx, broadcast, entities, runner, sweepScheduled, tasks, flushHeld };
+  return { server, db, ctx, broadcast, entities, runner, sweepScheduled, tasks, flushHeld, runNightly, healApp };
 };

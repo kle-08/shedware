@@ -70,6 +70,7 @@ const FAST = [
   "owner-style-test",
   "turn-state-test",
   "backup-test",
+  "unattended-agent-test",
   "pending-store-test",
   "player-test",
   "playtest-test",
