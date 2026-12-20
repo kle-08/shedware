@@ -67,6 +67,10 @@ export const MESSAGES = {
   // build gates + build-card phases
   "build.scopeBlocked": { vi: "diff-scope chặn: {summary}", en: "diff-scope blocked: {summary}" },
   "build.scopeError": { vi: "diff_scope (ngoài phạm vi cho phép): {summary}", en: "diff_scope (outside the allowed scope): {summary}" },
+  "build.manifestNotPlain": {
+    vi: "manifest.toml là một liên kết hoặc không còn là tệp thường: bản dựng bị dừng, không đọc hay ghi qua nó",
+    en: "manifest.toml is a link or not a plain file: the build was stopped without reading or writing through it",
+  },
   "build.noChange": {
     vi: "no_change: agent không sửa gì (app code + manifest y nguyên)",
     en: "no_change: the agent changed nothing (app code + manifest untouched)",

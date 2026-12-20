@@ -169,6 +169,47 @@ try {
     check("…with no preview on the shell while an approval waits", res.status === "published" || !existsSync(installDir("sao-roi")));
   }
 
+  // A later round of the agent may replace manifest.toml with a link. The orchestrator reads that file and, for
+  // an app that had a schedule, appends the declaration to it, outside the cage: it used to follow the link and
+  // append to whatever it pointed at. The later round is played here by the design round's reprompt.
+  {
+    const { buildVerify } = await import("../build/pipeline.mjs");
+    const { symlinkSync, copyFileSync } = await import("node:fs");
+    const dir = join(tmpdir(), `pai-link-${process.pid}`);
+    rmSync(dir, { recursive: true, force: true });
+    const ownerFile = join(dir, "owner-file.txt");
+    const prevDir = join(dir, "prev", "0.1.0");
+    mkdirSync(join(prevDir, "src"), { recursive: true });
+    writeFileSync(ownerFile, "OWNER\n");
+    copyFileSync(new URL("../../template/app-template/src/lib.rs", import.meta.url), join(prevDir, "src", "lib.rs"));
+    writeFileSync(
+      join(prevDir, "manifest.toml"),
+      'id = "linky"\nversion = "0.1.0"\ntier = "cards"\n[capabilities]\nstorage = "own"\n[capabilities.schedule]\nevery = "1h"\n',
+    );
+    const spec = {
+      ...cards(specFromRequest({ kind: "create_app", text: "a list", name: "linky" }, undefined)),
+      isModify: true,
+      seedSrc: join(prevDir, "src", "lib.rs"),
+    };
+    const asAgent = (s, wt, repo) => mockBuilder(s, wt, repo); // not THE mock: the build treats it as an agent
+    let linked = 0;
+    const r = await buildVerify(spec, asAgent, {
+      maxRounds: 3,
+      design: async () => ({ ok: true, good: false, issues: ["nicer"] }),
+      reprompt: async (worktree) => {
+        rmSync(join(worktree, "manifest.toml"));
+        symlinkSync(ownerFile, join(worktree, "manifest.toml"));
+        linked++;
+      },
+    });
+    check(
+      "a manifest the agent turned into a link is refused, and nothing is written through it",
+      linked === 1 && readFileSync(ownerFile, "utf8") === "OWNER\n" && r.ok === false && /link/.test(String(r.error)),
+      `${r.ok} ${r.error || ""} | owner file: ${JSON.stringify(readFileSync(ownerFile, "utf8"))}`,
+    );
+    rmSync(dir, { recursive: true, force: true });
+  }
+
   // ── B14: an app that uses bucket / player (and connector, context, location) is really fuzzed ──
   {
     const { buildVerify, fuzz } = await import("../build/pipeline.mjs");

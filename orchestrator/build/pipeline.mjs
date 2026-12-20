@@ -5,6 +5,7 @@
 // never blocks the server, SSE, approvals, or other builds. Concurrent builds
 // take separate target dirs from a pool, so they don't lock each other.
 import { jsonObjectIn } from "../lib/json-file.ts";
+import { isPlainFile } from "../lib/no-links.ts";
 import { signedBy } from "../security/devices.ts";
 import { probeToken } from "../security/sessions.ts";
 import { log } from "../lib/log.ts";
@@ -291,6 +292,10 @@ export const buildVerify = async (
     if (stop) return stop;
     for (let round = 0; round < rounds; round++) {
       throwIfCancelled(); // a cancelled agent round is swallowed below — stop here, before another gate pass
+      // The orchestrator reads manifest.toml below and may WRITE to it (the schedule re-inject), outside the cage.
+      // The first-pass check refuses a link, but it runs once: an agent's later round (a fix, a design note) could
+      // replace the file with a link to anywhere, and the write followed it. Checked every round.
+      if (!isPlainFile(join(worktree, "manifest.toml"))) return { ok: false, error: t("build.manifestNotPlain") };
       // The app's OWN manifest.toml is the source of truth for capabilities (it
       // matches the code the agent actually wrote). verifyImports enforces
       // imports ⊆ declared caps; sensitive gains still need owner approval.
@@ -514,6 +519,7 @@ export const buildVerify = async (
 // --- feedback loop (opt-in "polish" for canvas apps) ---
 
 const roundBuild = async (spec, worktree, targetDir) => {
+  if (!isPlainFile(join(worktree, "manifest.toml"))) return { ok: false, error: t("build.manifestNotPlain") };
   spec.capabilities = parseManifestCaps(readFileSync(join(worktree, "manifest.toml"), "utf8"));
   const built = await buildWorktree(worktree, targetDir);
   if (!built.ok) return { ok: false, error: "build: " + cargoErrorSummary(built.log) };
