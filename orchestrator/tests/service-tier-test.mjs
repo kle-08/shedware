@@ -96,6 +96,39 @@ try {
     config: { PAI_NET_SOCK: "x" },
   });
   check("placeholder / fake hosts rejected", bad.filter((b) => /capabilities\.net/.test(b)).length === 3, String(bad.length));
+  // The owner's own data types are not a service's to ask for, and are never served to one.
+  const own = envelopeProblems({ data: { read: ["note", "order"], write: ["utterance"], subscribe: [] } });
+  check(
+    "an envelope that names the owner's memory or chat is refused",
+    own.length === 1 && /"note"/.test(own[0]) && /"utterance"/.test(own[0]) && !/"order"/.test(own[0]),
+    own.join(" | ").slice(0, 160),
+  );
+  check("…a service's own types pass", envelopeProblems({ data: { read: ["order"], write: ["order"], subscribe: [] } }).length === 0);
+  {
+    const { withoutReservedTypes } = await import("../runtime/capabilities.mjs");
+    const g = withoutReservedTypes({ read: ["note", "order", "file"], write: ["utterance", "order"] });
+    check(
+      "the data socket's grants have the owner's types taken out",
+      g.read.join() === "order" && g.write.join() === "order" && g.subscribe.length === 0,
+      JSON.stringify(g),
+    );
+    const { redactSecrets } = await import("../lib/redact.ts");
+    const log = "boot ok\nPOST https://api.example.com key=sk-live-0123456789abcdef failed 401\nretry with sk-live-0123456789abcdef";
+    const red = redactSecrets(log, { API_KEY: "sk-live-0123456789abcdef", SHORT: "ab", EMPTY: null });
+    check(
+      "a secret value a service printed is removed before a model reads its log",
+      !red.includes("sk-live-0123456789abcdef") && (red.match(/\[secret API_KEY removed\]/g) || []).length === 2 && red.includes("boot ok"),
+      red.slice(0, 120),
+    );
+    check(
+      "a value too short to be a secret is left alone (it would blank ordinary words)",
+      redactSecrets("abc ab", { SHORT: "ab" }) === "abc ab",
+    );
+    check(
+      "a secret that contains another is removed whole",
+      redactSecrets("x=longer-secret-value", { A: "secret-value", B: "longer-secret-value" }) === "x=[secret B removed]",
+    );
+  }
   check("bad secret name + reserved config key rejected", bad.some((b) => /ok_lower/.test(b)) && bad.some((b) => /PAI_NET_SOCK/.test(b)));
 
   check("no ws list declared → key absent", !("ws" in env));

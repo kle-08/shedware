@@ -50,7 +50,7 @@ node orchestrator/test-all.mjs           # the fast set: no network, model, carg
 node orchestrator/test-all.mjs --list    # which test files are in which set
 ```
 
-The fast set is 60 test files and took 12 seconds on my machine. Run it after every change. Every test file
+The fast set is some 60 test files and took 12 seconds on my machine. Run it after every change. Every test file
 gets throwaway folders, so it cannot read or write a real install.
 
 One test file is a plain script that exits non-zero on failure:
@@ -73,7 +73,6 @@ host (`host-test/target/release/host-test`), such as `caged-build-test` and `hea
 
 Not run by any of these:
 
-- `service-tier-test` needs `podman` and a built service image; it is run by hand.
 - `agent-test`, `e2e-turn-test`, `service-e2e-test`, everything in `orchestrator/evals/` and
   `tools/playthrough/playthrough.mjs` call a real model and cost money. Nobody expects you to run them; say
   in the pull request that you did not.

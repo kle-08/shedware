@@ -71,6 +71,7 @@ const FAST = [
   "turn-state-test",
   "backup-test",
   "unattended-agent-test",
+  "service-tier-test",
   "pending-store-test",
   "player-test",
   "playtest-test",
@@ -112,8 +113,8 @@ const LOCAL = [
   "format-test",
   "server-smoke-test",
 ];
-/** Needs podman and a built service image. Hand-run. */
-const HAND_RUN = ["service-tier-test"];
+/** Run by hand. (Empty: `service-tier-test` was listed here as needing podman; it needs none and is in the fast set.) */
+const HAND_RUN = [];
 /** Needs a model (costs money). */
 const PAID = ["agent-test", "e2e-turn-test", "service-e2e-test"];
 

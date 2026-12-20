@@ -12,6 +12,8 @@ import type { createServices } from "../services/services.ts";
 import type { createSkins } from "../skins/skins.ts";
 import type { CoreDeps } from "../types/os.ts";
 import { log } from "../lib/log.ts";
+import { redactSecrets } from "../lib/redact.ts";
+import { readVaultSecret } from "../security/vault.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { loadBuckets } from "../integrations/bucket-registry.mjs";
 import { ALL_GRANTS } from "../storage/entities.mjs";
@@ -351,10 +353,13 @@ export const createMasterTurn = ({
         : null);
     if (focus) {
       await ensureServiceSource(focus.id).catch(() => null);
+      // The service holds its approved secrets in its environment: a value it printed must not reach the model.
+      const row = rows.find((r) => r.id === focus.id);
+      const secrets = Object.fromEntries(((row?.envelope?.secrets as string[]) || []).map((n) => [n, readVaultSecret(n)]));
       const src = readServiceSource(focus.id, 24000);
-      focus.source = src.text || null;
+      focus.source = src.text ? redactSecrets(src.text, secrets) : null;
       focus.sourceCut = src.truncated;
-      focus.logs = String(await serviceLogs(focus.id, 20).catch(() => "")).slice(-1500);
+      focus.logs = redactSecrets(String(await serviceLogs(focus.id, 20).catch(() => "")), secrets).slice(-1500);
     }
     return states;
   };

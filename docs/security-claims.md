@@ -147,7 +147,7 @@ The owner judged this risk low for a single-user machine (2026-12-18) and chose 
 
 | Claim | Status | Enforced by |
 |---|---|---|
-| Secret values are never sent to a model | ✔ by construction | No prompt builder reads the vault; the master is given names and ready/missing status (read). With a non-Claude build agent, that provider's key is placed in the agent's environment by design |
+| Secret values are never sent to a model | ◐ | No prompt builder reads the vault; the master is given names and ready/missing status (read). The hole: a service holds its approved secrets in its environment, and the master is shown that service's source and the last 1,500 characters of its log (`master/turn.ts` `servicesForMaster`). Since 2026-12-20 the values the orchestrator handed the service are removed from both by exact match (`lib/redact.ts`, `tests/service-tier-test`); a value the service encoded, split or shortened is not caught. With a non-Claude build agent, that provider's key is placed in the agent's environment by design |
 | Secret values are never returned by the API | ✔ | `/vault`, `/push/state` and the picture routes return names, labels and model ids (read). An unexpected exception is returned as its text |
 | A caged program does not get the orchestrator's environment | ✔ since 2026-12-18 | Agents, the caged compile, file scripts, the PDF renderer and ffmpeg get `lib/child-env.ts` `agentEnv`: no variable whose name looks like a secret. `tests/caged-build-test` |
 | Outbound requests cannot be pointed at internal addresses | ✔ for apps and services over https; ◐ elsewhere | `integrations/net.mjs`: the address is checked, not only the name; the connection goes to the address that was checked; every redirect hop is checked again. Residual: a websocket exchange resolves the name twice; connectors and MCP servers the owner registered are called at the address the owner gave, with the platform's redirect handling; the picture maker follows redirects (its two hosts are fixed) |
@@ -156,8 +156,9 @@ The owner judged this risk low for a single-user machine (2026-12-18) and chose 
 ## 9. Services (containers)
 
 A service is a server the OS builds and runs in a rootless `podman` container for an app to talk to. Checked
-on 2026-12-19 by reading the code; no container was run for this page, and the tier has no test in the
-default suite (`tests/service-tier-test` is run by hand, `service-e2e-test` needs a model). The Docker image
+on 2026-12-19 by reading the code; no container was run for this page. `tests/service-tier-test` (in the
+default suite since 2026-12-20) covers the envelope checks and needs no container; `service-e2e-test` needs a
+model and `podman`. The Docker image
 has no `podman`: the tier does not exist there.
 
 | Claim | Status | Enforced by |
@@ -165,8 +166,9 @@ has no `podman`: the tier does not exist there.
 | A service has no raw internet | ✔ (read) | Its network is created `--internal` and only a loopback port is published: `orchestrator/runtime/services.mjs` `ensureNetwork`, `startService`. Holes: a network of that name that already exists and is not internal is accepted; the image BUILD runs the agent's steps with the network on |
 | It reaches outside only through the OS, to approved hosts | ✔ (read) | A socket per service, mounted into the container, answered by the same network guard apps use: https only, public addresses, the envelope's host list, every redirect checked (`services/sockets.ts` `openNetSocket`, `integrations/net.mjs`). An approved host includes the names under it; a bucket socket is a second approved way out |
 | Services cannot reach each other | ✘ | Containers on the internal network reach one another by name, whatever their envelopes say. The catalog's Redis has no password |
-| It gets only the secrets the owner approved, by name | ✔ (read) | `services/services.ts` `launchApprovedService` reads the envelope's names from the vault and passes the values in the container's environment. A service may ask for any vault name; the owner's reading of the approval card is the gate |
-| It does not run before the owner signs its envelope | ◐ | With its grants: true. `approvals/approvals.ts` checks a device signature before the launch, and a restart uses the stored envelope. But the code is RUN before any signature, in a probe container with no secrets and no sockets, on the shared internal network (previous row); and a later change that reaches nothing new replaces the code with no signature (section 5) |
+| It gets only the secrets the owner approved, by name | ✔ (read) | `services/services.ts` `launchApprovedService` reads the envelope's names from the vault and passes the values in the container's environment. A service may ask for any vault entry whose name is UPPER_SNAKE_CASE (`envelopeProblems`), which can include a model provider's key stored under such a name; the owner's reading of the approval card is the gate |
+| It does not run before the owner signs its envelope | ◐ | With its grants: true. The signature covers the service's id and its envelope, not the image: two builds of one id made before an approval are tagged alike, and the approval launches whichever image holds the tag (`services/services.ts`, read). `approvals/approvals.ts` checks a device signature before the launch, and a restart uses the stored envelope. But the code is RUN before any signature, in a probe container with no secrets and no sockets, on the shared internal network (previous row); and a later change that reaches nothing new replaces the code with no signature (section 5) |
+| A service is never handed the owner's own data | ✔ since 2026-12-20 | The types that hold the owner's memory, chat, files and the shell (`RESERVED_DATA_TYPES`) are refused in a service's envelope at build time (`build/service-build.mjs` `envelopeProblems`) and taken out of the grants of its data socket (`services/sockets.ts`, `withoutReservedTypes`), as they are for an app. Before, the approval card was the only gate. `tests/service-tier-test` |
 | Only images from the catalog are run | ✔ for a catalog service; ✘ for a built one | The catalog's image never comes from the request. Nothing checks the base image of a service the agent wrote |
 | A service's resources are bounded | ◐ | Memory, CPU and process limits are set. No disk limit; capabilities are not dropped and the filesystem is not read-only |
 | Its page cannot call the API | ✔ | Section 7 |

@@ -335,3 +335,13 @@ export const reservedDataTypesIn = (tomlText) => {
 // Entity types an app's `data` capability can NEVER touch — they hold the owner's private data or OS
 // internals, and data grants don't filter by owner. (See security-model.md; red-team finding #1.)
 export const RESERVED_DATA_TYPES = new Set(["note", "file", "shell", "workspace", "utterance", "skin", "presentation", "request", "job"]);
+
+/**
+ * Data grants with the owner's own types taken out: what an app or a service may really be handed, whatever
+ * its manifest or its approved envelope lists.
+ * @param {{read?: string[], write?: string[], subscribe?: string[]}|null|undefined} grants
+ */
+export const withoutReservedTypes = (grants) => {
+  const clean = (a) => (Array.isArray(a) ? a.filter((t) => !RESERVED_DATA_TYPES.has(String(t))) : []);
+  return { read: clean(grants?.read), write: clean(grants?.write), subscribe: clean(grants?.subscribe) };
+};

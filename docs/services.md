@@ -202,10 +202,11 @@ process, which is why services are launched again when it starts.
 **Data.** The request goes to `handleData` (`data/app-data.ts`) with the actor `service:<id>` and the
 envelope's lists as grants, never an id from the request body. `storage/entities.mjs` refuses a query or a
 read of a type that is not in `read`, and a write to a type that is not in `write`; a record is at most
-`PAI_ENTITY_MAX` bytes of JSON (65536), and a service cannot purge a record. Three differences from
-an app's data capability: the lists are used as approved, without the removal of reserved types that
-`appGrants` applies to an app; commits are not rate-limited; and the request body has no size limit of its
-own. The `subscribe` list is shown on the approval card and compared by `envelopeBroadened`, but the socket
+`PAI_ENTITY_MAX` bytes of JSON (65536), and a service cannot purge a record. As for an app, the owner's own
+types (memory, chat, files, the shell: `RESERVED_DATA_TYPES`) are never served: `envelopeProblems` refuses
+an envelope that names one, and `openDataSocket` takes them out of the grants (`withoutReservedTypes`).
+Two differences from an app's data capability: commits are not rate-limited, and the request body has no
+size limit of its own. The `subscribe` list is shown on the approval card and compared by `envelopeBroadened`, but the socket
 has no request that uses it.
 
 **Net.** `/net/get` and `/net/post` call `get` and `post` in `integrations/net.mjs`, the same guard an
@@ -306,7 +307,9 @@ or custom service.
 **Logs.** `serviceLogs` reads `podman logs`. No route returns them. For the one service in focus (named in
 the last messages, behind the open app's connector, or the only enabled custom one when the talk is about
 services) the master is shown the last 20 lines, cut to 1500 characters, and up to 24000 characters of the
-stored source (`readServiceSource`), both labelled as data. During a build the agent gets the probe's last
+stored source (`readServiceSource`), both labelled as data, and both with the service's approved secret
+values removed by exact match (`lib/redact.ts`): a service that prints a secret would otherwise put it in
+front of the model. During a build the agent gets the probe's last
 50 lines.
 
 Routes for a session holder ([routes.md](routes.md)): `POST /service/start`, `POST /service/stop`,
@@ -339,8 +342,8 @@ Also not built or not checked, from the sections above:
 - Nothing deletes a service, its volume or its images.
 - Nothing notifies the owner when a running service stops.
 - No container was run to write this page, and the fast test set (`test-all.mjs`) starts none.
-  `service-tier-test` covers the manifest parser, the bucket rules, the source store and the validators, and
-  is run by hand; `service-e2e-test` needs a model and podman.
+  `service-tier-test` covers the manifest parser, the envelope checks, the bucket rules, the source store and
+  the validators, and is in the fast set; `service-e2e-test` needs a model and podman.
 
 ## 11. Where to look
 

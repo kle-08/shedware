@@ -22,6 +22,7 @@ import { request as httpRequest } from "node:http";
 import { runAgentPrompt } from "./builder.mjs";
 import { throwIfCancelled, openAmendWindow } from "./build-control.mjs";
 import { normalizeBucketGrant } from "../runtime/service-bucket.mjs";
+import { RESERVED_DATA_TYPES } from "../runtime/capabilities.mjs";
 import { buildImage, startService, statusService, serviceLogs, removeProbe, saveServiceSource } from "../runtime/services.mjs";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
@@ -145,6 +146,16 @@ export const envelopeProblems = (envelope) => {
   if (envelope.bucket && (envelope.secrets || []).some((n) => /^(R2|S3|AWS)_/.test(n)))
     out.push(
       `The service uses [capabilities.bucket] AND asks for storage credentials (${envelope.secrets.filter((n) => /^(R2|S3|AWS)_/.test(n)).join(", ")}). Remove those secrets and every direct storage call — all storage access goes through the bucket socket; the service must hold no storage key.`,
+    );
+  // The owner's own types (memory, chat, files, the shell): an app is never granted them, and a service is
+  // not either. The data socket would have served them on the strength of the approval card alone.
+  const d = envelope.data || {};
+  const reserved = [
+    ...new Set([...(d.read || []), ...(d.write || []), ...(d.subscribe || [])].filter((x) => RESERVED_DATA_TYPES.has(String(x)))),
+  ];
+  if (reserved.length)
+    out.push(
+      `[capabilities.data] names ${reserved.map((x) => `"${x}"`).join(", ")}: ${reserved.length > 1 ? "those types belong" : "that type belongs"} to the OS (the owner's memory, files, the chat) and no service is granted ${reserved.length > 1 ? "them" : "it"}. Use a type of this service's own.`,
     );
   for (const n of envelope.secrets || [])
     if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(n)) out.push(`[capabilities.secrets] "${n}" is not a valid env name (UPPER_SNAKE_CASE).`);

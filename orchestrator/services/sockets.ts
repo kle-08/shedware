@@ -1,5 +1,6 @@
 // A service container has no network and no credentials of its own. It reaches shared data, the outside world and the owner's bucket only through three unix sockets, each bound to exactly what the owner approved for that service.
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3).
+import { withoutReservedTypes } from "../runtime/capabilities.mjs";
 import type { createAppData } from "../data/app-data.ts";
 import type { createBucketAccess } from "../integrations/bucket.ts";
 import type { CoreDeps } from "../types/os.ts";
@@ -29,7 +30,11 @@ export const createServiceSockets = ({ logActivity, handleData, BUCKETS_REGISTRY
     ? join(process.env.XDG_RUNTIME_DIR, "pai-svc")
     : join("/tmp", `pai-svc-${typeof process.getuid === "function" ? process.getuid() : "user"}`);
   const dataSockets = new Map(); // id -> { server, path, grants }
-  const openDataSocket = (id: any, grants: any) => {
+  const openDataSocket = (id: any, asked: any) => {
+    // Never the owner's own types (memory, chat, files), whatever the approved envelope lists: an app's grants
+    // are cleaned the same way (data/app-data.ts appGrants). An envelope stored before the build refused such
+    // a list is cut down here.
+    const grants = withoutReservedTypes(asked);
     privateDir(SOCK_DIR);
     const existing = dataSockets.get(id);
     if (existing) {
