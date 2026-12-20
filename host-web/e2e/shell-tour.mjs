@@ -183,6 +183,39 @@ try {
       JSON.stringify(served.slice(0, 2)),
     );
   }
+  await step("chat docked at the bottom: a taller message box stays inside the window", async () => {
+    const dockTo = async (side) => {
+      await page.locator(".rail-settings").click();
+      await page.locator(".settings-tab").nth(1).click();
+      await page.locator(`.seg[data-setting="dock"] .seg-opt[data-value="${side}"]`).click();
+      await page.locator('.settings-box [data-act="apply"]').click();
+      await page.locator(`#os.dock-${side}`).waitFor({ timeout: 8000 });
+      await page.waitForTimeout(800);
+    };
+    await dockTo("bottom");
+    // The message box grows with the open app's chip or an attached file; the strip used to keep its fixed
+    // height, so the box ran off the bottom of the window.
+    const grown = await page.evaluate(async () => {
+      const row = document.querySelector("#may-ctx");
+      const chip = document.createElement("div");
+      chip.style.cssText = "height:120px;width:120px";
+      row.append(chip);
+      row.hidden = false;
+      await new Promise((r) => setTimeout(r, 500));
+      const box = (q) => document.querySelector(q).getBoundingClientRect();
+      const out = {
+        composer: Math.round(box(".may-composer").bottom),
+        may: Math.round(box("#may").bottom),
+        window: innerHeight,
+        thread: Math.round(box("#may-thread").height),
+      };
+      chip.remove();
+      row.hidden = true;
+      return out;
+    });
+    await dockTo("right");
+    if (!(grown.composer <= grown.may && grown.may <= grown.window && grown.thread >= 60)) throw new Error(JSON.stringify(grown));
+  });
   await step("a workspace is added from the rail and removed again", async () => {
     await post("/workspace", { op: "new", name: "Tour" });
     await page.waitForTimeout(700);

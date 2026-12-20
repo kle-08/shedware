@@ -713,7 +713,43 @@ export const setupMayResize = () => {
 // because of the chat; whatever sits under the panel is reached by hiding or narrowing it. Only the app-window
 // layer is inset, so windows never open under the chat. Written inline with !important (a skin styles the
 // panel's look, not where it sits). Phone mode has its own full-screen chat, so nothing is forced there.
-const CHAT_FLOAT = ["position", "top", "right", "bottom", "left", "z-index", "height", "width", "max-height", "max-width"];
+const CHAT_FLOAT = [
+  "position",
+  "top",
+  "right",
+  "bottom",
+  "left",
+  "z-index",
+  "height",
+  "width",
+  "max-height",
+  "max-width",
+  "min-height",
+  "box-sizing",
+];
+
+// The least of the conversation that stays on screen in the bottom strip, whatever else the panel holds.
+const MIN_THREAD = 64;
+
+/**
+ * The height the bottom strip needs for everything in it but the conversation: its header, its tabs, and the
+ * message box (which grows with an attached file or the open app's chip). The strip has a fixed height, so
+ * without this a taller message box ran off the bottom of the window.
+ * @param {HTMLElement} may
+ * @returns {number}
+ */
+const chatFixedHeight = (may) => {
+  let sum = 0;
+  for (const c of may.children) {
+    if (c.id === "may-thread" || c.id === "may-activity") continue;
+    const cs = getComputedStyle(c);
+    if (cs.display === "none" || cs.position === "absolute" || cs.position === "fixed") continue;
+    sum += c.getBoundingClientRect().height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+  }
+  const ms = getComputedStyle(may);
+  for (const k of ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]) sum += parseFloat(ms[k]) || 0;
+  return Math.ceil(sum);
+};
 
 export const layoutChat = () => {
   const may = $("#may"),
@@ -742,6 +778,8 @@ export const layoutChat = () => {
       top: "auto",
       width: "auto",
       "max-height": mayMaxH() + "px",
+      "min-height": Math.min(mayMaxH(), chatFixedHeight(may) + MIN_THREAD) + "px",
+      "box-sizing": "border-box",
       "z-index": "30",
     });
     wins.style.setProperty("bottom", Math.max(0, Math.round(b.bottom - may.getBoundingClientRect().top)) + "px", "important");

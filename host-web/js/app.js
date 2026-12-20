@@ -1025,6 +1025,8 @@ export const boot = async () => {
   setupMayResize(); // the chat panel is drag-resizable (remembers its size)
   afterDockChange(); // dock class + remembered size + the panel floating over the stage
   chatObserver?.observe($("#may"));
+  // the message box grows (an attached file, the open app's chip) without the panel changing size
+  if ($(".may-composer")) chatObserver?.observe($(".may-composer"));
   // Review/diagnose hook: open ANY installed app as a window by id (incl. widget-only apps that
   // are hidden from the launcher), with full handlers (net/ai mediated). Used by the headless
   // review harness so the OS can self-check functional bugs, not just visual/crash ones.
