@@ -16,7 +16,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { loadBuckets } from "../integrations/bucket-registry.mjs";
 import { ALL_GRANTS } from "../storage/entities.mjs";
 import { planActions } from "./master.mjs";
-import { STYLE_TOPIC, ownerStyle } from "./owner-style.mjs";
+import { ownerStyle } from "./owner-style.mjs";
+import { factsForMaster, filesForMaster } from "./turn-state.ts";
 import { latestSource, listTrash } from "../build/pipeline.mjs";
 import { researchWeb } from "./research.mjs";
 import { reviewForMaster } from "./review-store.mjs";
@@ -114,17 +115,10 @@ export const createMasterTurn = ({
     // Durable memory beyond this window lives in `note` entities (facts, below).
     const recent = entities.recentUtterances(30).map((e: any) => ({ role: e.data.role, text: e.data.text, appId: e.data.app_id || null }));
     const appStyle = ownerStyle(entities, ALL_GRANTS as any); // shown to the master on their own, never crowded out
-    const facts = (entities.query({ filter: { type: "note", limit: 20 + appStyle.length }, grants: ALL_GRANTS }).items || [])
-      .filter((e: any) => e.data?.topic !== STYLE_TOPIC)
-      .slice(0, 20)
-      .map((e: any) => e.data.text)
-      .filter(Boolean);
+    const facts = factsForMaster(entities);
     // Uploaded files the master can reference (newest first, with the content summary
     // indexed at upload) — so it can find the right one by meaning, random name or not.
-    const files = (entities.query({ filter: { type: "file", limit: 50 }, grants: ALL_GRANTS }).items || [])
-      .sort((a: any, b: any) => (a.created_at < b.created_at ? 1 : -1))
-      .slice(0, 20)
-      .map((e: any) => ({ id: e.id, name: e.data.name, mime: e.data.mime, summary: e.data.summary || null }));
+    const files = filesForMaster(entities);
     // Persist attached files (id/name/mime) on the utterance so the chat history can show image thumbnails.
     const uttFiles = (Array.isArray(body.files) && body.files.length ? body.files : body.file ? [body.file] : [])
       .map((f: any) => ({ id: f.id, name: f.name, mime: f.mime }))

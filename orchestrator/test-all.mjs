@@ -68,6 +68,7 @@ const FAST = [
   "mcp-http-test",
   "net-test",
   "owner-style-test",
+  "turn-state-test",
   "pending-store-test",
   "player-test",
   "playtest-test",

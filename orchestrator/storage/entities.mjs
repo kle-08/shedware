@@ -160,9 +160,13 @@ export const makeEntities = (sdb) => {
       const rows =
         status === "all"
           ? sdb
-              .prepare("SELECT * FROM entities WHERE type=? AND status IN ('active','archived') ORDER BY updated_at DESC LIMIT ?")
+              .prepare(
+                "SELECT * FROM entities WHERE type=? AND status IN ('active','archived') ORDER BY updated_at DESC, rowid DESC LIMIT ?",
+              )
               .all(type, lim)
-          : sdb.prepare("SELECT * FROM entities WHERE type=? AND status=? ORDER BY updated_at DESC LIMIT ?").all(type, status, lim);
+          : sdb
+              .prepare("SELECT * FROM entities WHERE type=? AND status=? ORDER BY updated_at DESC, rowid DESC LIMIT ?")
+              .all(type, status, lim);
       return { ok: true, items: rows.map(rowToEntity) };
     },
     /** Core types that ship with the OS (idempotent). */

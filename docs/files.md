@@ -161,8 +161,8 @@ as previews and other files as a chip, and groups them by `folder` when at least
 opens the file: an image in full, a PDF in the browser's viewer through an object URL, anything else as a
 name with a button that opens the blob address in a new tab.
 
-Each turn, the master is given a list of files with id, name, type and summary (`handleSay`): the 20 newest
-of the 50 records the query returns. See section 9 for which 50.
+Each turn, the master is given a list of files with id, name, type and summary: the 20 most recently uploaded
+or changed (`filesForMaster` in `master/turn-state.ts`).
 
 ## 5. What the master can do with a file
 
@@ -411,11 +411,10 @@ Rows of [security-claims.md](security-claims.md) that bear on files, by section;
 
 Found while reading the code for this page, and true of it on 2026-12-20:
 
-- **Which files a list holds.** `entities.query` returns records by id, oldest first. `handleSay` asks for
-  50 `file` records and shows the master the newest 20 of those; with more than 50 files the newest uploads
-  are not in the master's list. The files panel (200) and the organiser (500) take the oldest in the same
-  way. `exportEntityPdf` asks for one record of a type and so renders the oldest, where the tool's text says
-  the latest.
+- **Which files a list holds.** `entities.query` returns records by id, oldest first. The files panel asks
+  for 200 and the organiser for 500, so past those numbers they hold the oldest files and miss the newest.
+  `exportEntityPdf` asks for one record of a type and so renders the oldest, where the tool's text says the
+  latest. (The master's own list was fixed on 2026-12-20: it is the newest 20.)
 - **The declared type is trusted.** The type of an upload is the one the device sent. `GET /file/blob/…`
   answers with it as content type, with no `nosniff` header and no `content-disposition`.
 - **Delete leaves bytes.** Older versions of an edited file stay in the store after the file is deleted

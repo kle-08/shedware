@@ -68,7 +68,7 @@ The state is plain text, gathered by `handleSay`. Every block is bounded:
 | Owner's language, region | The shell settings entity (`langOf`, `regionOf`) | |
 | Registered buckets | `loadBuckets` | Names only |
 | Notification sources, quiet hours | `notifySources`, `notifyTiming` | |
-| Remembered facts | `note` entities whose topic is not `app-style` | 20 notes, each cut to 200 characters |
+| Remembered facts | `factsForMaster` (`master/turn-state.ts`): `note` entities whose topic is not `app-style` | The 40 most recently written or changed, each cut to 200 characters |
 | Style rules | `ownerStyle` (`master/owner-style.mjs`) | The 30 newest, each cut to 300 characters |
 | Connectors | `listConnectors` | Id, kind, host, missing secret names, 25 tool names each |
 | Services | `servicesForMaster` in `turn.ts` | State of each; for the one in focus, 24,000 characters of source and the last 1,500 characters of its log |
@@ -83,13 +83,11 @@ The state is plain text, gathered by `handleSay`. Every block is bounded:
 | Recent activity | `activityRing` (`activity/log.ts`) | The last 14 lines, each cut to 200 characters |
 | Source of the open app | `latestSource` | The first 6,000 characters (`OPEN_SOURCE_SHOWN`) |
 | Last review | `reviewForMaster` (`master/review-store.mjs`): the open app's, else the newest | The whole issue list |
-| Uploaded files | `file` entities | 20 files: id, name, type, summary cut to 120 characters |
+| Uploaded files | `filesForMaster` (`master/turn-state.ts`) | The 20 most recently uploaded or changed: id, name, type, summary cut to 120 characters |
 | Recent conversation | `entities.recentUtterances(30)` | 30 turns, each cut to 200 characters, with the app id it was about |
 
-Two of these lists do not hold what their label says once they are long. Notes and files are read with
-`entities.query`, which returns entities in id order, oldest first. The facts are therefore the 20 **oldest**
-notes, and the file list is the 20 newest of the 50 **oldest** files. Checked for notes with 30 notes in a
-throwaway store: the master was shown notes 1 to 20.
+Facts and files are the newest of each (`tests/turn-state-test.mjs`). Until 2026-12-20 both were read in id
+order, oldest first: past the limit the master was shown the oldest facts and never a newer one.
 
 Not shown: an app's capabilities and version (they are in the context object, and `state.ts` does not print
 them), the content of any file, and secret values ([security-claims.md](security-claims.md) section 8).
@@ -366,8 +364,8 @@ There is no limit on turns per day and no budget for the master's own calls.
   device signature (security-claims.md section 4). So does a memory edit (`POST /memory`, read for this page).
 - **Whether the command line program keeps a copy of each turn** under its own folder is not confirmed
   (security-claims.md, "Open", item 12).
-- **Facts and files past the limit.** With more than 20 notes the master is shown the oldest 20, and with
-  more than 50 files the newest are missing from its list (section 2). The distiller may keep 40 facts.
+- **Facts past the limit are not shown.** The master sees the 40 newest notes. An older one that was never
+  changed again drops out of its view, though it is still stored and listed in Settings.
 - **Actions next to `research` or `read_source`** in one plan are stored and not carried out (section 6).
 - **The research limit** is counted in memory, by UTC day: a restart sets it to zero. The lookups of
   recurring tasks do not count against it.
@@ -388,7 +386,7 @@ There is no limit on turns per day and no budget for the master's own calls.
 | File | What is in it |
 |---|---|
 | `http/routes.ts` | `POST /say`, `GET /events`, `GET` and `POST /memory`, `POST /distill/run`, `POST /settings/models` |
-| `master/turn.ts` | `handleSay`: the state, the second passes, storing the turn; `servicesForMaster`; `isRepeatedAsk` |
+| `master/turn.ts`, `master/turn-state.ts` | `handleSay`: the state, the second passes, storing the turn; `servicesForMaster`; `isRepeatedAsk`. The newest facts and files |
 | `master/master.mjs` | `planActions`, `runMaster`, `parsePlan`, `validatePlan`, `failureReply` |
 | `prompts/master/` | The prompt, one file per section; also the prompts of the reader, the distiller, the data editor, the file organizer and the task judge |
 | `master/tools/` | The 56 tool definitions, `registry.ts`, `types.ts` |
