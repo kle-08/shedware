@@ -200,3 +200,11 @@ has no `podman`: the tier does not exist there.
 11. The build agent holds a copy of the model sign-in, and the file reader can read it (section 2).
 12. Every master turn may be kept by the model CLI under its own folder, pictures included: its calls do not
     pass `--no-session-persistence`. Not confirmed either way.
+
+**Not yet verified.** A second audit (2026-12-20) checked this page section by section and reported 66
+findings after merging duplicates: 2 critical, 15 high, 23 medium, 26 low. It was stopped before its
+verification step. The two critical ones were checked by hand, held, and are fixed (a manifest link followed
+from outside the cage, section 2; the probe token, section 7). The other 64 are leads, not confirmed defects;
+several of them would change a row marked ✔ here, among them skins (section 10), the file blob route and the
+probe token's scope (section 7), and a service's loopback port (section 9). They will be checked one by one
+and filed as issues.
