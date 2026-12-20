@@ -49,6 +49,7 @@ import { applyMemoryOps, currentMemory } from "../master/distill.mjs";
 import { ALL_GRANTS } from "../storage/entities.mjs";
 import { runFuzzScan, scanCandidates, staleApps } from "../build/improver.mjs";
 import { revertApp } from "../build/pipeline.mjs";
+import { pendingList } from "../approvals/approvals.ts";
 import { loadR2, del as r2del, getBytes as r2getBytes } from "../storage/r2.mjs";
 import { THUMB_MAX, dropThumbs, getThumb, handleThumbPut } from "../files/thumbs.ts";
 import { getService, listServices, statusService, stopService } from "../runtime/services.mjs";
@@ -446,25 +447,7 @@ export const createHttpServer = ({
       });
       return send(200, { ok: !!r.ok, sent: r.sent || 0, failed: r.failed || 0, devices: r.devices || 0 });
     },
-    "GET /pending": async ({ send }) => {
-      const out = [];
-      for (const [request_id, p] of ctx.pending.entries()) {
-        if (p.kind === "service")
-          out.push({ request_id, kind: "service", bundleHash: p.bundleHash, name: p.svc?.id, envelope: p.svc?.envelope });
-        else {
-          const caps = p.spec?.capabilities || {};
-          out.push({
-            request_id,
-            kind: "app",
-            bundleHash: p.bundleHash,
-            spec: { id: p.spec?.id, name: p.spec?.name },
-            caps,
-            capsAdded: Object.keys(caps),
-          });
-        }
-      }
-      return send(200, { ok: true, pending: out });
-    },
+    "GET /pending": async ({ send }) => send(200, { ok: true, pending: pendingList(ctx.pending) }),
     // The client tells us which skin it just applied (or reset to baseline) so a redesign can
     // build on the CURRENT look by default. Owner-trust (same network boundary as other shell ops).
     "POST /skin/applied": async ({ body, send }) => {

@@ -50,5 +50,34 @@ ok(
   "the build flow tags the notice and the approval handler settles the same tag",
 );
 
+// An approval card drawn again (reload, reconnect) names what the build gains — not every key of its table.
+{
+  const { pendingList } = await import("../approvals/approvals.ts");
+  const pending = new Map([
+    [
+      5,
+      {
+        spec: { id: "game", capabilities: { storage: "own", notify: false, quantity: false, canvas: true } },
+        bundleHash: "h",
+        prevCaps: null,
+      },
+    ],
+    [
+      6,
+      {
+        spec: { id: "notes", capabilities: { storage: "own", net: { hosts: ["a.example"] } } },
+        bundleHash: "h",
+        prevCaps: { storage: "own" },
+      },
+    ],
+  ]);
+  const [game, notes] = pendingList(pending);
+  ok(
+    game.capsAdded.join() === "canvas,storage" && !game.capsAdded.includes("notify"),
+    "a waiting app's card does not list a capability it did not ask for (" + game.capsAdded.join() + ")",
+  );
+  ok(notes.capsAdded.join() === "net", "…nor one the installed version already holds (" + notes.capsAdded.join() + ")");
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);

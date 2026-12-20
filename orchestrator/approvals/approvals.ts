@@ -10,7 +10,7 @@ import { log } from "../lib/log.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { paths } from "../config/paths.ts";
 import { verifyWith } from "../security/keys.mjs";
-import { finalizeApproval } from "../build/pipeline.mjs";
+import { capsAdded, finalizeApproval } from "../build/pipeline.mjs";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "broadcast" | "logActivity" | "tx"> & {
@@ -22,6 +22,32 @@ type Deps = Pick<CoreDeps, "db" | "broadcast" | "logActivity" | "tx"> & {
   offerSecrets: ReturnType<typeof createServices>["offerSecrets"];
   serviceReport: ReturnType<typeof createServices>["serviceReport"];
   settleNotifs: ReturnType<typeof createNotifications>["settleNotifs"];
+};
+
+/**
+ * What waits for the owner's signature, as the shell draws it again after a reload or a reconnect. An app's
+ * card names the capabilities the build GAINS over the installed version — the same list the card had when the
+ * build ended. (It used to name every key of the capability table, so a card drawn again listed
+ * "notifications" for an app that had asked for none, and everything an app already held.)
+ */
+export const pendingList = (pending: Map<any, any>) => {
+  const out: any[] = [];
+  for (const [request_id, p] of pending.entries()) {
+    if (p.kind === "service")
+      out.push({ request_id, kind: "service", bundleHash: p.bundleHash, name: p.svc?.id, envelope: p.svc?.envelope });
+    else {
+      const caps = p.spec?.capabilities || {};
+      out.push({
+        request_id,
+        kind: "app",
+        bundleHash: p.bundleHash,
+        spec: { id: p.spec?.id, name: p.spec?.name },
+        caps,
+        capsAdded: capsAdded(p.prevCaps || null, caps),
+      });
+    }
+  }
+  return out;
 };
 
 /** The paired device's public key: owner-only routes are signed by it. */
