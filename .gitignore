@@ -56,10 +56,10 @@ scratchpad/
 orchestrator/trash/
 orchestrator/backups/
 
-# The owner's local plan of work to come
+# The maintainer's own notes (plans, audit logs, specs not yet built): never published. Comments in the code
+# cite rows of the refactor's audit log, local/AUDIT.md, by id.
+/local/
+# Where some of those notes used to live: still ignored, in case one comes back.
 /PLAN.md
-
-# Kept by the maintainer, not published: the audit log of the refactor before the first public release
-# (comments cite its rows by id), and an audit of another project.
 /AUDIT.md
 /docs/design/llm-os-audit.md
