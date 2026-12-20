@@ -21,7 +21,9 @@ import { join } from "node:path";
 import { checkFlow, formatFindings, designProblems, designDiff, keptRatio } from "../../orchestrator/flow-check.mjs";
 import { createFlowTrace, deviceSigner, openSession } from "./flow-trace.mjs";
 
-const NAME = "pai-os-playtest";
+// The box's container, ports and image can be moved (PAI_PLAYTEST_NAME / _OPORT / _WPORT / _IMAGE), so that a
+// second run does not replace a box someone is still looking at.
+const NAME = process.env.PAI_PLAYTEST_NAME || "pai-os-playtest";
 // PAI_SCENARIO=travel: another set of apps and widgets (a trip: planner, packing list, budget, city guide,
 // phrasebook; four widgets fed by them). Its apps call real services (exchange rates), so the box's network
 // is live instead of mocked.
@@ -43,8 +45,9 @@ if (DUFFEL_TOKEN && !DUFFEL_TOKEN.startsWith("duffel_test_")) {
   console.error("DUFFEL_TEST_TOKEN is not a test-mode token (it must start with duffel_test_): refusing to run with it");
   process.exit(1);
 }
-const OPORT = 8791,
-  WPORT = 8788; // host ports (live 8790/8787 untouched)
+const OPORT = Number(process.env.PAI_PLAYTEST_OPORT) || 8791,
+  WPORT = Number(process.env.PAI_PLAYTEST_WPORT) || 8788; // host ports (live 8790/8787 untouched)
+const IMAGE = process.env.PAI_PLAYTEST_IMAGE || "pai-os:local";
 const BASE = `http://127.0.0.1:${OPORT}`;
 const CREDS = process.env.PAI_CLAUDE_HOME || join(homedir(), ".claude"); // the model login copied into the box
 const sh = (c) => execSync(c, { stdio: ["ignore", "pipe", "pipe"] }).toString();
@@ -98,7 +101,7 @@ const api = async (path, body) => {
 
 const boot = async () => {
   try {
-    sh(`docker rm -f ${NAME} pai-os-test`);
+    sh(`docker rm -f ${NAME}`);
   } catch {}
   sh(
     `docker run -d --name ${NAME} -p 127.0.0.1:${OPORT}:8790 -p 127.0.0.1:${WPORT}:8787 ` +
@@ -106,7 +109,7 @@ const boot = async () => {
       `-e PAI_MASTER_MODEL=sonnet -e PAI_AGENT_MODEL=sonnet ` + // builds on sonnet
       (SCENARIO === "regress" ? `-e PAI_POLISH_ROUNDS=0 ` : "") + // a game is built without the picture-and-critic rounds
       `-e PAI_CHROME_PATH=/usr/bin/google-chrome ` + // so the flow-gate browser launches
-      `--security-opt seccomp=unconfined --security-opt apparmor=unconfined --cap-add SYS_ADMIN --cap-add NET_ADMIN pai-os:local`,
+      `--security-opt seccomp=unconfined --security-opt apparmor=unconfined --cap-add SYS_ADMIN --cap-add NET_ADMIN ${IMAGE}`,
   );
   sh(`docker exec ${NAME} mkdir -p /data/.claude /app/orchestrator/registry`);
   sh(`docker cp ${CREDS}/. ${NAME}:/data/.claude`);
