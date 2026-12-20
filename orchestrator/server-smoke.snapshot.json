@@ -89,5 +89,5 @@
  "POST /skin/applied": "200 ok=true keys=ok",
  "POST /service/stop": "200 ok=true keys=ok",
  "POST /push/test": "200 ok=false keys=devices,failed,ok,sent",
- "POST /backup/run": "200 ok=true keys=entities,file,ok,oplog,r2"
+ "POST /backup/run": "200 ok=true keys=copy,entities,file,kv,ok,oplog,r2"
 }
