@@ -34,4 +34,8 @@ Kept as they were; each says at its top which page replaced it.
 | [widget-system.md](widget-system.md), [skin-runtime.md](skin-runtime.md), [phone-mode.md](phone-mode.md) | [`../shell.md`](../shell.md) |
 | [net-capability.md](net-capability.md), [net-post.md](net-post.md), [files-capability.md](files-capability.md), [file-upload.md](file-upload.md), [connector.md](connector.md) | [`../capabilities.md`](../capabilities.md) |
 | [self-check.md](self-check.md) | [`../build.md`](../build.md) |
+| [master-ai.md](master-ai.md), [distill-memory.md](distill-memory.md) | [`../chat-turn.md`](../chat-turn.md) |
+| [file-ingest.md](file-ingest.md) | [`../files.md`](../files.md) |
+| [scheduler-backup.md](scheduler-backup.md), [schedule.md](schedule.md) | [`../background-jobs.md`](../background-jobs.md) |
+| [service-security.md](service-security.md) | [`../services.md`](../services.md) |
 

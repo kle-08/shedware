@@ -1,5 +1,5 @@
 > **Design note, first written 2026-11-18. Kept as it was written; it is not a description of the code today.**
-> Built in part. The manifest described here is not the real one, and running a forked repository or an arbitrary image was never built. What is enforced today: `docs/service-security.md` and `docs/security-claims.md`.
+> Built in part. The manifest described here is not the real one, and running a forked repository or an arbitrary image was never built. What is enforced today: `docs/services.md` and `docs/security-claims.md`.
 > What is true now: the reference pages listed in [`docs/README.md`](../README.md).
 
 # Service tier — backend/server apps trên VM (container + proxy)
@@ -24,14 +24,14 @@ Service thuần (self-host tool có UI riêng) = chỉ container + proxy; shell 
 sandbox (origin riêng, không chạm được shell).
 
 > **Cập nhật:** phần an toàn runtime (secrets mediated, egress deny-default, owner-approval envelope)
-> đã LÀM — xem [service-security.md](../service-security.md). Mục spec bên dưới là bản thiết kế gốc.
+> đã LÀM — xem [service-security.md](service-security.md). Mục spec bên dưới là bản thiết kế gốc.
 
 ## Hai MỨC service (đã build) — [BUILT L1 + L2]
 - **Level 1 — kho nền từ catalog** (`add_backing_service {kind}`): chạy một **image curated tin cậy**
   (Redis/Postgres) làm backing store. Không build, không agent — chỉ `podman run` image trong
   `SERVICE_CATALOG`; **chỉ các image này** (không pull tuỳ ý). Service khác gọi nó **bằng tên**
   `pai-svc-<id>` trên internal net (vd `pai-svc-redis:6379`). Password tự-sinh vào vault; chi tiết
-  [service-security.md](../service-security.md).
+  [service-security.md](service-security.md).
 - **Level 2 — server tuỳ biến** (`create_service`): agent (claude -p, bwrap-confined) viết
   server+Dockerfile → `podman build` → health-check grantless → envelope → owner duyệt → chạy.
   `service-build.mjs`.

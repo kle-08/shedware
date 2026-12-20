@@ -29,7 +29,7 @@ through a scripted sequence of events and return a structured trace of everythin
 - Not a new security surface. It reuses the schedule runtime's isolation model verbatim: one
   disposable `worker_thread` per run, no db / no network / no key in the worker, every privileged
   call mediated on the main thread, a hard `terminate()` as the only reliable interrupt
-  (Node WebAssembly has no fuel/epoch interruption). See `docs/schedule.md`.
+  (Node WebAssembly has no fuel/epoch interruption). See `docs/background-jobs.md`.
 - Not online. net/ai are **mocked deterministically** (canned responses declared in the script),
   so a playtest is reproducible, free (burns no daily-cap), and cannot reach the real network.
 

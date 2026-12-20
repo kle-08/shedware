@@ -1,3 +1,7 @@
+> **Replaced on 2026-12-20 by [`../background-jobs.md`](../background-jobs.md). Kept as it was written; it is not a description of the code today.**
+> Written while the thing was being built; several statements in it are no longer true. The new page was checked against the code.
+> What is true now: the reference pages listed in [`docs/README.md`](../README.md).
+
 # Scheduler, backup & R2 (hạ tầng kernel)
 
 Status: **[BUILT] + verified**. Nguồn sự thật: `orchestrator/runtime/scheduler.mjs`,

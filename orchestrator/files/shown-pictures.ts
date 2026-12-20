@@ -1,6 +1,6 @@
 // Pictures the owner attached to a chat message, made ready to be SHOWN to the master inside that message.
 //
-// The master has no tool and reads no file (docs/master-ai.md). Until 2026-12-18 an attached picture therefore
+// The master has no tool and reads no file (docs/chat-turn.md). Until 2026-12-18 an attached picture therefore
 // reached it only as a file id: to answer about it, the master sent a separate reader to look and worked from
 // that reader's words (two model calls, and the master never saw the picture beside the conversation). A
 // picture can travel inside the message instead, as documents and web pages cannot: the master still has no

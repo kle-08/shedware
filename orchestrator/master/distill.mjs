@@ -3,7 +3,7 @@
 // PROPOSES memory ops (JSON); `applyMemoryOps` (deterministic) commits them. Storage = note entities
 // (inspectable/editable), tagged source:"distill" so the distiller only ever CHANGES its own notes. It is shown
 // the ones the owner remembered by hand (so it does not duplicate them) but cannot edit or remove them — the
-// code used to allow that, against this header (AUDIT.md B32). See docs/distill-memory.md.
+// code used to allow that, against this header (AUDIT.md B32). See docs/chat-turn.md.
 import { jsonObjectIn } from "../lib/json-file.ts";
 import { settings } from "../config/settings.ts";
 import { osLang } from "../i18n/i18n.mjs";

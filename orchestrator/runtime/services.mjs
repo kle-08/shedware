@@ -4,7 +4,7 @@
 // so it has NO raw internet egress (deny-default). Approved outbound hosts + user data + secrets
 // all flow through host-mediated channels bound to the owner-approved envelope. Verified on this
 // host: rootless=true, cgroup v2, no-host-fs, 127.0.0.1 bind, internal-net egress blocked.
-// See docs/design/service-tier.md + docs/service-security.md.
+// See docs/design/service-tier.md + docs/services.md.
 import { writeJsonAtomic } from "../lib/json-file.ts";
 import { log } from "../lib/log.ts";
 import { REPO } from "../config/paths.ts";

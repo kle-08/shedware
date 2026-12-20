@@ -1,4 +1,4 @@
-// Main-thread driver + mediator for the `schedule` runtime (docs/schedule.md). It wakes a scheduled app
+// Main-thread driver + mediator for the `schedule` runtime (docs/background-jobs.md). It wakes a scheduled app
 // in a disposable worker_thread (sched-worker.mjs), mediates its privileged calls through the SAME
 // handlers the interactive client uses (so caps/allowlist/daily-caps are enforced in one place), caps the
 // wall-clock with a hard terminate(), and persists the app's server-side storage KV.

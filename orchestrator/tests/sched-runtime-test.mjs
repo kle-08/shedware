@@ -1,4 +1,4 @@
-// Tests for the schedule runtime (docs/schedule.md): the worker+mediator (app-runtime.mjs /
+// Tests for the schedule runtime (docs/background-jobs.md): the worker+mediator (app-runtime.mjs /
 // sched-worker.mjs) and the sweep debounce. We drive it with FAKE app.js modules written in plain JS
 // that honour the jco instantiate() contract — the worker just import()s app.js and calls
 // instantiate(getCoreModule, imports) → {init,onEvent}, so a JS module exercises the exact mediator /

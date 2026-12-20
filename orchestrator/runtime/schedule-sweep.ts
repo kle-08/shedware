@@ -1,4 +1,4 @@
-// Scheduled apps (docs/schedule.md): the runner that executes an app in a worker with its real storage and mediated capabilities, and the sweep on the scheduler's tick that wakes every app whose interval has passed.
+// Scheduled apps (docs/background-jobs.md): the runner that executes an app in a worker with its real storage and mediated capabilities, and the sweep on the scheduler's tick that wakes every app whose interval has passed.
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3).
 import type { createAppData } from "../data/app-data.ts";
 import type { createBucketAccess } from "../integrations/bucket.ts";
@@ -47,7 +47,7 @@ export const createScheduleSweep = ({
   handleConnectorOp,
   tx,
 }: Deps) => {
-  // ── schedule: background runner (docs/schedule.md) ──────────────────────────────────────────────
+  // ── schedule: background runner (docs/background-jobs.md) ──────────────────────────────────────────────
   // The snapshot of entities a scheduled app may READ — the server mirror of the client's fetchEntities.
   const readSnapshot = (appId: any) => {
     const grants = appGrants(appId);

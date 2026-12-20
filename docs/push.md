@@ -1,6 +1,6 @@
 # Notifications to the owner's devices (no page open)
 
-`notify::post` used to reach the owner only as a toast in an open page. A scheduled run (docs/schedule.md)
+`notify::post` used to reach the owner only as a toast in an open page. A scheduled run (docs/background-jobs.md)
 has no page, so its notifications were only logged. This is the path that carries them — and the OS's own
 "something waits for you" notices — to a phone or computer with the OS closed.
 

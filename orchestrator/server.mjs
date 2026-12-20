@@ -276,7 +276,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
       );
   };
 
-  // Distill long-term memory (docs/distill-memory.md): nightly, read NEW utterances (since a cursor)
+  // Distill long-term memory (docs/chat-turn.md): nightly, read NEW utterances (since a cursor)
   // + recent activity, condense into durable `note` entities (source:"distill"). A tool-less claude -p
   // proposes ops; applyMemoryOps commits them deterministically. Incremental via a persisted cursor.
   const DISTILL_STATE = paths.registry("distill-state.json");

@@ -2,7 +2,7 @@
 // tools (cannot read files/keys), returning a structured plan {reply, actions[]}.
 // Pictures the owner attached to the message are shown to it inside the message (files/shown-pictures.ts).
 // It only DECIDES; the deterministic dispatcher (server) executes via the normal
-// pipeline, where signing/approval/capability stay hard-coded. See docs/master-ai.md.
+// pipeline, where signing/approval/capability stay hard-coded. See docs/chat-turn.md.
 import { log } from "../lib/log.ts";
 import { settings } from "../config/settings.ts";
 import { buildMasterPrompt, masterPromptParts } from "../prompts/master/build.ts";

@@ -43,8 +43,7 @@ Read in this order.
 
 | Page | | What it is |
 |---|---|---|
-| [master-ai.md](master-ai.md) | being revised (vi) | The master: one model call per turn, no tools, returns a plan. Its tool table lists 7 of 56 tools; the turn itself is in `orchestrator/master/turn.ts` |
-| [distill-memory.md](distill-memory.md) | being revised (vi) | What the master remembers between turns. Model, caps and the memory screen are described as they were planned |
+| [chat-turn.md](chat-turn.md) | current | One message from start to end: what the master is shown, the plan it returns, the 56 tools and how each is checked and carried out, second passes, what is remembered between turns |
 | [tasks.md](tasks.md) | current | Recurring tasks the master runs on a schedule |
 | [push.md](push.md) | current | How a notification reaches the owner's devices |
 
@@ -61,19 +60,13 @@ Read in this order.
 | [playtest.md](playtest.md) | being revised | The headless playtest harness and the probes. Its first half is the plan it was built from; file names moved. [build.md](build.md) says where each check sits |
 | [view-layer.md](view-layer.md) | being revised | The view document an app draws with: the node shape and the allowlists. Says "not built" and "no app JavaScript"; both are false. [app-runtime.md](app-runtime.md) has the limits and how a document becomes a page |
 | [data-contracts.md](data-contracts.md) | being revised | The shapes of the data an app stores, and who owns a type. Built; still written as a proposal |
-| [schedule.md](schedule.md) | being revised (vi) | An app woken on the server on a schedule. Says a background notification is only logged, and that storage is separate: both changed. [capabilities.md](capabilities.md) says what a run may do |
 | [sandbox.md](sandbox.md) | being revised (vi) | The cage build agents and scripts run in. Describes the cage before 2026-12-13: nearly every detail is out of date. Read `security-claims.md` §2 and the header of `orchestrator/build/sandbox.mjs` instead |
 
 ## The owner's files, background work, services
 
 | Page | | What it is |
 |---|---|---|
-| [file-ingest.md](file-ingest.md) | being revised (vi) | The owner's uploads: indexed, viewed, used by the master |
-| [scheduler-backup.md](scheduler-backup.md) | being revised (vi) | The job scheduler and the nightly backup. Lists two of six jobs; a backup does not include apps' own storage |
-| [service-security.md](service-security.md) | being revised (vi) | Services (containers an app talks to): the envelope the owner signs and how it is enforced. See `security-claims.md` §9 for what holds |
+| [files.md](files.md) | current | The owner's files: how one gets in, where the bytes are kept, what the master can do with it, how an app reaches it, limits |
+| [background-jobs.md](background-jobs.md) | current | What runs with nobody looking: the scheduler and its six jobs, what the backup holds and does not, scheduled runs of apps, the nightly pass, start-up clean-ups |
+| [services.md](services.md) | current | Services (containers an app talks to): how one is built, the envelope the owner signs, how a running one is confined, its three sockets, secrets |
 | [security-model.md](security-model.md) | being revised (vi) | The mechanisms in outline: capabilities, keys, who signs what. Where it differs from security-claims.md, that page is right |
-
-## Not written yet
-
-One page each for the owner's files, for services and for background jobs, to replace the several above; a
-page for one chat turn (the master). `SECURITY.md` (how to report a vulnerability) and `CONTRIBUTING.md`.
