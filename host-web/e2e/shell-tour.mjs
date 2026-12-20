@@ -216,6 +216,26 @@ try {
     await dockTo("right");
     if (!(grown.composer <= grown.may && grown.may <= grown.window && grown.thread >= 60)) throw new Error(JSON.stringify(grown));
   });
+  await step("a game waiting at its try-out checkpoint gets one card, not a second approval card", async () => {
+    const waiting = {
+      request_id: 777,
+      kind: "checkpoint",
+      bundleHash: "h",
+      spec: { id: "tour-game", name: { en: "Tour Game" } },
+      caps: {},
+    };
+    const n = await page.evaluate(async (w) => {
+      const m = await import("/js/cards.js");
+      m.checkpointCard({ ...w, status: "awaiting_feedback", preview: w.spec.id }); // the live result of the build
+      m.approvalCard(w); // what a re-read of /pending used to add
+      m.checkpointCard(w); // …and what it adds now
+      const cards = [...document.querySelectorAll('[data-req="777"]')];
+      const out = { cards: cards.length, refine: cards.filter((c) => c.querySelector(".a-note")).length };
+      for (const c of cards) c.closest(".turn")?.remove();
+      return out;
+    }, waiting);
+    if (n.cards !== 1 || n.refine !== 1) throw new Error(JSON.stringify(n));
+  });
   await step("a workspace is added from the rail and removed again", async () => {
     await post("/workspace", { op: "new", name: "Tour" });
     await page.waitForTimeout(700);
