@@ -181,6 +181,7 @@ Previewing a skin runs it too. See [security-claims.md](security-claims.md), sec
 | `widgets.js` | The tile board: layout, drag, saving places; the one-second tick for tile apps and for windows that ask for it. |
 | `widget-sizes.mjs` | The fixed tile sizes and the placement functions (`layoutPanels`, `isFree`, `resolveWant`). |
 | `rail.js` | The Settings and "new workspace" buttons in the rail, and a workspace's right-click menu (rename, delete). |
+| `icons.js` | The line icons every control draws (`lineIcon`, `IC`, `glyph`). No control uses a character or an emoji as its picture. |
 | **Chat** | |
 | `chat.js` | The thread, sending (`onSay`), result handling, build, ready, design and research cards, tabs, search, panel size and position. |
 | `cards.js` | Cards that ask the owner for something: approval, checkpoint, service, connector, secrets, a file to open. |

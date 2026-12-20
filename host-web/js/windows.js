@@ -1,6 +1,7 @@
 // App windows: several apps open at once, focus and the context chip, which workspace a window belongs to, and restoring the session after a reload.
 // Part of the shell presentation; split out of app.js verbatim (AUDIT.md Phase 6).
 import { t } from "./i18n.js";
+import { glyph } from "./icons.js";
 import { S } from "./state.js";
 import { stopCanvas } from "./app-host.js";
 import { findInstalled } from "./app-sheet.js";
@@ -328,7 +329,8 @@ const renderRunningDock = () => {
     chip.dataset.win = String(w.id);
     chip.append(el("span", "run-dot"), el("span", "run-nm", name));
     chip.onclick = () => restoreWin(w);
-    const x = el("span", "run-x", "✕");
+    const x = el("span", "run-x");
+    x.append(glyph("close"));
     x.title = t("common.close");
     x.onclick = (e) => {
       e.stopPropagation();

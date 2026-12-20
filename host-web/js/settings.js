@@ -12,47 +12,14 @@ import { shellCommit } from "./shell-state.js";
 import { renderTasks } from "./tasks-ui.js";
 import { renderDevices } from "./devices-ui.js";
 import { getLang } from "./lang.js";
+import { lineIcon, IC } from "./icons.js";
 
 // ---------- Settings (CORE-owned; a skin can only theme it) ----------
 // One dialog, a section list on the left and the section on the right: MEMORY (what the OS learned about the
 // owner), CONFIGURATION (language, theme, chat position, skins), DATA (every entity type, clean/restore) and
 // KEYS (the vault, write-only). Rows are two-line — a title and what it means — never a clipped one-liner, and
 // every destructive step asks in the OS's own confirm dialog, not the browser's.
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-/** A 24×24 line icon from path data. */
-export const lineIcon = (d, cls = "") => {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.8");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", "ln-ic " + cls);
-  const p = document.createElementNS(SVG_NS, "path");
-  p.setAttribute("d", d);
-  svg.append(p);
-  return svg;
-};
-
-export const IC = {
-  bell: "M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0",
-  memory: "M6 4h12v16l-6-4-6 4z",
-  config: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
-  data: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
-  keys: "M14.5 4a5.5 5.5 0 1 1-5.2 7.3L4 16.6V20h3.4v-2.4h2.4v-2.4h1.7l1.2-1.2A5.5 5.5 0 0 1 14.5 4zM16.5 8.5h.01",
-  close: "M6 6l12 12M18 6L6 18",
-  chat: "M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7l-4.5 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z",
-  trash: "M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5",
-  chevron: "M9 6l6 6-6 6",
-  back: "M15 6l-6 6 6 6",
-  copy: "M8 8h11v11H8zM5 16V5h11",
-  redo: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5",
-  check: "M5 12l5 5 9-10",
-  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3",
-};
+export { lineIcon, IC };
 
 /**
  * The OS's own confirm dialog (replaces window.confirm): resolves true on the action, false on cancel / Esc.

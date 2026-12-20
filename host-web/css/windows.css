@@ -45,10 +45,10 @@
 .pane-head .grip { color: var(--faint); cursor: grab; } .pane-head .ttl { font-size: 0.83rem; font-weight: 600; }
 .pane-head .tag { font-family: var(--mono); font-size: 0.6rem; color: var(--faint); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
 .pane-head .pane-ctrl { margin-left: auto; display: flex; gap: 3px; }
-/* Maximize control: two visually distinct states (⤢ phóng to / ⧉ khôi phục). CSS-driven off .maximized so it
+/* Maximize control: two visually distinct states (corners out to enlarge, corners in to restore). CSS-driven off .maximized so it
    stays correct on toggle, auto-tile, and session restore without any JS bookkeeping. */
-.icon-btn.max-btn::before { content: "⤢"; }
-.pane.app-pane.maximized .icon-btn.max-btn::before { content: "⧉"; }
+.icon-btn.max-btn .gl + .gl, .pane.app-pane.maximized .icon-btn.max-btn .gl:first-child { display: none; }
+.pane.app-pane.maximized .icon-btn.max-btn .gl + .gl { display: block; }
 /* Slim, theme-aware scrollbars across the shell chrome — the chunky OS default looked out of place.
    Chrome 121+ honors the STANDARD scrollbar-width/color and ignores ::-webkit-*, so the thumb must be a
    SOLID visible color here (a transparent mix disappears). ::-webkit kept for Safari / older engines. */

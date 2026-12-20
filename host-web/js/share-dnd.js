@@ -2,6 +2,7 @@
 // Part of the shell presentation; split out of app.js verbatim (AUDIT.md Phase 6).
 import { imageGrantOf, safeMediaSrc } from "./safe-url.js";
 import { t } from "./i18n.js";
+import { glyph } from "./icons.js";
 import { S } from "./state.js";
 import { api, launchApp, verifyBundle } from "./api.js";
 import { appHandlers, hMediaUrl } from "./app-host.js";
@@ -212,11 +213,14 @@ export const openApp = async (manifest, bust = "", item = "") => {
     el("span", "ttl", manifest.name?.[S.shell.lang] || manifest.name?.vi || manifest.id),
     el("span", "tag", "app · " + manifest.id),
   );
-  const minBtn = el("button", "icon-btn", "–");
+  const minBtn = el("button", "icon-btn");
+  minBtn.append(glyph("minus"));
   minBtn.title = t("win.min");
-  const maxBtn = el("button", "icon-btn max-btn"); // glyph is CSS-driven (⤢ / ⧉) so it tracks .maximized on every path
+  const maxBtn = el("button", "icon-btn max-btn"); // both drawings are there; CSS shows the one for the state, so it tracks .maximized on every path
+  maxBtn.append(glyph("maximize"), glyph("restore"));
   maxBtn.title = t("win.max");
-  const close = el("button", "icon-btn", "✕");
+  const close = el("button", "icon-btn");
+  close.append(glyph("close"));
   close.title = t("common.close");
   const ctrl = el("span", "pane-ctrl");
   ctrl.append(minBtn, maxBtn, close);

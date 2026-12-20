@@ -1,6 +1,7 @@
 // The design gate: a draft previewed as a pane on the workspace before anything is built.
 // Part of the shell presentation; split out of app.js verbatim (AUDIT.md Phase 6).
 import { t } from "./i18n.js";
+import { glyph } from "./icons.js";
 import { S } from "./state.js";
 import { api, launchPreview } from "./api.js";
 import { MEDIA_ORIGIN, hMediaUrl } from "./app-host.js";
@@ -26,8 +27,10 @@ export const openDesignPreview = async (draft) => {
   const head = el("div", "pane-head");
   head.append(el("span", "grip", "⠿"), el("span", "ttl", draft.name || t("dsg.name")), el("span", "tag", t("dsg.tag")));
   const maxBtn = el("button", "icon-btn max-btn");
+  maxBtn.append(glyph("maximize"), glyph("restore"));
   maxBtn.title = t("win.maxonly");
-  const close = el("button", "icon-btn", "✕");
+  const close = el("button", "icon-btn");
+  close.append(glyph("close"));
   close.title = t("common.close");
   const ctrl = el("span", "pane-ctrl");
   ctrl.append(maxBtn, close);

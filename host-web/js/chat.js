@@ -2,6 +2,7 @@
 // Part of the shell presentation; split out of app.js verbatim (AUDIT.md Phase 6).
 import { safeLink } from "./safe-url.js";
 import { I18N, t } from "./i18n.js";
+import { glyph } from "./icons.js";
 import { missingDesigns, anySince } from "./reconcile.js";
 import { S } from "./state.js";
 import { actLine, timeAgo } from "./activity.js";
@@ -108,7 +109,8 @@ export const setupScrollEnd = () => {
   const thread = $("#may-thread");
   if (!thread || thread._scrollEndWired) return;
   thread._scrollEndWired = true;
-  const btn = el("button", "scroll-end-btn", "↓");
+  const btn = el("button", "scroll-end-btn");
+  btn.append(glyph("down"));
   btn.type = "button";
   btn.dataset.i18nTitle = "chat.toend";
   btn.title = t("chat.toend");

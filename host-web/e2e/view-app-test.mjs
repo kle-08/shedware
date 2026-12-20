@@ -479,7 +479,7 @@ try {
     ok((await page.locator("#windows .app-pane").count()) === 1, "…and no second window is made");
     // A frame cannot open windows on its own: without a fresh tap the shell ignores the request.
     const before = await page.locator("#windows .app-pane").count();
-    await page.locator("#windows .app-pane .icon-btn", { hasText: "✕" }).first().click();
+    await page.locator("#windows .app-pane .pane-ctrl .icon-btn:last-child").first().click();
     await page.evaluate(async (id) => {
       const { hOpenApp } = await import("/js/app-host.js");
       const m = await (await fetch(`/apps/${id}/manifest.json`)).json();

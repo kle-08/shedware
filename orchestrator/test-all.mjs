@@ -30,6 +30,7 @@ const FAST = [
   "data-edit-test",
   "wit-parity-test",
   "region-test",
+  "shell-icons-test",
   "app-import-test",
   "app-imports-data-test",
   "app-repo-test",

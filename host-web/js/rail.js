@@ -6,6 +6,7 @@ import { api } from "./api.js";
 import { $, el, toast } from "./dom.js";
 import { askConfirm, askText, openSettings } from "./settings.js";
 import { wsItemAt } from "./windows.js";
+import { glyph } from "./icons.js";
 
 // The Settings control is CORE-owned: a button pinned at the bottom of the left rail. The rail's
 // CONTENTS are drawn by the skin (renderRail), so a MutationObserver re-asserts the button whenever a
@@ -18,9 +19,12 @@ const ensureRailSettings = () => {
   add.type = "button";
   add.title = t("ws.new");
   add.setAttribute("aria-label", t("ws.new"));
-  add.append(el("span", "rail-add-plus", "+"), el("span", "rail-add-lbl", t("ws.new")));
+  const plus = el("span", "rail-add-plus");
+  plus.append(glyph("plus"));
+  add.append(plus, el("span", "rail-add-lbl", t("ws.new")));
   add.onclick = newWorkspace;
-  const btn = el("button", "rail-settings", "⚙");
+  const btn = el("button", "rail-settings");
+  btn.append(glyph("gear"));
   btn.type = "button";
   btn.title = t("set.title");
   btn.setAttribute("aria-label", t("set.title"));

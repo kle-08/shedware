@@ -2,6 +2,7 @@
 // Part of the shell presentation; split out of app.js verbatim (AUDIT.md Phase 6).
 import { imageGrantOf, safeMediaSrc } from "./safe-url.js";
 import { t } from "./i18n.js";
+import { glyph } from "./icons.js";
 import { OS } from "./kernel.js";
 import { S } from "./state.js";
 import { ORCH_URL, api, rePairDevice } from "./api.js";
@@ -182,7 +183,8 @@ const openFilePreview = (ent) => {
   };
   const box = el("div", "modal-box preview-box" + (isPdf ? " pdf" : ""));
   const head = el("div", "preview-head");
-  const x = el("button", "icon-btn", "✕");
+  const x = el("button", "icon-btn");
+  x.append(glyph("close"));
   x.type = "button";
   x.title = t("common.close");
   x.onclick = close;

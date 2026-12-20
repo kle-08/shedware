@@ -20,6 +20,19 @@ export const initSkin = (core) => {
     return n;
   };
 
+  // A workspace's picture in the rail: a line drawing in the colour of its text (a skin has no imports, so it
+  // carries its own two drawings rather than CORE's icon set).
+  const WS_ICON = { home: "M4 11l8-7 8 7M6 10v10h12V10", work: "M4 5h16v14H4zM4 10h16M10 10v9" };
+  const wsIcon = (kind) => {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", WS_ICON[kind === "home" ? "home" : "work"]);
+    svg.append(path);
+    return svg;
+  };
+
   // ---------- chrome (theme / background / dock) ----------
   const BG = {
     aurora: "radial-gradient(900px 500px at 22% 12%, rgba(76,154,255,0.18), transparent 60%), radial-gradient(760px 560px at 88% 92%, rgba(132,104,255,0.16), transparent 55%), linear-gradient(162deg,#0c1322,#080b12 70%)",
@@ -115,7 +128,9 @@ export const initSkin = (core) => {
     rail.append(el("div", "eyebrow", t("rail.aria")));
     for (const w of getWorkspaces()) {
       const it = el("div", "wsitem" + (w.name === shell.active ? " active" : ""));
-      it.append(el("span", "ic", w.kind === "home" ? "◆" : "▦"), el("span", "wname", w.name));
+      const ic = el("span", "ic");
+      ic.append(wsIcon(w.kind));
+      it.append(ic, el("span", "wname", w.name));
       it.onclick = () => switchWs(w.name);
       rail.append(it);
     }
