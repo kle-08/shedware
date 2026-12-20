@@ -19,7 +19,7 @@ App chỉ **tham chiếu**, không cầm bytes:
   browser + OS lo.
 
 ## Lấy media — theo mô hình của dự án đó
-Dự án đó tách 2 đường, PAI-OS làm y vậy:
+Dự án đó tách 2 đường, Shedware làm y vậy:
 - **Ảnh → presigned R2 URL (redirect thẳng R2).** `<img>` theo 302 tới R2, nhanh, không gánh băng thông
   host. (r2.mjs có SigV4 sẵn → thêm `presignGet` ký URL query-param.)
 - **Video/audio → stream SAME-ORIGIN qua Range/206** (KHÔNG redirect cross-origin — media element theo

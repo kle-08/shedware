@@ -7,7 +7,7 @@
 //   APPS  — installed app bundles. Kept across shell releases; each request carries the app's version (?b=),
 //           so a new build is a new entry. Oldest entries are dropped past APPS_MAX.
 //   BLOBS — wallpapers and media fetched from the orchestrator. Kept, capped at BLOBS_MAX (it had no limit).
-const SHELL_VERSION = "v313";
+const SHELL_VERSION = "v314";
 const SHELL = "pai-shell-" + SHELL_VERSION;
 const APPS = "pai-apps";
 const BLOBS = "pai-blobs";
@@ -171,7 +171,7 @@ self.addEventListener("push", (e) => {
   try {
     d = e.data ? e.data.json() : {};
   } catch {}
-  const title = String(d.title || "PAI-OS");
+  const title = String(d.title || "Shedware");
   const opts = {
     body: String(d.body || ""),
     tag: d.tag || undefined,

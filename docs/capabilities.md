@@ -1,6 +1,6 @@
 # What an app can be granted
 
-An app in PAI-OS runs in a sandboxed frame and can do nothing outside it by itself. A **capability** is one
+An app in Shedware runs in a sandboxed frame and can do nothing outside it by itself. A **capability** is one
 named thing the OS agrees to do for the app: keep its data, fetch a URL, ask a model. The full list is
 `CAPABILITIES` in `orchestrator/runtime/capabilities.mjs`. The calls behind each one are in
 `contracts/wit/world.wit`.

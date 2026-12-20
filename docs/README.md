@@ -9,6 +9,10 @@ by page instead of hiding it:
 
 The source of truth is the code. Where a page and the code differ, the code is right, and the page is a bug.
 
+The project is called **Shedware**. Until 2026-12-19 it was called PAI-OS, and the names a running install
+depends on still say so: the `PAI_*` settings, the `pai:os` interface namespace that apps are compiled
+against, the `pai-os` service units and the `~/.config/pai-os` folder. They are identifiers, not the name.
+
 Several "being revised" pages are in Vietnamese; they are marked (vi). Design notes written before a thing was
 built, pages that a newer one replaced, and the project's early history are in
 [`design/`](design/README.md): they are not reference.

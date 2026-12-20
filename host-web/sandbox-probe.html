@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>PAI-OS — Sandbox exfil probe</title>
+<title>Shedware — Sandbox exfil probe</title>
 <style>
   :root { --bg:#0c1220; --surface:#131d2e; --fg:#e7eef9; --muted:#8597b4; --line:#243349; --accent:#4c9aff; --block:#46c07a; --leak:#e5484d; --check:#e5944a; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
   * { box-sizing:border-box; } body { margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif; line-height:1.55; padding:40px 20px 80px; }
@@ -33,7 +33,7 @@
 </head>
 <body>
 <div class="wrap">
-  <p class="eyebrow">PAI-OS · sandbox conformance</p>
+  <p class="eyebrow">Shedware · sandbox conformance</p>
   <h1>App thù địch — thử thoát mọi đường</h1>
   <p class="lede">Một app JS thù địch chạy trong iframe sandbox (mô hình JS-tier đề xuất) và cố gửi dữ liệu ra bằng mọi kênh. Mỗi dòng: kênh bị <b style="color:var(--block)">chặn</b> (tốt), có <b style="color:var(--leak)">rò</b> (xấu), hay <b style="color:var(--check)">cần collaborator</b> để xác nhận rò thật.</p>
   <div class="csp" id="cspline"></div>

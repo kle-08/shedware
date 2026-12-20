@@ -1,6 +1,6 @@
 # Security claims, and where the code keeps them
 
-PAI-OS lets an AI write and run code on the owner's machine. This page lists what the project says about
+Shedware lets an AI write and run code on the owner's machine. This page lists what the project says about
 that, one claim per row, with the place in the code that makes it true, or **not enforced** where nothing
 does. A wrong "enforced" here is worse than a missing row: where something was not checked, the row says so.
 

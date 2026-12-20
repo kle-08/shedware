@@ -1,4 +1,4 @@
-# PAI-OS — one-command run.  `cp .env.example .env`, put ONE model key in it, then `docker compose up`.
+# Shedware — one-command run.  `cp .env.example .env`, put ONE model key in it, then `docker compose up`.
 #
 # SECURITY: every route needs a session from a PAIRED device: the first browser to load the shell becomes the
 # owner's device, and any later one needs a pairing code (docs/security-claims.md). Until that first pairing

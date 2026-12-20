@@ -1,4 +1,4 @@
-// New-user playthrough harness. Boots a FRESH, isolated PAI-OS in Docker (own ports + ephemeral state),
+// New-user playthrough harness. Boots a FRESH, isolated Shedware in Docker (own ports + ephemeral state),
 // drives it with a scripted "owner" in plain English: connects 7 keyless services, builds 3 apps that each
 // chain several of them (with ai / schedule / notify), a change of mind, shell redesigns that rebuild
 // components, widgets, and shell/research/memory turns (PAI_SCENARIO=travel runs another set: a trip's apps
@@ -1921,7 +1921,7 @@ const freelance = async () => {
 
 const run = async () => {
   console.log(
-    `=== booting fresh isolated PAI-OS in Docker (sonnet builds, ${LIVE_NET ? "live network" : "net mocked"}; scenario: ${SCENARIO}) ===`,
+    `=== booting fresh isolated Shedware in Docker (sonnet builds, ${LIVE_NET ? "live network" : "net mocked"}; scenario: ${SCENARIO}) ===`,
   );
   await boot();
 

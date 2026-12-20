@@ -1,4 +1,4 @@
-# Running PAI-OS with Docker
+# Running Shedware with Docker
 
 One image runs the whole OS: the orchestrator (brain + build pipeline), the PWA, and the full Rust→WASM
 build toolchain (Rust, cargo-component, wasm-tools, jco), plus the build cage (bwrap), the render engine

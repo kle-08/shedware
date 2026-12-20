@@ -1,6 +1,6 @@
 # Install on an Ubuntu VM
 
-PAI-OS runs on one always-on machine that you own. This page installs it directly on Ubuntu 24.04, without
+Shedware runs on one always-on machine that you own. This page installs it directly on Ubuntu 24.04, without
 Docker. It was written from a real install on a fresh 4 CPU / 8 GB cloud VM (2026-12-15). For Docker, see
 `docker/README.md`.
 
@@ -64,7 +64,7 @@ shell yourself before you make it reachable.
 
 ## Why the install touches AppArmor
 
-Every program PAI-OS does not trust (the agent that writes an app, scripts that process your files, a local
+Every program Shedware does not trust (the agent that writes an app, scripts that process your files, a local
 MCP server) runs in a cage made with `bwrap`, and the OS refuses to run them without one. A cage needs a user
 namespace. Ubuntu 23.10 and later deny user namespaces to any program that has no AppArmor profile allowing
 it, and they ship no such profile for `bwrap` or `pasta`. On a fresh Ubuntu 24.04 no cage starts and no app
@@ -73,7 +73,7 @@ can be built.
 `tools/install-ubuntu.sh apparmor` installs two small profiles (`tools/apparmor/`) that allow exactly those
 two programs to create a user namespace. The restriction stays on for everything else. Know what this means:
 any program on the machine that can run `bwrap` can then get a user namespace through it. On a machine
-dedicated to PAI-OS that is the same position every other Linux distribution is in by default. If you would
+dedicated to Shedware that is the same position every other Linux distribution is in by default. If you would
 rather not change AppArmor on the host, use the Docker image.
 
 When a cage cannot start, the orchestrator says why on its first lines (`[cage] …`), and

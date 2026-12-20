@@ -3,7 +3,7 @@
 
 # Phone mode (narrow / touch responsive)
 
-PAI-OS runs a desktop window-manager: draggable / resizable / tiled app windows on a stage, a left
+Shedware runs a desktop window-manager: draggable / resizable / tiled app windows on a stage, a left
 workspace rail, a right chat pane (Máy), a top bar. On a narrow screen (a phone, the Mecha Comet 3.4")
 that breaks — windows overlap and get cut off. **Phone mode** is a CORE responsive layout that replaces
 the window-manager with a single-surface, **home-first, chat-overlay** model: iPhone-like in paradigm,

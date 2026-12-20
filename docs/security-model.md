@@ -1,4 +1,4 @@
-# Security & capability model (how PAI-OS stays safe)
+# Security & capability model (how Shedware stays safe)
 
 Gom lại cốt lõi an toàn (trước đây tản trong design/decisions.md + code). Nguyên tắc: **mọi thẩm quyền
 an toàn là TẤT ĐỊNH/kernel — ký, cấp quyền, duyệt, enforce; LLM chỉ PHÁN ĐOÁN.** AI tệ nhất =

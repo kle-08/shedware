@@ -1,5 +1,5 @@
 #!/bin/bash
-# Keep PAI-OS running on a machine where it runs from source (Docker does this by itself): it starts when the
+# Keep Shedware running on a machine where it runs from source (Docker does this by itself): it starts when the
 # machine starts, a part that dies is started again, and a part that stops answering is started again.
 #
 #   tools/install-service.sh install    write the systemd units of this user and start the OS under them
@@ -90,7 +90,7 @@ write_env() {
   # shell's environment (other programs' keys among it) is not. HOST is NOT taken from the shell: some shells
   # set it to the machine's name, which would open the API to the network. Pass PAI_SERVICE_HOST to choose.
   {
-    echo "# Settings PAI-OS starts with (docs/configuration.md lists them). After a change:"
+    echo "# Settings Shedware starts with (docs/configuration.md lists them). After a change:"
     echo "#   systemctl --user restart pai-os.target"
     setting PATH "$path"
     setting AGENT "${AGENT:-1}"
@@ -107,7 +107,7 @@ write_env() {
 write_units() {
   cat > "$UNITS/pai-os.target" <<UNIT
 [Unit]
-Description=PAI-OS
+Description=Shedware
 Wants=pai-os-orchestrator.service pai-os-web.service pai-os-watch.timer
 
 [Install]
@@ -116,7 +116,7 @@ UNIT
   # Six starts in ten minutes and systemd stops trying: a part that cannot start is not started for ever.
   cat > "$UNITS/pai-os-orchestrator.service" <<UNIT
 [Unit]
-Description=PAI-OS orchestrator
+Description=Shedware orchestrator
 PartOf=pai-os.target
 StartLimitIntervalSec=600
 StartLimitBurst=6
@@ -135,7 +135,7 @@ WantedBy=pai-os.target
 UNIT
   cat > "$UNITS/pai-os-web.service" <<UNIT
 [Unit]
-Description=PAI-OS shell (web server)
+Description=Shedware shell (web server)
 PartOf=pai-os.target
 StartLimitIntervalSec=600
 StartLimitBurst=6
@@ -152,7 +152,7 @@ WantedBy=pai-os.target
 UNIT
   cat > "$UNITS/pai-os-watch.service" <<UNIT
 [Unit]
-Description=PAI-OS: does it still answer?
+Description=Shedware: does it still answer?
 
 [Service]
 Type=oneshot
@@ -161,7 +161,7 @@ ExecStart=/bin/bash $REPO/tools/service/watch.sh
 UNIT
   cat > "$UNITS/pai-os-watch.timer" <<UNIT
 [Unit]
-Description=PAI-OS: look every minute
+Description=Shedware: look every minute
 PartOf=pai-os.target
 
 [Timer]

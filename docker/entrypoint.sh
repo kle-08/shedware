@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PAI-OS container entrypoint: ensure persistent dirs, warn if no model backend, then run the PWA + the
+# Shedware container entrypoint: ensure persistent dirs, warn if no model backend, then run the PWA + the
 # orchestrator together. The container's lifecycle follows the orchestrator (the OS brain).
 set -euo pipefail
 

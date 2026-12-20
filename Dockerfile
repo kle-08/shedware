@@ -1,4 +1,4 @@
-# PAI-OS — single image: orchestrator (8790) + PWA (8787) + the Rust→WASM build toolchain.
+# Shedware — single image: orchestrator (8790) + PWA (8787) + the Rust→WASM build toolchain.
 # `docker compose up` boots the whole OS; the only required config is ONE model backend (.env.example).
 #
 # NOTE on size: this image can't be "small" the usual way — the RUNTIME *is* a build environment (it

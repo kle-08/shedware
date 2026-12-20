@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install PAI-OS on Ubuntu 24.04 (tested on a fresh 4 CPU / 8 GB VM). Two halves:
+# Install Shedware on Ubuntu 24.04 (tested on a fresh 4 CPU / 8 GB VM). Two halves:
 #
 #   sudo tools/install-ubuntu.sh system     packages, Node 22, Chrome, the AppArmor profiles      (root, ~2 min)
 #   tools/install-ubuntu.sh user            Rust, the test host, node modules, a self-check       (the user the OS

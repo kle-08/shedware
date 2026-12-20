@@ -8,7 +8,7 @@
 import { getLang, setLang, makeT } from "./lang.js";
 
 export const I18N = {
-  brand: { vi: "PAI-OS", en: "PAI-OS" },
+  brand: { vi: "Shedware", en: "Shedware" },
   "act.chip": { vi: "Máy đang/đã làm gì — bấm để xem thêm", en: "What the OS is/was doing — tap for more" },
   "notif.title": { vi: "Thông báo", en: "Notifications" },
   "notif.readall": { vi: "Đánh dấu đã đọc", en: "Mark as read" },

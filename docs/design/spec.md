@@ -2,7 +2,7 @@
 > The first design, written before any code. The system that was built is different: a shell in the browser, not a device kiosk; apps in Rust or JavaScript in sandboxed frames; no `layout` tier, no `audio` interface.
 > What is true now: the reference pages listed in [`docs/README.md`](../README.md).
 
-# Personal AI OS — Tech + Spec
+# Shedware (formerly "Personal AI OS") — Tech + Spec
 
 > Tài liệu cho LLM/agent đọc trước khi làm việc trên dự án. Viết bằng tiếng Việt; tên định danh, code, schema bằng tiếng Anh.
 > Trạng thái: **concept, chưa có code**. Phiên bản spec: 0.1 (2026-11-02), mục 12 cập nhật 2026-11-11. Chủ dự án: chủ máy.

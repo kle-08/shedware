@@ -110,7 +110,7 @@ service không đụng. (Y hệt nguyên tắc ai/net key hiện tại.)
 
 ## Security model (phần quan trọng nhất)
 - **Rootless container** (không dùng docker-socket-root) → service không leo ra host.
-- **Không mount**: host-fs, `~/.config/pai-os` (khoá/secret), DB PAI-OS, repo, service khác.
+- **Không mount**: host-fs, `~/.config/pai-os` (khoá/secret), DB Shedware, repo, service khác.
   Chỉ volume riêng của chính service.
 - **Resource caps** (mem/cpu/pids/disk) → không DoS VM.
 - **Network policy**: mặc định egress hạn chế/allowlist; "open" chỉ khi owner chấp nhận (service
