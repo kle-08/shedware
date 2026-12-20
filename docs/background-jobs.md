@@ -86,7 +86,7 @@ apps is emptied of entries older than 30 days only when another app is deleted (
 
 ## 3. The backup
 
-`snapshot` writes one JSON file with every row of four database tables (`TABLES` in `storage/backup.mjs`):
+`snapshot` writes one JSON file with every row of five database tables (`TABLES` in `storage/backup.mjs`):
 
 | Table | What it holds |
 |---|---|
@@ -94,12 +94,11 @@ apps is emptied of entries older than 30 days only when another app is deleted (
 | `oplog` | The log of every change to an entity |
 | `types` | The declared data types |
 | `registry` | One row per installed app version: id, version, capabilities, signer, the path of its bundle, name |
+| `app_kv` | What each app saves with the `storage` capability. Bytes are written as base64. In a backup since 2026-12-20; before that a restored database had every app's records and none of its own state |
 
 **Not in a backup:**
 
-- **Apps' own storage.** The `app_kv` table, which holds what an app saves with the `storage` capability,
-  is not in `TABLES`. Neither are `requests`, `fixes` and the four usage tables (`storage/db.mjs` has the
-  schema).
+- **Bookkeeping tables**: `requests`, `fixes` and the four usage tables (`storage/db.mjs` has the schema).
 - **The apps themselves.** The `registry` rows name bundle folders; the folders, the installed web files
   and each app's source history are not copied.
 - **The bytes of files.** Uploaded files, apps' files and pictures live in the file store. The backup holds
@@ -115,8 +114,9 @@ It is plain text, not encrypted. `snapshot` then puts the same text in the file 
 `backups/<file name>`:
 
 - with R2 credentials in the vault, in the R2 bucket;
-- without them, in the local folder of the file store (`PAI_BLOB_DIR`, else `blobs` in the key folder). The
-  activity line says "R2 uploaded" in this case too;
+- without them, in the local folder of the file store (`PAI_BLOB_DIR`, else `blobs` in the key folder). That
+  is a second copy on the SAME machine: it survives a damaged database, not the loss of the machine. The
+  activity line says "local + file-store folder" (it used to say "R2 uploaded");
 - with `PAI_FORCE_R2` set and no credentials, nowhere: only the first file is written.
 
 A failed upload is named in the activity line and is not retried before the next backup.
@@ -125,12 +125,17 @@ A failed upload is named in the activity line and is not retried before the next
 Nothing removes the copies in the file store: one is added per run, in the bucket or in the local folder. The
 owner-signed reset (`purgeAll` in `storage/purge.mjs`) leaves the `backups/` prefix alone.
 
-**Restore.** There is no restore tool, no route and no documented procedure. `storage/backup.mjs` exports
-three functions that nothing calls: `loadLocal(file)` reads a backup from the backup folder,
-`fetchFromR2(file)` reads one from the file store, and `restoreInto(db, data)` writes the rows of the four
-tables into an open database with `INSERT OR REPLACE`. No test calls `snapshot` or `restoreInto`, so this
-page cannot say that a restore works. A database restored that way would list app versions whose bundle
-folders must come from somewhere else.
+**Restore.** `node tools/restore-backup.mjs <backup.json> <new-database-file>` writes the rows of a backup
+into a NEW database file (`restoreInto` in `storage/backup.mjs`); it refuses a file that exists and a file
+that is not a backup. To use the result: stop the OS, put the file where the database lives
+([configuration.md](configuration.md)), start the OS. `tests/backup-test.mjs` backs up a database, restores
+it both ways and compares, bytes of an app's storage included.
+
+What that gives back is the owner's data, not a working install. The restored `registry` rows name bundle
+folders that are not in the backup: on a new machine the apps are listed and cannot run until they are
+built again, and uploaded files have their records and no bytes. There is no route and no screen for a
+restore, and nothing fetches a backup from the bucket for the owner (`fetchFromR2` exists and has no
+caller).
 
 ## 4. Scheduled runs of apps
 
@@ -341,8 +346,9 @@ watching". The rows that apply here, by their claim:
 
 Beyond those rows, from the sections above:
 
-- There is no restore tool, and no test of a backup or a restore.
-- A backup leaves out apps' own storage, the apps, the bytes of files, the state files and the keys.
+- A restore gives back database rows only (section 3): there is no way to rebuild a whole install from a
+  backup.
+- A backup leaves out the apps themselves, the bytes of files, the state files and the keys.
 - Copies of the backup in the file store are never removed.
 - A job that fails is not retried before its next interval, and nothing but one activity line says so.
 - A scheduled run that is refused as `busy` or `saturated` is lost, not queued.

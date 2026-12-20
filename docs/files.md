@@ -356,8 +356,8 @@ app, empties the entity and usage tables, and deletes what it lists under `uploa
 `thumbs/`. `backups/` is kept. `tests/purge-blobs-test.mjs` covers the store part.
 
 **Backup.** `snapshot` (`storage/backup.mjs`) runs once a day (`scheduler.register("backup", …)` in
-`server.mjs`) and on `POST /backup/run`. It dumps four tables as one JSON file: `types`, `entities`, `oplog`
-and `registry`. It writes the file to the backup folder (`paths.backups`), keeps the newest 7 there, and puts
+`server.mjs`) and on `POST /backup/run`. It dumps five tables as one JSON file: `types`, `entities`, `oplog`,
+`registry` and `app_kv`. It writes the file to the backup folder (`paths.backups`), keeps the newest 7 there, and puts
 a copy in the file store at `backups/<file>`; copies in the store are never pruned.
 
 A backup therefore holds every `file` record, with its summary, tags and store keys, and holds **no file

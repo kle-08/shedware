@@ -205,7 +205,13 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     const r = await snapshot(db);
     logActivity(
       "backup",
-      tx("backup.done", { entities: r.entities, oplog: r.oplog, file: r.file, where: r.r2 ? " · R2 " + r.r2 : " · local" }),
+      tx("backup.done", {
+        entities: r.entities,
+        oplog: r.oplog,
+        file: r.file,
+        // "R2" only for a real bucket: with none, the second copy is a folder on this same machine.
+        where: r.r2 ? " · R2 " + r.r2 : r.copy === "folder" ? " · local + file-store folder" : " · local",
+      }),
     );
     return r;
   };
