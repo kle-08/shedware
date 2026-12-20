@@ -63,8 +63,9 @@ export const towards = (from, at) =>
 export const pressed = (elx, ms = 180) => {
   if (!elx) return;
   elx.classList.add("pressed");
-  clearTimeout(elx._pressT);
-  elx._pressT = setTimeout(() => elx.classList.remove("pressed"), ms);
+  const held = /** @type {any} */ (elx); // the timer is kept on the element itself
+  clearTimeout(held._pressT);
+  held._pressT = setTimeout(() => elx.classList.remove("pressed"), ms);
 };
 
 // A phone's browser shows :active on a tap only when the page listens to touches at all.

@@ -782,7 +782,7 @@ export const openSettings = () => {
     tab.type = "button";
     tab.dataset.tab = id;
     tab.setAttribute("role", "tab");
-    tab.append(lineIcon(icon), el("span", null, label));
+    tab.append(lineIcon(/** @type {string} */ (icon)), el("span", null, label));
     const pane = el("div", "settings-pane");
     pane.hidden = true;
     pane.dataset.pane = id;

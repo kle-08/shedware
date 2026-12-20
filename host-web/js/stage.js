@@ -201,7 +201,7 @@ export const mountWidgetApp = async (container, appId) => {
       handle.destroy();
       return;
     }
-    handle.dataTypes = m.capabilities?.data?.read || []; // which data changes this tile is told about (data-refresh.js)
+    /** @type {any} */ (handle).dataTypes = m.capabilities?.data?.read || []; // which data changes this tile is told about (data-refresh.js)
     widgetApps.set(container, handle);
     // A widget iframe swallows clicks + a sandboxed app can't expand itself → the SHELL adds a transparent
     // tap-catcher over the tile: tap ANYWHERE on the widget to expand it into a centered card (full detail

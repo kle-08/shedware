@@ -605,7 +605,8 @@ const holds = (el) => {
 const keepMovements = (times) => {
   const now = new Set();
   try {
-    for (const a of document.getAnimations()) {
+    for (const anim of document.getAnimations()) {
+      const a = /** @type {any} */ (anim); // a CSS animation has `animationName`, and its effect a `target`
       if (!a.animationName) continue; // a transition, or one made by script: not ours to move
       const id = movementId(a);
       const played = id ? id + "\n" + holds(a.effect.target) : null;

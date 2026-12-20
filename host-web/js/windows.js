@@ -255,7 +255,9 @@ export const closeWin = (win, shown = false) => {
 // it back. NOTE: "background" here means while the browser/PWA is open — true wake-when-device-off is the
 // deferred `schedule` capability, not this.
 /** The chip of a minimized window in the top bar's dock, if it is drawn. */
-const chipOf = (win) => [...document.querySelectorAll("#running-dock .run-chip")].find((c) => c.dataset.win === String(win.id)) || null;
+const chipOf = (win) =>
+  [...document.querySelectorAll("#running-dock .run-chip")].find((c) => /** @type {HTMLElement} */ (c).dataset.win === String(win.id)) ||
+  null;
 
 export const minimizeWin = (win) => {
   if (win.minimized) return;
