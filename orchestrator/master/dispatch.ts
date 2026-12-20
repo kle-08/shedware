@@ -418,6 +418,11 @@ export const createDispatch = ({
       patchShell({ lang: action.lang });
       return { tool: action.tool, status: "shell" };
     },
+    // The chat's side is the shell setting "dock" (the same one Settings → Configuration saves).
+    set_chat_position: async (action) => {
+      patchShell({ dock: action.position });
+      return { tool: action.tool, status: "shell" };
+    },
     set_notify_timing: async (action) => {
       const r: any = setNotifyTiming({ quiet: action.quiet, gap: action.gap }); // {ok:false,error} or {ok:true,quiet,gap}
       if (r.ok) logActivity("notify", tx("push.timing.set", { quiet: r.quiet ? `${r.quiet.from}–${r.quiet.to}` : "—", gap: r.gap }));

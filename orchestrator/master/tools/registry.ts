@@ -70,6 +70,7 @@ const PROMPT_ORDER = [
   "move_widget",
   "resize_widget",
   "set_home",
+  "set_chat_position",
   "new_workspace",
   "switch_workspace",
   "rename_workspace",

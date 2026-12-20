@@ -39,7 +39,7 @@ Read in this order.
 
 | Page | | What it is |
 |---|---|---|
-| [master-ai.md](master-ai.md) | being revised (vi) | The master: one model call per turn, no tools, returns a plan. Its tool table lists 7 of 55 tools; the turn itself is in `orchestrator/master/turn.ts` |
+| [master-ai.md](master-ai.md) | being revised (vi) | The master: one model call per turn, no tools, returns a plan. Its tool table lists 7 of 56 tools; the turn itself is in `orchestrator/master/turn.ts` |
 | [distill-memory.md](distill-memory.md) | being revised (vi) | What the master remembers between turns. Model, caps and the memory screen are described as they were planned |
 | [tasks.md](tasks.md) | current | Recurring tasks the master runs on a schedule |
 | [push.md](push.md) | current | How a notification reaches the owner's devices |

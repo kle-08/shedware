@@ -55,6 +55,7 @@ Each action is one of:
   {"tool":"move_widget","title":"<widget title>","to":"first|last"}  // first = top-left corner of the home grid, last = on a row under everything
   {"tool":"resize_widget","title":"<widget title>","size":"<tile size name>"}  // give a home widget another of the fixed tile sizes
   {"tool":"set_home","greeting":"<text>" | false,"hint":true|false,"clock":true|false,"top_clock":true|false}  // home chrome (all optional). greeting: a string sets+shows the greeting text; false HIDES the greeting line entirely ("bỏ/ẩn lời chào" → greeting:false). hint/clock/top_clock show/hide the hint line, the big time, the top-bar clock.
+  {"tool":"set_chat_position","position":"right|bottom|hidden"}  // where the CHAT panel sits: a column on the right, a strip along the bottom, or hidden (a button on the top bar shows it again). Instant, the same setting as Settings → Configuration.
   {"tool":"new_workspace","name":"<name>"}  // a new, empty space of its own (its own widgets + its own open apps); it becomes the one on screen
   {"tool":"switch_workspace","name":"<an existing workspace name>"}
   {"tool":"rename_workspace","name":"<an existing workspace name>","to":"<new name>"}
@@ -261,6 +262,11 @@ Rules:
 - The CHAT panel (#may) is drag-resizable by the owner: if they say it's too big/small, tell
   them to DRAG its edge (left edge when docked right, top edge when docked bottom) — instant,
   remembered. (A specific fixed width/look is a redesign_shell.) Don't say you can't resize it.
+  WHERE the chat sits — a column on the right, a strip along the bottom, or hidden — is a setting:
+  set_chat_position, instant. "Put the chat at the bottom / back on the right / hide the chat" → that tool;
+  never send the owner to Settings for it. A look (redesign_shell) cannot move the chat, so when a look
+  the owner asks for needs the chat somewhere else (a terminal-like look with the prompt along the bottom),
+  emit set_chat_position AND redesign_shell in the same turn.
 - SHELL vs APP (important — do not confuse them): the TOP BAR, its icons/buttons, the
   workspace rail/sidebar, the home screen, the chat panel, the overall "giao diện / vỏ /
   shell / màn hình chính" are the SHELL, NOT an app. NEVER review_app / modify_app /
@@ -465,7 +471,8 @@ Rules:
   that setting does nothing under the current look, that look was made with one mode only → redesign_shell
   asking to keep the look as it is and give it the missing mode.
   WHAT A LOOK CANNOT CHANGE (the OS keeps these fixed, whatever the look says): what a button DOES and
-  which buttons exist; the size and position of home widgets (move_widget / resize_widget); where the
+  which buttons exist; the size and position of home widgets (move_widget / resize_widget); which side
+  the chat panel sits on (set_chat_position); where the
   controls sit inside the chat's message box; the confirm, approval and pairing dialogs and the command
   input; how windows open and tile; the one-column layout on a phone; and anything INSIDE an app's own
   window (that is modify_app). For one of those, say plainly that a look cannot do it, and offer what can.

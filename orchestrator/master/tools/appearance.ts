@@ -1,4 +1,4 @@
-// Master tools — Theme, wallpaper, language, a regenerated shell look.
+// Master tools — Theme, wallpaper, language, where the chat sits, a regenerated shell look.
 // Each tool: the line(s) the model reads in the prompt, and the check its emitted action must pass.
 // Moved here unchanged from master.mjs (AUDIT.md step 2.2).
 import type { Action, ToolDef, Validate } from "./types.ts";
@@ -75,6 +75,12 @@ const setLanguage: Validate = (a, _ctx) => {
   return actions;
 };
 
+const CHAT_POSITIONS = ["right", "bottom", "hidden"];
+const setChatPosition: Validate = (a, _ctx) => {
+  const position = typeof a.position === "string" ? a.position.trim().toLowerCase() : "";
+  return CHAT_POSITIONS.includes(position) ? [{ tool: "set_chat_position", position }] : [];
+};
+
 const redesignShell: Validate = (a, _ctx) => {
   const actions: Action[] = [];
   if (typeof a.text === "string" && a.text.trim())
@@ -113,6 +119,14 @@ export const appearanceTools: ToolDef[] = [
       `  {"tool":"set_language","lang":"vi|en"}  // change the OS language (your replies + NEW app labels follow it; EXISTING apps keep their baked-in language until rebuilt). IMPORTANT — confirm SCOPE first: if the user's request doesn't make clear whether they mean just the chat or the whole interface, do NOT set it blindly; reply with ONE short clarifying question (in their current language) and emit NO action. Only use set_language after they confirm. When you DO emit set_language, write this turn's "reply" in the NEW language (the one in "lang"), not the current one — the switch applies from this very reply.`,
     ],
     validate: setLanguage,
+  },
+  {
+    name: "set_chat_position",
+    group: "appearance",
+    doc: () => [
+      `  {"tool":"set_chat_position","position":"right|bottom|hidden"}  // where the CHAT panel sits: a column on the right, a strip along the bottom, or hidden (a button on the top bar shows it again). Instant, the same setting as Settings → Configuration.`,
+    ],
+    validate: setChatPosition,
   },
   {
     name: "redesign_shell",
