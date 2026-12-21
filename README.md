@@ -75,7 +75,7 @@ or an Anthropic or OpenAI-compatible key with aider as the build agent. Builds c
 prices a small app has cost me 1–3 USD with the largest Claude model.
 
 ```bash
-git clone <this repository> shedware && cd shedware
+git clone https://github.com/kle-08/shedware.git && cd shedware
 cp .env.example .env      # set ONE model backend
 docker compose up
 ```
