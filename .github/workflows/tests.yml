@@ -1,0 +1,52 @@
+# The checks of AGENTS.md that need nothing but Node, on every pull request and on main.
+# Not run here: the local set (the cage, cargo, Chrome), the browser tests, `make check`, and anything that
+# calls a model. Those are run by hand and named in the pull request.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: orchestrator/package-lock.json
+      - name: Install the orchestrator's modules
+        working-directory: orchestrator
+        run: npm ci
+      # quickjs.wasm is not in the repository (*.wasm is ignored); app-loader.js is, and must not change here.
+      - name: Build the JavaScript engine file
+        working-directory: orchestrator
+        run: |
+          node runtime/js-engine/build-loader.mjs
+          git diff --exit-code -- runtime/js-engine/app-loader.js
+      - name: Fast test set
+        working-directory: orchestrator
+        run: node test-all.mjs
+      - name: Type check
+        working-directory: orchestrator
+        run: npm run typecheck
+      - name: Format check
+        working-directory: orchestrator
+        run: npm run format:check
+      - name: No hardcoded user-facing strings
+        run: node tools/i18n-lint.mjs
+      - name: Graphics modules (no browser)
+        run: node host-web/e2e/graphics-pure-test.mjs

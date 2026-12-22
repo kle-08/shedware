@@ -68,6 +68,11 @@ The other sets:
 | `make check` (repository root) | The contracts and `host-test`. Needs the Rust toolchain: cargo, `cargo-component`, `wasm-tools`. Run it when `contracts/` or `host-test/` changed |
 | `node tools/i18n-lint.mjs` | Nothing. Must report 0 |
 
+Every pull request runs the fast set, the type check, the format check, `tools/i18n-lint.mjs` and
+`host-web/e2e/graphics-pure-test.mjs` on GitHub (`.github/workflows/tests.yml`), and `main` takes no merge
+while that run is not green. Nothing else is run there: the local set, the browser tests and `make check`
+stay yours to run and to name in the pull request.
+
 Tests that need Rust: `make check`, and in the local set those that compile an app or use the compiled test
 host (`host-test/target/release/host-test`), such as `caged-build-test` and `heal-test`.
 

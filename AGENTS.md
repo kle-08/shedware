@@ -39,6 +39,10 @@ Format with `npm run format` (in `orchestrator/`), the only way to format; `npm 
 `format-test` in the local set check it. Without the full toolchain, run what you can and say in the pull
 request what you did not run.
 
+GitHub runs the fast set, the type check, the format check, the i18n lint and `graphics-pure-test` on every
+pull request (`.github/workflows/tests.yml`); `main` takes no merge while that is not green. It runs nothing
+else: a green run says nothing about the local set, the browser tests or `make check`.
+
 Paid tests (`agent-test`, `e2e-turn-test`, `service-e2e-test`), `orchestrator/evals/` and
 `tools/playthrough/playthrough.mjs` call real models and cost money. Run them only when whoever pays for the
 model usage has agreed to it.
