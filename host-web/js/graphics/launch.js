@@ -5,7 +5,7 @@
 // not the SDK that runs a WebAssembly component, but graphics/host.js, which runs the app's module in a worker
 // (graphics/worker.js). The shell reads every module the app needs and sends the texts; it answers a short,
 // fixed list of messages (bridge-guard.js graphicsRefusal) and none that reads the owner's data.
-import { frameDoc, launchApp, newAppFrame, syncedStorage } from "../sandbox.js";
+import { fetched, frameDoc, launchApp, newAppFrame, syncedStorage } from "../sandbox.js";
 import { writeKv } from "../store.js";
 import { getLang } from "../lang.js";
 import { graphicsRefusal } from "../bridge-guard.js";
@@ -13,11 +13,7 @@ import { GRAPHICS_ENTRY, OS_PREFIX, THREE_VERSION, collectModules } from "./modu
 
 const HERE = new URL(".", import.meta.url);
 const VENDOR = new URL("../../vendor/three/", import.meta.url);
-const textOf = async (url) => {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${res.status} for ${String(url).split("/").slice(-2).join("/")}`);
-  return res.text();
-};
+const textOf = async (url) => (await fetched(url)).text();
 
 /** @param {{tier?: string}} [manifest] */
 export const isGraphicsApp = (manifest) => manifest?.tier === "graphics";

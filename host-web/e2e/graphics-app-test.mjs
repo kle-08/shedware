@@ -368,6 +368,28 @@ try {
   s = await state();
   ok(s.fps.length > 0 && s.fps.every((f) => f === 0), "a loop the app stopped while paused does not run again on resume", s.fps.join());
 
+  // A file of the app that is not there. A shell from before this tier opened a graphics app with the launcher
+  // for WebAssembly apps, which reads app.js: a graphics app has none, and the server's "not found" was run as
+  // the app's code. The launch must stop there, and say which file.
+  const missing = await page.evaluate(async (id) => {
+    const { launchApp } = await import("/js/sandbox.js");
+    const m = await (await fetch(`/apps/${id}/manifest.json`)).json();
+    const errors = [];
+    try {
+      const h = await launchApp(m, new URL(`/apps/${id}/`, location.href), { onError: (msg) => errors.push(String(msg)) }, "");
+      await new Promise((r) => setTimeout(r, 1500));
+      h.destroy();
+      return "launched; the frame said: " + (errors.join(" | ") || "nothing");
+    } catch (e) {
+      return "refused: " + ((e && e.message) || e);
+    }
+  }, FIXTURE_GFX_APP.id);
+  ok(
+    /^refused: 404 for [^ ]*\/app\.js$/.test(missing),
+    "an app whose code file is missing is not launched, and the error names the file",
+    missing,
+  );
+
   // Sound on a touch screen. A browser starts audio only from an act of the owner, and for a finger the press
   // itself is not one: lifting the finger is. (For a mouse the press is, which is why the check above passes.)
   const touchCtx = await browser.newContext({ viewport: { width: 1100, height: 760 }, hasTouch: true });
