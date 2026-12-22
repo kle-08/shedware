@@ -47,6 +47,8 @@ master gave. If an app with that id exists, the build stops with `exists`: nothi
   home tile). The master's choice wins; a keyword match on the request text is the fallback for a create.
 - **language**: a canvas app is Rust. A new view app or widget is JavaScript unless `PAI_VIEW_RUNTIME` or
   `PAI_WIDGET_RUNTIME` is `rust`. A modify keeps the app's surface, language and name.
+- **graphics**: a fourth surface, for a 3D scene or game. It is not a WebAssembly component and is built by
+  other steps: [graphics-apps.md](graphics-apps.md). The rest of this page describes the other three.
 - **template**: `canvas-template`, `js-template` or `view-template` under `template/`.
 
 `process_` adds what the agent is told: the owner's style rules, connector tool lists, the shapes of

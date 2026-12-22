@@ -5,7 +5,7 @@
 import { SELF_TEST_INSTRUCTION, jsAuthoringPrompt } from "../prompts/build/prompts.ts";
 import { designPromptFor } from "../prompts/design/prompts.ts";
 export { designDraft } from "../design/designer.ts";
-export { agentArgv, JS_FIX_TOOLS, runAgentPrompt, resumableSession, agentBuilder } from "./agent-runner.ts";
+export { agentArgv, JS_FIX_TOOLS, fixToolsFor, selfTestFor, runAgentPrompt, resumableSession, agentBuilder } from "./agent-runner.ts";
 export { designPromptFor } from "../prompts/design/prompts.ts";
 export { designBuildText, SELF_TEST_INSTRUCTION, connectorBlock, jsAuthoringPrompt } from "../prompts/build/prompts.ts";
 export { mockBuilder } from "./mock-builder.ts";

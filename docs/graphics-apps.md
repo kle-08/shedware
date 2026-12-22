@@ -1,9 +1,8 @@
 # Graphics apps: three.js in a worker
 
-Status (2026-12-21): the shell can run a graphics app and the install path gives it the right grants. Nothing
-builds one yet: the build agent, the gates and the master do not know the tier, so today only a test box
-installs one (`host-web/e2e/fixtures/apps/gate-gfx`). This page says what the tier is, what was measured, and
-what is not done.
+Status (2026-12-22): the shell runs a graphics app, the master can ask for one (`"surface":"graphics"`), and
+the build makes, checks and installs it. This page says what the tier is, what was measured, how one is
+built, and what is not done.
 
 ## What it is
 
@@ -47,6 +46,8 @@ the worker (they exist there; the frame's origin is opaque), and timing channels
 | `host-web/js/bridge-guard.js` `graphicsRefusal` | The messages a graphics frame may send |
 | `host-web/vendor/three/` | The part of three.js an app may import, written by `tools/vendor-three.mjs` |
 | `orchestrator/build/graphics-tier.ts` | The tier's rule on the server: `graphicsCaps` |
+| `orchestrator/build/graphics-check.ts`, `graphics-build.ts` | The build's checks and steps for the tier |
+| `template/graphics-template/` | What a build starts from, with the agent's instructions |
 
 The frame and its boot script are the ones every app uses (`sandbox.js` `frameDoc`, `frame-boot.js`). The boot
 script imports whatever module the shell sends as `sdkSource`; for this tier that is `host.js` instead of the
@@ -76,6 +77,39 @@ and 10 storage writes a second; the rest are dropped and counted. A graphics app
 as a home tile. Of the graphics windows that are open, the one in front draws and the others are told to
 wait; a hidden or minimised one waits too.
 
+## Building one
+
+The master chooses the surface of a new app; `"graphics"` is for a 3D scene or game. The language is then
+decided by code, as for every app (`build/spec.ts`): tier `graphics`, template `template/graphics-template`,
+its own storage and nothing else. A change to a graphics app, and a repair after an error it reported, are
+built as a graphics app again (the stored capabilities carry `runtime: "graphics"`, and the manifest says the
+tier).
+
+The build agent works as for a JavaScript app: in the cage, with `Read`, `Write`, `Edit` and `node`, on
+`src/app.mjs` and `manifest.toml`. Its prompt is `prompts/build/graphics.ts`; the API and the rules of the
+tier are in the template's `CLAUDE.md`. It checks its own work with `node orchestrator/graphics-try.mjs`,
+which reads the module and runs nothing.
+
+A graphics app is not compiled. The four steps of `build/toolchain.ts` do this for it (`build/graphics-build.ts`):
+
+| Step | For a component | For a graphics app |
+|---|---|---|
+| build | compile to a component | `graphicsSourceProblems` (`build/graphics-check.ts`): the module parses, exports `start`, imports only `three` and the listed add-ons, has no `import()`, is under 400 KB, and does not lean on what a worker lacks (a page, a loader, audio, the network). The parser's list of imports must equal the list the shell's pattern finds |
+| imports ⊆ capabilities | the component's imports | `refusedGraphicsCaps`: any capability but `storage = "own"` fails the build, and the agent is told to remove it |
+| transpile | jco | the module is copied as `web/app.mjs`, from the text that was checked |
+| fuzz | the test host presses random input | the app is **run once in headless Chrome** through the shell's own launcher (`host-web/e2e/graphics-render.mjs`): it must start, raise no error, and show more than one flat colour. What it logged and threw goes back to the agent |
+
+The diff-scope check, the no-change guard, the manifest checks and the pictures step are the same as for
+every app. The Node playtest, the design review and the checks after publishing (widget fit, the functional
+probe, the flow check) are skipped: they press and read a view, and a graphics app has none.
+
+The run in a browser uses Chrome's software renderer. It says whether the app starts and draws, not whether it
+is smooth or correct: a game whose rules are wrong passes. When no browser can be started on the machine the
+build goes on, and the log says the app was not run.
+
+A new graphics app needs the owner's signature like every new app. The approval card adds a line that it runs
+its own code and cannot read the owner's data, files or the network.
+
 ## What it gives up
 
 Against an app of today, most worrying last:
@@ -94,12 +128,12 @@ unpleasant, try to exploit the browser. It holds no data to send.
 
 ## Not done
 
-- **Building one.** No template, no prompt, no gate, no rule for the master. The approval card does not know
-  the tier.
-- **Text and controls over the scene.** An app has only the canvas. A way for the OS to draw an overlay the
-  app describes (as it draws a view today) is the plan, not built.
+- **Text and controls over the scene.** An app has only the canvas, so it draws its own. A way for the OS to
+  draw an overlay the app describes (as it draws a view today) is the plan, not built.
 - **Sound.** A worker has no audio; the OS would have to play it.
 - **Camera controls from three.js** (`OrbitControls`): not on the add-on list; it expects an element.
+- **A check that the app is right.** The build sees that it starts and draws. Nothing plays it.
+- **Importing one from a folder** (`docs/import-app.md`): an import accepts a JavaScript view app only.
 - **A phone.** Nothing here was run on one.
 
 ## Tests
@@ -110,6 +144,9 @@ unpleasant, try to exploit the browser. It holds no data to send.
 - `host-web/e2e/graphics-pure-test.mjs`: the import list, that `vendor/three` holds exactly what it allows,
   the message list, which window draws.
 - `orchestrator/tests/graphics-tier-test.mjs`: the capability rule and the installed manifest.
+- `orchestrator/tests/graphics-build-test.mjs` (local set, needs Chrome): builds with a stand-in agent. The
+  template builds; an app that asks for the network, imports what is not listed, draws nothing or throws at
+  start is refused; a change and a repair stay graphics builds.
 
 ## Updating three.js
 

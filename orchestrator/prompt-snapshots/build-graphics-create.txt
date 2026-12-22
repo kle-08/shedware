@@ -1,0 +1,57 @@
+The API, what you may import and the rules of this kind of app are in CLAUDE.md in THIS directory: read it
+first. Everything you need is in this directory: do NOT read the OS source, run git, or look outside this
+worktree.
+
+Build a complete graphics app in THIS directory: a 3D scene or game drawn with three.js. BUILD EXACTLY THIS
+request (do not reinterpret it or substitute your own idea):
+"a 3D maze game with a timer".
+
+Edit ONLY src/app.mjs and manifest.toml. (A working starter is in src/app.mjs: replace it.)
+
+WHAT IT IS: one ES module, src/app.mjs, exporting start(canvas, env). It runs in a WORKER and draws on the
+canvas with three.js. There is no page: no HTML, no CSS, no network, no files, no sound. Text, score and
+controls are drawn in the scene. State that must outlive the window goes through env.storage.
+
+WHAT THE OWNER MUST GET:
+- The whole job, not a demo. A game has a start, a goal, a way to lose or finish, feedback for every action,
+  progress or a score that is kept, and a way to play again. A scene responds to the owner.
+- Every action reachable by touch as well as by mouse and keyboard, with targets large enough for a finger.
+- A first frame that shows the scene: lit, with something to look at, and the controls explained on screen.
+- It must run on a phone: a modest scene, the pixel ratio capped, movement by elapsed time.
+- Looks that fit the request: chosen colours, light and material, not the grey default.
+
+MANIFEST (manifest.toml): keep id "maze", version "0.1.0" and tier = "graphics". The only
+capability a graphics app may have is `storage = "own"` under [capabilities]. Declare no other: the build
+refuses it.
+
+- UI LANGUAGE = English. EVERY word the user can read is in English: titles, buttons, placeholders, empty and
+  error states, notifications, units and status words (weather, weekdays), and names of places. The starter
+  code's sample strings are Vietnamese examples — replace every one. Only text the owner's request quotes in
+  another language, and the data itself, stay as they are.
+ALSO WRITE ONE EXTRA FILE named "icon.svg" in this directory (icon.svg + DEV_LOG.md are the only extra
+files allowed — still edit the app's source + manifest.toml as instructed above). It is a minimalist LINE-ART icon so
+all apps share one look (think Feather/Lucide):
+- Root exactly: <svg viewBox="0 0 24 24"> … </svg> and nothing around it.
+- ONE simple concept for THIS app (e.g. camera=photos, cloud=weather, list=tasks, coin=money).
+- Allowed elements ONLY: path, circle, ellipse, rect, line, polyline, polygon, g. NO text/image/script/style.
+- Do NOT set stroke, fill, or color anywhere — leave them unset; the OS applies stroke=currentColor,
+  fill=none, 2px round. Supply pure 24×24 geometry, centered, a handful of shapes, ~2px visual weight.
+  No background square/circle behind it: the OS draws the tile.
+CHECK IT BEFORE YOU FINISH (required). From this directory:
+  node <REPO>/orchestrator/graphics-try.mjs
+reads src/app.mjs and prints what is wrong with it: a syntax error, a missing start, an import that is not
+allowed, something a worker does not have. Fix everything it prints and run it again until it prints OK.
+It does NOT run the app. After you finish, the OS runs the app in a browser and, if it does not start or the
+screen stays blank, sends you what it saw. It is a tool only: do not copy or modify it, and do not create
+test files here.
+DEV LOG (build memory): there may be a DEV_LOG.md in this directory recording what PAST edits changed
+and why (most recent at the bottom). If present, READ it FIRST — it tells you what was already tried
+(and any dead-ends) so you don't repeat them. When you finish, APPEND one short entry to DEV_LOG.md
+(create it if absent): "vX.Y.Z — <what you changed> — <why / any gotcha for next time>". A line or two;
+it is notes for the next build session, not documentation.
+IF YOU CHANGE NOTHING in the source — because the request is already satisfied, or because you cannot do
+it — the entry is REQUIRED and must be ONE line starting exactly "NO CHANGE: ", then the real reason in one
+or two plain sentences FOR THE OWNER (no file names, no code), in the language the request is written in.
+Say which case it is: already there (and where the owner sees it), or not possible (and what is missing).
+The owner is shown that sentence. Before you conclude "not possible", re-read the capability list in this
+prompt: IT is the authority on what the OS offers — a file here that does not mention an interface proves nothing.

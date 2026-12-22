@@ -7,10 +7,15 @@ import { findNotPlain, readPlainFile } from "../lib/no-links.ts";
 import { join, relative } from "node:path";
 import { t, REGISTRY } from "../build/env.ts";
 import { gainedSensitive } from "../runtime/capabilities.mjs";
+import { graphicsCaps } from "./graphics-tier.ts";
+import { GRAPHICS_SOURCE, isGraphicsPackage } from "./graphics-build.ts";
 
 // Stored caps carry the quantity flag too so later modifies preserve it; the
 // capability fields themselves come from the registry (capabilities.mjs).
-export const capsOf = (spec: any) => ({ ...pickCaps(spec.capabilities), quantity: spec.quantity });
+export const capsOf = (spec: any) =>
+  spec && spec.runtime === "graphics"
+    ? { ...graphicsCaps(spec.capabilities), runtime: "graphics" } // a graphics app: its own storage at most, and remembered as one
+    : { ...pickCaps(spec.capabilities), quantity: spec.quantity };
 
 /**
  * 'owner' if new app, or a sensitive capability was gained or widened; else 'agent' (spec §7, §8.2).
@@ -21,9 +26,12 @@ export const requiredSigner = (prevCaps: any, newCaps: any, opts: { foreignTypes
   return gainedSensitive(prevCaps, newCaps, opts) ? "owner" : "agent";
 };
 
-/** The text of an app's own source in a worktree or bundle folder — src/app.js (JS) or src/lib.rs (Rust) — or "". */
+/** The files an app's own source may be, in a worktree or a stored version: JavaScript, Rust, or a graphics module. */
+export const SOURCE_FILES = [join("src", "app.js"), join("src", "lib.rs"), GRAPHICS_SOURCE];
+
+/** The text of an app's own source in a worktree or bundle folder, or "". */
 export const appSourceText = (dir: string): string => {
-  for (const rel of [join("src", "app.js"), join("src", "lib.rs")]) {
+  for (const rel of SOURCE_FILES) {
     try {
       if (existsSync(join(dir, rel))) return readPlainFile(join(dir, rel), "utf8");
     } catch {
@@ -34,7 +42,8 @@ export const appSourceText = (dir: string): string => {
 };
 
 /** The file a fix prompt should name for this app. */
-export const sourceFileOf = (spec: { runtime?: string }): string => (spec && spec.runtime === "js" ? "src/app.js" : "src/lib.rs");
+export const sourceFileOf = (spec: { runtime?: string }): string =>
+  spec && spec.runtime === "js" ? "src/app.js" : spec && spec.runtime === "graphics" ? "src/app.mjs" : "src/lib.rs";
 
 export const bundleFiles = (bundleDir: any) => {
   const out: any[] = [];
@@ -60,7 +69,8 @@ export const assembleBundle = (spec: any, wasm: any, worktree: any, webDir: any)
   mkdirSync(dir, { recursive: true });
   cpSync(join(worktree, "manifest.toml"), join(dir, "manifest.toml"));
   // A packaged JavaScript app has no component file: its web/ folder is the whole build (runtime/js-engine).
-  if (!String(wasm).endsWith(".js")) cpSync(wasm, join(dir, "app.wasm"));
+  // Nor has a graphics app: its module is its web folder.
+  if (!String(wasm).endsWith(".js") && !isGraphicsPackage(wasm)) cpSync(wasm, join(dir, "app.wasm"));
   cpSync(webDir, join(dir, "web"), { recursive: true });
   // Persist the source so a later modify/heal can seed from it (NOT shipped to the
   // device — installToWeb copies only web/).
@@ -75,6 +85,12 @@ export const assembleBundle = (spec: any, wasm: any, worktree: any, webDir: any)
   if (existsSync(srcAppJs)) {
     mkdirSync(join(dir, "src"), { recursive: true });
     cpSync(srcAppJs, join(dir, "src", "app.js"));
+  }
+  // …and a graphics app has src/app.mjs.
+  const srcGraphics = join(worktree, GRAPHICS_SOURCE);
+  if (existsSync(srcGraphics)) {
+    mkdirSync(join(dir, "src"), { recursive: true });
+    cpSync(srcGraphics, join(dir, GRAPHICS_SOURCE));
   }
   // Line-art app icon the build agent authored → travels with the bundle so installToWeb can read it.
   const iconSvg = join(worktree, "icon.svg");

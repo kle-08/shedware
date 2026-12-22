@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 process.env.PAI_VIEW_RUNTIME = "rust"; // the build language is set per case below, never by the environment
 const { promptFor } = await import("../master/master.mjs");
 const { specFromRequest, agentArgv, jsAuthoringPrompt } = await import("../build/builder.mjs");
+const { graphicsAuthoringPrompt } = await import("../prompts/build/graphics.ts");
 const { judgePrompt } = await import("../prompts/master/task-judge.ts");
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)), ".."); // the orchestrator folder
@@ -147,6 +148,16 @@ const CASES = {
     ),
   "build-js-modify": () =>
     jsAuthoringPrompt(spec({ kind: "modify_app", app_id: "ghi-chu", text: "thêm nút xoá từng ghi chú" }, prevRust, { runtime: "js" })),
+  "build-graphics-create": () =>
+    graphicsAuthoringPrompt(spec({ kind: "create_app", text: "a 3D maze game with a timer", name: "Maze", surface: "graphics" }, null, {})),
+  "build-graphics-modify": () =>
+    graphicsAuthoringPrompt(
+      spec(
+        { kind: "modify_app", app_id: "maze", text: "make the walls blue" },
+        { ...prevRust, caps: JSON.stringify({ storage: "own", runtime: "graphics" }) },
+        {},
+      ),
+    ),
   "task-judge": () =>
     judgePrompt(
       { prompt: "Tra giá vàng SJC bán ra", runs: 2, every: "1h", state: "89,2 triệu" },

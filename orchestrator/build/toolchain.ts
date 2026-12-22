@@ -13,6 +13,15 @@ import { REPO } from "../config/paths.ts";
 import { JS_APP_FILES, checkJsSource, importedInterfaces, packageJsApp } from "../runtime/js-engine/package-app.ts";
 import { parseManifestCaps } from "../runtime/capabilities.mjs";
 import { deriveSmokeScript, runPlaytest } from "../runtime/playtest.mjs";
+import {
+  buildGraphicsWorktree,
+  fuzzGraphicsPackage,
+  graphicsWebFolder,
+  isGraphicsDir,
+  isGraphicsPackage,
+  verifyGraphicsCaps,
+} from "./graphics-build.ts";
+import { GRAPHICS_ENTRY } from "./graphics-tier.ts";
 
 /** Package a JavaScript app for the JS runtime (runtime/js-engine): check that the source parses and imports
  *  only pai:os interfaces, then write the loader holding that source, plus the engine. `wasm` names the
@@ -85,6 +94,7 @@ export const warmCrates = (template: string, templatesDir: string = join(REPO, "
  * not hold.
  */
 export const buildWorktree = async (dir: any, targetDir: any) => {
+  if (isGraphicsDir(dir)) return buildGraphicsWorktree(dir); // a graphics app is checked, not compiled
   if (isJsWorktree(dir)) return buildJsWorktree(dir, targetDir);
   const wasm = join(targetDir, "wasm32-wasip1", "release", "app.wasm");
   const why = rustSourceProblem(dir);
@@ -130,6 +140,7 @@ export const cargoErrorSummary = (log: any, max = 240) => {
 
 /** imports must be a subset of what the granted capabilities allow. */
 export const verifyImports = async (wasm: any, caps: any) => {
+  if (isGraphicsPackage(wasm)) return verifyGraphicsCaps(caps); // its imports were checked with its source; its grants here
   if (isJsPackage(wasm)) {
     // A packaged JavaScript app: what it imports was read from its source when it was packaged. (At run time
     // the engine's module loader refuses anything the host did not grant, whatever the source says.)
@@ -151,6 +162,7 @@ export const verifyImports = async (wasm: any, caps: any) => {
 export const transpile = async (wasm: any, outDir: any) => {
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
+  if (isGraphicsPackage(wasm)) return graphicsWebFolder(wasm, outDir);
   if (isJsPackage(wasm)) {
     // Already in the form the runners load: the package's files ARE the web folder.
     for (const f of JS_APP_FILES) cpSync(join(dirname(wasm), f), join(outDir, f));
@@ -210,6 +222,8 @@ const readFileSyncOr = (file: string): string => {
 };
 
 export const fuzz = async (bundleDir: any, n = 100) => {
+  // A graphics app has no component for the test host to load: it is run once in a browser instead.
+  if (!existsSync(join(bundleDir, "app.wasm")) && existsSync(join(bundleDir, "web", GRAPHICS_ENTRY))) return fuzzGraphicsPackage(bundleDir);
   if (!existsSync(join(bundleDir, "app.wasm")) && existsSync(join(bundleDir, "web", "quickjs.wasm"))) return fuzzJsPackage(bundleDir);
   const r = await run(HOST_TEST, ["fuzz", bundleDir, "--n", String(n)], REPO);
   let report = null;
