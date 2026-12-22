@@ -101,6 +101,10 @@ A graphics app is not compiled. The four steps of `build/toolchain.ts` do this f
 | transpile | jco | the module is copied as `web/app.mjs`, from the text that was checked |
 | fuzz | the test host presses random input | the app is **run once in headless Chrome** through the shell's own launcher (`host-web/e2e/graphics-render.mjs`): it must start, raise no error, and show more than one flat colour. What it logged and threw goes back to the agent |
 
+The kind of an app is fixed when it is created. The build agent may edit `manifest.toml`, so every round
+compares the manifest's tier with the spec and refuses to build when they differ (`kindChange`): a graphics
+app cannot be turned into a view app that asks for the network, nor a view app into one that runs its own code.
+
 The diff-scope check, the no-change guard, the manifest checks and the pictures step are the same as for
 every app. The Node playtest, the design review and the checks after publishing (widget fit, the functional
 probe, the flow check) are skipped: they press and read a view, and a graphics app has none.
