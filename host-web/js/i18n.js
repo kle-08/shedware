@@ -563,6 +563,10 @@ export const I18N = {
   "appr.title": { vi: "Cần bạn duyệt", en: "Needs your approval" },
   "appr.body": { vi: "{name} xin các quyền sau — duyệt để cài:", en: "{name} asks for the permissions below — approve to install it:" },
   "appr.none": { vi: "Không thêm quyền nhạy cảm nào.", en: "No new sensitive permissions." },
+  "appr.graphics": {
+    vi: "Đây là app đồ hoạ 3D: nó chạy mã riêng của mình để vẽ. Nó không đọc được dữ liệu, tệp hay mạng của bạn; nó chỉ lưu được tiến trình của chính nó.",
+    en: "This is a 3D graphics app: it runs its own code to draw. It cannot read your data, your files or the network; it can only keep its own progress.",
+  },
   "appr.done": { vi: "Đã duyệt — đang cài", en: "Approved — installing" },
   "appr.rejected": { vi: "Đã từ chối", en: "Rejected" },
   "appr.fail": { vi: "Duyệt thất bại: {err}", en: "Approval failed: {err}" },

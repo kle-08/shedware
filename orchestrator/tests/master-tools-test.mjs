@@ -208,6 +208,16 @@ ok(
     readOpen.length === 1 && readOpen[0].app_id === "nghe-offline" && readNone.length === 0,
     "read_source reads the open app, and is dropped when no app is open",
   );
+  // A new app's surface: the four the build knows, anything else is dropped (the build then picks).
+  const surf = (v) => validateActions([{ tool: "create_app", text: "x", surface: v }], ctx)[0]?.surface;
+  ok(
+    surf("graphics") === "graphics" &&
+      surf("view") === "view" &&
+      surf("canvas") === "canvas" &&
+      surf("widget") === "widget" &&
+      surf("3d") === undefined,
+    "create_app: the surface is view, canvas, widget or graphics; another value is dropped",
+  );
   // It can name any installed app and carry a question for the reader; an unknown id falls back to the open app.
   const readOther = validateActions([{ tool: "read_source", app_id: "ghi-chu", question: "  why is the list empty?  " }], {
     ...ctx,

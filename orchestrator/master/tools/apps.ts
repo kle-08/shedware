@@ -4,9 +4,12 @@
 import { isWidgetSize } from "../../../host-web/js/widget-sizes.mjs";
 import type { Action, ToolDef, Validate } from "./types.ts";
 
+/** What a new app can be: see "surface" in prompts/master/rules-b.ts. */
+const SURFACES = ["view", "canvas", "widget", "graphics"];
+
 const createApp: Validate = (a, _ctx) => {
   const actions: Action[] = [];
-  const surface = a.surface === "canvas" ? "canvas" : a.surface === "widget" ? "widget" : a.surface === "view" ? "view" : undefined;
+  const surface = SURFACES.includes(a.surface) ? a.surface : undefined;
   const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().slice(0, 40) : undefined;
   const size = surface === "widget" && isWidgetSize(a.size) ? a.size : undefined;
   if (typeof a.text === "string" && a.text.trim())
@@ -86,7 +89,7 @@ export const appsTools: ToolDef[] = [
     name: "create_app",
     group: "apps",
     doc: () => [
-      `  {"tool":"create_app","name":"<short app name, e.g. Ghi chú>","surface":"view|canvas|widget","size":"<ONLY with surface widget: a tile size name, see WIDGET SIZES>","text":"<full description of what to build>"}`,
+      `  {"tool":"create_app","name":"<short app name, e.g. Ghi chú>","surface":"view|canvas|widget|graphics","size":"<ONLY with surface widget: a tile size name, see WIDGET SIZES>","text":"<full description of what to build>"}`,
     ],
     validate: createApp,
   },
