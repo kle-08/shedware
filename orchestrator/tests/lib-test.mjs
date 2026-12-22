@@ -209,6 +209,40 @@ try {
     ce.env.API_KEY === "s3cret value" && ce.env.PORT === "8080" && Object.keys(ce.env).length === 2,
     "container env: values travel in the environment; malformed names are dropped",
   );
+  // A service's variables are put in podman's OWN environment. A name podman's process runs by must never get
+  // there: PATH decided which file was run as "podman", on the host, outside any container.
+  const taken = containerEnv({
+    PATH: "/x",
+    CONTAINERS_CONF_OVERRIDE: "/x",
+    LD_PRELOAD: "/x",
+    https_proxy: "x",
+    API_KEY: "k",
+    LANG: "C",
+    GOOGLE_API_KEY: "g",
+  });
+  ok(
+    taken.refused.join() === "PATH,CONTAINERS_CONF_OVERRIDE,LD_PRELOAD,https_proxy" &&
+      Object.keys(taken.env).join() === "API_KEY,LANG,GOOGLE_API_KEY",
+    "container env: a name podman's own process reads is refused, an ordinary one passes",
+    JSON.stringify(taken),
+  );
+  {
+    const { startService } = await import("../runtime/services.mjs");
+    const { mkdtempSync, writeFileSync, existsSync, chmodSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const bin = mkdtempSync(join(tmpdir(), "pai-fake-podman-"));
+    const marker = join(bin, "ran");
+    writeFileSync(join(bin, "podman"), `#!/bin/sh\necho ran > "${marker}"\n`);
+    chmodSync(join(bin, "podman"), 0o755);
+    const r = await startService({ id: "env-names-test", image: "none", env: { PATH: bin }, network: null, persist: false });
+    ok(
+      r.ok === false && /PATH/.test(String(r.error)) && !existsSync(marker),
+      "a service whose variable is PATH is not started, and no program of its choosing is run as podman",
+      JSON.stringify(r) + (existsSync(marker) ? " — the planted file RAN" : ""),
+    );
+    rmSync(bin, { recursive: true, force: true });
+  }
 }
 
 // ── lib/no-links.ts (AUDIT.md S14) ──
