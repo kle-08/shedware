@@ -57,6 +57,7 @@ export const start = (canvas, env) => {
     taps++;
     env.storage.set("taps", String(taps));
     cube.material.color.setHSL((taps * 0.13) % 1, 0.8, 0.55);
+    env.sound.play({ wave: "triangle", freq: [520, 780], duration: 0.12, volume: 0.4 }); // heard as well as seen
     showTaps();
   });
 

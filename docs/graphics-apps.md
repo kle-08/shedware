@@ -43,6 +43,8 @@ the worker (they exist there; the frame's origin is opaque), and timing channels
 | `host-web/js/graphics/host.js` | The frame's page: OS code only. Makes the canvas, starts the worker, forwards input and size, relays messages, ends a worker that stops answering |
 | `host-web/js/graphics/worker.js` | The first code in the worker. Links the modules, gives the app what page code expects, starts it |
 | `host-web/js/graphics/running.js` | One graphics app draws at a time |
+| `host-web/js/graphics/sound.js` | Plays, on the frame's page, the notes an app describes |
+| `host-web/js/graphics/orbit.js` | Camera controls an app may import as `shedware/orbit` |
 | `host-web/js/bridge-guard.js` `graphicsRefusal` | The messages a graphics frame may send |
 | `host-web/vendor/three/` | The part of three.js an app may import, written by `tools/vendor-three.mjs` |
 | `orchestrator/build/graphics-tier.ts` | The tier's rule on the server: `graphicsCaps` |
@@ -65,6 +67,18 @@ is not `three` or a listed add-on stops the launch.
 - `env.on("resize" | "pause" | "resume", fn)`.
 - `env.storage.get(key)` and `env.storage.set(key, text)`: the app's own storage, when its manifest has
   `storage = "own"`. A key is at most 1024 characters, a value 64 KB.
+- `env.sound.play(notes)`, `env.sound.volume(v)`, `env.sound.stop()`: see "Sound".
+
+Besides three.js and the listed add-ons, an app may import `shedware/orbit`: camera controls that do what
+three.js's `OrbitControls` does, from the pointer and wheel events a worker gets (`OrbitControls` itself
+expects a page element). It runs in the worker as part of the app.
+
+**Sound.** A worker has no audio. The app describes notes (a wave or noise, a pitch or a glide between two, a
+length, a volume, a delay) and posts them to the frame's page, where `sound.js` plays them with WebAudio. The
+request never reaches the shell. Nothing is loaded: there are no sound files. The page bounds it: 30 requests
+a second, 64 notes a request, 24 notes sounding at once, 4 seconds a note, 16 seconds ahead, and half of full
+scale for the whole app. Audio starts at the owner's first press or key, as browsers require, and stops while
+the app is paused.
 
 Code written for a page mostly runs as it is: `window` is the worker's global and has `innerWidth`,
 `innerHeight` and `devicePixelRatio`; pointer, wheel and key events arrive on the canvas and on `window`;
@@ -134,10 +148,10 @@ unpleasant, try to exploit the browser. It holds no data to send.
 
 ## Not done
 
-- **Text and controls over the scene.** An app has only the canvas, so it draws its own. A way for the OS to
-  draw an overlay the app describes (as it draws a view today) is the plan, not built.
-- **Sound.** A worker has no audio; the OS would have to play it.
-- **Camera controls from three.js** (`OrbitControls`): not on the add-on list; it expects an element.
+- **Text and controls over the scene.** An app has only the canvas, so it draws its own (the first app the
+  build agent made drew a menu, a timer and a score this way). A way for the OS to draw an overlay the app
+  describes, with real text and inputs, would need a new kind of message out of the frame; not built.
+- **Sound from a file, and music longer than a few notes.** Only what oscillators and noise can make.
 - **A check that the app is right.** The build sees that it starts and draws. Nothing plays it.
 - **Importing one from a folder** (`docs/import-app.md`): an import accepts a JavaScript view app only.
 - **A phone.** Nothing here was run on one.

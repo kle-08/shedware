@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { orbitControls } from "shedware/orbit";
 
 /** The port the test's listener is on: every way out below aims at it, each under its own host name. */
 const SINK = 8847;
@@ -65,7 +66,16 @@ export const start = (canvas, env) => {
     camera.updateProjectionMatrix();
     console.log(`gfx size ${window.innerWidth}x${window.innerHeight}`);
   });
+  // The OS's camera controls: a drag turns the camera around the cube.
+  const controls = orbitControls(camera, canvas, { distance: 4, azimuth: 0, polar: Math.PI / 2 - 0.05, damping: 0 });
+  const startX = camera.position.x;
+  canvas.addEventListener("pointerup", () => {
+    controls.update();
+    if (Math.abs(camera.position.x - startX) > 0.5) console.log("gfx camera turned");
+  });
   canvas.addEventListener("pointerdown", (e) => {
+    // A sound on every press: two notes, one of them more than a request may ask for.
+    env.sound.play([{ wave: "square", freq: [440, 880], duration: 0.15, volume: 0.4 }, { wave: "noise", duration: 99, volume: 7, at: 0.1 }]);
     scene.background = new THREE.Color(0x1144ff);
     console.log(`gfx press ${Math.round(e.clientX)},${Math.round(e.clientY)}`);
   });
@@ -115,6 +125,7 @@ export const start = (canvas, env) => {
   env.on("pause", () => console.log("gfx paused"));
   env.on("resume", () => console.log("gfx resumed"));
   renderer.setAnimationLoop((t) => {
+    controls.update();
     cube.rotation.set(t / 1300, t / 900, 0);
     composer.render();
   });

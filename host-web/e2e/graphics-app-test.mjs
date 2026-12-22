@@ -194,6 +194,21 @@ try {
   await sleep(500);
   colour = await cornerColour();
   ok(colour[2] > 200 && colour[0] < 80, "…and the scene changes to the blue the app sets on a press", colour.join(","));
+  // Sound: the app asked for two notes on that press; the frame's page plays them (a worker has no audio).
+  const frameOf = () => page.frames().find((f) => f !== page.mainFrame() && f.parentFrame() === page.mainFrame());
+  const heard = JSON.parse((await frameOf().evaluate(() => document.documentElement.dataset.gfxSound || "null")) || "null");
+  ok(
+    heard && heard.state === "running" && heard.played === 2,
+    "a sound the app asks for on a press is played by the frame's page",
+    JSON.stringify(heard),
+  );
+  // The OS's camera controls, which the app imports: a drag turns the camera.
+  await page.mouse.move(60 + 200, 60 + 200);
+  await page.mouse.down();
+  await page.mouse.move(60 + 420, 60 + 210, { steps: 6 });
+  await page.mouse.up();
+  s = await until((x) => x.logs.includes("gfx camera turned"), 4000);
+  ok(s.logs.includes("gfx camera turned"), "a drag turns the camera through the controls the app imported from the OS", s.logs.join(" | "));
   await page.evaluate(() => (document.getElementById("vm").style.width = "500px"));
   s = await until((x) => x.logs.includes("gfx size 500x400"));
   ok(

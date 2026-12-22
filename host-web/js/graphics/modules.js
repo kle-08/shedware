@@ -25,6 +25,12 @@ export const ADDONS = [
  * and still fetch new ones after an update.
  */
 export const THREE_VERSION = "0.180.0";
+/**
+ * Modules of the OS's own that an app may import, by name, and the file of js/graphics/ each one is. They run
+ * in the worker as part of the app. A module here is gathered under the name OS_PREFIX + file.
+ */
+export const OS_MODULES = { "shedware/orbit": "orbit.js" };
+export const OS_PREFIX = "@os/";
 /** Where the modules sit inside vendor/three (the layout of the three.js package). */
 export const THREE_ENTRY = "build/three.module.min.js";
 export const ADDON_DIR = "examples/jsm/";
@@ -51,11 +57,12 @@ export const importsOf = (src) => {
  * The module a specifier names, or a refusal.
  * @param {string} from the importing module: APP_MODULE, or a path inside vendor/three
  * @param {string} spec
- * @returns {string} a path inside vendor/three
+ * @returns {string} a path inside vendor/three, or OS_PREFIX + a file of js/graphics/
  * @throws {Error} when the import is not allowed
  */
 export const resolveImport = (from, spec) => {
   if (spec === "three") return THREE_ENTRY;
+  if (from === APP_MODULE && Object.hasOwn(OS_MODULES, spec)) return OS_PREFIX + OS_MODULES[spec];
   if (spec.startsWith("three/addons/")) {
     const path = spec.slice("three/addons/".length);
     if (from === APP_MODULE && !ADDONS.includes(path)) throw new Error(`a graphics app may not import "${spec}"`);
@@ -72,7 +79,7 @@ export const resolveImport = (from, spec) => {
 /**
  * Every module an app needs, with what each one imports.
  * @param {string} appSource the app's module
- * @param {(path: string) => Promise<string>} readVendor reads one file of vendor/three
+ * @param {(path: string) => Promise<string>} readVendor reads one module by the path resolveImport gave: a file of vendor/three, or OS_PREFIX + a file of js/graphics/
  * @returns {Promise<{modules: Record<string, string>, deps: Record<string, [string, string][]>, entry: string}>}
  * @throws {Error} when the app, or a module it reaches, imports something that is not allowed
  */
