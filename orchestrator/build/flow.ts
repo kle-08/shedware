@@ -246,6 +246,9 @@ export const createBuildFlow = ({
     // An imported app (build/import.ts) is checked like any other, and what the checks find is reported — but
     // the OS does not start rewriting, with a model, code the owner brought in as it is.
     const repair = !spec?.imported;
+    // A graphics app has no view for the checks below to press or measure, and is never a tile. It was run in
+    // a browser before it was published (build/graphics-build.ts).
+    if (spec?.runtime === "graphics") return result;
     const widget = !!spec?.widget || isWidgetPinned(id);
     let fit: any = null;
     if (widget) {

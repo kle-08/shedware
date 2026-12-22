@@ -38,7 +38,7 @@ export const agentPrompt = (spec: any) => {
 };
 
 export const resumePrompt = (spec: any, worktree: any) => {
-  const src = spec.runtime === "js" ? "src/app.js" : "src/lib.rs";
+  const src = spec.runtime === "js" ? "src/app.js" : spec.runtime === "graphics" ? "src/app.mjs" : "src/lib.rs";
   return (
     [
       `You built this app earlier in this conversation: version ${spec.resume.version}, which was published.`,

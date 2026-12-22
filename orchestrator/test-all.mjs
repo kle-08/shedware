@@ -95,6 +95,7 @@ const LOCAL = [
   "test",
   "heal-test",
   "build-paths-test",
+  "graphics-build-test",
   "schedule-sweep-test",
   "harness-auth-test",
   "concurrency-test",

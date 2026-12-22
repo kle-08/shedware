@@ -28,7 +28,9 @@ import {
 import { join } from "node:path";
 import { runClaudeOnce } from "../llm/claude-once.ts";
 import { signAs, verifyWith, sha256sums, sha256hex } from "../security/keys.mjs";
-import { slugify, shortTitle, runAgentPrompt, mockBuilder, JS_FIX_TOOLS, SELF_TEST_INSTRUCTION, resumableSession } from "./builder.mjs";
+import { slugify, shortTitle, runAgentPrompt, mockBuilder, fixToolsFor, selfTestFor, resumableSession } from "./builder.mjs";
+import { graphicsCapsFix, graphicsRunFix, graphicsSourceFix } from "../prompts/build/graphics.ts";
+import { kindChange } from "./graphics-build.ts";
 import { throwIfCancelled, commitPoint, openAmendWindow, isCancelled } from "./build-control.mjs";
 import { widenedScopes, parseManifestCaps, connectorGrants, reservedDataTypesIn } from "../runtime/capabilities.mjs";
 import { contractProblems, declFromSchema } from "../data/contracts.ts";
@@ -127,7 +129,7 @@ const firstPassGate = (spec, worktree, scopeBaseline, { canFix, logBefore, readL
     const now = snapshotSource(worktree);
     // The icon counts: a Rust modify that only redraws icon.svg IS the change that was asked for (it used to be
     // reported as "no change" — AUDIT.md B23). A JS app keeps its icon in manifest.toml.
-    const changed = ["src/app.js", "src/lib.rs", "manifest.toml", "icon.svg", "icon.png", "pictures.json"].some((f) => {
+    const changed = ["src/app.js", "src/lib.rs", "src/app.mjs", "manifest.toml", "icon.svg", "icon.png", "pictures.json"].some((f) => {
       const a = scopeBaseline.get(f),
         b = now.get(f);
       if (!a && !b) return false;
@@ -246,10 +248,10 @@ export const buildVerify = async (
     onProgress({ phase: t("phase.designNotes", { finding: String(issues[0]).slice(0, 44) }) });
     await reprompt(
       worktree,
-      designFixInstruction(issues, v.theme, spec.runtime) + keepLanguageNote(spec) + SELF_TEST_INSTRUCTION,
+      designFixInstruction(issues, v.theme, spec.runtime) + keepLanguageNote(spec) + selfTestFor(spec),
       onProgress,
       undefined,
-      spec.runtime === "js" ? JS_FIX_TOOLS : undefined,
+      fixToolsFor(spec),
       false,
       targetDir,
     ).catch(() => {});
@@ -321,10 +323,10 @@ export const buildVerify = async (
             `for its records (for example "${String(spec.id).replace(/-/g, "_")}_item") — in manifest.toml (read, write, subscribe) AND in every ` +
             `query/commit/subscribe in ${srcFile}. Change nothing else.` +
             keepLanguageNote(spec) +
-            SELF_TEST_INSTRUCTION,
+            selfTestFor(spec),
           onProgress,
           undefined,
-          spec.runtime === "js" ? JS_FIX_TOOLS : undefined,
+          fixToolsFor(spec),
           false,
           targetDir,
         ).catch(() => {});
@@ -350,28 +352,35 @@ export const buildVerify = async (
             `Fix manifest.toml so every data type the app writes has a [data.types.<name>] table that matches what ` +
             `${srcFile} actually stores, and change ${srcFile} only where it must follow. Change nothing else.` +
             keepLanguageNote(spec) +
-            SELF_TEST_INSTRUCTION,
+            selfTestFor(spec),
           onProgress,
           undefined,
-          spec.runtime === "js" ? JS_FIX_TOOLS : undefined,
+          fixToolsFor(spec),
           false,
           targetDir,
         ).catch(() => {});
         continue;
       }
-      const built = await buildWorktree(worktree, targetDir);
+      // The kind of app (a graphics app or not) is the spec's; a manifest that says otherwise is not built.
+      const kind = kindChange(spec, worktree);
+      const built = kind ? { ok: false, wasm: "", log: kind } : await buildWorktree(worktree, targetDir);
       let fix = "";
       if (!built.ok) {
         lastErr = "build failed: " + cargoErrorSummary(built.log);
         fix =
-          spec.runtime === "js"
-            ? `src/app.js cannot be packaged:\n${built.log.slice(-1500)}\nFix src/app.js so it loads: valid JavaScript (an ES module), the init + onEvent exports, and no import other than 'pai:os/<iface>@0.1.0' (the @0.1.0 suffix is required). Edit only src/app.js and manifest.toml.`
-            : `cargo component build --release failed:\n${built.log.slice(-1500)}\nFix src/lib.rs so it compiles. Keep #![no_std]+alloc and the #[global_allocator]/#[panic_handler]/memcpy/memmove/memset/memcmp exactly. Edit only src/lib.rs and manifest.toml.`;
+          spec.runtime === "graphics"
+            ? graphicsSourceFix(built.log.slice(-2500))
+            : spec.runtime === "js"
+              ? `src/app.js cannot be packaged:\n${built.log.slice(-1500)}\nFix src/app.js so it loads: valid JavaScript (an ES module), the init + onEvent exports, and no import other than 'pai:os/<iface>@0.1.0' (the @0.1.0 suffix is required). Edit only src/app.js and manifest.toml.`
+              : `cargo component build --release failed:\n${built.log.slice(-1500)}\nFix src/lib.rs so it compiles. Keep #![no_std]+alloc and the #[global_allocator]/#[panic_handler]/memcpy/memmove/memset/memcmp exactly. Edit only src/lib.rs and manifest.toml.`;
       } else {
         const imp = await verifyImports(built.wasm, spec.capabilities);
         if (!imp.ok) {
           lastErr = "import/capability mismatch: " + imp.violations.join(", ");
-          fix = `The app's code imports pai:os interfaces that manifest.toml does NOT declare: ${imp.violations.join(", ")}. The code USES them, so the fix is almost always to DECLARE them in manifest.toml — do NOT delete the code that uses them, and do NOT go exploring the repo. Exact syntax:\n  scratch -> under [capabilities]:  scratch = true\n  storage -> under [capabilities]:  storage = "own"\n  notify  -> under [capabilities]:  notify = true\n  canvas  -> under [capabilities]:  canvas = true\n  data -> [capabilities.data]\\nread = ["<type>"]\\nwrite = ["<type>"]\\nsubscribe = ["<type>"]\n  net  -> [capabilities.net]\\nhosts = ["<the host from the net::get URL, e.g. api.open-meteo.com>"]\\ndaily_cap = 200\n  ai   -> [capabilities.ai]\\ntier = "fast"\\ndaily_cap = 50\n  files-> [capabilities.files]\\ndaily_cap = 1000\n  context -> under its OWN section:  [capabilities.context]   (plain, no fields)\n  player  -> under its OWN section:  [capabilities.player]    (plain, no fields)\n  bucket  -> [capabilities.bucket]\\nname = "<registered bucket id>"\n  connector -> [capabilities.connector]\\nname = "<registered connector id>"\nALTERNATIVELY, if the app does not actually need an interface (e.g. you imported scratch/storage but never really use it), REMOVE that import from ${srcFile} instead. Edit ONLY ${srcFile} and manifest.toml; then build again.`;
+          fix =
+            spec.runtime === "graphics"
+              ? graphicsCapsFix(imp.violations)
+              : `The app's code imports pai:os interfaces that manifest.toml does NOT declare: ${imp.violations.join(", ")}. The code USES them, so the fix is almost always to DECLARE them in manifest.toml — do NOT delete the code that uses them, and do NOT go exploring the repo. Exact syntax:\n  scratch -> under [capabilities]:  scratch = true\n  storage -> under [capabilities]:  storage = "own"\n  notify  -> under [capabilities]:  notify = true\n  canvas  -> under [capabilities]:  canvas = true\n  data -> [capabilities.data]\\nread = ["<type>"]\\nwrite = ["<type>"]\\nsubscribe = ["<type>"]\n  net  -> [capabilities.net]\\nhosts = ["<the host from the net::get URL, e.g. api.open-meteo.com>"]\\ndaily_cap = 200\n  ai   -> [capabilities.ai]\\ntier = "fast"\\ndaily_cap = 50\n  files-> [capabilities.files]\\ndaily_cap = 1000\n  context -> under its OWN section:  [capabilities.context]   (plain, no fields)\n  player  -> under its OWN section:  [capabilities.player]    (plain, no fields)\n  bucket  -> [capabilities.bucket]\\nname = "<registered bucket id>"\n  connector -> [capabilities.connector]\\nname = "<registered connector id>"\nALTERNATIVELY, if the app does not actually need an interface (e.g. you imported scratch/storage but never really use it), REMOVE that import from ${srcFile} instead. Edit ONLY ${srcFile} and manifest.toml; then build again.`;
         } else {
           const web = join(worktree, "web");
           const tr = await transpile(built.wasm, web);
@@ -383,7 +392,10 @@ export const buildVerify = async (
             const fz = await fuzz(bundleDir);
             if (!fz.ok) {
               lastErr = "fuzz: " + fuzzWhy(fz);
-              fix = `The app failed pre-install fuzz: ${fuzzWhy(fz)}. A "trap" means it panics on some input; "schema_error" means it emitted an invalid card/view. Handle ALL inputs without panicking and only emit valid output (per the schemas). Edit only ${srcFile}.`;
+              fix =
+                spec.runtime === "graphics"
+                  ? graphicsRunFix(String(fz.log || fuzzWhy(fz)))
+                  : `The app failed pre-install fuzz: ${fuzzWhy(fz)}. A "trap" means it panics on some input; "schema_error" means it emitted an invalid card/view. Handle ALL inputs without panicking and only emit valid output (per the schemas). Edit only ${srcFile}.`;
             } else {
               const sums = sha256sums(bundleFiles(bundleDir));
               const good = { ok: true, bundleDir, sums, bundleHash: sha256hex(sums) };
@@ -393,6 +405,12 @@ export const buildVerify = async (
               // the agent to repair an app that was fine (docs/graphics.md). A picture that cannot be made is
               // reported, never fatal.
               if (pictures) good.pictures = await pictures(bundleDir).catch(() => null);
+              // A graphics app was run in a browser by the step above (toolchain.ts fuzz), which is all that can be
+              // run of it: it has no view for the playtest to press and none for the design review to read.
+              if (spec.runtime === "graphics") {
+                if (fz.unchecked) log.warn("build/pipeline", `${spec.id}: the graphics app was not run in a browser — ${fz.unchecked}`);
+                return good;
+              }
               const isNetAi = !!(spec.capabilities.net || spec.capabilities.ai);
               // Leg 3 — deterministic headless playtest for interactive/time/canvas apps (NOT net/ai: headless
               // has no live net, so those keep the live probeRuntime path below). ADVISORY: a failure drives a
@@ -448,10 +466,10 @@ export const buildVerify = async (
                     onProgress({ phase: t("phase.review", { finding: String(v.soft[0]).slice(0, 44) }) });
                     await runAgentPrompt(
                       worktree,
-                      exploreReviewInstruction(v, spec.runtime) + keepLanguageNote(spec) + SELF_TEST_INSTRUCTION,
+                      exploreReviewInstruction(v, spec.runtime) + keepLanguageNote(spec) + selfTestFor(spec),
                       onProgress,
                       undefined,
-                      spec.runtime === "js" ? JS_FIX_TOOLS : undefined,
+                      fixToolsFor(spec),
                       false,
                       targetDir,
                     ).catch(() => {});
@@ -485,10 +503,10 @@ export const buildVerify = async (
       onProgress({ phase: t("phase.fix", { round: round + 2, total: rounds, model: lastTry ? ` · ${HARD_MODEL}` : "" }) });
       await runAgentPrompt(
         worktree,
-        fix + keepLanguageNote(spec) + SELF_TEST_INSTRUCTION,
+        fix + keepLanguageNote(spec) + selfTestFor(spec),
         onProgress,
         lastTry ? HARD_MODEL : undefined,
-        spec.runtime === "js" ? JS_FIX_TOOLS : undefined,
+        fixToolsFor(spec),
         false,
         targetDir,
       ).catch(() => {});
@@ -521,6 +539,8 @@ export const buildVerify = async (
 const roundBuild = async (spec, worktree, targetDir) => {
   if (!isPlainFile(join(worktree, "manifest.toml"))) return { ok: false, error: t("build.manifestNotPlain") };
   spec.capabilities = parseManifestCaps(readFileSync(join(worktree, "manifest.toml"), "utf8"));
+  const kind = kindChange(spec, worktree); // as in buildVerify: a polish round may not change the kind of app either
+  if (kind) return { ok: false, error: "build: " + kind };
   const built = await buildWorktree(worktree, targetDir);
   if (!built.ok) return { ok: false, error: "build: " + cargoErrorSummary(built.log) };
   const imp = await verifyImports(built.wasm, spec.capabilities);

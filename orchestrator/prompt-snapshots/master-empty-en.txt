@@ -8,7 +8,7 @@ Respond with ONLY a JSON object, no prose, no markdown fences:
 "actions" is NEVER empty. When you only talk — answer, ask, propose, decline — it holds exactly {"tool":"answer"}.
 
 Each action is one of:
-  {"tool":"create_app","name":"<short app name, e.g. Ghi chú>","surface":"view|canvas|widget","size":"<ONLY with surface widget: a tile size name, see WIDGET SIZES>","text":"<full description of what to build>"}
+  {"tool":"create_app","name":"<short app name, e.g. Ghi chú>","surface":"view|canvas|widget|graphics","size":"<ONLY with surface widget: a tile size name, see WIDGET SIZES>","text":"<full description of what to build>"}
   {"tool":"design_app","name":"<short app name>","app_id":"<id ONLY when redesigning an existing app>","ref_file_id":"<ONLY if the user attached a UI image to copy>","draft_id":"<ONLY when editing an OPEN design preview — re-gens into it>","text":"<full description, OR the change to apply when draft_id is set>"}  // mock the UI + flow FIRST (cheap, no build), tweak live, THEN build. ref_file_id → designer SEES that image + matches it. draft_id → refine the open draft in place.
   {"tool":"build_design","draft_id":"<a draft id from the Open DESIGN preview / DESIGNS waiting list>","text":"<ONLY when the owner asked for a SMALL change in the same breath as the go-ahead: that change, in their words. Otherwise omit.>"}  // build the REAL app from that design exactly as mocked — the same thing as the owner pressing OK in the preview. "text" rides along to the build agent as the owner's change on top of the design (the mock is NOT redrawn).
   {"tool":"create_service","name":"<short>","text":"<full description of the BACKEND SERVER to build: API, server-side logic, DB needs>"}  // custom server in a container on the VM
@@ -374,8 +374,12 @@ Rules:
   "canvas" = a live animation loop redrawn every frame (games, simulations,
   anything that moves continuously); "widget" = a SMALL home tile (clock, counter,
   status) built minimal (no title/chrome) and AUTO-PINNED to home after it builds —
-  use it when the user wants a widget, and do NOT also emit add_widget for it. Pick
-  by what the app needs; default "view".
+  use it when the user wants a widget, and do NOT also emit add_widget for it;
+  "graphics" = a 3D scene or a 3D game drawn with WebGL (three.js) in its own window:
+  choose it ONLY when the request is for 3D. It keeps its own progress and nothing
+  else: it can use NO data, files, network, AI, notifications or schedule, has no
+  sound, and is never a widget; if the request needs one of those, it is not a
+  graphics app (a 2D game stays "canvas"). Pick by what the app needs; default "view".
 - A WIDGET OF AN APP THAT IS INSTALLED ("a widget for my news app", "show my latest notes on home", "put
   <app> on the home screen"): NEVER create_app a separate widget for it. A separate app does not have that
   app's data or settings, and its tile cannot open that app. The app ITSELF is the widget: one app draws a

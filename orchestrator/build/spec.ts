@@ -40,12 +40,17 @@ export const specFromRequest = (request: any, prev: any) => {
       : widget
         ? DEFAULT_APP_SIZE
         : null;
+  // A graphics app (docs/graphics-apps.md): the master asked for one, or a modify of an app that is one. It is
+  // neither a canvas app nor a view, never a tile, and holds its own storage at most.
+  const prevRuntimeOf = prevCaps?.runtime || prev?.runtime || null;
+  const graphics = isModify ? prevRuntimeOf === "graphics" : request.surface === "graphics";
   // Explicit surface (from the master) always wins. Otherwise: a MODIFY keeps the app's EXISTING tier
   // (from prevCaps) and NEVER lets a stray keyword flip it — the change-request text is about the edit,
   // not the tier, and a loose word (e.g. "vẽ" in "không vẽ view") must not silently switch tiers and
   // strip data/ai/schedule. Only a fresh CREATE falls back to the keyword heuristic.
-  const canvas =
-    request.surface === "canvas"
+  const canvas = graphics
+    ? false
+    : request.surface === "canvas"
       ? true
       : request.surface === "view" || widget
         ? false
@@ -55,7 +60,7 @@ export const specFromRequest = (request: any, prev: any) => {
   // Non-canvas apps default to the freestyle "view" tier (the app designs its own
   // HTML/CSS UI; see docs/view-layer.md). Modify keeps the app's tier via its
   // manifest, so this only steers fresh creates.
-  const view = !canvas;
+  const view = !canvas && !graphics;
   // Deterministic language rule (docs wasm-vs-js): the master only picks the SURFACE; CODE maps
   // surface -> language. A view app and a widget are written in JavaScript by default (run in the app runtime,
   // orchestrator/runtime/js-engine: same isolation, capabilities and gates); PAI_VIEW_RUNTIME=rust and
@@ -95,9 +100,9 @@ export const specFromRequest = (request: any, prev: any) => {
     notify,
     canvas,
     view,
-    widget,
-    widgetSize,
-    tier: canvas ? "cards" : "view",
+    widget: graphics ? false : widget,
+    widgetSize: graphics ? null : widgetSize,
+    tier: graphics ? "graphics" : canvas ? "cards" : "view",
     isModify,
     changeText: request.text || "",
     // The FULL request description (master's detailed plan) — what the builder must actually
@@ -107,13 +112,13 @@ export const specFromRequest = (request: any, prev: any) => {
     // Catalog of EXISTING shared data types (+ sample), so if the app reads/writes them it uses the
     // REAL field shapes instead of guessing (server fills this from the entity registry).
     dataTypes: request.dataTypes || "",
-    runtime: jsRuntime ? "js" : "rust",
-    template: canvas ? "canvas-template" : jsRuntime ? "js-template" : "view-template",
+    runtime: graphics ? "graphics" : jsRuntime ? "js" : "rust",
+    template: graphics ? "graphics-template" : canvas ? "canvas-template" : jsRuntime ? "js-template" : "view-template",
     nameVi: title,
     nameEn: title,
     lang: request.lang == null ? osLang() : normLang(request.lang), // OS language → the language the app's UI labels are written in
     region: request.region && typeof request.region === "object" ? request.region : null, // the owner's region (money, dates, places)
-    capabilities: { storage: "own", notify, quantity, canvas },
+    capabilities: graphics ? { storage: "own" } : { storage: "own", notify, quantity, canvas },
   };
 };
 

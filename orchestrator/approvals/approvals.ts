@@ -41,7 +41,7 @@ export const pendingList = (pending: Map<any, any>) => {
         request_id,
         kind: "app",
         bundleHash: p.bundleHash,
-        spec: { id: p.spec?.id, name: p.spec?.name },
+        spec: { id: p.spec?.id, name: p.spec?.name, tier: p.spec?.tier }, // the tier: the card says what a graphics app is
         caps,
         capsAdded: capsAdded(p.prevCaps || null, caps),
       });

@@ -1,0 +1,7 @@
+id = "my-graphics-app"
+name = { en = "My graphics app", vi = "App đồ hoạ" }
+version = "0.1.0"
+tier = "graphics"
+
+[capabilities]
+storage = "own"

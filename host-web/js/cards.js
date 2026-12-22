@@ -89,6 +89,8 @@ export const approvalCard = (res) => {
     for (const g of grants) ul.append(el("li", null, g));
     card.append(ul);
   } else card.append(el("div", "a-body", t("appr.none")));
+  // A graphics app is not held by the same wall as other apps: the owner is told what it is before signing.
+  if (res.spec?.tier === "graphics") card.append(el("div", "a-body", t("appr.graphics")));
   const row = el("div", "a-btns");
   const ok = el("button", "btn primary", t("common.approve"));
   const no = el("button", "btn destructive", t("common.reject"));

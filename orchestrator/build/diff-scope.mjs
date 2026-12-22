@@ -25,10 +25,10 @@ const isAllowed = (p) =>
   p === "icon.svg" ||
   p === "icon.png" || // the app icon
   p === "pictures.json" || // the list of pictures the app asks the OS to make (build/pictures.ts)
-  /^src\/[\w./-]+\.(rs|js|ts)$/.test(p); // src/lib.rs (Rust) or src/app.js (JS app)
+  /^src\/[\w./-]+\.(rs|js|ts|mjs)$/.test(p); // src/lib.rs (Rust), src/app.js (JS app) or src/app.mjs (graphics app)
 
 // Required source files whose deletion is a hard break.
-const CRITICAL = new Set(["manifest.toml", "src/lib.rs", "src/app.js"]); // the app's source: Rust or JS
+const CRITICAL = new Set(["manifest.toml", "src/lib.rs", "src/app.js", "src/app.mjs"]); // the app's source: Rust, JS or a graphics module
 
 // Credential/secret shapes to reject on added content. The matched VALUE is never put in the report.
 const SECRET_RX = [

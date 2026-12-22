@@ -9,6 +9,7 @@ import { t, WORKSPACE, REGISTRY, ENV } from "../build/env.ts";
 import { REPO } from "../config/paths.ts";
 import { migrateLegacySource } from "../runtime/capabilities.mjs";
 import { readPlainFile } from "../lib/no-links.ts";
+import { GRAPHICS_SOURCE, isGraphicsDir, isGraphicsManifest } from "./graphics-build.ts";
 
 /** A template's Cargo.toml as a worktree holds it: the contract and SDK paths made absolute (it is built elsewhere). */
 export const worktreeCargoToml = (templateText: string): string =>
@@ -99,7 +100,9 @@ export const createWorktree = (spec: any) => {
     // Seed to the RIGHT file: a JS app's source is src/app.js, a Rust app's is src/lib.rs. Copying a JS
     // app's code into lib.rs (the old hardcode) left the template's blank app.js in place → the agent
     // rewrote from scratch every modify (and could drop caps). Match the seed's own extension.
-    const seeded = join(dir, "src", spec.seedSrc.endsWith(".js") ? "app.js" : "lib.rs");
+    const seeded = spec.seedSrc.endsWith(".mjs")
+      ? join(dir, GRAPHICS_SOURCE)
+      : join(dir, "src", spec.seedSrc.endsWith(".js") ? "app.js" : "lib.rs");
     // The app may have been written when the protocol had its old name: its source is brought to the new one
     // here, so the change the owner asked for is built against today's contract (runtime/capabilities.mjs).
     writeFileSync(seeded, migrateLegacySource(readFileSync(spec.seedSrc, "utf8")));
@@ -116,7 +119,7 @@ export const createWorktree = (spec: any) => {
   // A JS app worktree must NEVER contain a lib.rs or Cargo.toml: their presence makes the agent think it is a
   // Rust app (it cat's lib.rs, runs cargo, hunts git for Rust source → floundering). Remove them so src/app.js
   // is unambiguously the only source. (Rust apps keep theirs.)
-  if (spec.runtime === "js" || spec.seedSrc?.endsWith(".js") || isJsWorktree(dir)) {
+  if (spec.runtime === "js" || spec.runtime === "graphics" || spec.seedSrc?.endsWith(".js") || isJsWorktree(dir) || isGraphicsDir(dir)) {
     rmSync(join(dir, "src", "lib.rs"), { force: true });
     rmSync(join(dir, "Cargo.toml"), { force: true });
   }
@@ -140,7 +143,8 @@ export const isJsWorktree = (dir: any) => {
 export const appRuntime = (id: any, prev: any) => {
   const tryDir = (dir: any) => {
     try {
-      return /^\s*lang\s*=\s*"js"/m.test(readFileSync(join(dir, "manifest.toml"), "utf8")) ? "js" : "rust";
+      const toml = readFileSync(join(dir, "manifest.toml"), "utf8");
+      return isGraphicsManifest(toml) ? "graphics" : /^\s*lang\s*=\s*"js"/m.test(toml) ? "js" : "rust";
     } catch {
       return null;
     }
@@ -196,7 +200,9 @@ export const latestSource = (id: any, prev: any) => {
     const rs = join(dir, "src", "lib.rs");
     if (existsSync(rs)) return rs;
     const js = join(dir, "src", "app.js"); // JS apps have no lib.rs — seed app.js so a modify EDITS it
-    return existsSync(js) ? js : "";
+    if (existsSync(js)) return js;
+    const gfx = join(dir, GRAPHICS_SOURCE); // …and a graphics app has app.mjs
+    return existsSync(gfx) ? gfx : "";
   };
   // Seed from the CURRENT version (db latest, by created_at) FIRST. A revert makes an OLDER version current,
   // so seeding by highest-version-NUMBER would hand the agent a superseded/bad build and silently defeat the

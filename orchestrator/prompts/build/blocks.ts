@@ -213,11 +213,18 @@ export const regionRule = (spec: any) => {
 };
 
 // The icon part of a build prompt. CREATE: always (icon.svg file). MODIFY: only when the change is about the
-// icon — a JS modify can't create files, so it sets the manifest field; a Rust modify writes icon.svg.
+// icon — a JS modify can't create files (nor can a graphics one: the same tools), so it sets the manifest
+// field; a Rust modify writes icon.svg.
 // (The JS path used to carry NO icon instruction at all: JS apps were born without an icon and a request
 // to add one left the agent guessing a `data:` URI the installer dropped.)
 export const iconPart = (spec: any) =>
-  !spec.isModify ? ICON_INSTRUCTION : !wantsIcon(spec) ? "" : spec.runtime === "js" ? ICON_IN_MANIFEST : ICON_INSTRUCTION;
+  !spec.isModify
+    ? ICON_INSTRUCTION
+    : !wantsIcon(spec)
+      ? ""
+      : spec.runtime === "js" || spec.runtime === "graphics"
+        ? ICON_IN_MANIFEST
+        : ICON_INSTRUCTION;
 
 /**
  * What the registered connectors this build uses actually offer (owner-registered MCP servers): tool names,

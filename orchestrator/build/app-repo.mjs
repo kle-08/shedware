@@ -72,6 +72,7 @@ export const commitBuild = ({ id, bundleDir, version, message }) => {
     };
     copy("src/lib.rs"); // a Rust app's source
     copy("src/app.js"); // a JS app's source (it used to be left out of the history — AUDIT.md B22)
+    copy("src/app.mjs"); // a graphics app's module
     copy("manifest.toml");
     copy("DEV_LOG.md");
     copy(join("web", "flows.json")); // the authored interaction flows travel with the source history

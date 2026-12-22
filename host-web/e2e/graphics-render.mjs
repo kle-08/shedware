@@ -1,0 +1,118 @@
+// Runs a built graphics app once, in a browser, before it is installed (the build's check for this tier:
+// orchestrator/build/graphics-build.ts). Prints one JSON line: did it start, what it logged, whether the
+// canvas shows anything, its frame rate.
+//
+//   node host-web/e2e/graphics-render.mjs <folder holding the app's app.mjs> [seconds] [file to save a picture in]
+//
+// It serves the shell's own files with the shell's own policy (serve.mjs) and launches the app with the
+// shell's own launcher (js/graphics/launch.js), so what runs here is what the owner's window will run. It
+// talks to no orchestrator: there is no storage handler, so what the app stores stays in this throwaway
+// browser and nothing of an install is read or written (no probe guard is needed for that reason).
+import { launchBrowser } from "./browser.mjs";
+import { cspFor } from "../serve.mjs";
+import { spawn } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HOST_WEB = fileURLToPath(new URL("..", import.meta.url));
+const from = process.argv[2] ? resolve(process.argv[2]) : "";
+const seconds = Math.min(30, Math.max(2, Number(process.argv[3]) || 5));
+const picture = process.argv[4] ? resolve(process.argv[4]) : "";
+const done = (report) => {
+  console.log(JSON.stringify(report));
+  process.exit(0);
+};
+if (!from || !existsSync(join(from, "app.mjs"))) done({ ran: false, error: "no app.mjs in " + from });
+
+const ID = "render-check";
+const web = mkdtempSync(join(tmpdir(), "pai-gfx-render-"));
+let server, browser;
+const cleanUp = async () => {
+  await browser?.close().catch(() => {});
+  server?.kill();
+  rmSync(web, { recursive: true, force: true });
+};
+try {
+  mkdirSync(join(web, "apps", ID), { recursive: true });
+  cpSync(join(from, "app.mjs"), join(web, "apps", ID, "app.mjs"));
+  writeFileSync(join(web, "apps", ID, "manifest.json"), JSON.stringify({ id: ID, tier: "graphics", capabilities: { storage: "own" } }));
+  server = spawn(process.execPath, ["serve.mjs", "0"], { cwd: HOST_WEB, env: { ...process.env, PAI_WEB_DIR: web } });
+  const port = await new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error("the web server did not start")), 8000);
+    server.stdout.on("data", (d) => {
+      const m = /serving at \S*:(\d+)/.exec(d.toString());
+      if (m) (clearTimeout(t), res(Number(m[1])));
+    });
+    server.on("exit", () => rej(new Error("the web server stopped")));
+  });
+  const origin = `http://localhost:${port}`;
+  // WebGL without a GPU: Chrome's software renderer.
+  browser = await launchBrowser({ args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
+  const page = await (await browser.newContext({ viewport: { width: 900, height: 600 } })).newPage();
+  const pageErrors = [];
+  page.on("pageerror", (e) => pageErrors.push(String(e.message).slice(0, 300)));
+  // The page that holds the app: served under the shell's policy, so the frame inherits what a real one does.
+  await page.route(`${origin}/render-check`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      headers: { "content-security-policy": cspFor(`localhost:${port}`) },
+      body: '<!doctype html><meta charset="utf-8"><style>iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style><body style="margin:0;background:#000"><div id="mount" style="position:fixed;inset:0"></div></body>',
+    }),
+  );
+  await page.goto(`${origin}/render-check`, { waitUntil: "load" });
+  await page.evaluate(async (id) => {
+    window.__r = { launched: false, errors: [], logs: [], fps: [] };
+    try {
+      const { launchGraphicsApp } = await import("/js/graphics/launch.js");
+      const manifest = await (await fetch(`/apps/${id}/manifest.json`)).json();
+      await launchGraphicsApp(manifest, new URL(`/apps/${id}/`, location.href), {
+        mount: document.getElementById("mount"),
+        onLaunched: () => (window.__r.launched = true),
+        onError: (message, kind) => window.__r.errors.push(`${kind}: ${String(message).slice(0, 600)}`),
+        onLog: (l) => window.__r.logs.length < 40 && window.__r.logs.push(`${l.level}: ${String(l.message).slice(0, 300)}`),
+        onStats: (s) => window.__r.fps.push(s.fps),
+      });
+    } catch (e) {
+      window.__r.errors.push("launch-error: " + String((e && e.message) || e).slice(0, 600));
+    }
+  }, ID);
+  /** How many clearly different colours a coarse sample of the page shows: 1 = one flat colour. */
+  const colours = async () => {
+    const shot = await page.screenshot();
+    return page.evaluate(async (b64) => {
+      const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+      const img = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      const c = new OffscreenCanvas(48, 32).getContext("2d");
+      c.drawImage(img, 0, 0, 48, 32);
+      const d = c.getImageData(0, 0, 48, 32).data;
+      const seen = new Set();
+      for (let i = 0; i < d.length; i += 4) seen.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
+      return { count: seen.size, first: [d[0], d[1], d[2]] };
+    }, shot.toString("base64"));
+  };
+  const t0 = Date.now();
+  let state = null;
+  while (Date.now() - t0 < seconds * 1000) {
+    state = await page.evaluate(() => window.__r);
+    if (state.errors.some((e) => e.startsWith("launch-error"))) break;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  const seen = state.launched ? await colours() : { count: 0, first: [] };
+  if (picture) await page.screenshot({ path: picture }).catch(() => {});
+  state = await page.evaluate(() => window.__r);
+  await cleanUp();
+  done({
+    ran: true,
+    launched: state.launched,
+    errors: [...state.errors, ...pageErrors.map((e) => "shell: " + e)].slice(0, 8),
+    logs: state.logs.slice(0, 20),
+    fps: state.fps,
+    colours: seen.count,
+    blank: state.launched && seen.count <= 1,
+  });
+} catch (e) {
+  await cleanUp();
+  done({ ran: false, error: String((e && e.message) || e).slice(0, 400) });
+}

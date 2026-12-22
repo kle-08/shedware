@@ -1,6 +1,7 @@
 // Running the build agent: always inside the bubblewrap jail, with a fixed tool list, idle and hard timeouts, live
 // amendments, and resumable sessions for a follow-up change.
 // Moved out of builder.mjs verbatim (AUDIT.md Phase 4).
+import { GRAPHICS_SELF_TEST, graphicsAuthoringPrompt } from "../prompts/build/graphics.ts";
 import { seedClaudeHome } from "../lib/claude-home.ts";
 import { agentEnv } from "../lib/child-env.ts";
 import { spawn } from "node:child_process";
@@ -46,6 +47,14 @@ export const AGENT_TOOLS = "Read,Write,Edit,Bash(cargo:*),Bash(wasm-tools:*),Bas
 
 /** Tools for a JS app's fix/review rounds (pipeline re-prompts). */
 export const JS_FIX_TOOLS = "Read,Write,Edit,Bash(node:*)";
+
+/** The tools a fix round gets: an app written in JavaScript (a JS app, a graphics app) needs no compiler. */
+export const fixToolsFor = (spec: { runtime?: string }): string | undefined =>
+  spec.runtime === "js" || spec.runtime === "graphics" ? JS_FIX_TOOLS : undefined;
+
+/** What every prompt and fix round ends with: how the agent tries its own work. A graphics app is checked, not run. */
+export const selfTestFor = (spec: { runtime?: string }): string =>
+  spec.runtime === "graphics" ? GRAPHICS_SELF_TEST : SELF_TEST_INSTRUCTION;
 
 /** Run `claude -p` with an arbitrary prompt inside the worktree (restricted
  * tools, no key access). Used for the initial build and for feedback rounds.
@@ -406,8 +415,8 @@ export const resumableSession = (repoRoot: any, appId: any, currentVersion: any,
 export const agentBuilder = async (spec: any, worktree: any, repoRoot: any, onProgress: (p: any) => void = () => {}, targetDir: any) => {
   const session: any = { onSession: (s: any) => storeSession(repoRoot, spec, s) };
   const jsTools = spec.isModify ? "Read,Edit,Bash(node:*)" : "Read,Write,Edit,Bash(node:*)"; // node = agent-try only
-  if (spec.runtime !== "js") {
-    // Rust apps: the API reference travels with the worktree (resumed or fresh)
+  if (spec.runtime !== "js" && spec.runtime !== "graphics") {
+    // Rust apps: the API reference travels with the worktree (resumed or fresh). A JS or graphics template brings its own.
     const claudeMd = join(repoRoot, "template", "CLAUDE.md");
     if (existsSync(claudeMd)) copyFileSync(claudeMd, join(worktree, "CLAUDE.md"));
   }
@@ -416,10 +425,10 @@ export const agentBuilder = async (spec: any, worktree: any, repoRoot: any, onPr
       onProgress({ phase: tr("phase.resume") });
       return await runAgentPrompt(
         worktree,
-        resumePrompt(spec, worktree) + iconPart(spec) + SELF_TEST_INSTRUCTION + DEVLOG_INSTRUCTION,
+        resumePrompt(spec, worktree) + iconPart(spec) + selfTestFor(spec) + DEVLOG_INSTRUCTION,
         onProgress,
         undefined,
-        spec.runtime === "js" ? jsTools : undefined,
+        spec.runtime === "js" || spec.runtime === "graphics" ? jsTools : undefined,
         false,
         targetDir,
         { ...session, resume: spec.resume },
@@ -438,5 +447,8 @@ export const agentBuilder = async (spec: any, worktree: any, repoRoot: any, onPr
     // author app.js from the stub.
     return runAgentPrompt(worktree, jsAuthoringPrompt(spec), onProgress, undefined, jsTools, false, targetDir, session);
   }
+  // A graphics app is one JavaScript module too: the same tools, and a modify patches it in place.
+  if (spec.runtime === "graphics")
+    return runAgentPrompt(worktree, graphicsAuthoringPrompt(spec), onProgress, undefined, jsTools, false, targetDir, session);
   return runAgentPrompt(worktree, agentPrompt(spec), onProgress, undefined, undefined, false, targetDir, session);
 };
