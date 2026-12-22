@@ -7,7 +7,8 @@ import { specFromRequest, specFromReport } from "../build/builder.mjs";
 import { buildVerify, latestSource } from "../build/pipeline.mjs";
 import { appRuntime, createWorktree } from "../build/worktree.ts";
 import { capsOf, sourceFileOf, appSourceText } from "../build/bundle.ts";
-import { fuzzGraphicsPackage, renderProblem } from "../build/graphics-build.ts";
+import { fuzzGraphicsPackage, kindChange, renderProblem } from "../build/graphics-build.ts";
+import { iconPart } from "../prompts/build/blocks.ts";
 import { graphicsSourceProblems } from "../build/graphics-check.ts";
 import { fixToolsFor, selfTestFor } from "../build/agent-runner.ts";
 import { graphicsAuthoringPrompt } from "../prompts/build/graphics.ts";
@@ -170,6 +171,69 @@ try {
     "an app that throws when it starts is refused, with what it threw",
     throws.ok === false && /fuzz/.test(String(throws.error)),
     String(throws.error).slice(0, 200),
+  );
+
+  // --- the kind of an app cannot change in a build. The agent may edit manifest.toml. ---
+  // A graphics app whose agent turns it into a view app that asks for the network: the spec says graphics (so
+  // what is stored, and who must sign, are a graphics app's), the manifest says view (so it would be installed
+  // with the network grant). It must not build.
+  const toView = await tryBuild("turns-view", (w) => {
+    writeFileSync(
+      join(w, "manifest.toml"),
+      'id = "turns-view"\nname = { en = "x", vi = "x" }\nversion = "0.1.0"\ntier = "view"\nlang = "js"\n\n[capabilities]\nstorage = "own"\n\n[capabilities.net]\nhosts = ["example.com"]\n',
+    );
+    writeFileSync(
+      join(w, "src", "app.js"),
+      readFileSync(join(import.meta.dirname, "..", "..", "template", "js-template", "src", "app.js"), "utf8"),
+    );
+  });
+  check(
+    "a graphics build whose manifest was changed to another tier is refused",
+    toView.ok === false && /build failed/.test(String(toView.error)) && /stays one|graphics app/.test(String(toView.error)),
+    String(toView.error).slice(0, 220),
+  );
+  // …and the other way: a view app whose agent declares it a graphics app, to run its own code.
+  const viewSpec = {
+    ...specFromRequest({ kind: "create_app", surface: "view", text: "becomes graphics", name: "becomes-graphics" }, undefined),
+    template: "js-template",
+    runtime: "js",
+  };
+  const toGraphics = await buildVerify(
+    viewSpec,
+    (_spec, w) => {
+      writeFileSync(
+        join(w, "manifest.toml"),
+        readFileSync(join(w, "manifest.toml"), "utf8").replace(/tier\s*=\s*"view"/, 'tier = "graphics"'),
+      );
+      writeFileSync(join(w, "src", "app.mjs"), src(scene));
+    },
+    { maxRounds: 1 },
+  );
+  check(
+    "a view build whose manifest was changed to the graphics tier is refused",
+    toGraphics.ok === false && /cannot become one/.test(String(toGraphics.error)),
+    String(toGraphics.error).slice(0, 220),
+  );
+  check(
+    "the same view build, left alone, still builds",
+    (await buildVerify({ ...viewSpec, id: "stays-view" }, asIs, { maxRounds: 1 })).ok === true,
+  );
+  check(
+    "the kind check has nothing to say about a build whose manifest agrees with its spec",
+    kindChange(spec, join(import.meta.dirname, "..", "..", "template", "graphics-template")) === null &&
+      kindChange(viewSpec, join(import.meta.dirname, "..", "..", "template", "js-template")) === null,
+  );
+  check(
+    "…and names the change otherwise",
+    /stays one/.test(String(kindChange(spec, join(import.meta.dirname, "..", "..", "template", "js-template")))),
+  );
+
+  // --- changing the icon of a graphics app: the agent has no tool that creates a file ---
+  const iconAsk = iconPart({ ...spec, isModify: true, changeText: "change the icon to a blue ball" });
+  check(
+    "a change of a graphics app's icon is asked for in manifest.toml, not as a new file",
+    /manifest\.toml/.test(iconAsk) && !/EXTRA FILE/.test(iconAsk),
+    iconAsk.slice(0, 160),
   );
 
   // --- the run check's report, with stand-in runs ---

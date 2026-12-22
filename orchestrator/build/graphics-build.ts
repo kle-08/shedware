@@ -28,6 +28,25 @@ export const isGraphicsDir = (dir: string): boolean => {
   }
 };
 
+/**
+ * Why this worktree must not be built as it is, or null: its manifest says another KIND of app than the build
+ * was started for. The build agent may edit manifest.toml, and two things are decided from two places: what
+ * the app may hold and who must sign it from the spec (bundle.ts capsOf), how it is built and installed from
+ * the manifest's tier. An agent that changed the tier on a modify (graphics to view, with a network grant; or
+ * view to graphics) got a build one side took for a graphics app and the other for a component: sensitive
+ * capabilities installed under the agent's signature alone, or an app turned into one that runs its own code
+ * without the owner being told. The kind of an app is set when it is created and never changes.
+ * @param spec the build's spec (its `runtime`)
+ * @param dir the worktree
+ */
+export const kindChange = (spec: { runtime?: string }, dir: string): string | null => {
+  const wanted = spec?.runtime === "graphics";
+  if (isGraphicsDir(dir) === wanted) return null;
+  return wanted
+    ? `manifest.toml no longer says tier = "${GRAPHICS_TIER}". This app is a graphics app and stays one: restore that line, keep the code in ${GRAPHICS_SOURCE}, and do not turn it into another kind of app.`
+    : `manifest.toml says tier = "${GRAPHICS_TIER}", but this app is not a graphics app and cannot become one. Restore the tier it had and keep its code where it was.`;
+};
+
 /** Is this build artifact a graphics app's module (rather than a component or a packaged JavaScript app)? */
 export const isGraphicsPackage = (artifact: unknown): boolean => String(artifact).endsWith(".mjs");
 

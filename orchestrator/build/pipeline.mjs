@@ -30,6 +30,7 @@ import { runClaudeOnce } from "../llm/claude-once.ts";
 import { signAs, verifyWith, sha256sums, sha256hex } from "../security/keys.mjs";
 import { slugify, shortTitle, runAgentPrompt, mockBuilder, fixToolsFor, selfTestFor, resumableSession } from "./builder.mjs";
 import { graphicsCapsFix, graphicsRunFix, graphicsSourceFix } from "../prompts/build/graphics.ts";
+import { kindChange } from "./graphics-build.ts";
 import { throwIfCancelled, commitPoint, openAmendWindow, isCancelled } from "./build-control.mjs";
 import { widenedScopes, parseManifestCaps, connectorGrants, reservedDataTypesIn } from "../runtime/capabilities.mjs";
 import { contractProblems, declFromSchema } from "../data/contracts.ts";
@@ -360,7 +361,9 @@ export const buildVerify = async (
         ).catch(() => {});
         continue;
       }
-      const built = await buildWorktree(worktree, targetDir);
+      // The kind of app (a graphics app or not) is the spec's; a manifest that says otherwise is not built.
+      const kind = kindChange(spec, worktree);
+      const built = kind ? { ok: false, wasm: "", log: kind } : await buildWorktree(worktree, targetDir);
       let fix = "";
       if (!built.ok) {
         lastErr = "build failed: " + cargoErrorSummary(built.log);
@@ -536,6 +539,8 @@ export const buildVerify = async (
 const roundBuild = async (spec, worktree, targetDir) => {
   if (!isPlainFile(join(worktree, "manifest.toml"))) return { ok: false, error: t("build.manifestNotPlain") };
   spec.capabilities = parseManifestCaps(readFileSync(join(worktree, "manifest.toml"), "utf8"));
+  const kind = kindChange(spec, worktree); // as in buildVerify: a polish round may not change the kind of app either
+  if (kind) return { ok: false, error: "build: " + kind };
   const built = await buildWorktree(worktree, targetDir);
   if (!built.ok) return { ok: false, error: "build: " + cargoErrorSummary(built.log) };
   const imp = await verifyImports(built.wasm, spec.capabilities);

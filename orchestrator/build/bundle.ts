@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 import { t, REGISTRY } from "../build/env.ts";
 import { gainedSensitive } from "../runtime/capabilities.mjs";
 import { graphicsCaps } from "./graphics-tier.ts";
-import { GRAPHICS_SOURCE, isGraphicsPackage } from "./graphics-build.ts";
+import { GRAPHICS_SOURCE, isGraphicsPackage, kindChange } from "./graphics-build.ts";
 
 // Stored caps carry the quantity flag too so later modifies preserve it; the
 // capability fields themselves come from the registry (capabilities.mjs).
@@ -64,6 +64,9 @@ export const bundleFiles = (bundleDir: any) => {
 };
 
 export const assembleBundle = (spec: any, wasm: any, worktree: any, webDir: any) => {
+  // Checked again where the bundle is made: what is signed must be the kind of app the spec says (kindChange).
+  const kind = kindChange(spec, worktree);
+  if (kind) throw new Error(`the app's kind changed during the build; it was not assembled (${kind})`);
   const dir = join(REGISTRY, spec.id, spec.version);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
