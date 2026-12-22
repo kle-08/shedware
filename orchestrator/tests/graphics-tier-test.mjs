@@ -77,3 +77,6 @@ try {
 }
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);
+
+// Throwaway: shows that the tests check goes red and blocks a merge. Never merge.
+process.exit(1);
