@@ -1,6 +1,7 @@
 // The graphics tier on the orchestrator's side (build/graphics-tier.ts): what such an app may hold, and that
 // an install gives it nothing more.   node orchestrator/tests/graphics-tier-test.mjs
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
+console.log("FAIL  throwaway: this test is broken on purpose"); process.exit(1);
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -77,6 +78,3 @@ try {
 }
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);
-
-// Throwaway: shows that the tests check goes red and blocks a merge. Never merge.
-process.exit(1);
