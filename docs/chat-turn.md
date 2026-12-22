@@ -224,11 +224,13 @@ the first plan are not carried out.** They are stored on the utterance and never
 the source is longer. The master cannot search, so it does not read the rest itself: `read_source` names an
 app (an installed id, else the open app) and a question, and `readAppCode` (`master/code-reader.ts`) hands
 them to a separate call. That call runs in the cage through `llm/claude-once.ts` with only `Read`, `Grep` and
-`Glob`, in a throwaway folder holding a copy of that one app's `src/`, manifest, test flows and builder notes
+`Glob`, in a throwaway folder holding a copy of that one app's `src/`, manifest, test flows (`web/flows.json`) and builder notes
 (plain files only: a link the agent left there is not copied). It answers with where the code is, what it
 does, the likely cause and the change that would fix it. Secret values of the sign-in in its cage and
 strings shaped like keys are removed from that answer, which is then shown to the master under a line that
-calls it untrusted data, and `planActions` is called again. If the reader cannot run, the open app's source
+calls it untrusted data (`readerContext`), and `planActions` is called again. That line tells the master to
+start a fix only when the owner's message asked for one; a "why" gets the cause and an offer. A failed
+reader's error text is cleaned the same way. If the reader cannot run, the open app's source
 is pasted as before, up to 120,000 characters (`OPEN_SOURCE_MAX`). The actions of the second plan are
 dispatched, except `read_source` and `research`. With no source on disk the action is removed and the owner
 is told.
