@@ -9,7 +9,7 @@ import { frameDoc, launchApp, newAppFrame, syncedStorage } from "../sandbox.js";
 import { writeKv } from "../store.js";
 import { getLang } from "../lang.js";
 import { graphicsRefusal } from "../bridge-guard.js";
-import { GRAPHICS_ENTRY, collectModules } from "./modules.js";
+import { GRAPHICS_ENTRY, THREE_VERSION, collectModules } from "./modules.js";
 
 const HERE = new URL(".", import.meta.url);
 const VENDOR = new URL("../../vendor/three/", import.meta.url);
@@ -39,7 +39,8 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
     textOf(new URL(GRAPHICS_ENTRY + q, baseUrl)),
     storageGranted ? syncedStorage(manifest, handlers) : {},
   ]);
-  const graph = await collectModules(appSource, (path) => textOf(new URL(path, VENDOR)));
+  // The version in the address: the service worker keeps these files across shell releases (sw.js, VENDOR).
+  const graph = await collectModules(appSource, (path) => textOf(new URL(`${path}?v=${THREE_VERSION}`, VENDOR)));
 
   const iframe = newAppFrame(frameDoc(), true);
   (handlers.mount || document.body).append(iframe);
@@ -49,6 +50,10 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
     if (win) win.postMessage(m, "*");
   };
   const refusedKinds = new Set();
+  // Whether the shell wants this app to wait. Kept here because the shell may say so before the frame can
+  // hear it: the frame's boot script takes no message until it has loaded the page host, so a pause sent to a
+  // window that was just opened behind another one was lost, and both drew. It travels with the load message.
+  let held = false;
 
   const onMessage = (e) => {
     if (e.source !== target()) return;
@@ -64,7 +69,7 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
     switch (m.type) {
       case "ready":
         // `sdkSource` is the name the boot script imports; for this tier it is the page host, not the SDK.
-        send({ type: "load", sdkSource: hostSource, workerSource, ...graph, storage, storageGranted, lang: getLang() });
+        send({ type: "load", sdkSource: hostSource, workerSource, ...graph, storage, storageGranted, held, lang: getLang() });
         break;
       case "launched":
         handlers.onLaunched && handlers.onLaunched();
@@ -95,8 +100,14 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
     sendEvent() {},
     async refreshData() {},
     setTheme() {},
-    pause: () => send({ type: "gfx-pause" }),
-    resume: () => send({ type: "gfx-resume" }),
+    pause: () => {
+      held = true;
+      send({ type: "gfx-pause" });
+    },
+    resume: () => {
+      held = false;
+      send({ type: "gfx-resume" });
+    },
     destroy() {
       window.removeEventListener("message", onMessage);
       iframe.remove();

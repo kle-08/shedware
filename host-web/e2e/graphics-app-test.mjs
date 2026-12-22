@@ -99,29 +99,34 @@ try {
   await page.locator(".rail .wsitem").first().waitFor({ timeout: 15000 });
 
   // Launch it the way the shell does (the kernel's launchApp), into a mount of our own.
-  const launch = () =>
-    page.evaluate(async (id) => {
-      const { launchByTier } = await import("/js/graphics/launch.js");
-      const m = await (await fetch(`/apps/${id}/manifest.json`)).json();
-      document.getElementById("vm")?.remove();
-      const mount = document.createElement("div");
-      mount.id = "vm";
-      mount.style.cssText = "position:fixed;left:60px;top:60px;width:640px;height:400px;z-index:99999;background:#fff";
-      document.body.append(mount);
-      window.__g = { logs: [], errors: [], launched: false, fps: [] };
-      window.__h = await launchByTier(
-        m,
-        new URL(`/apps/${id}/`, location.href),
-        {
-          mount,
-          onLaunched: () => (window.__g.launched = true),
-          onError: (msg, kind) => window.__g.errors.push(kind + ": " + msg),
-          onLog: (l) => window.__g.logs.push(String(l.message)),
-          onStats: (s) => window.__g.fps.push(s.fps),
-        },
-        "",
-      );
-    }, FIXTURE_GFX_APP.id);
+  const launch = (pauseAtOnce = false) =>
+    page.evaluate(
+      async ([id, pauseAtOnce]) => {
+        const { launchByTier } = await import("/js/graphics/launch.js");
+        const m = await (await fetch(`/apps/${id}/manifest.json`)).json();
+        document.getElementById("vm")?.remove();
+        const mount = document.createElement("div");
+        mount.id = "vm";
+        mount.style.cssText = "position:fixed;left:60px;top:60px;width:640px;height:400px;z-index:99999;background:#fff";
+        document.body.append(mount);
+        window.__g = { logs: [], errors: [], launched: false, fps: [] };
+        window.__h = await launchByTier(
+          m,
+          new URL(`/apps/${id}/`, location.href),
+          {
+            mount,
+            onLaunched: () => (window.__g.launched = true),
+            onError: (msg, kind) => window.__g.errors.push(kind + ": " + msg),
+            onLog: (l) => window.__g.logs.push(String(l.message)),
+            onStats: (s) => window.__g.fps.push(s.fps),
+          },
+          "",
+        );
+        // As the shell does for a window opened behind another graphics app: at once, before the frame is ready.
+        if (pauseAtOnce) window.__h.pause();
+      },
+      [FIXTURE_GFX_APP.id, pauseAtOnce],
+    );
   const state = () => page.evaluate(() => window.__g);
   const until = async (test, ms = 8000) => {
     for (let waited = 0; waited < ms; waited += 150) {
@@ -167,12 +172,24 @@ try {
   await sleep(600);
   let colour = await cornerColour();
   ok(colour[0] > 200 && colour[1] > 80 && colour[2] < 80, "it draws: the canvas shows the scene's orange background", colour.join(","));
-  await page.mouse.click(60 + 320, 60 + 200);
-  s = await until((x) => x.logs.some((l) => l.startsWith("gfx press ")));
+  // A click that comes right after the screenshot above is sometimes not delivered to the frame by the headless
+  // browser: about 2 runs of 5 on a busy machine, with and without the app's code changed, and 0 of 6 when the
+  // click waits two seconds. Later clicks in the same run arrive. Why is not known; whether an owner's first
+  // click on a window that just opened can be lost the same way was not measured. So the click is repeated,
+  // and a repeat is printed: it is not hidden.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await page.mouse.click(60 + 320, 60 + 200);
+    s = await until((x) => x.logs.some((l) => l.startsWith("gfx press ")), 2500);
+    if (s.logs.some((l) => l.startsWith("gfx press "))) break;
+    console.log(`note  click ${attempt} did not reach the app; clicking again`);
+  }
   ok(
     s.logs.includes("gfx press 320,200"),
     "a press reaches the app, at the place it was made",
-    s.logs.filter((l) => l.startsWith("gfx press")).join(),
+    `logs: ${s.logs.join(" | ")} · errors: ${s.errors.join(" | ")} · at the point: ${await page.evaluate(() => {
+      const e = document.elementFromPoint(380, 260);
+      return e ? `${e.tagName}#${e.id}.${e.className} in ${e.parentElement?.id || e.parentElement?.className}` : "nothing";
+    })}`,
   );
   await sleep(500);
   colour = await cornerColour();
@@ -241,6 +258,100 @@ try {
     s.errors.join(" | "),
   );
   ok(ticks >= 10, "the shell kept answering all the while", `${ticks} answers`);
+
+  // …and one that hangs while it keeps posting: only an answer to a ping shows that its event loop is alive.
+  await launch();
+  await until((x) => x.launched);
+  await page.mouse.click(60 + 100, 60 + 100);
+  await until((x) => x.logs.some((l) => l.startsWith("gfx press ")));
+  await page.keyboard.press("l");
+  s = await until((x) => x.errors.length > 0, 16000);
+  ok(
+    s.logs.includes("gfx spinning") && s.errors.some((e) => /^launch-error: stopped: the app did not answer/.test(e)),
+    "an app that hangs while it keeps logging is ended too",
+    `${s.logs.filter((l) => l === "gfx spinning").length} lines, errors: ${s.errors.join(" | ")}`,
+  );
+
+  // A burst of storage writes: none may be lost (the page bounds how many it passes on a second).
+  await launch();
+  await until((x) => x.launched);
+  await page.mouse.click(60 + 100, 60 + 100);
+  await until((x) => x.logs.some((l) => l.startsWith("gfx press ")));
+  await page.keyboard.press("b");
+  await until((x) => x.logs.includes("gfx burst written"));
+  await sleep(7000); // forty-one keys at eight a second
+  s = await state();
+  ok(
+    !s.logs.some((l) => /dropped/.test(l)),
+    "a burst of storage writes makes the frame's page drop nothing",
+    s.logs.filter((l) => /dropped/.test(l)).join(),
+  );
+  await page.evaluate(() => window.__h.destroy());
+  await launch();
+  s = await until((x) => x.logs.some((l) => l.startsWith("gfx burst kept ")));
+  ok(
+    s.logs.includes("gfx burst kept 40 keys, burst-0=last, flood=n200"),
+    "every key of the burst is there when the app is opened again, each with its last value",
+    s.logs.filter((l) => l.startsWith("gfx burst")).join(),
+  );
+
+  // An app that logs an object with no prototype, then throws on every frame.
+  await launch();
+  await until((x) => x.launched);
+  await page.mouse.click(60 + 100, 60 + 100);
+  await until((x) => x.logs.some((l) => l.startsWith("gfx press ")));
+  await page.keyboard.press("e");
+  await sleep(4000);
+  s = await state();
+  ok(
+    s.logs.includes("gfx logged odd"),
+    "logging an object with no prototype does not throw in the app's own code",
+    s.errors.slice(0, 2).join(" | "),
+  );
+  const booms = s.errors.filter((e) => /gfx boom/.test(e)).length;
+  ok(
+    booms >= 2 && booms <= 12,
+    "an error on every frame reaches the shell a few times a second, not on every frame",
+    `${booms} reports in 4 s`,
+  );
+
+  // A pause sent before the frame is ready (a window opened behind another graphics app) must not be lost.
+  await launch(true);
+  s = await until((x) => x.logs.some((l) => l.startsWith("gfx runs ")));
+  ok(
+    s.logs.some((l) => /^gfx runs \d+ \(starts paused\)$/.test(l)),
+    "an app paused before its frame was ready starts paused",
+    s.logs.join(" | "),
+  );
+  await sleep(4500);
+  s = await state();
+  ok(s.fps.length > 0 && s.fps.every((f) => f === 0), "…and draws no frame until it is told to", s.fps.join());
+  await page.evaluate(() => window.__h.resume());
+  await page.evaluate(() => (window.__g.fps = []));
+  await sleep(4500);
+  s = await state();
+  ok(
+    s.fps.some((f) => f > 0),
+    "…then draws when resumed",
+    s.fps.join(),
+  );
+
+  // A loop the app stops while it is paused stays stopped when it is resumed.
+  await launch();
+  await until((x) => x.launched);
+  await page.mouse.click(60 + 100, 60 + 100);
+  await until((x) => x.logs.some((l) => l.startsWith("gfx press ")));
+  await page.keyboard.press("c");
+  await until((x) => x.logs.includes("gfx will stop when paused"));
+  await page.evaluate(() => window.__h.pause());
+  await until((x) => x.logs.includes("gfx loop stopped"));
+  await page.evaluate(() => window.__h.resume());
+  await until((x) => x.logs.includes("gfx resumed"));
+  await sleep(2200);
+  await page.evaluate(() => (window.__g.fps = []));
+  await sleep(4500);
+  s = await state();
+  ok(s.fps.length > 0 && s.fps.every((f) => f === 0), "a loop the app stopped while paused does not run again on resume", s.fps.join());
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
   ok(false, "exception", String(e).split("\n")[0]);

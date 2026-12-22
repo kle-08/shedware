@@ -9,12 +9,18 @@
 /** A canvas is at most this many pixels on a side, and at most this many device pixels per CSS pixel. */
 const MAX_SIDE = 4096;
 const MAX_DPR = 2;
-/** A worker that has not answered a ping for this long is ended. Linking and compiling shaders can hold a
- *  worker for seconds on a slow device, so the limit is generous. */
-const SILENT_MS = 10000;
-/** At most this many messages a second go on to the shell; the rest are dropped and counted. */
+/** A worker that leaves this many pings in a row unanswered is ended. A ping goes out every second while the
+ *  page's timers run, so this is ten seconds: linking and compiling shaders can hold a worker for seconds on a
+ *  slow device. Counted in pings, not in time, and only a pong counts as an answer (see the watchdog below). */
+const MISSED_PINGS = 10;
+/** At most this many messages a second go on to the shell; the rest are dropped and counted. Storage writes
+ *  have a count of their own, above the rate the worker's own code sends them at (graphics/worker.js holds
+ *  the rest back, so none is lost): it is reached only by an app that posts writes around that code. */
 const RELAY_PER_SEC = 60;
-const WRITES_PER_SEC = 10;
+const WRITES_PER_SEC = 20;
+/** Error reports have the smallest count: each one the shell gets becomes a request to the orchestrator, and
+ *  an app whose every frame throws raises sixty a second. */
+const ERRORS_PER_SEC = 2;
 /** What a worker may tell the shell. Anything else stays here. */
 const RELAYED = new Set(["launched", "launch-error", "app-error", "log", "storage-write", "gfx-stats"]);
 
@@ -35,7 +41,7 @@ const MODS = ["ctrlKey", "shiftKey", "altKey", "metaKey"];
 const pick = (e, keys) => Object.fromEntries(keys.map((k) => [k, e[k]]));
 
 /**
- * @param {Object} d the shell's load message: workerSource, modules, deps, entry, storage, storageGranted, lang
+ * @param {Object} d the shell's load message: workerSource, modules, deps, entry, storage, storageGranted, held, lang
  * @param {(m: Object, transfer?: Transferable[]) => void} post sends a message to the shell
  * @returns {Promise<(m: Object) => void>} takes the shell's later messages
  */
@@ -58,9 +64,11 @@ export const start = async (d, post) => {
   const worker = new Worker(URL.createObjectURL(new Blob([d.workerSource], { type: "text/javascript" })));
 
   let ended = false;
-  let lastAnswer = Date.now();
+  let waitingForPong = false;
+  let missed = 0;
   let relayed = 0;
   let writes = 0;
+  let errorsSent = 0;
   let dropped = 0;
   const end = (message) => {
     if (ended) return;
@@ -69,26 +77,47 @@ export const start = async (d, post) => {
     clearInterval(watch);
     if (message) post({ type: "launch-error", message });
   };
-  worker.onmessage = (e) => {
-    const m = e.data || {};
-    lastAnswer = Date.now();
-    if (m.type === "pong" || ended) return;
-    if (!RELAYED.has(m.type) || relayed >= RELAY_PER_SEC || (m.type === "storage-write" && ++writes > WRITES_PER_SEC)) {
+  /** Pass a message on to the shell, within this second's counts. Everything the shell hears goes through here. */
+  const relay = (m) => {
+    if (ended) return;
+    const isWrite = m.type === "storage-write";
+    const isError = m.type === "app-error";
+    const full = isWrite ? writes >= WRITES_PER_SEC : isError ? errorsSent >= ERRORS_PER_SEC : relayed >= RELAY_PER_SEC;
+    if (!RELAYED.has(m.type) || full) {
       dropped++;
       return;
     }
-    relayed++;
+    if (isWrite) writes++;
+    else if (isError) errorsSent++;
+    else relayed++;
     post(m);
   };
-  worker.onerror = (e) => post({ type: "app-error", message: String(e.message || "the app's worker failed").slice(0, 4000) });
+  worker.onmessage = (e) => {
+    const m = e.data || {};
+    if (m.type === "pong") {
+      waitingForPong = false;
+      missed = 0;
+      return;
+    }
+    relay(m);
+  };
+  // What the worker's own code did not catch (a script that does not parse): the same way, with the same counts.
+  worker.onerror = (e) => relay({ type: "app-error", message: String(e.message || "the app's worker failed").slice(0, 4000) });
   const watch = setInterval(() => {
     relayed = 0;
     writes = 0;
+    errorsSent = 0;
     if (dropped) {
       post({ type: "log", level: "warn", message: `${dropped} message(s) from the app were dropped (too many, or not allowed)` });
       dropped = 0;
     }
-    if (Date.now() - lastAnswer > SILENT_MS) return end(`stopped: the app did not answer for ${Math.round(SILENT_MS / 1000)} s`);
+    // The watchdog. Is the worker's event loop alive? Only a pong says so: a worker stuck in a loop can still
+    // post (a log line on every pass), and that used to count as an answer, so such a worker was never ended.
+    // And it is counted in pings left unanswered, not in time since the last answer: when this page's timers
+    // are held back (a tab hidden for minutes, a laptop asleep), the time between two ticks says nothing about
+    // the worker, and a healthy one used to be ended on the first tick after the pause.
+    if (waitingForPong && ++missed >= MISSED_PINGS) return end(`stopped: the app did not answer ${MISSED_PINGS} checks in a row`);
+    waitingForPong = true;
     worker.postMessage({ type: "ping" });
   }, 1000);
 
@@ -143,9 +172,11 @@ export const start = async (d, post) => {
   addEventListener("resize", () => !ended && worker.postMessage({ type: "resize", env: dims() }));
 
   // Paused when the page is hidden, or when the shell says so (a window behind another graphics app).
+  // `d.held`: what the shell wanted when it sent the app (a window opened behind another graphics app).
   let hidden = document.hidden;
-  let held = false;
+  let held = !!d.held;
   const sync = () => !ended && worker.postMessage({ type: hidden || held ? "pause" : "resume" });
+  if (hidden || held) sync(); // before the app's first frame: the worker takes this ahead of starting the app
   document.addEventListener("visibilitychange", () => {
     hidden = document.hidden;
     sync();

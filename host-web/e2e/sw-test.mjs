@@ -42,5 +42,22 @@ ok(
 ok(!sw.includes("addAll("), "the install does not depend on every file being fetchable (no addAll)");
 ok(/trim\(BLOBS, BLOBS_MAX\)/.test(sw) && /trim\(APPS, APPS_MAX\)/.test(sw), "the blob and app caches are capped");
 ok(!/8790/.test(sw), "the orchestrator is not recognised by a hardcoded port");
+// three.js for graphics apps is fetched at every launch. In the versioned shell cache it was gone after each
+// shell release, so a graphics app could not be opened offline until it had been opened online again.
+ok(
+  /const VENDOR = "pai-vendor";/.test(sw) && /new Set\(\[SHELL, APPS, BLOBS, VENDOR\]\)/.test(sw) && !/^pai-(os|shell)-/.test("pai-vendor"),
+  "the copy of three.js has a cache of its own, which a shell release does not delete",
+);
+ok(
+  /const isVendor = sameOrigin && url\.pathname\.includes\("\/vendor\/"\);/.test(sw) &&
+    /const isShell = sameOrigin && !url\.pathname\.includes\("\/apps\/"\) && !isVendor;/.test(sw) &&
+    /isVendor \? VENDOR/.test(sw),
+  "…and is served from it first (not network-first like the shell's own files)",
+);
+const launchJs = readFileSync(join(ROOT, "js", "graphics", "launch.js"), "utf8");
+ok(
+  /\?v=\$\{THREE_VERSION\}/.test(launchJs),
+  "each of its files is asked for with the three.js version in the address, so a kept copy cannot be stale",
+);
 console.log(`${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);

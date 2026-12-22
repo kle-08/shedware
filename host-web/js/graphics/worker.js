@@ -12,20 +12,39 @@
   const text = (v, max) => String(v).slice(0, max);
   const KEY_MAX = 1024;
   const VALUE_MAX = 64 * 1024;
+  /** Storage writes go to the page at this rate at most, after a first burst of the same size (see makeStorage). */
+  const WRITES_A_SECOND = 8;
+  /** The most keys that may wait to be sent. */
+  const WAITING_KEYS_MAX = 2000;
 
-  self.addEventListener("error", (e) => tell({ type: "app-error", message: text(e.message || e.error || "error", 4000) }));
+  // An uncaught error is reported once, from here. Left as it is, the browser fires it again on the Worker
+  // object in the page (graphics/host.js), and the same error was reported twice.
+  self.addEventListener("error", (e) => {
+    e.preventDefault();
+    tell({ type: "app-error", message: text(e.message || e.error || "error", 4000) });
+  });
   self.addEventListener("unhandledrejection", (e) =>
     tell({ type: "app-error", message: text((e.reason && (e.reason.stack || e.reason.message)) || e.reason || "rejected", 4000) }),
   );
+  /** One console argument as text. Never throws: String() does on an object with no prototype (a dictionary
+   *  made with Object.create(null), a module namespace), and a console call must not fail in the app's code. */
+  const shown = (x) => {
+    if (typeof x === "string") return x;
+    try {
+      return String(x);
+    } catch {
+      return Object.prototype.toString.call(x);
+    }
+  };
   for (const level of ["log", "info", "warn", "error"]) {
     const native = console[level].bind(console);
     console[level] = (...a) => {
       native(...a);
-      tell({
-        type: "log",
-        level: level === "log" ? "info" : level,
-        message: text(a.map((x) => (typeof x === "string" ? x : String(x))).join(" "), 8192),
-      });
+      try {
+        tell({ type: "log", level: level === "log" ? "info" : level, message: text(a.map(shown).join(" "), 8192) });
+      } catch {
+        /* the line could not be passed on: the app's own call still returns */
+      }
     };
   }
 
@@ -74,18 +93,34 @@
   // Cooperative: an app that reaches for the prototype's own requestAnimationFrame is not held. The page ends
   // a worker it must stop (graphics/host.js); a hidden window gets no frames from the browser either.
   const nativeFrame = self.requestAnimationFrame.bind(self);
+  const nativeCancel = self.cancelAnimationFrame.bind(self);
   let paused = false;
-  let waiting = [];
   let frames = 0;
+  // A frame asked for during a pause gets an id of its own (negative: the browser's are positive), so that it
+  // can be cancelled like any other. It used to get 0, which cancels nothing: a loop the app stopped while it
+  // was paused (three.js does this in setAnimationLoop(null)) ran again on resume.
+  let waiting = new Map(); // id → callback, while paused
+  const moved = new Map(); // id given during a pause → the browser's id once resumed
+  let nextWaitingId = -1;
   self.requestAnimationFrame = (fn) => {
     if (paused) {
-      waiting.push(fn);
-      return 0;
+      const id = nextWaitingId--;
+      waiting.set(id, fn);
+      return id;
     }
     return nativeFrame((t) => {
       frames++;
       fn(t);
     });
+  };
+  self.cancelAnimationFrame = (id) => {
+    if (waiting.delete(id)) return;
+    if (moved.has(id)) {
+      nativeCancel(moved.get(id));
+      moved.delete(id);
+      return;
+    }
+    nativeCancel(id);
   };
   setInterval(() => {
     tell({ type: "gfx-stats", fps: Math.round(frames / 2) });
@@ -111,6 +146,24 @@
       if (v instanceof Uint8Array) kept.set(k, dec.decode(v));
       else if (typeof v === "string") kept.set(k, v);
     }
+    // No write is dropped. The page passes on a bounded number of writes a second (graphics/host.js), and a
+    // write it dropped was lost for good while get() here went on answering with the new value. So writes
+    // wait HERE, one entry per key holding its latest value, and leave at a rate the page always accepts: a
+    // burst of WRITES_A_SECOND, then that many a second. A game that saves on every frame sends its last value.
+    const waiting = new Map();
+    let tokens = WRITES_A_SECOND;
+    const drain = () => {
+      for (const [k, bytes] of waiting) {
+        if (tokens <= 0) return;
+        tokens--;
+        waiting.delete(k);
+        tell({ type: "storage-write", key: k, value: bytes });
+      }
+    };
+    setInterval(() => {
+      tokens = Math.min(WRITES_A_SECOND, tokens + 1);
+      drain();
+    }, 1000 / WRITES_A_SECOND);
     return {
       get: (key) => (kept.has(String(key)) ? kept.get(String(key)) : null),
       set: (key, value) => {
@@ -119,9 +172,11 @@
         const bytes = value === null || value === undefined ? null : enc.encode(String(value));
         if (!k || k.length > KEY_MAX) throw new Error("storage key: 1 to 1024 characters");
         if (bytes && bytes.byteLength > VALUE_MAX) throw new Error("storage value: at most 64 KB");
+        if (!waiting.has(k) && waiting.size >= WAITING_KEYS_MAX) throw new Error("too many storage keys are waiting to be saved");
         if (bytes) kept.set(k, String(value));
         else kept.delete(k);
-        tell({ type: "storage-write", key: k, value: bytes });
+        waiting.set(k, bytes);
+        drain();
       },
     };
   };
@@ -226,8 +281,16 @@
       self.document.hidden = false;
       self.document.visibilityState = "visible";
       const held = waiting;
-      waiting = [];
-      for (const fn of held) self.requestAnimationFrame(fn);
+      waiting = new Map();
+      for (const [id, fn] of held)
+        moved.set(
+          id,
+          nativeFrame((t) => {
+            moved.delete(id);
+            frames++;
+            fn(t);
+          }),
+        );
       fire("resume");
       return deliver("visibilitychange", {});
     }

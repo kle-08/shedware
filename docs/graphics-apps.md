@@ -72,8 +72,10 @@ Code written for a page mostly runs as it is: `window` is the worker's global an
 element throws with a message that says to draw on the canvas: there is no HTML to put over the scene.
 
 **Limits.** The canvas is at most 4096 pixels on a side and 2 device pixels per CSS pixel. A worker that has
-not answered for 10 seconds is ended and the window says so. The page passes on at most 60 messages a second
-and 10 storage writes a second; the rest are dropped and counted. A graphics app opens as a window only, never
+left ten checks in a row unanswered is ended and the window says so (a check goes out every second; only an
+answer to it counts, not a log line). The page passes on at most 60 messages a second, 2 error reports and 20
+storage writes; what is over is dropped and counted, except storage writes: the worker holds those back, one
+per key with its latest value, and sends eight a second, so none is lost. A graphics app opens as a window only, never
 as a home tile. Of the graphics windows that are open, the one in front draws and the others are told to
 wait; a hidden or minimised one waits too.
 

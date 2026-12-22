@@ -1,7 +1,16 @@
 // Pure tests for the graphics tier's shell modules (js/graphics/, bridge-guard.js graphicsRefusal): what an
 // app may import, that the copy of three.js under vendor/ holds all of it, which messages its frame may send,
 // and which graphics window draws.   node host-web/e2e/graphics-pure-test.mjs
-import { ADDONS, ADDON_DIR, APP_MODULE, THREE_ENTRY, collectModules, importsOf, resolveImport } from "../js/graphics/modules.js";
+import {
+  ADDONS,
+  ADDON_DIR,
+  APP_MODULE,
+  THREE_ENTRY,
+  THREE_VERSION,
+  collectModules,
+  importsOf,
+  resolveImport,
+} from "../js/graphics/modules.js";
 import { settleGraphics } from "../js/graphics/running.js";
 import { bridgeRefusal, graphicsRefusal } from "../js/bridge-guard.js";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -96,6 +105,11 @@ if (typeof allOf === "object") {
   ok(
     existsSync(join(VENDOR, "LICENSE")) && /^\d+\.\d+\.\d+\s*$/.test(readFileSync(join(VENDOR, "VERSION"), "utf8")),
     "…with its licence and its version",
+  );
+  ok(
+    readFileSync(join(VENDOR, "VERSION"), "utf8").trim() === THREE_VERSION,
+    "the version the shell puts in each file's address is the version that is vendored",
+    THREE_VERSION,
   );
   ok(
     Object.values(allOf.deps).every((list) => list.every(([, p]) => p in allOf.modules)),

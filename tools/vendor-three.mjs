@@ -6,7 +6,7 @@
 // What is copied: the module build, the add-ons listed in host-web/js/graphics/modules.js, everything those
 // import, the licence, and a VERSION file. Nothing else of the package is shipped. Run it again to update;
 // an update changes what every graphics app runs on.
-import { ADDONS, ADDON_DIR, THREE_ENTRY, importsOf, resolveImport } from "../host-web/js/graphics/modules.js";
+import { ADDONS, ADDON_DIR, THREE_ENTRY, THREE_VERSION, importsOf, resolveImport } from "../host-web/js/graphics/modules.js";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,12 @@ if (!from || !existsSync(join(from, "package.json"))) {
 const pkg = JSON.parse(readFileSync(join(from, "package.json"), "utf8"));
 if (pkg.name !== "three") {
   console.error(`not a three package: ${pkg.name}`);
+  process.exit(2);
+}
+if (pkg.version !== THREE_VERSION) {
+  console.error(
+    `this package is three ${pkg.version}; host-web/js/graphics/modules.js says THREE_VERSION = "${THREE_VERSION}". Change it there first.`,
+  );
   process.exit(2);
 }
 const to = fileURLToPath(new URL("../host-web/vendor/three/", import.meta.url));

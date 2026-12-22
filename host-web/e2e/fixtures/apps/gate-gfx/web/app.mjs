@@ -54,7 +54,10 @@ export const start = (canvas, env) => {
 
   const runs = Number(env.storage.get("runs") || 0) + 1;
   env.storage.set("runs", String(runs));
-  console.log("gfx runs " + runs);
+  console.log(`gfx runs ${runs}${env.paused ? " (starts paused)" : ""}`);
+  // What a burst of writes in an earlier run left behind (key "b").
+  const burst = Array.from({ length: 40 }, (_, i) => env.storage.get("burst-" + i)).filter((v) => v !== null);
+  if (burst.length) console.log(`gfx burst kept ${burst.length} keys, burst-0=${env.storage.get("burst-0")}, flood=${env.storage.get("flood")}`);
 
   window.addEventListener("resize", () => {
     renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -68,7 +71,46 @@ export const start = (canvas, env) => {
   });
   window.addEventListener("keydown", (e) => {
     if (e.key === "x") tryToLeave();
+    if (e.key === "b") {
+      // A save all at once, as at the end of a game: forty keys, then one key written two hundred times.
+      for (let i = 0; i < 40; i++) env.storage.set("burst-" + i, "v" + i);
+      for (let i = 0; i <= 200; i++) env.storage.set("flood", "n" + i);
+      env.storage.set("burst-0", "last");
+      console.log("gfx burst written");
+    }
+    if (e.key === "e") {
+      // What page code logs without a thought, then a loop that throws on every frame.
+      console.log("gfx odd", Object.create(null), THREE);
+      console.log("gfx logged odd");
+      const boom = () => {
+        requestAnimationFrame(boom);
+        throw new Error("gfx boom");
+      };
+      boom();
+    }
     if (e.key === "h") for (;;) {} // the app hangs
+    // …or hangs while it keeps talking: a line every few milliseconds, and never back to its event loop.
+    if (e.key === "l")
+      for (;;) {
+        const t = performance.now();
+        while (performance.now() - t < 5);
+        console.log("gfx spinning");
+      }
+  });
+  // Key "c": the next time the app is paused, it stops its own loop shortly after (a game that ends while it waits).
+  let stopWhenPaused = false;
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "c") {
+      stopWhenPaused = true;
+      console.log("gfx will stop when paused");
+    }
+  });
+  env.on("pause", () => {
+    if (stopWhenPaused)
+      setTimeout(() => {
+        renderer.setAnimationLoop(null);
+        console.log("gfx loop stopped");
+      }, 300);
   });
   env.on("pause", () => console.log("gfx paused"));
   env.on("resume", () => console.log("gfx resumed"));

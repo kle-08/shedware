@@ -82,8 +82,8 @@ component's imports do not apply to it.
 | It can import only three.js and the listed add-ons | ✔ at build and in the shell | The build parses the module and refuses any other import, and `import()` (`build/graphics-check.ts`, `graphics-build-test`). In the shell, `host-web/js/graphics/modules.js` `resolveImport`: an import that is not allowed stops the launch, and the frame has no network to fetch another. `e2e/graphics-pure-test` |
 | A graphics app that was built works | ✘ | The build runs it once in headless Chrome and sees that it starts and draws more than a flat colour. Nothing plays it: wrong rules, a broken control or a slow scene pass |
 | A change or a repair keeps it a graphics app | ✔ | The spec of a modify and of a repair takes the tier from what is stored for the app, never from the request (`build/spec.ts`, `graphics-build-test`). Before this, a repair would have rebuilt an app of an unknown kind as a Rust view |
-| A graphics app that hangs is ended | ✔ | The frame's page ends a worker that has not answered for 10 seconds; the shell keeps running. `e2e/graphics-app-test` |
-| The number of messages it can send the shell is bounded | ◐ | 60 messages and 10 storage writes a second, kept by the OS's code on the frame's page (`host.js`), not by the shell |
+| A graphics app that hangs is ended | ✔ | The frame's page pings the worker every second and ends one that leaves ten pings in a row unanswered; only a pong counts, so a worker that hangs while it logs is ended too. The shell keeps running. `e2e/graphics-app-test` (a silent hang, and one that logs) |
+| The number of messages it can send the shell is bounded | ◐ | 60 messages, 2 error reports and 20 storage writes a second, kept by the OS's code on the frame's page (`host.js`), not by the shell. An uncaught error is reported once |
 | A paused graphics app stops drawing | ◐ | The frames it asks for are held back (`graphics/worker.js`). An app that calls the browser's own function from the prototype is not held: load on the machine, not a way out |
 | It cannot attack the browser through WebGL | ✘ | It talks to the GPU driver as any web page does. Accepted with the tier |
 
