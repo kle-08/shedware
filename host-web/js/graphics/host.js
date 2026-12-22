@@ -18,6 +18,9 @@ const MISSED_PINGS = 10;
  *  the rest back, so none is lost): it is reached only by an app that posts writes around that code. */
 const RELAY_PER_SEC = 60;
 const WRITES_PER_SEC = 20;
+/** Error reports have the smallest count: each one the shell gets becomes a request to the orchestrator, and
+ *  an app whose every frame throws raises sixty a second. */
+const ERRORS_PER_SEC = 2;
 /** What a worker may tell the shell. Anything else stays here. */
 const RELAYED = new Set(["launched", "launch-error", "app-error", "log", "storage-write", "gfx-stats"]);
 
@@ -65,6 +68,7 @@ export const start = async (d, post) => {
   let missed = 0;
   let relayed = 0;
   let writes = 0;
+  let errorsSent = 0;
   let dropped = 0;
   const end = (message) => {
     if (ended) return;
@@ -73,6 +77,21 @@ export const start = async (d, post) => {
     clearInterval(watch);
     if (message) post({ type: "launch-error", message });
   };
+  /** Pass a message on to the shell, within this second's counts. Everything the shell hears goes through here. */
+  const relay = (m) => {
+    if (ended) return;
+    const isWrite = m.type === "storage-write";
+    const isError = m.type === "app-error";
+    const full = isWrite ? writes >= WRITES_PER_SEC : isError ? errorsSent >= ERRORS_PER_SEC : relayed >= RELAY_PER_SEC;
+    if (!RELAYED.has(m.type) || full) {
+      dropped++;
+      return;
+    }
+    if (isWrite) writes++;
+    else if (isError) errorsSent++;
+    else relayed++;
+    post(m);
+  };
   worker.onmessage = (e) => {
     const m = e.data || {};
     if (m.type === "pong") {
@@ -80,20 +99,14 @@ export const start = async (d, post) => {
       missed = 0;
       return;
     }
-    if (ended) return;
-    const isWrite = m.type === "storage-write";
-    if (!RELAYED.has(m.type) || (isWrite ? writes >= WRITES_PER_SEC : relayed >= RELAY_PER_SEC)) {
-      dropped++;
-      return;
-    }
-    if (isWrite) writes++;
-    else relayed++;
-    post(m);
+    relay(m);
   };
-  worker.onerror = (e) => post({ type: "app-error", message: String(e.message || "the app's worker failed").slice(0, 4000) });
+  // What the worker's own code did not catch (a script that does not parse): the same way, with the same counts.
+  worker.onerror = (e) => relay({ type: "app-error", message: String(e.message || "the app's worker failed").slice(0, 4000) });
   const watch = setInterval(() => {
     relayed = 0;
     writes = 0;
+    errorsSent = 0;
     if (dropped) {
       post({ type: "log", level: "warn", message: `${dropped} message(s) from the app were dropped (too many, or not allowed)` });
       dropped = 0;

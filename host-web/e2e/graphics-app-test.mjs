@@ -277,6 +277,26 @@ try {
     "every key of the burst is there when the app is opened again, each with its last value",
     s.logs.filter((l) => l.startsWith("gfx burst")).join(),
   );
+
+  // An app that logs an object with no prototype, then throws on every frame.
+  await launch();
+  await until((x) => x.launched);
+  await page.mouse.click(60 + 100, 60 + 100);
+  await until((x) => x.logs.some((l) => l.startsWith("gfx press ")));
+  await page.keyboard.press("e");
+  await sleep(4000);
+  s = await state();
+  ok(
+    s.logs.includes("gfx logged odd"),
+    "logging an object with no prototype does not throw in the app's own code",
+    s.errors.slice(0, 2).join(" | "),
+  );
+  const booms = s.errors.filter((e) => /gfx boom/.test(e)).length;
+  ok(
+    booms >= 2 && booms <= 12,
+    "an error on every frame reaches the shell a few times a second, not on every frame",
+    `${booms} reports in 4 s`,
+  );
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
   ok(false, "exception", String(e).split("\n")[0]);

@@ -78,6 +78,16 @@ export const start = (canvas, env) => {
       env.storage.set("burst-0", "last");
       console.log("gfx burst written");
     }
+    if (e.key === "e") {
+      // What page code logs without a thought, then a loop that throws on every frame.
+      console.log("gfx odd", Object.create(null), THREE);
+      console.log("gfx logged odd");
+      const boom = () => {
+        requestAnimationFrame(boom);
+        throw new Error("gfx boom");
+      };
+      boom();
+    }
     if (e.key === "h") for (;;) {} // the app hangs
     // …or hangs while it keeps talking: a line every few milliseconds, and never back to its event loop.
     if (e.key === "l")

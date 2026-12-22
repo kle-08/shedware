@@ -17,19 +17,34 @@
   /** The most keys that may wait to be sent. */
   const WAITING_KEYS_MAX = 2000;
 
-  self.addEventListener("error", (e) => tell({ type: "app-error", message: text(e.message || e.error || "error", 4000) }));
+  // An uncaught error is reported once, from here. Left as it is, the browser fires it again on the Worker
+  // object in the page (graphics/host.js), and the same error was reported twice.
+  self.addEventListener("error", (e) => {
+    e.preventDefault();
+    tell({ type: "app-error", message: text(e.message || e.error || "error", 4000) });
+  });
   self.addEventListener("unhandledrejection", (e) =>
     tell({ type: "app-error", message: text((e.reason && (e.reason.stack || e.reason.message)) || e.reason || "rejected", 4000) }),
   );
+  /** One console argument as text. Never throws: String() does on an object with no prototype (a dictionary
+   *  made with Object.create(null), a module namespace), and a console call must not fail in the app's code. */
+  const shown = (x) => {
+    if (typeof x === "string") return x;
+    try {
+      return String(x);
+    } catch {
+      return Object.prototype.toString.call(x);
+    }
+  };
   for (const level of ["log", "info", "warn", "error"]) {
     const native = console[level].bind(console);
     console[level] = (...a) => {
       native(...a);
-      tell({
-        type: "log",
-        level: level === "log" ? "info" : level,
-        message: text(a.map((x) => (typeof x === "string" ? x : String(x))).join(" "), 8192),
-      });
+      try {
+        tell({ type: "log", level: level === "log" ? "info" : level, message: text(a.map(shown).join(" "), 8192) });
+      } catch {
+        /* the line could not be passed on: the app's own call still returns */
+      }
     };
   }
 
