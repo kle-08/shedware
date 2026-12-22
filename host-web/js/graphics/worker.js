@@ -12,6 +12,10 @@
   const text = (v, max) => String(v).slice(0, max);
   const KEY_MAX = 1024;
   const VALUE_MAX = 64 * 1024;
+  /** Storage writes go to the page at this rate at most, after a first burst of the same size (see makeStorage). */
+  const WRITES_A_SECOND = 8;
+  /** The most keys that may wait to be sent. */
+  const WAITING_KEYS_MAX = 2000;
 
   self.addEventListener("error", (e) => tell({ type: "app-error", message: text(e.message || e.error || "error", 4000) }));
   self.addEventListener("unhandledrejection", (e) =>
@@ -111,6 +115,24 @@
       if (v instanceof Uint8Array) kept.set(k, dec.decode(v));
       else if (typeof v === "string") kept.set(k, v);
     }
+    // No write is dropped. The page passes on a bounded number of writes a second (graphics/host.js), and a
+    // write it dropped was lost for good while get() here went on answering with the new value. So writes
+    // wait HERE, one entry per key holding its latest value, and leave at a rate the page always accepts: a
+    // burst of WRITES_A_SECOND, then that many a second. A game that saves on every frame sends its last value.
+    const waiting = new Map();
+    let tokens = WRITES_A_SECOND;
+    const drain = () => {
+      for (const [k, bytes] of waiting) {
+        if (tokens <= 0) return;
+        tokens--;
+        waiting.delete(k);
+        tell({ type: "storage-write", key: k, value: bytes });
+      }
+    };
+    setInterval(() => {
+      tokens = Math.min(WRITES_A_SECOND, tokens + 1);
+      drain();
+    }, 1000 / WRITES_A_SECOND);
     return {
       get: (key) => (kept.has(String(key)) ? kept.get(String(key)) : null),
       set: (key, value) => {
@@ -119,9 +141,11 @@
         const bytes = value === null || value === undefined ? null : enc.encode(String(value));
         if (!k || k.length > KEY_MAX) throw new Error("storage key: 1 to 1024 characters");
         if (bytes && bytes.byteLength > VALUE_MAX) throw new Error("storage value: at most 64 KB");
+        if (!waiting.has(k) && waiting.size >= WAITING_KEYS_MAX) throw new Error("too many storage keys are waiting to be saved");
         if (bytes) kept.set(k, String(value));
         else kept.delete(k);
-        tell({ type: "storage-write", key: k, value: bytes });
+        waiting.set(k, bytes);
+        drain();
       },
     };
   };

@@ -254,6 +254,29 @@ try {
     "an app that hangs while it keeps logging is ended too",
     `${s.logs.filter((l) => l === "gfx spinning").length} lines, errors: ${s.errors.join(" | ")}`,
   );
+
+  // A burst of storage writes: none may be lost (the page bounds how many it passes on a second).
+  await launch();
+  await until((x) => x.launched);
+  await page.mouse.click(60 + 100, 60 + 100);
+  await until((x) => x.logs.some((l) => l.startsWith("gfx press ")));
+  await page.keyboard.press("b");
+  await until((x) => x.logs.includes("gfx burst written"));
+  await sleep(7000); // forty-one keys at eight a second
+  s = await state();
+  ok(
+    !s.logs.some((l) => /dropped/.test(l)),
+    "a burst of storage writes makes the frame's page drop nothing",
+    s.logs.filter((l) => /dropped/.test(l)).join(),
+  );
+  await page.evaluate(() => window.__h.destroy());
+  await launch();
+  s = await until((x) => x.logs.some((l) => l.startsWith("gfx burst kept ")));
+  ok(
+    s.logs.includes("gfx burst kept 40 keys, burst-0=last, flood=n200"),
+    "every key of the burst is there when the app is opened again, each with its last value",
+    s.logs.filter((l) => l.startsWith("gfx burst")).join(),
+  );
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
   ok(false, "exception", String(e).split("\n")[0]);

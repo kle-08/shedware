@@ -13,9 +13,11 @@ const MAX_DPR = 2;
  *  page's timers run, so this is ten seconds: linking and compiling shaders can hold a worker for seconds on a
  *  slow device. Counted in pings, not in time, and only a pong counts as an answer (see the watchdog below). */
 const MISSED_PINGS = 10;
-/** At most this many messages a second go on to the shell; the rest are dropped and counted. */
+/** At most this many messages a second go on to the shell; the rest are dropped and counted. Storage writes
+ *  have a count of their own, above the rate the worker's own code sends them at (graphics/worker.js holds
+ *  the rest back, so none is lost): it is reached only by an app that posts writes around that code. */
 const RELAY_PER_SEC = 60;
-const WRITES_PER_SEC = 10;
+const WRITES_PER_SEC = 20;
 /** What a worker may tell the shell. Anything else stays here. */
 const RELAYED = new Set(["launched", "launch-error", "app-error", "log", "storage-write", "gfx-stats"]);
 
@@ -79,11 +81,13 @@ export const start = async (d, post) => {
       return;
     }
     if (ended) return;
-    if (!RELAYED.has(m.type) || relayed >= RELAY_PER_SEC || (m.type === "storage-write" && ++writes > WRITES_PER_SEC)) {
+    const isWrite = m.type === "storage-write";
+    if (!RELAYED.has(m.type) || (isWrite ? writes >= WRITES_PER_SEC : relayed >= RELAY_PER_SEC)) {
       dropped++;
       return;
     }
-    relayed++;
+    if (isWrite) writes++;
+    else relayed++;
     post(m);
   };
   worker.onerror = (e) => post({ type: "app-error", message: String(e.message || "the app's worker failed").slice(0, 4000) });
