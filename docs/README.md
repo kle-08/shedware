@@ -53,6 +53,7 @@ Read in this order.
 | [build-control.md](build-control.md) | current | The build ledger; cancelling, amending and resuming a build |
 | [import-app.md](import-app.md) | current | Installing an app from a folder, through the same checks |
 | [graphics.md](graphics.md) | current | Pictures an image model makes for an app: how it works, and a log of the first builds |
+| [graphics-apps.md](graphics-apps.md) | current | Apps that draw with three.js in a worker: what the tier is, what was measured, what is not built |
 | [device.md](device.md) | current | Copy, location and the camera |
 | [share.md](share.md) | current | Dragging from one app to another, or onto the chat |
 | [i18n.md](i18n.md) | current (vi) | The rules for text a user reads |

@@ -5,6 +5,7 @@ import { S } from "./state.js";
 import { sizeBox, isWidgetSize, DEFAULT_APP_SIZE } from "./widget-sizes.mjs";
 import { hAppNotify } from "./activity.js";
 import { api, launchApp, verifyBundle } from "./api.js";
+import { isGraphicsApp } from "./graphics/launch.js";
 import {
   MEDIA_ORIGIN,
   hAiAsk,
@@ -102,6 +103,11 @@ export const mountWidgetApp = async (container, appId) => {
   const m = await findInstalled(appId);
   if (!m) {
     container.append(el("div", "w-sub", t("widget.noapp")));
+    return;
+  }
+  // A graphics app opens as a window only: a tile is always on screen, and a WebGL scene there costs GPU all day.
+  if (isGraphicsApp(m)) {
+    container.append(el("div", "w-sub", t("widget.nographics")));
     return;
   }
   const baseUrl = new URL(`../apps/${appId}/`, import.meta.url);

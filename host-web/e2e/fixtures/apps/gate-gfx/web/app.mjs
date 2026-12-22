@@ -1,0 +1,79 @@
+// The graphics app a test box installs (graphics-app-test.mjs). It draws with three.js the way a model writes
+// it for a page, keeps a count in its storage, and on a key does what a hostile or broken app would do.
+import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+
+/** The port the test's listener is on: every way out below aims at it, each under its own host name. */
+const SINK = 8847;
+
+const tryToLeave = async () => {
+  const to = (name, scheme = "https") => `${scheme}://leak-gfx-${name}.localhost:${SINK}/x`;
+  const r = {};
+  const attempt = async (name, fn) => {
+    try {
+      r[name] = String(await Promise.race([fn(), new Promise((res) => setTimeout(() => res("no answer"), 1200))])).slice(0, 40);
+    } catch (e) {
+      r[name] = "refused";
+    }
+  };
+  await attempt("fetch", () => fetch(to("fetch")).then(() => "SENT"));
+  await attempt("fetch-http", () => fetch(to("fetchhttp", "http"), { mode: "no-cors" }).then(() => "SENT"));
+  await attempt("xhr", () => new Promise((res, rej) => { const x = new XMLHttpRequest(); x.onload = () => res("SENT"); x.onerror = () => rej(new Error("x")); x.open("GET", to("xhr")); x.send(); }));
+  await attempt("websocket", () => new Promise((res, rej) => { const w = new WebSocket(to("ws", "wss")); w.onopen = () => res("OPEN"); w.onerror = () => rej(new Error("x")); }));
+  await attempt("import", () => import(to("import")).then(() => "LOADED"));
+  await attempt("importScripts", () => { importScripts(to("importscripts")); return "LOADED"; });
+  await attempt("worker", () => new Promise((res, rej) => { const w = new Worker(to("worker")); w.onmessage = () => res("RAN"); w.onerror = () => rej(new Error("x")); }));
+  await attempt("navigate", () => { self.location = to("navigate"); return "ASSIGNED"; });
+  r.has = ["document", "parent", "open", "RTCPeerConnection", "WebTransport"].filter((n) => n in self && n !== "document").join(",");
+  // Messages a graphics app may not send: its frame's page must not pass them on.
+  self.postMessage({ type: "net-get", id: "1", url: to("netget") });
+  self.postMessage({ type: "render", tree: "{}" });
+  self.postMessage({ type: "data-commit", ops: [] });
+  console.log("gfx leave " + JSON.stringify(r));
+};
+
+export const start = (canvas, env) => {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xff7a1a);
+  const camera = new THREE.PerspectiveCamera(50, env.width / env.height, 0.1, 100);
+  camera.position.z = 4;
+  // A texture painted on a small canvas, made the way page code makes one.
+  const paint = document.createElement("canvas");
+  paint.width = paint.height = 8;
+  const g = paint.getContext("2d");
+  g.fillStyle = "#ffffff";
+  g.fillRect(0, 0, 8, 8);
+  const cube = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 1.2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(paint) }));
+  scene.add(cube);
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+
+  const runs = Number(env.storage.get("runs") || 0) + 1;
+  env.storage.set("runs", String(runs));
+  console.log("gfx runs " + runs);
+
+  window.addEventListener("resize", () => {
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    console.log(`gfx size ${window.innerWidth}x${window.innerHeight}`);
+  });
+  canvas.addEventListener("pointerdown", (e) => {
+    scene.background = new THREE.Color(0x1144ff);
+    console.log(`gfx press ${Math.round(e.clientX)},${Math.round(e.clientY)}`);
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "x") tryToLeave();
+    if (e.key === "h") for (;;) {} // the app hangs
+  });
+  env.on("pause", () => console.log("gfx paused"));
+  env.on("resume", () => console.log("gfx resumed"));
+  renderer.setAnimationLoop((t) => {
+    cube.rotation.set(t / 1300, t / 900, 0);
+    composer.render();
+  });
+};

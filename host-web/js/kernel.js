@@ -8,7 +8,8 @@
 // gesture (OS.confirm), the command surface + recovery living here, CSP connect-src — is
 // layered on top; signing is already funnelled through OS.sign / OS.confirm so a future
 // regenerable presentation can never forge owner actions.
-import { launchApp, launchPreview } from "./sandbox.js";
+import { launchPreview } from "./sandbox.js";
+import { launchByTier } from "./graphics/launch.js";
 import { verifyBundle } from "./verify.js";
 import { pairDevice, rePairDevice, deviceSign, setPairingPrompt } from "./device.js";
 import { ensureSession, sessionGate } from "./session.js"; // also wraps fetch for the orchestrator: load it before anything calls out
@@ -620,7 +621,7 @@ export const OS = {
   getShellState: () => fetch(`${ORCH_URL}/shell/state`).then((r) => r.json()),
   shellQuery: (filter) => api("/shell/query", { filter }),
   shellCommit: (ops) => api("/shell/commit", { ops }),
-  launchApp,
+  launchApp: launchByTier, // by the app's tier: a WebAssembly component, or a graphics app in a worker
   launchPreview,
   verifyBundle,
   pairDevice,

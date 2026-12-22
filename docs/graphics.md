@@ -275,6 +275,6 @@ What stands between an app here and either of them:
   operations) and the shell draws it. There is no node for a WebGL canvas and no drawing operation in 3D.
 - An app's JavaScript runs in a small engine with no DOM, no `window` and no imports other than the OS's
   own, so three.js cannot be loaded as it is.
-- Ways it could be done, none examined: a "scene" tier where the app describes a 3D scene as data
-  (primitives, positions, a camera) and the shell renders it with a library the shell ships; or app code
-  running in the frame with a WebGL context, which gives up most of what the sandbox is for.
+- Since 2026-12-21 there is a tier for this: the app's own JavaScript, with three.js, in a worker inside its
+  frame, holding no data. See [graphics-apps.md](graphics-apps.md). The other way that was weighed, a "scene"
+  tier where a WebAssembly app describes the scene as data and the shell renders it, was not built.

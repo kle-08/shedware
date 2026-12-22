@@ -414,6 +414,7 @@ export const I18N = {
   "model.saved": { vi: "Đã lưu model", en: "Models saved" },
   "mem.topic.general": { vi: "chung", en: "general" },
   "widget.noapp": { vi: "widget: không thấy app", en: "widget: app not found" },
+  "widget.nographics": { vi: "App đồ hoạ chỉ mở dạng cửa sổ", en: "A graphics app opens as a window only" },
   "widget.badsig": { vi: "widget: chữ ký lỗi", en: "widget: bad signature" },
   "widget.error": { vi: "Không chạy được", en: "Could not start" },
   "widget.expand": { vi: "Mở rộng", en: "Expand" },

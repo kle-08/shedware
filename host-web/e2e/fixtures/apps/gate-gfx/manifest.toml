@@ -1,0 +1,7 @@
+id = "gate-gfx"
+name = { en = "Gate GFX", vi = "Gate GFX" }
+version = "0.1.0"
+tier = "graphics"
+
+[capabilities]
+storage = "own"

@@ -26,7 +26,8 @@ const SERVED_FILES = new Set([
   "sandbox-probe.html",
   "sandbox-probe-worker.html",
 ]);
-const SERVED_DIRS = new Set(["apps", "css", "js", "icons", "keys", "system"]);
+// "vendor": the copy of three.js that graphics apps import (tools/vendor-three.mjs).
+const SERVED_DIRS = new Set(["apps", "css", "js", "icons", "keys", "system", "vendor"]);
 // What the orchestrator writes for the shell — installed apps, the public keys they are signed with, the
 // signed system config — lives where PAI_WEB_DIR says, as on the orchestrator's side (config/paths.ts
 // `web`). A throwaway orchestrator (the skin gate, the browser tests) sets it to a folder of its own, so the

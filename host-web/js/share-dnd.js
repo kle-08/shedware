@@ -11,6 +11,7 @@ import { isPhone, relayout, setupAppWindow } from "./design-pane.js";
 import { $, el, stateView, toast } from "./dom.js";
 import { move } from "./motion.js";
 import { ensureAppTicker } from "./widgets.js";
+import { settleGraphics } from "./graphics/running.js";
 import { setPending } from "./files-ui.js";
 import { appWins, closeWin, focusWin, inWs, minimizeWin, restoreWin, saveSession, winsHere, wsDragHooks, wsOf } from "./windows.js";
 
@@ -285,6 +286,7 @@ export const openApp = async (manifest, bust = "", item = "") => {
     const handle = await launchApp(manifest, baseUrl, appHandlers(win), cacheKey);
     if (win.closed) return handle.destroy(); // closed while the app was loading: do not leave its frame running
     win.handle = handle;
+    settleGraphics(appWins.values(), S.focusedId); // a graphics app that has just opened takes the turn to draw
   } catch (e) {
     if (win.closed) return;
     failed(t("win.openfail"), String(e));

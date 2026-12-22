@@ -12,6 +12,7 @@ import { installedApps, nameOf } from "./launcher.js";
 import { move, towards } from "./motion.js";
 import { openApp } from "./share-dnd.js";
 import { ensureAppTicker } from "./widgets.js";
+import { settleGraphics } from "./graphics/running.js";
 
 // CORE chrome strings live in i18n.js: t(key, vars) + applyI18n(root). New text goes there, never inline.
 export const appWins = new Map(); // manifest.id -> { id, manifest, handle, body, panel, canvasSession, recent }
@@ -20,6 +21,7 @@ export const appWins = new Map(); // manifest.id -> { id, manifest, handle, body
 /** Mark the window in front, so the look can tell it from the ones behind (css/windows.css). */
 const markFront = () => {
   for (const w of appWins.values()) w.panel.classList.toggle("front", w.id === S.focusedId);
+  settleGraphics(appWins.values(), S.focusedId); // of the graphics apps that are open, only one draws
 };
 
 export const focusWin = (win) => {
@@ -244,6 +246,7 @@ export const closeWin = (win, shown = false) => {
     renderCtxChip();
   }
   ensureAppTicker(); // stop the ticker if no tick-enabled app remains open
+  settleGraphics(appWins.values(), S.focusedId); // the graphics app that was waiting behind this one may draw again
   renderRunningDock(); // drop its chip if it was minimized
   if (S.tileMode) relayout();
   saveSession();

@@ -64,7 +64,14 @@ const RULES = {
   copy: { ok: (m) => str(m.text, 100000) },
   "pointer-down": {}, // a press somewhere in the frame: the shell brings the window forward, nothing else
   "open-app": { ok: (m) => str(m.item, 2000) }, // a tile asks for its own app's window: no capability, the shell checks the tap
+  "gfx-stats": { ok: (m) => Number.isFinite(m.fps) && m.fps >= 0 && m.fps <= 1000 }, // a graphics app's frame rate, from its frame's page
 };
+
+/**
+ * The only messages the frame of a graphics app may send (js/graphics/). Such an app runs its own JavaScript,
+ * so its frame is given no view, no data, no network and no file message at all, whatever its manifest says.
+ */
+const GRAPHICS_TYPES = new Set(["ready", "launched", "launch-error", "app-error", "log", "storage-write", "pointer-down", "gfx-stats"]);
 
 /**
  * @param {{capabilities?: Object}} manifest the manifest the SHELL loaded for this frame
@@ -81,4 +88,16 @@ export const bridgeRefusal = (manifest, m) => {
     return `"${m.type}" has a malformed id`;
   if (rule.ok && !rule.ok(m)) return `"${m.type}" is malformed or over its size limit`;
   return null;
+};
+
+/**
+ * The same check for the frame of a graphics app: a short list of message types, then the rule of each.
+ * @param {{capabilities?: Object}} manifest the manifest the SHELL loaded for this frame
+ * @param {any} m a message from the frame
+ * @returns {string|null} why the message is refused, or null when it may be handled
+ */
+export const graphicsRefusal = (manifest, m) => {
+  if (m && typeof m === "object" && typeof m.type === "string" && !GRAPHICS_TYPES.has(m.type))
+    return `a graphics app may not send "${m.type.slice(0, 40)}"`;
+  return bridgeRefusal(manifest, m);
 };

@@ -1,0 +1,161 @@
+// The page of a graphics app's frame. The frame's boot script (frame-boot.js) imports this module in place of
+// the SDK and calls start(). It is the OS's code, and the only code on the page: the app itself runs in a
+// worker this module starts (graphics/worker.js) and never touches the page.
+//
+// What it does: makes the canvas and hands it to the worker, passes the owner's input and the window's size
+// to it, relays to the shell the few messages a graphics app may send, and ends a worker that stops
+// answering. The shell checks every relayed message again (bridge-guard.js).
+
+/** A canvas is at most this many pixels on a side, and at most this many device pixels per CSS pixel. */
+const MAX_SIDE = 4096;
+const MAX_DPR = 2;
+/** A worker that has not answered a ping for this long is ended. Linking and compiling shaders can hold a
+ *  worker for seconds on a slow device, so the limit is generous. */
+const SILENT_MS = 10000;
+/** At most this many messages a second go on to the shell; the rest are dropped and counted. */
+const RELAY_PER_SEC = 60;
+const WRITES_PER_SEC = 10;
+/** What a worker may tell the shell. Anything else stays here. */
+const RELAYED = new Set(["launched", "launch-error", "app-error", "log", "storage-write", "gfx-stats"]);
+
+const POINTER = [
+  "clientX",
+  "clientY",
+  "offsetX",
+  "offsetY",
+  "movementX",
+  "movementY",
+  "button",
+  "buttons",
+  "pointerId",
+  "pointerType",
+  "pressure",
+];
+const MODS = ["ctrlKey", "shiftKey", "altKey", "metaKey"];
+const pick = (e, keys) => Object.fromEntries(keys.map((k) => [k, e[k]]));
+
+/**
+ * @param {Object} d the shell's load message: workerSource, modules, deps, entry, storage, storageGranted, lang
+ * @param {(m: Object, transfer?: Transferable[]) => void} post sends a message to the shell
+ * @returns {Promise<(m: Object) => void>} takes the shell's later messages
+ */
+export const start = async (d, post) => {
+  Object.assign(document.documentElement.style, { height: "100%" });
+  Object.assign(document.body.style, { margin: "0", height: "100%", background: "#000", overflow: "hidden" });
+  const canvas = document.createElement("canvas");
+  canvas.tabIndex = 0;
+  canvas.style.cssText = "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none";
+  const dims = () => ({
+    width: Math.max(1, innerWidth),
+    height: Math.max(1, innerHeight),
+    dpr: Math.min(devicePixelRatio || 1, MAX_DPR),
+  });
+  const first = dims();
+  canvas.width = Math.min(MAX_SIDE, Math.round(first.width * first.dpr));
+  canvas.height = Math.min(MAX_SIDE, Math.round(first.height * first.dpr));
+  document.body.append(canvas);
+  const screen = canvas.transferControlToOffscreen();
+  const worker = new Worker(URL.createObjectURL(new Blob([d.workerSource], { type: "text/javascript" })));
+
+  let ended = false;
+  let lastAnswer = Date.now();
+  let relayed = 0;
+  let writes = 0;
+  let dropped = 0;
+  const end = (message) => {
+    if (ended) return;
+    ended = true;
+    worker.terminate();
+    clearInterval(watch);
+    if (message) post({ type: "launch-error", message });
+  };
+  worker.onmessage = (e) => {
+    const m = e.data || {};
+    lastAnswer = Date.now();
+    if (m.type === "pong" || ended) return;
+    if (!RELAYED.has(m.type) || relayed >= RELAY_PER_SEC || (m.type === "storage-write" && ++writes > WRITES_PER_SEC)) {
+      dropped++;
+      return;
+    }
+    relayed++;
+    post(m);
+  };
+  worker.onerror = (e) => post({ type: "app-error", message: String(e.message || "the app's worker failed").slice(0, 4000) });
+  const watch = setInterval(() => {
+    relayed = 0;
+    writes = 0;
+    if (dropped) {
+      post({ type: "log", level: "warn", message: `${dropped} message(s) from the app were dropped (too many, or not allowed)` });
+      dropped = 0;
+    }
+    if (Date.now() - lastAnswer > SILENT_MS) return end(`stopped: the app did not answer for ${Math.round(SILENT_MS / 1000)} s`);
+    worker.postMessage({ type: "ping" });
+  }, 1000);
+
+  worker.postMessage(
+    {
+      type: "load",
+      modules: d.modules,
+      deps: d.deps,
+      entry: d.entry,
+      storage: d.storage || {},
+      storageGranted: !!d.storageGranted,
+      lang: d.lang,
+      canvas: screen,
+      env: first,
+    },
+    [screen],
+  );
+
+  // The owner's input. Moves are sent once a frame at most.
+  const input = (name, init) => !ended && worker.postMessage({ type: "input", name, init });
+  let move = null;
+  const flushMove = () => {
+    if (move) input("pointermove", move);
+    move = null;
+  };
+  canvas.addEventListener("pointermove", (e) => {
+    if (!move) requestAnimationFrame(flushMove);
+    move = { ...pick(e, POINTER), ...pick(e, MODS) };
+  });
+  for (const name of ["pointerdown", "pointerup", "pointercancel"]) {
+    canvas.addEventListener(name, (e) => {
+      flushMove();
+      if (name === "pointerdown") {
+        canvas.focus();
+        post({ type: "pointer-down" });
+      }
+      input(name, { ...pick(e, POINTER), ...pick(e, MODS) });
+    });
+  }
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      input("wheel", { ...pick(e, ["deltaX", "deltaY", "deltaMode", "clientX", "clientY"]), ...pick(e, MODS) });
+    },
+    { passive: false },
+  );
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  for (const name of ["keydown", "keyup"]) {
+    addEventListener(name, (e) => input(name, { ...pick(e, ["key", "code", "repeat"]), ...pick(e, MODS) }));
+  }
+  addEventListener("resize", () => !ended && worker.postMessage({ type: "resize", env: dims() }));
+
+  // Paused when the page is hidden, or when the shell says so (a window behind another graphics app).
+  let hidden = document.hidden;
+  let held = false;
+  const sync = () => !ended && worker.postMessage({ type: hidden || held ? "pause" : "resume" });
+  document.addEventListener("visibilitychange", () => {
+    hidden = document.hidden;
+    sync();
+  });
+
+  return (m) => {
+    if (!m || typeof m.type !== "string") return;
+    if (m.type === "gfx-pause" || m.type === "gfx-resume") {
+      held = m.type === "gfx-pause";
+      sync();
+    }
+  };
+};
