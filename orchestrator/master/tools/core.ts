@@ -10,8 +10,14 @@ const research: Validate = (a, _ctx) => {
   return actions;
 };
 
-// Read the open app's WHOLE source before answering (the prompt shows only its start). Only with an app open.
-const readSource: Validate = (_a, { openApp }) => (openApp ? [{ tool: "read_source", app_id: openApp }] : []);
+// Have the code of an app read before answering: an installed app named by id, else the open app. A separate
+// caged reader searches the whole source and answers the question (master/code-reader.ts).
+const readSource: Validate = (a, { openApp, known }) => {
+  const id = typeof a.app_id === "string" && known.has(a.app_id) ? a.app_id : openApp;
+  if (!id) return [];
+  const question = typeof a.question === "string" ? a.question.trim().slice(0, 1000) : "";
+  return [{ tool: "read_source", app_id: id, ...(question ? { question } : {}) }];
+};
 
 const openApp: Validate = (a, { openApp, known }) => {
   const actions: Action[] = [];
@@ -54,7 +60,7 @@ export const coreTools: ToolDef[] = [
     name: "read_source",
     group: "core",
     doc: () => [
-      `  {"tool":"read_source"}  // read the OPEN app's WHOLE source, then answer. Use it ONLY to diagnose something the owner reports about the open app when the source shown below is cut off before the part you need (it says so). Do not guess from a partial source: read it. Nothing else in the same reply.`,
+      `  {"tool":"read_source","app_id":"<optional: an installed app id; default the open app>","question":"<what to find out in its code>"}  // have the app's WHOLE source searched and read for you, then answer with what was found. A reader with search tools goes through every file and reports where the relevant code is, what it does, and the likely cause. Use it to diagnose something the owner reports about an app (it misbehaves, a feature is missing, "why does it…") whenever the source shown below is cut off or is not the app in question. Ask a precise question. Do not guess from a partial source. Nothing else in the same reply.`,
     ],
     validate: readSource,
   },

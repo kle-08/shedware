@@ -24,7 +24,7 @@ export type ConnectorRef = {
 export type ServiceRef = { id: string; stub?: boolean; [key: string]: any };
 export type Diagnostics = {
   recent?: { kind: string; text: string }[];
-  openApp?: { name: string; source?: string; total?: number } | null;
+  openApp?: { name: string; source?: string; total?: number; language?: "rust" | "javascript" } | null;
   review?: string;
 } | null;
 

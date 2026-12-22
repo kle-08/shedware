@@ -208,6 +208,21 @@ ok(
     readOpen.length === 1 && readOpen[0].app_id === "nghe-offline" && readNone.length === 0,
     "read_source reads the open app, and is dropped when no app is open",
   );
+  // It can name any installed app and carry a question for the reader; an unknown id falls back to the open app.
+  const readOther = validateActions([{ tool: "read_source", app_id: "ghi-chu", question: "  why is the list empty?  " }], {
+    ...ctx,
+    openApp: null,
+  });
+  const readUnknown = validateActions([{ tool: "read_source", app_id: "not-installed" }], { ...ctx, openApp: "nghe-offline" });
+  const readUnknownNoOpen = validateActions([{ tool: "read_source", app_id: "not-installed" }], { ...ctx, openApp: null });
+  ok(
+    readOther.length === 1 && readOther[0].app_id === "ghi-chu" && readOther[0].question === "why is the list empty?",
+    "read_source can name an installed app and ask a question",
+  );
+  ok(
+    readUnknown[0]?.app_id === "nghe-offline" && readUnknownNoOpen.length === 0,
+    "read_source: an id that is not installed means the open app, or nothing",
+  );
   const several = validateActions([{ tool: "edit_data", types: ["client", "project"], text: "two clients and their projects" }], ctx);
   ok(
     several.length === 1 && several[0].type === "client" && JSON.stringify(several[0].types) === '["client","project"]',

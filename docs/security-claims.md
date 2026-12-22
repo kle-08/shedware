@@ -80,7 +80,7 @@ Not enforced, and the largest things to know:
 | The compiled component is examined in the cage too | ✘ | `wasm-tools`, `jco` and the test host read the agent-made component as the orchestrator |
 | It cannot reach local services | ◐ | `/run` is not shown: no Docker socket, session bus, keyring or SSH agent. But a cage with the network on shares the host's network: loopback ports and abstract sockets are reachable (seen from inside a cage: the orchestrator's `/health` answered, X11's sockets were visible). Service containers listen on loopback |
 | It cannot send data out | ✘ | The network is on (it must reach the model). What it could send is what it is shown: its worktree, the toolchains, the OS source |
-| It does not hold the owner's model credentials | ✘ | A copy of the model CLI's sign-in and settings is placed in its cage so the CLI can run: `orchestrator/lib/claude-home.ts`. The caged one-shot calls (file reader, critics, web reader) get the same copy, and the file reader has the Read tool |
+| It does not hold the owner's model credentials | ✘ | A copy of the model CLI's sign-in and settings is placed in its cage so the CLI can run: `orchestrator/lib/claude-home.ts`. The caged one-shot calls (file reader, code reader, critics, web reader) get the same copy, and the file and code readers have the Read tool. The code reader's answer has the sign-in's values and key-shaped strings removed before the master sees it (`master/code-reader.ts`, `code-reader-test`); a value split or encoded would pass |
 | What it builds is checked before install | ◐ | Import check, fuzz or a smoke run, a check that the change stayed within source and manifest, probes: `build/pipeline.mjs` `buildVerify`. The change-scope check runs on the first pass only (the compile guard above covers what matters in later rounds); a JavaScript app gets one smoke run, not the fuzz |
 
 ## 3. Every other model call
@@ -197,7 +197,7 @@ has no `podman`: the tier does not exist there.
 8. Budget, models and task approval need only a session (section 4).
 9. The frame can send GETs to any orchestrator path; the export's `<style>` can be closed (section 1).
 10. A turn that carries untrusted content dispatches every action (section 5): stated, not gated.
-11. The build agent holds a copy of the model sign-in, and the file reader can read it (section 2).
+11. The build agent holds a copy of the model sign-in, and the file and code readers can read it (section 2).
 12. Every master turn may be kept by the model CLI under its own folder, pictures included: its calls do not
     pass `--no-session-persistence`. Not confirmed either way.
 

@@ -69,6 +69,7 @@ const FAST = [
   "net-test",
   "owner-style-test",
   "turn-state-test",
+  "code-reader-test",
   "backup-test",
   "unattended-agent-test",
   "service-tier-test",

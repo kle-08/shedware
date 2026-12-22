@@ -319,6 +319,9 @@ export const MESSAGES = {
   "data.migrate.start": { vi: "Chuyển dữ liệu {from} → {type}…", en: "Migrating data {from} → {type}…" },
   "data.edit.start": { vi: "Sửa dữ liệu {type}…", en: "Editing {type} data…" },
   "data.edit.done": { vi: 'Xong — đã cập nhật {count} mục "{type}".', en: 'Done — updated {count} "{type}" item(s).' },
+  "source.reader.start": { vi: "Đọc mã của {name}…", en: "Reading the code of {name}…" },
+  "source.reader.done": { vi: "Đã đọc mã của {name} ({files} tệp)", en: "Read the code of {name} ({files} files)" },
+  "source.reader.failed": { vi: "Không đọc được mã của {name}: {error}", en: "Could not read the code of {name}: {error}" },
   "source.reading": { vi: "Để mình đọc hết mã của app này rồi trả lời.", en: "Let me read all of this app's code, then answer." },
   "source.failed": {
     vi: "Mình chưa đọc được hết mã của app này. Thử hỏi lại nhé.",
