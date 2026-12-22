@@ -31,6 +31,20 @@ const gate = (name, code) => {
   }
 };
 
+/** The check of the home's tile board under a skin (what a build runs after the gate: widget-board.mjs --quick). */
+const board = (name, code) => {
+  const f = join(dir, name, "skin.js");
+  spawnSync("mkdir", ["-p", dirname(f)]);
+  writeFileSync(f, code);
+  const r = spawnSync(process.execPath, [join(HERE, "widget-board.mjs"), f, "--quick"], { encoding: "utf8", timeout: 170000 });
+  try {
+    return JSON.parse(String(r.stdout).trim().split("\n").pop());
+  } catch {
+    return { ok: false, error: "no verdict: " + String(r.stderr).slice(-200) };
+  }
+};
+const said = (v) => v.error || (v.failures || []).map((f) => `${f.name}: ${f.detail}`).join(" | ");
+
 // The machine's own apps folder must come out exactly as it went in: the gate builds its widgets in its box.
 const APPS = join(HERE, "..", "apps");
 const appsPrint = () => {
@@ -125,6 +139,18 @@ globalThis.__PAI_SKIN = (core) => {
     covers.ok === false && /wallpaper picture is hidden/.test(covers.reason) && /has-bg-image/.test(covers.reason),
     "a look that covers the wallpaper picture fails the gate, and is told how to let it through",
     covers.reason,
+  );
+  // The home must not scroll sideways. A look may put a margin on the row of tiles (it decides where the board
+  // sits): the board then stood out of the stage by that margin, on a real install, and the check saw nothing
+  // because it measured the page, which never scrolls.
+  const rowMargin = board("row-margin", withCss("#stage .soft-row{margin:10px 24px}"));
+  ok(rowMargin.ok === true, "a look that puts a margin on the row of tiles does not make the home scroll sideways", said(rowMargin));
+  // …and a look that does make the stage wider than its box is told which box, and what sticks out.
+  const tooWide = board("too-wide", withCss("#stage.home::after{content:'';display:block;width:160vw;height:1px}"));
+  ok(
+    tooWide.ok === false && /scrolls sideways: main#stage\S* holds \d+px in a box of \d+px/.test(said(tooWide)),
+    "a look whose home scrolls sideways fails the board check, which names the box",
+    said(tooWide),
   );
   const broken = gate("broken", "export const initSkin = (core) => { this is not javascript");
   ok(broken.ok === false, "a skin that does not parse fails the gate", broken.reason);

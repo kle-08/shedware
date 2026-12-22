@@ -46,7 +46,7 @@
    switches to equal fluid columns (.w-fluid) and app.js re-flows the places that no longer fit. A skin
    styles the tile's LOOK (fill, border, radius, shadow) and may place the board; it must not size or
    position the tiles — hence !important here. */
-#os .w-board { position: relative; display: grid !important; grid-template-columns: repeat(var(--w-cols, 4), 80px) !important; grid-auto-rows: 80px !important; grid-auto-flow: row !important; gap: 12px !important; justify-content: start !important; align-content: start !important; width: 100% !important; min-width: 0; box-sizing: border-box; flex: 0 0 auto; }
+#os .w-board { position: relative; display: grid !important; grid-template-columns: repeat(var(--w-cols, 4), 80px) !important; grid-auto-rows: 80px !important; grid-auto-flow: row !important; gap: 12px !important; justify-content: start !important; align-content: start !important; width: 100% !important; width: -moz-available !important; width: -webkit-fill-available !important; width: stretch !important; min-width: 0; box-sizing: border-box; flex: 0 0 auto; }
 #os .w-board.w-fluid { grid-template-columns: repeat(var(--w-cols, 4), minmax(0, 1fr)) !important; }
 #os .w-board > .w-tile { position: relative; }
 #os .w-board > .w-tile:not(.w-expanded) { width: auto !important; height: auto !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; margin: 0 !important; box-sizing: border-box; overflow: hidden; transition: none; }
