@@ -9,7 +9,7 @@ import { frameDoc, launchApp, newAppFrame, syncedStorage } from "../sandbox.js";
 import { writeKv } from "../store.js";
 import { getLang } from "../lang.js";
 import { graphicsRefusal } from "../bridge-guard.js";
-import { GRAPHICS_ENTRY, collectModules } from "./modules.js";
+import { GRAPHICS_ENTRY, THREE_VERSION, collectModules } from "./modules.js";
 
 const HERE = new URL(".", import.meta.url);
 const VENDOR = new URL("../../vendor/three/", import.meta.url);
@@ -39,7 +39,8 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
     textOf(new URL(GRAPHICS_ENTRY + q, baseUrl)),
     storageGranted ? syncedStorage(manifest, handlers) : {},
   ]);
-  const graph = await collectModules(appSource, (path) => textOf(new URL(path, VENDOR)));
+  // The version in the address: the service worker keeps these files across shell releases (sw.js, VENDOR).
+  const graph = await collectModules(appSource, (path) => textOf(new URL(`${path}?v=${THREE_VERSION}`, VENDOR)));
 
   const iframe = newAppFrame(frameDoc(), true);
   (handlers.mount || document.body).append(iframe);

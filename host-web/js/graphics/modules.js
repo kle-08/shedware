@@ -19,6 +19,12 @@ export const ADDONS = [
   "objects/Sky.js",
 ];
 
+/**
+ * The version of three.js under vendor/three (its VERSION file says the same; tools/vendor-three.mjs checks).
+ * It goes into the address each file is fetched by, so that the service worker can keep the files for good
+ * and still fetch new ones after an update.
+ */
+export const THREE_VERSION = "0.180.0";
 /** Where the modules sit inside vendor/three (the layout of the three.js package). */
 export const THREE_ENTRY = "build/three.module.min.js";
 export const ADDON_DIR = "examples/jsm/";
