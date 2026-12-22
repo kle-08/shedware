@@ -46,10 +46,11 @@ export const cleanNotes = (input) => {
 };
 
 /**
- * The page's sound. Silent until `unlock` is called from a press or a key (browsers start audio only then).
+ * The page's sound. Silent until `unlock` is called from an act of the owner (browsers start audio only then).
+ * @param {() => void} [onState] called when the audio starts or stops running
  * @returns {{unlock: Function, play: (input: unknown) => number, volume: (v: number) => void, stop: Function, pause: Function, resume: Function, state: () => {state: string, played: number, sounding: number}}}
  */
-export const makeSound = () => {
+export const makeSound = (onState = () => {}) => {
   /** @type {AudioContext|null} */
   let ctx = null;
   /** @type {GainNode|null} */
@@ -66,6 +67,7 @@ export const makeSound = () => {
     const AC = window.AudioContext || /** @type {any} */ (window).webkitAudioContext;
     if (!AC) return null;
     ctx = new AC();
+    ctx.onstatechange = () => onState();
     master = ctx.createGain();
     master.gain.value = MASTER * level;
     master.connect(ctx.destination);

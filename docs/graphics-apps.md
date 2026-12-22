@@ -77,7 +77,7 @@ expects a page element). It runs in the worker as part of the app.
 length, a volume, a delay) and posts them to the frame's page, where `sound.js` plays them with WebAudio. The
 request never reaches the shell. Nothing is loaded: there are no sound files. The page bounds it: 30 requests
 a second, 64 notes a request, 24 notes sounding at once, 4 seconds a note, 16 seconds ahead, and half of full
-scale for the whole app. Audio starts at the owner's first press or key, as browsers require, and stops while
+scale for the whole app. Audio starts at the owner's first press, tap or key, as browsers require (for a finger: when it is lifted), and stops while
 the app is paused.
 
 Code written for a page mostly runs as it is: `window` is the worker's global and has `innerWidth`,

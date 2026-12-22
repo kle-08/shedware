@@ -99,8 +99,8 @@ try {
   await page.locator(".rail .wsitem").first().waitFor({ timeout: 15000 });
 
   // Launch it the way the shell does (the kernel's launchApp), into a mount of our own.
-  const launch = (pauseAtOnce = false) =>
-    page.evaluate(
+  const launch = (pauseAtOnce = false, on = page) =>
+    on.evaluate(
       async ([id, pauseAtOnce]) => {
         const { launchByTier } = await import("/js/graphics/launch.js");
         const m = await (await fetch(`/apps/${id}/manifest.json`)).json();
@@ -367,6 +367,33 @@ try {
   await sleep(4500);
   s = await state();
   ok(s.fps.length > 0 && s.fps.every((f) => f === 0), "a loop the app stopped while paused does not run again on resume", s.fps.join());
+
+  // Sound on a touch screen. A browser starts audio only from an act of the owner, and for a finger the press
+  // itself is not one: lifting the finger is. (For a mouse the press is, which is why the check above passes.)
+  const touchCtx = await browser.newContext({ viewport: { width: 1100, height: 760 }, hasTouch: true });
+  await touchCtx.addInitScript((u) => {
+    try {
+      localStorage.setItem("orchUrl", u);
+    } catch {}
+  }, `http://localhost:${ORCH_PORT}`);
+  const touchPage = await touchCtx.newPage();
+  await touchPage.goto(`http://localhost:${WEB_PORT}`, { waitUntil: "load" });
+  await touchPage.locator(".rail .wsitem").first().waitFor({ timeout: 15000 });
+  await launch(false, touchPage);
+  const touchState = () => touchPage.evaluate(() => window.__g);
+  for (let waited = 0; waited < 8000 && !(await touchState()).logs.some((l) => l.startsWith("gfx runs ")); waited += 150) await sleep(150);
+  await sleep(2000);
+  const touchFrame = () => touchPage.frames().find((f) => f !== touchPage.mainFrame() && f.parentFrame() === touchPage.mainFrame());
+  const audio = async () => JSON.parse((await touchFrame().evaluate(() => document.documentElement.dataset.gfxSound || "null")) || "null");
+  await touchPage.touchscreen.tap(60 + 320, 60 + 200);
+  await sleep(800);
+  const afterTap = await audio();
+  ok(afterTap && afterTap.state === "running", "on a touch screen, the first tap starts the app's audio", JSON.stringify(afterTap));
+  await touchPage.touchscreen.tap(60 + 320, 60 + 200);
+  await sleep(800);
+  const touchHeard = await audio();
+  ok(touchHeard && touchHeard.played >= 2, "…and the sound the app asks for on the next tap is played", JSON.stringify(touchHeard));
+  await touchCtx.close();
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
   ok(false, "exception", String(e).split("\n")[0]);
