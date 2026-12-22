@@ -69,6 +69,13 @@ export const start = (canvas, env) => {
   window.addEventListener("keydown", (e) => {
     if (e.key === "x") tryToLeave();
     if (e.key === "h") for (;;) {} // the app hangs
+    // …or hangs while it keeps talking: a line every few milliseconds, and never back to its event loop.
+    if (e.key === "l")
+      for (;;) {
+        const t = performance.now();
+        while (performance.now() - t < 5);
+        console.log("gfx spinning");
+      }
   });
   env.on("pause", () => console.log("gfx paused"));
   env.on("resume", () => console.log("gfx resumed"));

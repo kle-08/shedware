@@ -241,6 +241,19 @@ try {
     s.errors.join(" | "),
   );
   ok(ticks >= 10, "the shell kept answering all the while", `${ticks} answers`);
+
+  // …and one that hangs while it keeps posting: only an answer to a ping shows that its event loop is alive.
+  await launch();
+  await until((x) => x.launched);
+  await page.mouse.click(60 + 100, 60 + 100);
+  await until((x) => x.logs.some((l) => l.startsWith("gfx press ")));
+  await page.keyboard.press("l");
+  s = await until((x) => x.errors.length > 0, 16000);
+  ok(
+    s.logs.includes("gfx spinning") && s.errors.some((e) => /^launch-error: stopped: the app did not answer/.test(e)),
+    "an app that hangs while it keeps logging is ended too",
+    `${s.logs.filter((l) => l === "gfx spinning").length} lines, errors: ${s.errors.join(" | ")}`,
+  );
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
   ok(false, "exception", String(e).split("\n")[0]);

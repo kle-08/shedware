@@ -9,9 +9,10 @@
 /** A canvas is at most this many pixels on a side, and at most this many device pixels per CSS pixel. */
 const MAX_SIDE = 4096;
 const MAX_DPR = 2;
-/** A worker that has not answered a ping for this long is ended. Linking and compiling shaders can hold a
- *  worker for seconds on a slow device, so the limit is generous. */
-const SILENT_MS = 10000;
+/** A worker that leaves this many pings in a row unanswered is ended. A ping goes out every second while the
+ *  page's timers run, so this is ten seconds: linking and compiling shaders can hold a worker for seconds on a
+ *  slow device. Counted in pings, not in time, and only a pong counts as an answer (see the watchdog below). */
+const MISSED_PINGS = 10;
 /** At most this many messages a second go on to the shell; the rest are dropped and counted. */
 const RELAY_PER_SEC = 60;
 const WRITES_PER_SEC = 10;
@@ -58,7 +59,8 @@ export const start = async (d, post) => {
   const worker = new Worker(URL.createObjectURL(new Blob([d.workerSource], { type: "text/javascript" })));
 
   let ended = false;
-  let lastAnswer = Date.now();
+  let waitingForPong = false;
+  let missed = 0;
   let relayed = 0;
   let writes = 0;
   let dropped = 0;
@@ -71,8 +73,12 @@ export const start = async (d, post) => {
   };
   worker.onmessage = (e) => {
     const m = e.data || {};
-    lastAnswer = Date.now();
-    if (m.type === "pong" || ended) return;
+    if (m.type === "pong") {
+      waitingForPong = false;
+      missed = 0;
+      return;
+    }
+    if (ended) return;
     if (!RELAYED.has(m.type) || relayed >= RELAY_PER_SEC || (m.type === "storage-write" && ++writes > WRITES_PER_SEC)) {
       dropped++;
       return;
@@ -88,7 +94,13 @@ export const start = async (d, post) => {
       post({ type: "log", level: "warn", message: `${dropped} message(s) from the app were dropped (too many, or not allowed)` });
       dropped = 0;
     }
-    if (Date.now() - lastAnswer > SILENT_MS) return end(`stopped: the app did not answer for ${Math.round(SILENT_MS / 1000)} s`);
+    // The watchdog. Is the worker's event loop alive? Only a pong says so: a worker stuck in a loop can still
+    // post (a log line on every pass), and that used to count as an answer, so such a worker was never ended.
+    // And it is counted in pings left unanswered, not in time since the last answer: when this page's timers
+    // are held back (a tab hidden for minutes, a laptop asleep), the time between two ticks says nothing about
+    // the worker, and a healthy one used to be ended on the first tick after the pause.
+    if (waitingForPong && ++missed >= MISSED_PINGS) return end(`stopped: the app did not answer ${MISSED_PINGS} checks in a row`);
+    waitingForPong = true;
     worker.postMessage({ type: "ping" });
   }, 1000);
 
