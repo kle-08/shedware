@@ -335,6 +335,23 @@ try {
     "…then draws when resumed",
     s.fps.join(),
   );
+
+  // A loop the app stops while it is paused stays stopped when it is resumed.
+  await launch();
+  await until((x) => x.launched);
+  await page.mouse.click(60 + 100, 60 + 100);
+  await until((x) => x.logs.some((l) => l.startsWith("gfx press ")));
+  await page.keyboard.press("c");
+  await until((x) => x.logs.includes("gfx will stop when paused"));
+  await page.evaluate(() => window.__h.pause());
+  await until((x) => x.logs.includes("gfx loop stopped"));
+  await page.evaluate(() => window.__h.resume());
+  await until((x) => x.logs.includes("gfx resumed"));
+  await sleep(2200);
+  await page.evaluate(() => (window.__g.fps = []));
+  await sleep(4500);
+  s = await state();
+  ok(s.fps.length > 0 && s.fps.every((f) => f === 0), "a loop the app stopped while paused does not run again on resume", s.fps.join());
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
   ok(false, "exception", String(e).split("\n")[0]);

@@ -93,18 +93,34 @@
   // Cooperative: an app that reaches for the prototype's own requestAnimationFrame is not held. The page ends
   // a worker it must stop (graphics/host.js); a hidden window gets no frames from the browser either.
   const nativeFrame = self.requestAnimationFrame.bind(self);
+  const nativeCancel = self.cancelAnimationFrame.bind(self);
   let paused = false;
-  let waiting = [];
   let frames = 0;
+  // A frame asked for during a pause gets an id of its own (negative: the browser's are positive), so that it
+  // can be cancelled like any other. It used to get 0, which cancels nothing: a loop the app stopped while it
+  // was paused (three.js does this in setAnimationLoop(null)) ran again on resume.
+  let waiting = new Map(); // id → callback, while paused
+  const moved = new Map(); // id given during a pause → the browser's id once resumed
+  let nextWaitingId = -1;
   self.requestAnimationFrame = (fn) => {
     if (paused) {
-      waiting.push(fn);
-      return 0;
+      const id = nextWaitingId--;
+      waiting.set(id, fn);
+      return id;
     }
     return nativeFrame((t) => {
       frames++;
       fn(t);
     });
+  };
+  self.cancelAnimationFrame = (id) => {
+    if (waiting.delete(id)) return;
+    if (moved.has(id)) {
+      nativeCancel(moved.get(id));
+      moved.delete(id);
+      return;
+    }
+    nativeCancel(id);
   };
   setInterval(() => {
     tell({ type: "gfx-stats", fps: Math.round(frames / 2) });
@@ -265,8 +281,16 @@
       self.document.hidden = false;
       self.document.visibilityState = "visible";
       const held = waiting;
-      waiting = [];
-      for (const fn of held) self.requestAnimationFrame(fn);
+      waiting = new Map();
+      for (const [id, fn] of held)
+        moved.set(
+          id,
+          nativeFrame((t) => {
+            moved.delete(id);
+            frames++;
+            fn(t);
+          }),
+        );
       fire("resume");
       return deliver("visibilitychange", {});
     }

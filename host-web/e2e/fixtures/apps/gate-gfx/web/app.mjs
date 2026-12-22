@@ -97,6 +97,21 @@ export const start = (canvas, env) => {
         console.log("gfx spinning");
       }
   });
+  // Key "c": the next time the app is paused, it stops its own loop shortly after (a game that ends while it waits).
+  let stopWhenPaused = false;
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "c") {
+      stopWhenPaused = true;
+      console.log("gfx will stop when paused");
+    }
+  });
+  env.on("pause", () => {
+    if (stopWhenPaused)
+      setTimeout(() => {
+        renderer.setAnimationLoop(null);
+        console.log("gfx loop stopped");
+      }, 300);
+  });
   env.on("pause", () => console.log("gfx paused"));
   env.on("resume", () => console.log("gfx resumed"));
   renderer.setAnimationLoop((t) => {
