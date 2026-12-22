@@ -87,6 +87,19 @@ owner's device. [`docker/README.md`](docker/README.md) covers backends and reach
 Settings are still named `PAI_*` and the interface namespace is still `pai:os`, from the project's earlier
 name, so that existing installs keep working.
 
+## Screenshots
+
+Taken before the project was renamed, so the top bar still says PAI-OS. Open one for the full size.
+
+| | |
+|---|---|
+| ![A game with OS-made hero portraits, next to Flappy Bird](docs/img/game-and-flappy-bird.png) | ![Asking for a calendar, from the question back to the ready card](docs/img/calendar-built.png) |
+| Two games side by side. The hero portraits were made by the OS's picture step; the OS speaks Vietnamese here. | Asking for a calendar: a question back, the build, the approval, the app on the home screen. |
+| ![A slides app with themes and an AI edit box](docs/img/slides-editor.png) | ![A slide being presented: a system diagram](docs/img/slides-present.png) |
+| A slides app the assistant built, with its own themes and a box to ask for a change to one slide. | The same app presenting. |
+| ![The home screen under another regenerated look](docs/img/home-other-look.png) | ![A regex tester, built on request](docs/img/dev-toolbox.png) |
+| The shell under another look than the one at the top of this page. | A small developer toolbox, built on request. |
+
 ## Documentation
 
 [`docs/README.md`](docs/README.md) indexes the rest and says, page by page, which pages match the code.
