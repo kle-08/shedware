@@ -164,7 +164,6 @@ const BOARD_BOX = {
   "align-content": "start",
   "justify-items": "stretch",
   "align-items": "stretch",
-  width: "100%",
   "max-width": "none",
   "min-width": "0",
   "box-sizing": "border-box",
@@ -188,9 +187,17 @@ const TILE_BOX = {
   zoom: "1",
 };
 
+/**
+ * The board takes the width its place offers, less its own side margins. A skin may put a margin on the row
+ * (it decides where the board sits); with a plain 100% the row then stood out of its box by that margin and
+ * the stage scrolled sideways. A browser keeps the last of these it understands.
+ */
+const BOARD_WIDTHS = ["100%", "-moz-available", "-webkit-fill-available", "stretch"];
+
 export const layoutBoard = (row) => {
   if (!row || !row.classList?.contains("w-board")) return null;
   force(row, BOARD_BOX); // before measuring: the skin's own row layout must not shape the geometry
+  for (const width of BOARD_WIDTHS) force(row, { width });
   const g = boardGeometry(row);
   if (!g) return null;
   row.style.setProperty("--w-cols", String(g.cols));

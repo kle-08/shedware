@@ -170,6 +170,23 @@ try {
           width: row.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
         },
         pageScrollsSideways: document.documentElement.scrollWidth > window.innerWidth + 1,
+        // The page itself never scrolls (body: overflow hidden): what scrolls is the stage, or a box a skin
+        // made scrollable around it. So every box the board sits in is measured, and named with what sticks out.
+        sideways: (() => {
+          const name = (n) => n.tagName.toLowerCase() + (n.id ? "#" + n.id : "") + (n.classList[0] ? "." + n.classList[0] : "");
+          const out = [];
+          for (let n = row.parentElement; n && n !== document.documentElement; n = n.parentElement) {
+            const o = getComputedStyle(n).overflowX;
+            if ((o !== "auto" && o !== "scroll") || n.scrollWidth <= n.clientWidth + 1) continue;
+            const edge = n.getBoundingClientRect().right;
+            const far = [...n.querySelectorAll("*")].filter((c) => c.getBoundingClientRect().right > edge + 1);
+            out.push(
+              `${name(n)} holds ${n.scrollWidth}px in a box of ${n.clientWidth}px` +
+                (far.length ? `; past its right edge: ${far.slice(0, 3).map(name).join(", ")}` : ""),
+            );
+          }
+          return out;
+        })(),
         tiles: [...row.querySelectorAll(":scope > .w-tile")].map((t) => {
           const b = t.getBoundingClientRect();
           return {
@@ -213,6 +230,7 @@ try {
       }
     check(`${label}: no two tiles overlap`, overlaps.length === 0, overlaps.slice(0, 4).join(", "));
     check(`${label}: page does not scroll sideways`, !st.pageScrollsSideways);
+    check(`${label}: nothing the board sits in scrolls sideways`, st.sideways.length === 0, st.sideways.join(" | "));
     check(
       `${label}: every tile has a grip`,
       st.tiles.every((t) => t.grip),
