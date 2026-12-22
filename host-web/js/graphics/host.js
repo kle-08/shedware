@@ -41,7 +41,7 @@ const MODS = ["ctrlKey", "shiftKey", "altKey", "metaKey"];
 const pick = (e, keys) => Object.fromEntries(keys.map((k) => [k, e[k]]));
 
 /**
- * @param {Object} d the shell's load message: workerSource, modules, deps, entry, storage, storageGranted, lang
+ * @param {Object} d the shell's load message: workerSource, modules, deps, entry, storage, storageGranted, held, lang
  * @param {(m: Object, transfer?: Transferable[]) => void} post sends a message to the shell
  * @returns {Promise<(m: Object) => void>} takes the shell's later messages
  */
@@ -172,9 +172,11 @@ export const start = async (d, post) => {
   addEventListener("resize", () => !ended && worker.postMessage({ type: "resize", env: dims() }));
 
   // Paused when the page is hidden, or when the shell says so (a window behind another graphics app).
+  // `d.held`: what the shell wanted when it sent the app (a window opened behind another graphics app).
   let hidden = document.hidden;
-  let held = false;
+  let held = !!d.held;
   const sync = () => !ended && worker.postMessage({ type: hidden || held ? "pause" : "resume" });
+  if (hidden || held) sync(); // before the app's first frame: the worker takes this ahead of starting the app
   document.addEventListener("visibilitychange", () => {
     hidden = document.hidden;
     sync();

@@ -54,7 +54,7 @@ export const start = (canvas, env) => {
 
   const runs = Number(env.storage.get("runs") || 0) + 1;
   env.storage.set("runs", String(runs));
-  console.log("gfx runs " + runs);
+  console.log(`gfx runs ${runs}${env.paused ? " (starts paused)" : ""}`);
   // What a burst of writes in an earlier run left behind (key "b").
   const burst = Array.from({ length: 40 }, (_, i) => env.storage.get("burst-" + i)).filter((v) => v !== null);
   if (burst.length) console.log(`gfx burst kept ${burst.length} keys, burst-0=${env.storage.get("burst-0")}, flood=${env.storage.get("flood")}`);
