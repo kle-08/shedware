@@ -21,7 +21,7 @@ const SDK_URL = new URL("sdk.js", import.meta.url);
 // blob-imports the SDK. That script is a constant: the shell page's CSP allows exactly it, by hash. The only
 // interpolation is `mediaOrigin` — a SHELL-provided, trusted OS origin (never app data). When set, the
 // app's private media (img/video) can load from THAT origin only; connect-src stays 'none' (no fetch).
-const frameDoc = (mediaOrigin, netHosts, imgAny) => {
+export const frameDoc = (mediaOrigin, netHosts, imgAny) => {
   // img-src = data: + the shell media origin + the app's image hosts. By default: the hosts the app declared in
   // [capabilities.net] and the owner approved (no hardcoded CDN) — PLUS their subdomains, since publisher image
   // CDNs usually live on cdn.<host>/media.<host>. If the app was granted the owner-approved `images = "any"`
@@ -65,6 +65,53 @@ const fetchBundle = async (manifest, baseUrl, bust) => {
 };
 
 /**
+ * An app's stored keys, as the frame is given them. The orchestrator is the source of truth (shared across the
+ * owner's devices); the local IndexedDB is a per-origin OFFLINE CACHE. Pull from the server and refresh the
+ * cache. Server unreachable (offline) → the local cache.
+ * @param {Object} manifest
+ * @param {{loadStorage?: Function, writeStorage?: Function}} handlers
+ * @returns {Promise<Object<string, any>>}
+ */
+export const syncedStorage = async (manifest, handlers) => {
+  const localKv = await loadAppStorage(manifest.id);
+  const serverKv = handlers.loadStorage ? await handlers.loadStorage(manifest.id) : null;
+  if (serverKv === null) return localKv; // offline → local cache only
+  // Server is authoritative, BUT any key this device has locally that the server lacks is migrated up.
+  // Per-key (not "only if server is entirely empty") so a device with data still seeds the server even
+  // if an empty device opened the app first — no silent loss of keys another device never wrote.
+  // (Same-key conflicts still resolve server-wins; true per-key conflict handling needs timestamps — later.)
+  const storage = { ...serverKv };
+  if (handlers.writeStorage) {
+    for (const [k, v] of Object.entries(localKv))
+      if (!(k in serverKv)) {
+        storage[k] = v;
+        handlers.writeStorage(manifest.id, k, v);
+      }
+  }
+  try {
+    for (const [k, v] of Object.entries(storage)) await writeKv(manifest.id, k, v);
+  } catch {
+    /* best effort: a failure here must not stop what follows */
+  } // refresh offline cache
+  return storage;
+};
+
+/**
+ * A sandboxed app frame, not yet in the document.
+ * @param {string} doc the frame's document (frameDoc)
+ * @param {boolean} visible the frame is what the owner sees (a view), not a hidden compute host
+ * @returns {HTMLIFrameElement}
+ */
+export const newAppFrame = (doc, visible) => {
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("sandbox", "allow-scripts");
+  iframe.className = "app-frame" + (visible ? " view" : "");
+  if (!visible) iframe.setAttribute("aria-hidden", "true");
+  iframe.srcdoc = doc;
+  return iframe;
+};
+
+/**
  * @param {Object} manifest app manifest { id, capabilities, ... }
  * @param {string|URL} baseUrl directory URL of the app bundle (ends with /)
  * @param {Object} handlers { onLaunched, onError, onRender, onNotify, onLog }
@@ -73,34 +120,7 @@ const fetchBundle = async (manifest, baseUrl, bust) => {
 export async function launchApp(manifest, baseUrl, handlers, bust = "") {
   // Held only until the frame has it (see "ready" below).
   let bundle = await fetchBundle(manifest, baseUrl, bust);
-  // App storage: the orchestrator is the source of truth (shared across the owner's devices); the local
-  // IndexedDB is a per-origin OFFLINE CACHE. Pull from the server and refresh the cache. If the server has
-  // nothing yet but THIS device has local data (apps from before storage-sync shipped), migrate it up so it
-  // isn't lost. Server unreachable (offline) → keep the local cache.
-  const localKv = await loadAppStorage(manifest.id);
-  const serverKv = handlers.loadStorage ? await handlers.loadStorage(manifest.id) : null;
-  let storage;
-  if (serverKv === null) {
-    storage = localKv; // offline → local cache only
-  } else {
-    // Server is authoritative, BUT any key this device has locally that the server lacks is migrated up.
-    // Per-key (not "only if server is entirely empty") so a device with data still seeds the server even
-    // if an empty device opened the app first — no silent loss of keys another device never wrote.
-    // (Same-key conflicts still resolve server-wins; true per-key conflict handling needs timestamps — later.)
-    storage = { ...serverKv };
-    if (handlers.writeStorage) {
-      for (const [k, v] of Object.entries(localKv))
-        if (!(k in serverKv)) {
-          storage[k] = v;
-          handlers.writeStorage(manifest.id, k, v);
-        }
-    }
-    try {
-      for (const [k, v] of Object.entries(storage)) await writeKv(manifest.id, k, v);
-    } catch {
-      /* best effort: a failure here must not stop what follows */
-    } // refresh offline cache
-  }
+  const storage = await syncedStorage(manifest, handlers);
   // Entity snapshot (the app's granted read types), loaded from the orchestrator.
   const entities = handlers.fetchEntities ? await handlers.fetchEntities(manifest) : [];
   // Owner-approved context pack (only for apps that declare the context cap). Fetched from the OS;
@@ -111,11 +131,10 @@ export async function launchApp(manifest, baseUrl, handlers, bust = "") {
   // freestyle UI inside it); for cards/canvas it stays an invisible compute host
   // and the shell draws into the pane via onRender/onFrame.
   const viewTier = manifest.tier === "view";
-  const iframe = document.createElement("iframe");
-  iframe.setAttribute("sandbox", "allow-scripts");
-  iframe.className = "app-frame" + (viewTier ? " view" : "");
-  if (!viewTier) iframe.setAttribute("aria-hidden", "true");
-  iframe.srcdoc = frameDoc(handlers.mediaOrigin, manifest.capabilities?.net?.hosts, manifest.capabilities?.net?.images === "any");
+  const iframe = newAppFrame(
+    frameDoc(handlers.mediaOrigin, manifest.capabilities?.net?.hosts, manifest.capabilities?.net?.images === "any"),
+    viewTier,
+  );
   (viewTier && handlers.mount ? handlers.mount : document.body).append(iframe);
 
   const target = () => iframe.contentWindow;
@@ -432,10 +451,7 @@ export async function launchApp(manifest, baseUrl, handlers, bust = "") {
  */
 export async function launchPreview(manifest, preview, handlers) {
   const sdkSource = await (await fetch(SDK_URL)).text();
-  const iframe = document.createElement("iframe");
-  iframe.setAttribute("sandbox", "allow-scripts");
-  iframe.className = "app-frame view";
-  iframe.srcdoc = frameDoc(handlers.mediaOrigin);
+  const iframe = newAppFrame(frameDoc(handlers.mediaOrigin), true);
   (handlers.mount || document.body).append(iframe);
   const target = () => iframe.contentWindow;
 
