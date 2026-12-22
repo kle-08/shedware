@@ -83,20 +83,63 @@ export const ensureNetwork = async () => {
   return true;
 };
 
+// Variable names a service may not set. A service's variables travel in podman's OWN environment (see
+// containerEnv), so a name that podman, the programs it starts, the loader or the Go runtime read would change
+// what runs on the host, outside any container: `PATH` decides which file is run as "podman",
+// `CONTAINERS_CONF_OVERRIDE` which configuration (and so which runtime program) it uses. Such a name is
+// refused, whatever its value. It is a list of names: a variable podman honours that is not on it would pass.
+const RESERVED_ENV_NAMES = new Set(
+  (
+    "PATH HOME USER LOGNAME SHELL PWD OLDPWD TMPDIR TMP TEMP IFS ENV BASH_ENV HOSTNAME NOTIFY_SOCKET " +
+    "REGISTRY_AUTH_FILE DOCKER_HOST DOCKER_CONFIG DOCKER_CERT_PATH SSL_CERT_FILE SSL_CERT_DIR " +
+    "GODEBUG GOTRACEBACK GOMAXPROCS GOGC GOMEMLIMIT GOCOVERDIR " +
+    "HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY FTP_PROXY"
+  ).split(" "),
+);
+const RESERVED_ENV_PREFIXES = [
+  "LD_",
+  "CONTAINERS_",
+  "CONTAINER_",
+  "PODMAN_",
+  "BUILDAH_",
+  "STORAGE_",
+  "XDG_",
+  "DBUS_",
+  "LISTEN_",
+  "SYSTEMD_",
+];
+
+/** @param {string} name */
+export const isReservedEnvName = (name) => {
+  const n = String(name).toUpperCase(); // the proxy variables are read in lower case too
+  return RESERVED_ENV_NAMES.has(n) || RESERVED_ENV_PREFIXES.some((p) => n.startsWith(p));
+};
+
 /**
  * A container's environment as podman arguments WITHOUT the values: `-e NAME` makes podman take the value from
  * its own environment, so a secret is never on a command line (where `ps` shows it to every user of the
- * machine — AUDIT.md S16). Returns the arguments and the environment to start podman with.
+ * machine — AUDIT.md S16). Returns the arguments and the environment to start podman with, and the names that
+ * were refused because podman's own process reads them (isReservedEnvName): the caller must not start the
+ * container when there is one.
  * @param {Record<string, string>} env
+ * @returns {{args: string[], env: Record<string, string>, refused: string[]}}
  */
 export const containerEnv = (env) => {
-  const names = Object.keys(env || {}).filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k));
-  return { args: names.flatMap((k) => ["-e", k]), env: Object.fromEntries(names.map((k) => [k, String(env[k])])) };
+  const wellFormed = Object.keys(env || {}).filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k));
+  const names = wellFormed.filter((k) => !isReservedEnvName(k));
+  return {
+    args: names.flatMap((k) => ["-e", k]),
+    env: Object.fromEntries(names.map((k) => [k, String(env[k])])),
+    refused: wellFormed.filter(isReservedEnvName),
+  };
 };
 
 const podman = (args, timeout = 120000, extraEnv = null) =>
   new Promise((resolve) => {
-    const p = spawn("podman", args, { stdio: ["ignore", "pipe", "pipe"], ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}) });
+    // Checked here too, whoever the caller is: nothing given for a container may replace a variable this
+    // process itself runs by.
+    const given = Object.fromEntries(Object.entries(extraEnv || {}).filter(([k]) => !isReservedEnvName(k)));
+    const p = spawn("podman", args, { stdio: ["ignore", "pipe", "pipe"], ...(extraEnv ? { env: { ...process.env, ...given } } : {}) });
     let out = "",
       err = "";
     p.stdout.on("data", (d) => (out += d));
@@ -164,6 +207,9 @@ export const startService = async ({
   persist = true,
   meta = {},
 }) => {
+  // Before anything is stopped or started: a variable that would change how podman itself runs.
+  const cenv = containerEnv(env);
+  if (cenv.refused.length) return { ok: false, id, error: t("svc.reservedEnv", { names: cenv.refused.join(", ") }) };
   const reg = load();
   // persist:false = a throwaway PROBE container (build-time health check): it never touches the
   // registry row, so a live service keeps running + keeps its row while its next version is verified.
@@ -173,7 +219,6 @@ export const startService = async ({
     if (!n) return { ok: false, id, error: t("svc.noNetwork") };
   }
   await podman(["rm", "-f", NAME(id)]); // drop any stale container (the named volume persists)
-  const cenv = containerEnv(env);
   const args = [
     "run",
     "-d",

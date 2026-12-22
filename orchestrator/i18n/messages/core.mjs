@@ -90,6 +90,10 @@ export const MESSAGES = {
   // services.mjs, service-build.mjs
   "svc.redisDesc": { vi: "Redis — kho key-value / cache (nội bộ, không auth)", en: "Redis — key-value store / cache (internal, no auth)" },
   "svc.postgresDesc": { vi: "PostgreSQL — cơ sở dữ liệu SQL", en: "PostgreSQL — SQL database" },
+  "svc.reservedEnv": {
+    vi: "service đặt biến môi trường dành riêng cho hệ thống ({names}); đổi tên biến đó",
+    en: "the service sets an environment variable reserved for the system ({names}); give it another name",
+  },
   "svc.noNetwork": { vi: "không tạo được mạng cô lập", en: "couldn't create the isolated network" },
   "svc.started": { vi: "Khởi động service {id} (:{port})", en: "Started service {id} (:{port})" },
   "svc.startFailed": { vi: "Service {id} lỗi: {error}", en: "Service {id} failed: {error}" },
