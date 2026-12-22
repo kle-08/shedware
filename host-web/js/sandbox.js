@@ -46,6 +46,20 @@ export const frameDoc = (mediaOrigin, netHosts, imgAny) => {
 };
 
 /**
+ * Fetch a file the shell is about to run or hand to a frame. A file that is not there must stop the launch
+ * with its name: the server's answer to a missing file is a page of text, and that text used to be run as
+ * the app's code (a graphics app opened by this launcher has no app.js: "SyntaxError: Unexpected identifier").
+ * @param {string|URL} url
+ * @returns {Promise<Response>}
+ * @throws {Error} when the answer is not a success: the status and the end of the address
+ */
+export const fetched = async (url) => {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${res.status} for ${String(url).split("?")[0].split("/").slice(-2).join("/")}`);
+  return res;
+};
+
+/**
  * Read an app's code in the trusted shell (the opaque frame cannot fetch: connect-src 'none').
  * @param {Object} manifest
  * @param {string|URL} baseUrl directory URL of the app bundle
@@ -54,13 +68,13 @@ export const frameDoc = (mediaOrigin, netHosts, imgAny) => {
  */
 const fetchBundle = async (manifest, baseUrl, bust) => {
   const q = bust ? `?b=${encodeURIComponent(bust)}` : "";
-  const appSource = await (await fetch(new URL("app.js" + q, baseUrl))).text();
+  const appSource = await (await fetched(new URL("app.js" + q, baseUrl))).text();
   const coreNames = [...appSource.matchAll(/getCoreModule\(['"]([^'"]+)['"]\)/g)].map((m) => m[1]); // jco emits ' or " depending on version
   const cores = {};
   for (const name of coreNames) {
-    cores[name] = await (await fetch(new URL(name + q, baseUrl))).arrayBuffer();
+    cores[name] = await (await fetched(new URL(name + q, baseUrl))).arrayBuffer();
   }
-  const sdkSource = await (await fetch(SDK_URL)).text();
+  const sdkSource = await (await fetched(SDK_URL)).text();
   return { appSource, cores, sdkSource };
 };
 
@@ -450,7 +464,7 @@ export async function launchApp(manifest, baseUrl, handlers, bust = "") {
  * @returns {Promise<{updatePreview:Function, gotoScreen:Function, setTheme:Function, destroy:Function}>}
  */
 export async function launchPreview(manifest, preview, handlers) {
-  const sdkSource = await (await fetch(SDK_URL)).text();
+  const sdkSource = await (await fetched(SDK_URL)).text();
   const iframe = newAppFrame(frameDoc(handlers.mediaOrigin), true);
   (handlers.mount || document.body).append(iframe);
   const target = () => iframe.contentWindow;
