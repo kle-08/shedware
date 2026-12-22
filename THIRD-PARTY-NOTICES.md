@@ -185,6 +185,38 @@ flag will run closure compiler from third_party/).
 Nothing else in the tree is other people's code: no fonts, no icon sets, no CSS or JavaScript libraries are
 vendored. (Searched 2026-12-19. `host-web/favicon.ico` is the project's own logo.)
 
+### three.js
+
+`host-web/vendor/three/` holds part of the npm package `three` 0.180.0, copied unchanged by
+`tools/vendor-three.mjs`: the module build (`build/three.module.min.js`, `build/three.core.min.js`) and the
+add-ons a graphics app may import (`examples/jsm/…`, listed in `host-web/js/graphics/modules.js`) with what
+those import. The shell hands these files to the frame of a graphics app (`docs/graphics-apps.md`). The
+package's licence file, in full (also kept as `host-web/vendor/three/LICENSE`):
+
+```
+The MIT License
+
+Copyright © 2010-2025 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ## 2. Linked into what the OS builds
 
 An app written in Rust is compiled by the OS to a WebAssembly component (`cargo component build`) and turned

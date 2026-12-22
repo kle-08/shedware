@@ -9,8 +9,8 @@
     "test:local": "node test-all.mjs --local",
     "test:pipeline": "node tests/test.mjs",
     "typecheck": "tsc -p .",
-    "format": "cd .. && orchestrator/node_modules/.bin/prettier --write \"orchestrator/**/*.{mjs,ts}\" \"host-web/js/*.{js,mjs}\" \"host-web/*.{js,mjs}\" \"host-web/e2e/*.mjs\" \"tools/**/*.mjs\"",
-    "format:check": "cd .. && orchestrator/node_modules/.bin/prettier --check \"orchestrator/**/*.{mjs,ts}\" \"host-web/js/*.{js,mjs}\" \"host-web/*.{js,mjs}\" \"host-web/e2e/*.mjs\" \"tools/**/*.mjs\"",
+    "format": "cd .. && orchestrator/node_modules/.bin/prettier --write \"orchestrator/**/*.{mjs,ts}\" \"host-web/js/*.{js,mjs}\" \"host-web/js/graphics/*.js\" \"host-web/*.{js,mjs}\" \"host-web/e2e/*.mjs\" \"tools/**/*.mjs\"",
+    "format:check": "cd .. && orchestrator/node_modules/.bin/prettier --check \"orchestrator/**/*.{mjs,ts}\" \"host-web/js/*.{js,mjs}\" \"host-web/js/graphics/*.js\" \"host-web/*.{js,mjs}\" \"host-web/e2e/*.mjs\" \"tools/**/*.mjs\"",
     "start": "node run.mjs"
   },
   "dependencies": {

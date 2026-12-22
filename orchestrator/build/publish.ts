@@ -9,6 +9,7 @@ import { commitBuild } from "./app-repo.mjs";
 import { capsOf, bundleFiles, bundleIcon, appSourceText } from "../build/bundle.ts";
 import { REGISTRY, WEB_APPS } from "../build/env.ts";
 import { pickCaps } from "../runtime/capabilities.mjs";
+import { GRAPHICS_TIER, graphicsCaps } from "./graphics-tier.ts";
 import { paths, REPO } from "../config/paths.ts";
 import { signAs, sha256sums, publicKeyDir } from "../security/keys.mjs";
 import { parseDataTypes } from "../data/contracts.ts";
@@ -82,7 +83,7 @@ export const installToWeb = (spec: any, bundleDir: any, sums: any, signatures: a
   let tier = "cards";
   try {
     const m = readFileSync(join(bundleDir, "manifest.toml"), "utf8").match(/tier\s*=\s*"([a-z]+)"/);
-    if (m && (m[1] === "view" || m[1] === "cards")) tier = m[1];
+    if (m && (m[1] === "view" || m[1] === "cards" || m[1] === GRAPHICS_TIER)) tier = m[1];
   } catch {
     /* missing or unreadable: keep the default */
   }
@@ -140,9 +141,10 @@ export const installToWeb = (spec: any, bundleDir: any, sums: any, signatures: a
     name: { en: spec.nameEn, vi: spec.nameVi },
     version: spec.version,
     tier,
-    capabilities: pickCaps(spec.capabilities),
+    // A graphics app runs its own JavaScript: whatever was asked for, it is installed with its own storage at most.
+    capabilities: tier === GRAPHICS_TIER ? graphicsCaps(spec.capabilities) : pickCaps(spec.capabilities),
     ...(lang ? { lang } : {}),
-    widget: !!spec.widget || prevWidget, // widget-only app → hidden from the launcher (it lives as a tile)
+    widget: tier === GRAPHICS_TIER ? false : !!spec.widget || prevWidget, // widget-only app → hidden from the launcher (it lives as a tile); a graphics app is never a tile
     ...(iconVal ? { icon: iconVal } : {}), // line-art SVG icon; agent-authored or preserved across modifies
     ...(expandVal ? { expand: expandVal } : {}), // tap-to-expand height (opt-in by the app); preserved across modifies
     ...(sizeVal ? { widgetSize: sizeVal } : {}), // the fixed tile size this app's widget view is designed for

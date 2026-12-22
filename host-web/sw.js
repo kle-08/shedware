@@ -7,10 +7,15 @@
 //   APPS  — installed app bundles. Kept across shell releases; each request carries the app's version (?b=),
 //           so a new build is a new entry. Oldest entries are dropped past APPS_MAX.
 //   BLOBS — wallpapers and media fetched from the orchestrator. Kept, capped at BLOBS_MAX (it had no limit).
-const SHELL_VERSION = "v316";
+const SHELL_VERSION = "v320";
 const SHELL = "pai-shell-" + SHELL_VERSION;
 const APPS = "pai-apps";
 const BLOBS = "pai-blobs";
+// The copy of three.js graphics apps import (vendor/three). Not part of the versioned shell cache: that one is
+// emptied at every shell release, and a graphics app then could not be opened offline until it had been
+// opened online once more, while its own bundle was still there. Each file is asked for with the version of
+// three.js in its address (js/graphics/launch.js), so an entry never goes stale.
+const VENDOR = "pai-vendor";
 const APPS_MAX = 600;
 const BLOBS_MAX = 80;
 
@@ -35,6 +40,11 @@ const PRECACHE = [
   "js/app-host.js",
   "js/app-sheet.js",
   "js/bridge-guard.js",
+  "js/graphics/host.js",
+  "js/graphics/launch.js",
+  "js/graphics/modules.js",
+  "js/graphics/running.js",
+  "js/graphics/worker.js",
   "js/data-refresh.js",
   "js/canvas.js",
   "js/cards.js",
@@ -92,7 +102,7 @@ self.addEventListener("install", (e) => {
 });
 
 self.addEventListener("activate", (e) => {
-  const keep = new Set([SHELL, APPS, BLOBS]);
+  const keep = new Set([SHELL, APPS, BLOBS, VENDOR]);
   e.waitUntil(
     caches
       .keys()
@@ -119,7 +129,9 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   const sameOrigin = url.origin === self.location.origin;
-  const isShell = sameOrigin && !url.pathname.includes("/apps/");
+  // three.js for graphics apps: kept like an app's bundle (cache-first, across shell releases), in its own cache.
+  const isVendor = sameOrigin && url.pathname.includes("/vendor/");
+  const isShell = sameOrigin && !url.pathname.includes("/apps/") && !isVendor;
   // App METADATA (registry.json + each app's manifest.json) is tiny but MUST be current, else the client
   // keeps a stale version number and never cache-busts to a freshly-published app build. Network-first it
   // (fall back to cache offline); the big bundle files stay cache-first, busted by the version it learns here.
@@ -131,7 +143,7 @@ self.addEventListener("fetch", (e) => {
   // orchestrator on any other port fell into cache-first and went stale). Its answers must be fresh:
   // network-first, with the last answer as the offline fallback. Blobs (immutable per id) stay cache-first.
   const isOrchApi = !sameOrigin && url.hostname === self.location.hostname && !isBlob;
-  const bucket = isBlob ? BLOBS : isShell || isMeta || isOrchApi ? SHELL : APPS;
+  const bucket = isBlob ? BLOBS : isVendor ? VENDOR : isShell || isMeta || isOrchApi ? SHELL : APPS;
   const save = (res) => {
     if (res && (isBlob || (res.ok && sameOrigin))) {
       const copy = res.clone();

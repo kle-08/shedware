@@ -12,6 +12,7 @@ import { inlineHtmlMedia } from "./files-ui.js";
 import { dndEnd, dndMove, dndStart, openApp } from "./share-dnd.js";
 import { themeVars } from "./shell-state.js";
 import { closeWin, focusWin } from "./windows.js";
+import { isGraphicsApp } from "./graphics/launch.js";
 
 // Review capture: when the review harness opens an app (window.__openAppById(id,{capture:true})),
 // record its net responses + logs + errors. This gives the agent the actual runtime DATA — enough
@@ -439,8 +440,8 @@ export const appHandlers = (win) => ({
       win.openAt = "";
       setTimeout(() => win.handle?.sendEvent({ source: "open", item }), 0);
     }
-    // view-tier app: the iframe is the tile — drop the "opening…" placeholder.
-    if (win.manifest?.tier === "view") {
+    // view-tier or graphics app: the iframe is the tile — drop the "opening…" placeholder.
+    if (win.manifest?.tier === "view" || isGraphicsApp(win.manifest)) {
       for (const c of [...win.body.children]) if (!c.classList.contains("app-frame")) c.remove();
     }
     // Give the freshly-opened window the keyboard — unless focus already moved on.

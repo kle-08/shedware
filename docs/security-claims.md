@@ -68,6 +68,23 @@ Not enforced, and the largest things to know:
 | The shell bounds how often a frame may ask | ✘ | No rate limit on any message type; a storage total exists only in the frame's SDK (the orchestrator has its own quota). Reachable only by code other than the SDK running in the frame, and the frame's code is produced by the OS |
 | An export contains only the app's view | ◐ | The view's CSS is pasted into the export's `<style>`; CSS that closes that tag is not stripped (`sdk.js` `serializeViewToHtml`). The document is opened by headless Chrome in a cage with the network off. Needs the owner to press an export control |
 
+### Graphics apps
+
+A graphics app (`tier = "graphics"`) is not a WebAssembly component: it is the app's own JavaScript, with
+three.js, run in a worker inside its frame (`docs/graphics-apps.md`). The rows above that rest on the
+component's imports do not apply to it. Nothing builds one yet; a test box installs a fixture.
+
+| Claim | Status | How |
+|---|---|---|
+| A graphics app holds its own storage at most | ✔ at install and in the shell | The install writes `storage = "own"` or nothing into the manifest the shell is served, whatever was asked: `orchestrator/build/graphics-tier.ts` `graphicsCaps`, `graphics-tier-test`. The shell answers a fixed list of message types for such a frame and no other, whatever its manifest says: `host-web/js/bridge-guard.js` `graphicsRefusal`, `e2e/graphics-pure-test`. No build gate exists yet, because nothing builds one |
+| Its code cannot make a request, and cannot make the browser connect to a host it names | ✔ in Chrome on a desktop | The code runs in a worker: no document, no navigation, no child frame, no WebRTC, under the frame's `connect-src 'none'`. `e2e/graphics-app-test` tries fetch, XHR, WebSocket, `import()`, `importScripts`, a worker from a URL and an assignment to `location` against a listener that is first shown to record a connection. Not tried: `Notification`, `BroadcastChannel`, `indexedDB`, timing channels, another browser, a phone |
+| Its code is not on the frame's page | ✔ | The page runs only `host-web/js/graphics/host.js`; the app's module is imported inside the worker. `e2e/graphics-app-test` |
+| It can import only three.js and the listed add-ons | ✔ in the shell | `host-web/js/graphics/modules.js` `resolveImport`; an import that is not allowed stops the launch, and the frame has no network to fetch another. `e2e/graphics-pure-test` |
+| A graphics app that hangs is ended | ✔ | The frame's page pings the worker every second and ends one that leaves ten pings in a row unanswered; only a pong counts, so a worker that hangs while it logs is ended too. The shell keeps running. `e2e/graphics-app-test` (a silent hang, and one that logs) |
+| The number of messages it can send the shell is bounded | ◐ | 60 messages, 2 error reports and 20 storage writes a second, kept by the OS's code on the frame's page (`host.js`), not by the shell. An uncaught error is reported once |
+| A paused graphics app stops drawing | ◐ | The frames it asks for are held back (`graphics/worker.js`). An app that calls the browser's own function from the prototype is not held: load on the machine, not a way out |
+| It cannot attack the browser through WebGL | ✘ | It talks to the GPU driver as any web page does. Accepted with the tier |
+
 ## 2. The build agent (the AI that writes an app)
 
 | Claim | Status | Enforced by |

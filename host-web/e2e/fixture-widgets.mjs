@@ -21,16 +21,23 @@ export const FIXTURE_APP = { id: "gate-play", title: "Gate Play" };
 // The same kind of app written in JavaScript: a counter kept in storage and an amount of money. Installed only
 // when a test asks for it ({ js: true }), so the tests that count the apps on the launcher are not disturbed.
 export const FIXTURE_JS_APP = { id: "gate-js", title: "Gate JS" };
+// A graphics app (js/graphics/): three.js in a worker. Installed only when a test asks for it ({ graphics: true }).
+// It is installed asking for more than a graphics app may hold, so a test can see the rest is not granted.
+export const FIXTURE_GFX_APP = {
+  id: "gate-gfx",
+  title: "Gate GFX",
+  capabilities: { storage: "own", net: { hosts: ["example.com"] }, ai: { tier: "fast" } },
+};
 // …and one that takes what is dragged onto it from another app (it declares accepts = ["text"]).
 export const FIXTURE_DROP_APP = { id: "gate-drop", title: "Gate Drop", capabilities: { accepts: ["text"] } };
 
 /**
  * Install the fixture apps into the box, signed with the box's own key (made here if no orchestrator made it).
- * @param {{js?: boolean}} [opts] js: also install the two JavaScript fixture apps
+ * @param {{js?: boolean, graphics?: boolean}} [opts] js: also install the two JavaScript fixture apps; graphics: the graphics app
  * @returns {Promise<typeof FIXTURE_WIDGETS>}
  * @throws {Error} when the install would land outside the box
  */
-export const installFixtureWidgets = async ({ js = false } = {}) => {
+export const installFixtureWidgets = async ({ js = false, graphics = false } = {}) => {
   // The apps folder has a variable of its own (PAI_WEB_APPS_DIR): without it an install goes into the
   // machine's apps folder.
   for (const [k, v] of Object.entries(ISO_ENV)) process.env[k] = v;
@@ -75,6 +82,22 @@ export const installFixtureWidgets = async ({ js = false } = {}) => {
         rmSync(built, { recursive: true, force: true });
       }
     }
+  }
+  if (graphics) {
+    const gdir = join(HERE, "fixtures", "apps", FIXTURE_GFX_APP.id);
+    const gsums = sha256sums(bundleFiles(gdir));
+    installToWeb(
+      {
+        id: FIXTURE_GFX_APP.id,
+        version: "0.1.0",
+        nameEn: FIXTURE_GFX_APP.title,
+        nameVi: FIXTURE_GFX_APP.title,
+        capabilities: FIXTURE_GFX_APP.capabilities,
+      },
+      gdir,
+      gsums,
+      { agent: signAs("agent", gsums) },
+    );
   }
   return FIXTURE_WIDGETS;
 };
