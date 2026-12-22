@@ -15,6 +15,8 @@ export const start = (canvas, env) => { … };
   Always call `renderer.setSize(width, height, false)` with `false` as the third argument.
 - `env.width`, `env.height` (CSS pixels), `env.dpr`, `env.lang` (`"en"`, `"vi"`), `env.paused`.
 - `env.on("resize", ({ width, height, dpr }) => …)`, `env.on("pause", …)`, `env.on("resume", …)`.
+- `env.sound.play(note)` or `env.sound.play([note, …])`, `env.sound.volume(0..1)`, `env.sound.stop()`: see
+  "Sound" below.
 - `env.storage.get(key)` returns a text or `null`; `env.storage.set(key, text)` keeps it (a key up to 1024
   characters, a value up to 64 KB; use `JSON.stringify` for more than one value). This is the only thing that
   outlives the window. Keep the manifest's `storage = "own"` if you use it.
@@ -35,6 +37,7 @@ import { ImprovedNoise } from "three/addons/math/ImprovedNoise.js";
 import * as BufferGeometryUtils from "three/addons/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
+import { orbitControls } from "shedware/orbit"; // the OS's camera controls, see "Camera"
 ```
 
 Write each import as its own statement at the top of the file. No `import()`, no other file, no CDN.
@@ -55,11 +58,51 @@ There is **no page**: no HTML, no CSS, no DOM.
   touch: many owners use a phone, with no keyboard.
 - `window.innerWidth`, `window.innerHeight` and `window.devicePixelRatio` exist. Prefer `env`.
 - **No network and no files.** No `fetch`, no texture or model loaders (`TextureLoader`, `GLTFLoader`), no fonts,
-  no images. Everything the app shows is made in code: geometry from primitives, textures painted on a canvas
+  no images, no sound files. Everything the app shows is made in code: geometry from primitives, textures painted on a canvas
   or computed in a shader, colour from materials and lights.
-- **No sound.** There is no audio in a worker.
-- **No camera-control helper.** `OrbitControls` is not available; move the camera from pointer events yourself.
+- **No audio API.** `AudioContext`, `new Audio()` and sound files do not exist here. Describe the sound and the
+  OS plays it: see "Sound".
+- **three.js's `OrbitControls` is not available** (it needs a page element). Use the OS's: see "Camera".
 - **No dialogs, no `localStorage`.** Use the scene and `env.storage`.
+
+## Sound
+
+A sound is a note you describe; the OS makes it from an oscillator or noise. There are no sound files.
+
+```js
+env.sound.play({ wave: "square", freq: 660, duration: 0.12, volume: 0.4 }); // a blip
+env.sound.play({ wave: "sine", freq: [880, 220], duration: 0.4 }); // a pitch that falls
+env.sound.play({ wave: "noise", duration: 0.25, filter: 900, volume: 0.6 }); // a thud, an explosion
+env.sound.play([
+  // a short tune: `at` is the delay in seconds
+  { wave: "triangle", freq: 523, duration: 0.15 },
+  { wave: "triangle", freq: 659, duration: 0.15, at: 0.15 },
+  { wave: "triangle", freq: 784, duration: 0.3, at: 0.3 },
+]);
+```
+
+A note: `wave` (`"sine"`, `"square"`, `"sawtooth"`, `"triangle"`, `"noise"`), `freq` in Hz (a number, or
+`[from, to]` to glide), `duration` in seconds (at most 4), `volume` 0 to 1, `at` (seconds from now, at most
+16), `attack` and `release` in seconds, `filter` (a low-pass cut-off in Hz, for noise). At most 64 notes in
+one call and 24 sounding at once; send a tune as one call, not one call per frame. There is no sound until the
+owner has pressed or typed once (browsers hold audio until then), and none while the app is paused. Give
+every action that matters a short sound, keep them quiet and short, and never loop one without a way to stop.
+
+## Camera
+
+```js
+import { orbitControls } from "shedware/orbit";
+const controls = orbitControls(camera, canvas, { target: [0, 0, 0], distance: 8, minDistance: 3, maxDistance: 20, polar: 1.0, azimuth: 0.6 });
+// in the loop:
+controls.update(dt);
+```
+
+One finger or the mouse turns the camera around `target`; two fingers or the wheel move it closer and
+farther. `polar` is the angle down from straight above, in radians; `minPolar` / `maxPolar` limit it.
+`controls.target = [x, y, z]`, `controls.distance`, `controls.azimuth` and `controls.polar` can be set at any
+time; `controls.enabled = false` stops it listening (while a menu is open); `controls.dragging` says whether
+the owner is turning it now (so a press that was a drag is not also a tap). Use it when the owner should look
+around a scene; a game that moves the camera itself does not need it.
 
 ## Rules that make it work
 

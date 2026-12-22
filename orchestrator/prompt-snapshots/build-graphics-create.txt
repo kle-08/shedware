@@ -9,12 +9,14 @@ request (do not reinterpret it or substitute your own idea):
 Edit ONLY src/app.mjs and manifest.toml. (A working starter is in src/app.mjs: replace it.)
 
 WHAT IT IS: one ES module, src/app.mjs, exporting start(canvas, env). It runs in a WORKER and draws on the
-canvas with three.js. There is no page: no HTML, no CSS, no network, no files, no sound. Text, score and
-controls are drawn in the scene. State that must outlive the window goes through env.storage.
+canvas with three.js. There is no page: no HTML, no CSS, no network, no files. Text, score and controls are
+drawn in the scene. Sound is asked for with env.sound.play (the OS plays it). State that must outlive the
+window goes through env.storage.
 
 WHAT THE OWNER MUST GET:
-- The whole job, not a demo. A game has a start, a goal, a way to lose or finish, feedback for every action,
-  progress or a score that is kept, and a way to play again. A scene responds to the owner.
+- The whole job, not a demo. A game has a start, a goal, a way to lose or finish, feedback for every action
+  (seen AND heard: a short sound for a hit, a pick-up, a win, a loss), progress or a score that is kept, and
+  a way to play again. A scene responds to the owner.
 - Every action reachable by touch as well as by mouse and keyboard, with targets large enough for a finger.
 - A first frame that shows the scene: lit, with something to look at, and the controls explained on screen.
 - It must run on a phone: a modest scene, the pixel ratio capped, movement by elapsed time.

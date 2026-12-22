@@ -5,6 +5,7 @@ import {
   ADDONS,
   ADDON_DIR,
   APP_MODULE,
+  OS_PREFIX,
   THREE_ENTRY,
   THREE_VERSION,
   collectModules,
@@ -121,6 +122,85 @@ const refusedApp = await collectModules('import { OrbitControls } from "three/ad
   (e) => String(e.message),
 );
 ok(/may not import/.test(refusedApp), "an app that imports what is not on the list is not collected", refusedApp);
+
+// --- what the OS itself offers an app to import ---
+ok(resolveImport(APP_MODULE, "shedware/orbit") === OS_PREFIX + "orbit.js", "an app may import the OS's camera controls");
+ok(
+  throws(() => resolveImport(APP_MODULE, "shedware/kernel")) && throws(() => resolveImport(APP_MODULE, "shedware/../kernel.js")),
+  "…and no other file of the shell under that name",
+);
+ok(
+  throws(() => resolveImport(ADDON_DIR + "postprocessing/Pass.js", "shedware/orbit")),
+  "a three.js file has no business importing it",
+);
+const withOrbit = await collectModules('import * as THREE from "three";\nimport { orbitControls } from "shedware/orbit";', async (path) =>
+  path.startsWith(OS_PREFIX)
+    ? readFileSync(fileURLToPath(new URL("../js/graphics/" + path.slice(OS_PREFIX.length), import.meta.url)), "utf8")
+    : read(path),
+);
+ok(
+  OS_PREFIX + "orbit.js" in withOrbit.modules && importsOf(withOrbit.modules[OS_PREFIX + "orbit.js"]).length === 0,
+  "it is gathered with the app, and imports nothing itself",
+);
+{
+  // The controls on a stand-in camera and canvas: a drag turns, the wheel and a pinch move closer or farther.
+  const { orbitControls } = await import("../js/graphics/orbit.js");
+  const cam = { p: [0, 0, 0], at: null, position: { set: (x, y, z) => (cam.p = [x, y, z]) }, lookAt: (x, y, z) => (cam.at = [x, y, z]) };
+  const target = new EventTarget();
+  const fire = (name, init) => target.dispatchEvent(Object.assign(new Event(name), init));
+  const c = orbitControls(cam, target, {
+    target: [1, 0, 0],
+    distance: 5,
+    azimuth: 0,
+    polar: Math.PI / 2 - 0.02,
+    minDistance: 2,
+    maxDistance: 8,
+    damping: 0,
+  });
+  const dist = () => Math.hypot(cam.p[0] - 1, cam.p[1], cam.p[2]);
+  ok(Math.abs(dist() - 5) < 1e-6 && cam.at.join() === "1,0,0", "the camera starts at its distance, looking at the target");
+  const x0 = cam.p[0];
+  fire("pointerdown", { pointerId: 1, clientX: 100, clientY: 100 });
+  fire("pointermove", { pointerId: 1, clientX: 300, clientY: 100 });
+  fire("pointerup", { pointerId: 1 });
+  c.update();
+  ok(Math.abs(cam.p[0] - x0) > 1 && Math.abs(dist() - 5) < 1e-6, "a drag turns it around the target at the same distance");
+  fire("wheel", { deltaY: 100000 });
+  c.update();
+  ok(Math.abs(dist() - 8) < 1e-6, "the wheel moves it away, no farther than the limit");
+  fire("pointerdown", { pointerId: 1, clientX: 100, clientY: 100 });
+  fire("pointerdown", { pointerId: 2, clientX: 110, clientY: 100 });
+  fire("pointermove", { pointerId: 2, clientX: 900, clientY: 100 });
+  c.update();
+  ok(Math.abs(dist() - 2) < 1e-6, "spreading two fingers moves it closer, no closer than the limit");
+  c.dispose();
+  fire("wheel", { deltaY: 100000 });
+  c.update();
+  ok(Math.abs(dist() - 2) < 1e-6, "after dispose it no longer listens");
+}
+
+// --- sound: what an app asks to hear is brought into range ---
+{
+  const { cleanNotes, MAX_NOTES, MAX_SECONDS } = await import("../js/graphics/sound.js");
+  const n = cleanNotes({ wave: "laser", freq: 99999, duration: 600, volume: 50, at: -3, attack: 9, release: 99, extra: "x" })[0];
+  ok(
+    n.wave === "sine" &&
+      n.from === 12000 &&
+      n.to === 12000 &&
+      n.duration === MAX_SECONDS &&
+      n.volume === 1 &&
+      n.at === 0 &&
+      n.attack === MAX_SECONDS &&
+      n.release === 2 &&
+      !("extra" in n),
+    "a note out of range is brought into range, and unknown fields are dropped",
+    JSON.stringify(n),
+  );
+  const glide = cleanNotes({ wave: "square", freq: [220, 880], duration: 0.1 })[0];
+  ok(glide.wave === "square" && glide.from === 220 && glide.to === 880, "a pitch may glide from one frequency to another");
+  ok(cleanNotes(Array.from({ length: 500 }, () => ({}))).length === MAX_NOTES, "a request holds a bounded number of notes");
+  ok(cleanNotes([null, 7, "x", { freq: "high" }]).length === 1 && cleanNotes("beep").length === 0, "what is not a note is skipped");
+}
 
 // --- messages ---
 const gfx = { tier: "graphics", capabilities: { storage: "own" } };

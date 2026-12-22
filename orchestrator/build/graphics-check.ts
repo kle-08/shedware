@@ -16,13 +16,17 @@ const NOT_IN_A_WORKER: [RegExp, string][] = [
   ],
   [/\b(innerHTML|insertAdjacentHTML)\b/, "there is no HTML over the scene: draw text and controls on the canvas"],
   [/\bnew\s+Image\s*\(/, "an Image element does not exist in a worker: paint a texture on document.createElement('canvas') instead"],
-  [/\b(new\s+Audio\s*\(|AudioContext\b)/, "a worker has no audio"],
+  [
+    /\b(new\s+Audio\s*\(|AudioContext\b)/,
+    "a worker has no audio of its own: describe the sound and the OS plays it, env.sound.play({ wave, freq, duration })",
+  ],
   [/\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b/, "keep state with env.storage.get(key) / env.storage.set(key, text)"],
   [/\b(alert|confirm|prompt)\s*\(/, "there are no dialogs: draw the message on the canvas"],
   [/\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b/, "a graphics app has no network: everything it shows is made in code"],
+  [/\bOrbitControls\b/, "three.js's OrbitControls needs a page element: use the OS's, import { orbitControls } from \"shedware/orbit\""],
   [
-    /\bOrbitControls\b|\bTextureLoader\b|\bGLTFLoader\b|\bFontLoader\b/,
-    "this needs a page or a file to load: it is not available to a graphics app",
+    /\bTextureLoader\b|\bGLTFLoader\b|\bFontLoader\b/,
+    "this needs a file to load: a graphics app has none, everything it shows is made in code",
   ],
 ];
 

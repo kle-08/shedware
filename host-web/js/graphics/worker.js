@@ -12,6 +12,8 @@
   const text = (v, max) => String(v).slice(0, max);
   const KEY_MAX = 1024;
   const VALUE_MAX = 64 * 1024;
+  /** The most notes one sound request may hold (graphics/sound.js bounds it again on the page). */
+  const NOTES_MAX = 64;
   /** Storage writes go to the page at this rate at most, after a first burst of the same size (see makeStorage). */
   const WRITES_A_SECOND = 8;
   /** The most keys that may wait to be sent. */
@@ -222,6 +224,12 @@
         return paused;
       },
       storage: makeStorage(!!d.storageGranted, d.storage),
+      // Sound: the worker has none, so the app says what it wants to hear and the page plays it (graphics/sound.js).
+      sound: {
+        play: (notes) => tell({ type: "gfx-sound", op: "play", notes: (Array.isArray(notes) ? notes : [notes]).slice(0, NOTES_MAX) }),
+        volume: (v) => tell({ type: "gfx-sound", op: "volume", value: Number(v) }),
+        stop: () => tell({ type: "gfx-sound", op: "stop" }),
+      },
       on: (name, fn) => {
         if (!listeners[name]) throw new Error(`env.on: unknown event "${text(name, 40)}" (resize, pause, resume)`);
         if (typeof fn === "function") listeners[name].push(fn);

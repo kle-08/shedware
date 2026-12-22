@@ -9,7 +9,7 @@ import { frameDoc, launchApp, newAppFrame, syncedStorage } from "../sandbox.js";
 import { writeKv } from "../store.js";
 import { getLang } from "../lang.js";
 import { graphicsRefusal } from "../bridge-guard.js";
-import { GRAPHICS_ENTRY, THREE_VERSION, collectModules } from "./modules.js";
+import { GRAPHICS_ENTRY, OS_PREFIX, THREE_VERSION, collectModules } from "./modules.js";
 
 const HERE = new URL(".", import.meta.url);
 const VENDOR = new URL("../../vendor/three/", import.meta.url);
@@ -33,14 +33,19 @@ export const isGraphicsApp = (manifest) => manifest?.tier === "graphics";
 export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") {
   const q = bust ? `?b=${encodeURIComponent(bust)}` : "";
   const storageGranted = manifest.capabilities?.storage === "own";
-  const [hostSource, workerSource, appSource, storage] = await Promise.all([
+  const [hostSource, workerSource, soundSource, appSource, storage] = await Promise.all([
     textOf(new URL("host.js", HERE)),
     textOf(new URL("worker.js", HERE)),
+    textOf(new URL("sound.js", HERE)),
     textOf(new URL(GRAPHICS_ENTRY + q, baseUrl)),
     storageGranted ? syncedStorage(manifest, handlers) : {},
   ]);
   // The version in the address: the service worker keeps these files across shell releases (sw.js, VENDOR).
-  const graph = await collectModules(appSource, (path) => textOf(new URL(`${path}?v=${THREE_VERSION}`, VENDOR)));
+  const graph = await collectModules(appSource, (path) =>
+    path.startsWith(OS_PREFIX)
+      ? textOf(new URL(path.slice(OS_PREFIX.length), HERE))
+      : textOf(new URL(`${path}?v=${THREE_VERSION}`, VENDOR)),
+  );
 
   const iframe = newAppFrame(frameDoc(), true);
   (handlers.mount || document.body).append(iframe);
@@ -69,7 +74,7 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
     switch (m.type) {
       case "ready":
         // `sdkSource` is the name the boot script imports; for this tier it is the page host, not the SDK.
-        send({ type: "load", sdkSource: hostSource, workerSource, ...graph, storage, storageGranted, held, lang: getLang() });
+        send({ type: "load", sdkSource: hostSource, workerSource, soundSource, ...graph, storage, storageGranted, held, lang: getLang() });
         break;
       case "launched":
         handlers.onLaunched && handlers.onLaunched();

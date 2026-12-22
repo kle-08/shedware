@@ -21,6 +21,8 @@ const WRITES_PER_SEC = 20;
 /** Error reports have the smallest count: each one the shell gets becomes a request to the orchestrator, and
  *  an app whose every frame throws raises sixty a second. */
 const ERRORS_PER_SEC = 2;
+/** Sound requests are handled here and never reach the shell; this many a second, the rest are dropped. */
+const SOUNDS_PER_SEC = 30;
 /** What a worker may tell the shell. Anything else stays here. */
 const RELAYED = new Set(["launched", "launch-error", "app-error", "log", "storage-write", "gfx-stats"]);
 
@@ -41,7 +43,7 @@ const MODS = ["ctrlKey", "shiftKey", "altKey", "metaKey"];
 const pick = (e, keys) => Object.fromEntries(keys.map((k) => [k, e[k]]));
 
 /**
- * @param {Object} d the shell's load message: workerSource, modules, deps, entry, storage, storageGranted, held, lang
+ * @param {Object} d the shell's load message: workerSource, soundSource, modules, deps, entry, storage, storageGranted, held, lang
  * @param {(m: Object, transfer?: Transferable[]) => void} post sends a message to the shell
  * @returns {Promise<(m: Object) => void>} takes the shell's later messages
  */
@@ -62,6 +64,19 @@ export const start = async (d, post) => {
   document.body.append(canvas);
   const screen = canvas.transferControlToOffscreen();
   const worker = new Worker(URL.createObjectURL(new Blob([d.workerSource], { type: "text/javascript" })));
+  // Sound is played here, on the page (a worker has no audio): graphics/sound.js, sent as text like this module.
+  const { makeSound } = await import(URL.createObjectURL(new Blob([d.soundSource], { type: "text/javascript" })));
+  const sound = makeSound();
+  let sounds = 0;
+  /** What the app asked to hear. Bounded here; the notes themselves are bounded in sound.js. */
+  const hear = (m) => {
+    if (sounds >= SOUNDS_PER_SEC) return void dropped++;
+    sounds++;
+    if (m.op === "play") sound.play(m.notes);
+    else if (m.op === "volume") sound.volume(m.value);
+    else if (m.op === "stop") sound.stop();
+    document.documentElement.dataset.gfxSound = JSON.stringify(sound.state()); // for a test to read
+  };
 
   let ended = false;
   let waitingForPong = false;
@@ -75,6 +90,7 @@ export const start = async (d, post) => {
     ended = true;
     worker.terminate();
     clearInterval(watch);
+    sound.stop();
     if (message) post({ type: "launch-error", message });
   };
   /** Pass a message on to the shell, within this second's counts. Everything the shell hears goes through here. */
@@ -99,6 +115,7 @@ export const start = async (d, post) => {
       missed = 0;
       return;
     }
+    if (m.type === "gfx-sound") return ended ? undefined : hear(m);
     relay(m);
   };
   // What the worker's own code did not catch (a script that does not parse): the same way, with the same counts.
@@ -107,6 +124,7 @@ export const start = async (d, post) => {
     relayed = 0;
     writes = 0;
     errorsSent = 0;
+    sounds = 0;
     if (dropped) {
       post({ type: "log", level: "warn", message: `${dropped} message(s) from the app were dropped (too many, or not allowed)` });
       dropped = 0;
@@ -151,6 +169,7 @@ export const start = async (d, post) => {
     canvas.addEventListener(name, (e) => {
       flushMove();
       if (name === "pointerdown") {
+        sound.unlock(); // a browser starts audio only from a press or a key
         canvas.focus();
         post({ type: "pointer-down" });
       }
@@ -167,7 +186,10 @@ export const start = async (d, post) => {
   );
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   for (const name of ["keydown", "keyup"]) {
-    addEventListener(name, (e) => input(name, { ...pick(e, ["key", "code", "repeat"]), ...pick(e, MODS) }));
+    addEventListener(name, (e) => {
+      if (name === "keydown") sound.unlock();
+      input(name, { ...pick(e, ["key", "code", "repeat"]), ...pick(e, MODS) });
+    });
   }
   addEventListener("resize", () => !ended && worker.postMessage({ type: "resize", env: dims() }));
 
@@ -175,7 +197,14 @@ export const start = async (d, post) => {
   // `d.held`: what the shell wanted when it sent the app (a window opened behind another graphics app).
   let hidden = document.hidden;
   let held = !!d.held;
-  const sync = () => !ended && worker.postMessage({ type: hidden || held ? "pause" : "resume" });
+  const sync = () => {
+    if (ended) return;
+    const wait = hidden || held;
+    if (wait)
+      sound.pause(); // a paused app is silent
+    else sound.resume();
+    worker.postMessage({ type: wait ? "pause" : "resume" });
+  };
   if (hidden || held) sync(); // before the app's first frame: the worker takes this ahead of starting the app
   document.addEventListener("visibilitychange", () => {
     hidden = document.hidden;
