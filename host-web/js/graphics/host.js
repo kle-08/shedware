@@ -66,7 +66,8 @@ export const start = async (d, post) => {
   const worker = new Worker(URL.createObjectURL(new Blob([d.workerSource], { type: "text/javascript" })));
   // Sound is played here, on the page (a worker has no audio): graphics/sound.js, sent as text like this module.
   const { makeSound } = await import(URL.createObjectURL(new Blob([d.soundSource], { type: "text/javascript" })));
-  const sound = makeSound();
+  const noteSound = () => (document.documentElement.dataset.gfxSound = JSON.stringify(sound.state())); // for a test to read
+  const sound = makeSound(noteSound);
   let sounds = 0;
   /** What the app asked to hear. Bounded here; the notes themselves are bounded in sound.js. */
   const hear = (m) => {
@@ -75,7 +76,7 @@ export const start = async (d, post) => {
     if (m.op === "play") sound.play(m.notes);
     else if (m.op === "volume") sound.volume(m.value);
     else if (m.op === "stop") sound.stop();
-    document.documentElement.dataset.gfxSound = JSON.stringify(sound.state()); // for a test to read
+    noteSound();
   };
 
   let ended = false;
@@ -169,13 +170,16 @@ export const start = async (d, post) => {
     canvas.addEventListener(name, (e) => {
       flushMove();
       if (name === "pointerdown") {
-        sound.unlock(); // a browser starts audio only from a press or a key
         canvas.focus();
         post({ type: "pointer-down" });
       }
       input(name, { ...pick(e, POINTER), ...pick(e, MODS) });
     });
   }
+  // A browser starts audio only from an act of the owner. Which event counts as one depends on what made it:
+  // for a mouse the press, for a finger or a pen lifting it (a finger's press may still become a scroll), and
+  // on older phones only the touch or the click that follows. So every one of them asks.
+  for (const name of ["pointerdown", "pointerup", "touchend", "click"]) canvas.addEventListener(name, () => sound.unlock());
   canvas.addEventListener(
     "wheel",
     (e) => {
