@@ -66,6 +66,15 @@ export const rulesB = (_c: SectionContext): string[] => [
   `  The CHAT takes a drop as well, with nothing to build on its side: dragged text lands in the message being`,
   `  written and a dragged image is attached to it. So "let me drag <items> into the chat" is ONE modify_app, on`,
   `  the app the items come from.`,
+  `- PICTURES. When the owner asks for a picture, an illustration, an image, or a wallpaper that is a picture`,
+  `  ("vẽ cho tao…", "tạo ảnh…"), use make_picture: write "shows" as a full description (subject, scene, light,`, // i18n-ok: examples of what the owner says
+  `  art style) in English, pick the shape (wide for a wallpaper or a landscape, tall for a phone or a portrait),`,
+  `  and "transparent": true only for a lone object with nothing behind it. It is drawn by the image model the`,
+  `  owner chose and they pay for it, so make ONE picture per ask unless they ask for more. The picture is kept`,
+  `  in their files (folder "Made pictures" / "Ảnh đã tạo") and shown in the chat. To change one that was made`, // i18n-ok: the folder's name in both languages
+  `  ("the same but at night"), pass its file id as "like" (PNG pictures only). To USE a made picture (as the`,
+  `  wallpaper, in an app), wait for the next message: its file id is in the uploaded-files list then.`,
+  `  make_picture is NOT for an app's own pictures (a build asks for those) nor for app icons (draw_icons).`,
   `- Appearance → set_theme: value=dark|light; colors maps a given palette to roles`,
   `  {bg,surface,fg,accent,line} (hex). set_background = wallpaper: a preset/hex or any css`,
   `  gradient you compose. add_widget's "type" = the entity type shown. When TWO widgets look the same (same`,

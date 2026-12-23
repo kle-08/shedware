@@ -64,6 +64,7 @@ const FAST = [
   "master-test",
   "picture-maker-test",
   "app-pictures-test",
+  "made-pictures-test",
   "build-pictures-test",
   "picture-shrink-test",
   "master-tools-test",

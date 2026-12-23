@@ -30,6 +30,22 @@ const showFile: Validate = (a, _ctx) => {
   return actions;
 };
 
+// A picture the image model draws for the owner, kept as one of their files (files/made-pictures.ts).
+const makePicture: Validate = (a, _ctx) => {
+  const shows = typeof a.shows === "string" ? a.shows.trim().slice(0, 1500) : "";
+  if (!shows) return [];
+  const shape = ["square", "wide", "tall"].includes(a.shape) ? a.shape : "square";
+  return [
+    {
+      tool: "make_picture",
+      shows,
+      shape,
+      ...(a.transparent === true ? { transparent: true } : {}),
+      ...(typeof a.like === "string" && /^ent_[0-9A-Za-z]{10,40}$/.test(a.like) ? { like: a.like } : {}),
+    },
+  ];
+};
+
 const editFile: Validate = (a, { attachedId }) => {
   const actions: Action[] = [];
   const fid = typeof a.file_id === "string" && a.file_id ? a.file_id : attachedId;
@@ -104,6 +120,14 @@ export const filesTools: ToolDef[] = [
     group: "files",
     doc: () => [`  {"tool":"show_file","file_id":"<a file id from the uploaded-files list>"}   // send/show ONE specific file in the chat`],
     validate: showFile,
+  },
+  {
+    name: "make_picture",
+    group: "files",
+    doc: () => [
+      `  {"tool":"make_picture","shows":"<what the picture shows AND its style, in words: the subject, the scene, the light, the art style>","shape":"square|wide|tall","transparent":<true ONLY for a lone subject with nothing behind it>,"like":"<OPTIONAL: the file id of a PNG picture to draw from: the same subject again, changed>"}   // the image model DRAWS a new picture, which the owner pays for; it is kept in their files and shown in the chat`,
+    ],
+    validate: makePicture,
   },
   {
     name: "edit_file",

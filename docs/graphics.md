@@ -140,6 +140,26 @@ Three pieces, each small enough to land alone.
    - Not built: a look at the drawn icon before it is used; the
      owner removing one picture icon (drawing again replaces it; deleting the file by hand removes it).
 
+5. **A picture the owner asks the assistant for** — BUILT (2026-12-22).
+   - The assistant's `make_picture` action: what the picture shows and its style in words, a shape (`square`,
+     `wide`, `tall`), `transparent` for a lone subject, and optionally `like`, the id of a PNG file to draw
+     from. The turn waits for the picture and answers with it.
+   - The picture maker has two kinds of picture now (`background` in `make`): `transparent`, a subject with
+     nothing behind it (what apps and icons get), and `opaque`, a whole picture with its own background.
+   - The picture is kept as an ordinary file of the owner's (`files/made-pictures.ts`): type `file`, in the
+     file store like an upload, in the folder "Made pictures" of the file grid, with a `summary` (its words)
+     and `made` (the words, the provider, the model, the shape, the picture it was drawn from). So the
+     assistant can show it, set it as the wallpaper, read it or draw from it again by its id, with the tools it
+     already had, and `organize_files` can move it to another folder.
+   - **Which model draws** is the owner's choice, in the chat's model picker, tab "Pictures"
+     (`host-web/js/picture-model.js`): a provider among those with a key in the vault, and the model's name,
+     typed. It is the same setting as Settings → Configuration → Pictures, and it is used for every picture:
+     the assistant's, a build's, an icon. There is one place for keys: the vault.
+   - Not built: changing a picture that is not a PNG (an uploaded JPEG cannot be drawn from); several
+     pictures in one action; using the new picture in the same turn (its id is known to the assistant from
+     the next message on); a wide picture from OpenAI is 3:2, the widest that model makes.
+   - Not seen: no picture from a real image model was made while this was written.
+
 Choices made while building, the owner's to change:
 
 - The whole list is made in one go; the owner sees the pictures in the app, not one by one before.

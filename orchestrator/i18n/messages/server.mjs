@@ -336,6 +336,17 @@ export const MESSAGES = {
   },
   "files.organize.done.log": { vi: "Dọn 📁: {grouped} tệp → {n} thư mục", en: "Tidied 📁: {grouped} file(s) → {n} folder(s)" },
   "app.renamed": { vi: "Đổi tên {id} → {name}", en: "Renamed {id} → {name}" },
+  "made.folder": { vi: "Ảnh đã tạo", en: "Made pictures" },
+  "made.noWords": { vi: "Cần mô tả bức ảnh muốn vẽ.", en: "The picture needs words for what it shows." },
+  "made.badRef": {
+    vi: "Ảnh mẫu phải là một file PNG của bạn, không quá 4 MB.",
+    en: "The picture to draw from must be a PNG file of yours, at most 4 MB.",
+  },
+  "made.notStored": {
+    vi: "Vẽ được ảnh nhưng không lưu được vào kho file ({status}).",
+    en: "The picture was made but could not be stored ({status}).",
+  },
+  "made.log": { vi: "Vẽ ảnh {name} ({model})", en: "Made the picture {name} ({model})" },
   "icons.start": { vi: "Đang vẽ {n} icon ảnh", en: "Drawing {n} picture icon(s)" },
   "icons.drawn": { vi: "Đã vẽ xong {n} icon ảnh.", en: "Drew {n} picture icon(s)." },
   "icons.partial": {

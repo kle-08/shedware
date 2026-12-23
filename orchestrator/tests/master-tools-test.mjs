@@ -17,7 +17,7 @@ const ok = (c, m) => {
 };
 const names = TOOL_DEFS.map((d) => d.name);
 
-ok(names.length === 57 && new Set(names).size === 57, `57 tools, each defined once (${names.length})`);
+ok(names.length === 58 && new Set(names).size === 58, `58 tools, each defined once (${names.length})`);
 const GROUPS = ["core", "apps", "design", "builds", "files", "data", "widgets", "appearance", "services", "notify"];
 ok(
   TOOL_DEFS.every((d) => GROUPS.includes(d.group) && typeof d.validate === "function" && typeof d.doc === "function"),
@@ -31,7 +31,7 @@ const badDoc = TOOL_DEFS.filter((d) => {
 }).map((d) => d.name);
 ok(badDoc.length === 0, "every doc line documents its own tool" + (badDoc.length ? ": " + badDoc.join(", ") : ""));
 const lines = toolDocLines();
-ok(lines.length === 63, `63 documented forms (${lines.length})`);
+ok(lines.length === 64, `64 documented forms (${lines.length})`);
 ok(
   promptFor({ apps: [], openApp: null, message: "x", recent: [] }).includes(lines.join("\n")),
   "the prompt contains the registry's tool block, in registry order",
@@ -173,6 +173,31 @@ ok(
     bg({ image: "ent_01ABC" })[0].value === "image:ent_01ABC" && bg({ image: "../../x" }).length === 0,
     "set_background: an image is a file id",
   );
+}
+
+// make_picture: the image model draws a picture for the owner; it comes back as a file shown in the chat.
+{
+  const ctx = validateContext({ apps: [], openApp: null });
+  const one = (a) => validateActions([{ tool: "make_picture", ...a }], ctx);
+  ok(one({ shows: "  " }).length === 0 && one({}).length === 0, "make_picture: without words there is no action");
+  const plain = one({ shows: "a kite over a field", shape: "panorama", transparent: "yes", like: "../../etc" })[0];
+  ok(
+    plain.shape === "square" && !("transparent" in plain) && !("like" in plain) && plain.shows === "a kite over a field",
+    "make_picture: an unknown shape is a square; transparent only when true; a picture to draw from only as a file id",
+  );
+  const full = one({ shows: "a kite", shape: "wide", transparent: true, like: "ent_01ABCDEFGHJKMNPQRS" })[0];
+  ok(
+    full.shape === "wide" && full.transparent === true && full.like === "ent_01ABCDEFGHJKMNPQRS",
+    "make_picture: shape, transparent and the picture to draw from are kept",
+  );
+  const made = createDispatch({
+    makePicture: async (a) => ({ ok: true, file: { id: "ent_new", name: a.shows + ".png", mime: "image/png" } }),
+  });
+  const shown = await made.dispatchAction(full);
+  ok(shown.status === "show_file" && shown.file.id === "ent_new", "make_picture: a picture that was made is shown in the chat as a file");
+  const not = createDispatch({ makePicture: async () => ({ ok: false, error: "the provider refuses this account" }) });
+  const failed = await not.dispatchAction(full);
+  ok(failed.status === "failed" && /refuses/.test(failed.error), "make_picture: one that was not made says why");
 }
 
 // draw_icons: picture icons for installed apps. Each entry is a paid request, so only real apps with words pass.

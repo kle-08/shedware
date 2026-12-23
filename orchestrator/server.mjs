@@ -42,6 +42,8 @@ import { createActivity } from "./activity/log.ts";
 import { createModelSettings } from "./config/model-settings.ts";
 import { createPictureMaker } from "./integrations/picture-maker.ts";
 import { createPictureOrders } from "./build/pictures.ts";
+import { createMadePictures } from "./files/made-pictures.ts";
+import { loadR2, getBytes as r2getBytes, put as r2put } from "./storage/r2.mjs";
 import { shrinkPicture } from "./files/picture-shrink.ts";
 import { createAppMedia } from "./files/app-media.ts";
 import { createAppPictures } from "./files/app-pictures.ts";
@@ -545,6 +547,17 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     shapeError: () => tx("picture.shape"),
   });
   ctx.makePictures = pictureOrders.fulfil;
+  // A picture the owner asks the assistant for, kept as one of their files (files/made-pictures.ts).
+  const { makePicture } = createMadePictures({
+    entities,
+    maker: pictures,
+    store: loadR2,
+    put: r2put,
+    getBytes: r2getBytes,
+    broadcast,
+    logActivity,
+    tx,
+  });
 
   // The external-bucket capability (an app reaching the owner's own cloud bucket through the OS): integrations/bucket.ts.
   const { BUCKETS_REGISTRY, bucketContext, handleBucketOp } = createBucketAccess({ db, ctx, tx });
@@ -689,6 +702,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     removeWidget,
     restoreWidgetsForApp,
     drawIcon: pictureOrders.drawIcon,
+    makePicture,
     resizeWidget,
     moveWidget,
     TASK_RUN_USD,
