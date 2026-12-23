@@ -197,10 +197,26 @@ export const attachDataStore = (ctx, spec) => {
   return spec;
 };
 
+/**
+ * May this build be installed as a preview and run for real before anyone has signed it?
+ *
+ * A preview is installed where the shell serves apps from, with the permissions the AGENT wrote, and run in a
+ * browser against the running orchestrator: the app reads what it is already approved to read. A change or a
+ * repair that asks for MORE (a new host, images from any host, …) used to be run that way before the signer
+ * was decided, so the wider permission was in force with the owner's data on screen, and a host nobody
+ * approved could be sent it. Such a build is not run live: it is refused (a repair, a nightly pass) or waits
+ * for the owner's signature (a change), and is run after that.
+ * A new app has no approved permissions and nothing stored yet: it is previewed as before.
+ * @param {object} spec the build's spec, with the permissions its manifest asks for now
+ * @param {object|null} approvedCaps the permissions of the installed version (null: a new app)
+ */
+export const livePreviewAllowed = (spec, approvedCaps) =>
+  !approvedCaps || requiredSigner(approvedCaps, capsOf(spec), { foreignTypes: foreignTypesOf(spec) }) === "agent";
+
 export const buildVerify = async (
   spec,
   builder,
-  { maxRounds = 3, onProgress = () => {}, probe = null, design = null, pictures = null, reprompt: repromptOpt } = {},
+  { maxRounds = 3, onProgress = () => {}, probe = null, design = null, pictures = null, reprompt: repromptOpt, approvedCaps = null } = {},
 ) => {
   const reprompt = repromptOpt || runAgentPrompt;
   // ONE worktree for the whole attempt: the agent writes once, then each failed
@@ -226,7 +242,7 @@ export const buildVerify = async (
   // the build, or burns the round budget, falls back to it.
   let designed = false;
   const designPass = async (good, bundleDir, sums, round) => {
-    if (!design || designed || !canFix || round >= rounds - 1) return good;
+    if (!design || designed || !canFix || round >= rounds - 1 || !livePreviewAllowed(spec, approvedCaps)) return good;
     designed = true;
     let v = null;
     try {
@@ -434,7 +450,13 @@ export const buildVerify = async (
                   if (done) return done;
                   continue;
                 }
-              } else if (!probe || (!probe.net && !probe.ai && (!canFix || spec.runtime !== "js"))) {
+              } else if (
+                !probe ||
+                !livePreviewAllowed(spec, approvedCaps) ||
+                (!probe.net && !probe.ai && (!canFix || spec.runtime !== "js"))
+              ) {
+                // …or a build that asks for more than the installed version was approved for: not run live
+                // before the signer is decided (livePreviewAllowed).
                 // No functional probe (new app → verifyAndReport probes it after publish; or the mock builder).
                 // A local-only JS app DOES fall through to the browser probe below: it gets no Node playtest
                 // (see above), so without this nothing ever ran it.
@@ -812,7 +834,14 @@ export const process_ = async (ctx, request, builderIn, { onProgress } = {}) => 
         note: request.note || "",
         onProgress,
       })
-    : await buildVerify(spec, builder, { onProgress, probe, design, pictures: makePictures, reprompt: ctx.reprompt });
+    : await buildVerify(spec, builder, {
+        onProgress,
+        probe,
+        design,
+        pictures: makePictures,
+        reprompt: ctx.reprompt,
+        approvedCaps: prevCaps,
+      });
   if (bv.noChange) return { status: "no_change", spec, reason: bv.reason || "" };
   if (!bv.ok) return { status: "failed", error: bv.error, spec };
   const pictures = bv.pictures || null;
@@ -886,7 +915,7 @@ export const heal = async (ctx, report, builder) => {
   spec.devMemory = recentMemory(id); // cross-session memory (leg 2)
   const prevCaps = JSON.parse(prev.caps);
   const probe = { net: !!prevCaps.net, ai: !!prevCaps.ai };
-  const bv = await buildVerify(spec, builder, { probe });
+  const bv = await buildVerify(spec, builder, { probe, approvedCaps: prevCaps });
   if (!bv.ok) {
     ctx.db.recordFix(id, errHash);
     return { status: "failed", error: bv.error };
