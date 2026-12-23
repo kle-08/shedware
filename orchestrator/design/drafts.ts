@@ -191,6 +191,10 @@ export const createDesignDrafts = ({ db, entities, broadcast, builds, startBuild
       text,
       app_id: d.targetAppId || undefined,
       name: d.name,
+      // A mock is screens of a view, so a NEW app from it is a view app. With no surface the build picks one
+      // from words in the request, and this request holds the whole mock: a form whose mock said "vẽ" or
+      // "nét" was built as a canvas game. A change to an installed app names none: it keeps what the app is.
+      ...(d.targetAppId ? {} : { surface: "view" }),
       lang: langOf(entities),
     });
     // mark + re-broadcast (pane can reflect "đang dựng"); a change that rode along is kept on the draft as a record

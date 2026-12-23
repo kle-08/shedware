@@ -20,7 +20,7 @@ All paths are under `orchestrator/`. Terms used below:
 | Who starts it | Function | Notes |
 |---|---|---|
 | The master's plan (`create_app`, `modify_app`, `improve_app`) | `startBuild` in `build/flow.ts`, called from `master/dispatch.ts` | Runs in the background |
-| An approved design draft | `startBuild`, called from `design/drafts.ts` | Same path |
+| An approved design draft | `startBuild`, called from `design/drafts.ts` | Same path. A new app from a design is asked for as a view app (`surface: "view"`) |
 | `POST /requests` | `trackedRequest` | Waits for the result; no checks after install |
 | `POST /import` | `importApp` | See [import-app.md](import-app.md) |
 | An app's runtime error report | `healApp`, then `heal` in `build/pipeline.mjs` | Section 7 |
