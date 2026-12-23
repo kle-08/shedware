@@ -100,6 +100,7 @@ const POST = [
   "/bucket/list",
   "/bucket-media-url",
   "/connector/register",
+  "/connector/tools",
   "/connector/remove",
   "/bucket/register",
   "/connector/op",

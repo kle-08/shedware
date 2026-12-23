@@ -17,7 +17,7 @@ export const services = ({ connectors, services }: SectionContext): string[] => 
                     .map((t) => t.name)
                     .join(", ")}`
                 : ""
-            }`,
+            }${c.locked && c.locked.length ? ` — NOT allowed by its registration: ${c.locked.slice(0, 25).join(", ")}` : ""}`,
         )
         .join("\n")
     : "(none)",

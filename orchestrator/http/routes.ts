@@ -134,6 +134,7 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   handleBucketOp: ReturnType<typeof createBucketAccess>["handleBucketOp"];
   listConnectors: ReturnType<typeof createConnectors>["listConnectors"];
   handleConnectorRegister: ReturnType<typeof createConnectors>["handleConnectorRegister"];
+  handleConnectorTools: ReturnType<typeof createConnectors>["handleConnectorTools"];
   handleConnectorRemove: ReturnType<typeof createConnectors>["handleConnectorRemove"];
   handleConnectorOp: ReturnType<typeof createConnectors>["handleConnectorOp"];
   runner: ReturnType<typeof createScheduleSweep>["runner"];
@@ -299,6 +300,7 @@ export const createHttpServer = ({
   handleBucketOp,
   listConnectors,
   handleConnectorRegister,
+  handleConnectorTools,
   handleConnectorRemove,
   handleConnectorOp,
   runner,
@@ -590,6 +592,7 @@ export const createHttpServer = ({
     "POST /bucket/list": async ({ body, send }) => send(200, await handleBucketOp("list", await body())),
     "POST /bucket-media-url": async ({ body, send }) => send(200, handleBucketMediaUrl(await body())),
     "POST /connector/register": async ({ body, send }) => send(200, await handleConnectorRegister(await body())),
+    "POST /connector/tools": async ({ body, send }) => send(200, await handleConnectorTools(await body())),
     "POST /connector/remove": async ({ body, send }) => send(200, await handleConnectorRemove(await body())),
     "GET /connector/list": async ({ send }) => send(200, { ok: true, connectors: listConnectors() }),
     "POST /bucket/register": async ({ body, send }) => send(200, await handleBucketRegister(await body())),

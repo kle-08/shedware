@@ -143,7 +143,7 @@ that every tool except `answer` and `research` has a handler in the dispatcher.
 | data (2) | `data.ts` | `edit_data`, `delete_data` |
 | widgets (9) | `widgets.ts` | `add_widget`, `remove_widget`, `move_widget`, `resize_widget`, `set_home`, `new_workspace`, `switch_workspace`, `rename_workspace`, `delete_workspace` |
 | appearance (5) | `appearance.ts` | `set_theme`, `set_background`, `set_language`, `set_chat_position`, `redesign_shell` |
-| services (9) | `services.ts` | `create_service`, `modify_service`, `add_backing_service`, `start_service`, `stop_service`, `set_service_config`, `ask_secrets`, `propose_connector`, `propose_context` |
+| services (10) | `services.ts` | `create_service`, `modify_service`, `add_backing_service`, `start_service`, `stop_service`, `set_service_config`, `ask_secrets`, `propose_connector`, `propose_connector_tools`, `propose_context` |
 | notify (5) | `notify.ts` | `set_notifications`, `set_notify_timing`, `propose_task`, `remind`, `set_task` |
 
 **Validation.** `validatePlan` calls `validateActions`: an action whose `tool` is not in the registry is
@@ -198,7 +198,7 @@ the chat later:
 | `create_service`, `modify_service`, `add_backing_service` | `startServiceBuild`, `startServiceModify`, `startCatalogService` |
 | `redesign_shell` | `startRedesign` (`skins/skins.ts`): builds a look and offers it |
 
-**Only proposed** (4 tools). The handler changes nothing; the shell shows a card:
+**Only proposed** (5 tools). The handler changes nothing; the shell shows a card:
 
 | Tool | What the owner must do |
 |---|---|
@@ -206,6 +206,7 @@ the chat later:
 | `propose_task` | Approve the card: `POST /tasks/decide`. A session is enough. See [tasks.md](tasks.md) |
 | `propose_context` | Edit and approve the draft: `POST /context/approve`. A session is enough |
 | `propose_connector` | Answer the card. [security-claims.md](security-claims.md) section 5 lists a new connector among what a turn cannot do alone |
+| `propose_connector_tools` | Sign the card: `POST /connector/tools` checks a device signature over the connector's record with the new list of allowed tools |
 
 `research` and `read_source` are handled in `handleSay` (section 6).
 

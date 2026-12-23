@@ -116,5 +116,16 @@ them (`registry/mcp-tools.json`) and reports in chat.
 The cached tool list is given to the master (what each connector offers, whether it is ready) and — for the
 connectors a build request names or the app already uses — to the build agent, with argument schemas.
 
-Endpoints: `POST /connector/register {record, signature}`, `POST /connector/remove {id, signature}` (signs
+The cache holds every tool the server offers. A build is shown only those the registration allows; the master
+is also given the NAMES of the others, so it can propose allowing one.
+
+**Changing the allowed tools.** The master emits `propose_connector_tools {id, tools}` with the complete new
+list. The OS lists the server's tools, and the shell shows a card: the list now, the list after, what is added
+and removed, and any name the server does not offer. The owner's device signs
+`connector-tools:<regHash of the record with the new list>` → `POST /connector/tools {id, tools, signature}`.
+Only `allow.tools` is written, so this also serves a `stdio` connector registered by hand: its command, arguments
+and secret names cannot change this way, and a record edited after the card was shown no longer matches the
+signature.
+
+Endpoints: `POST /connector/tools {id, tools, signature}`, `POST /connector/register {record, signature}`, `POST /connector/remove {id, signature}` (signs
 `remove-connector:<id>`; no shell UI yet), `GET /connector/list` (no secrets).

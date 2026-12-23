@@ -55,6 +55,7 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sa
   tasks: any;
   setTask: any;
   proposeConnector: ReturnType<typeof createConnectors>["proposeConnector"];
+  proposeConnectorTools: ReturnType<typeof createConnectors>["proposeConnectorTools"];
   startFileRead: ReturnType<typeof createFileOps>["startFileRead"];
   startFileEdit: ReturnType<typeof createFileOps>["startFileEdit"];
   startRevert: ReturnType<typeof createFileOps>["startRevert"];
@@ -108,6 +109,7 @@ export const createDispatch = ({
   tasks,
   setTask,
   proposeConnector,
+  proposeConnectorTools,
   startFileRead,
   startFileEdit,
   startRevert,
@@ -541,6 +543,7 @@ export const createDispatch = ({
     // stored here — the owner reviews/edits/approves it in an editable card (POST /context/approve) first.
     // Returns the draft so the chat can render that card. Owner-trust gate lives at approval, not here.
     propose_connector: async (action) => proposeConnector(action),
+    propose_connector_tools: async (action) => proposeConnectorTools(action),
     propose_context: async (action) => {
       const appId = action.app_id;
       if (!appId || !db.appName(appId)) return { tool: action.tool, status: "answer", error: tx("err.app.unknown") };

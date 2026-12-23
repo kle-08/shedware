@@ -475,6 +475,17 @@ export const MESSAGES = {
   },
   "err.connector.nameUsed": { vi: "tên connector đã được dùng", en: "connector name already in use" },
   "connector.registered": { vi: 'Đăng ký connector "{id}" ({host})', en: 'Registered connector "{id}" ({host})' },
+  "connector.tools.unknown": {
+    vi: 'Không đổi được tool của "{id}": đây không phải connector MCP đã đăng ký.',
+    en: 'Couldn\'t change the tools of "{id}": it is not a registered MCP connector.',
+  },
+  "connector.tools.failed": { vi: 'Không đổi được tool của "{id}": {error}', en: 'Couldn\'t change the tools of "{id}": {error}' },
+  "connector.tools.same": {
+    vi: 'Connector "{id}" đã cho phép đúng các tool đó rồi.',
+    en: 'Connector "{id}" already allows exactly those tools.',
+  },
+  "connector.tools.changed": { vi: 'Connector "{id}": app được dùng {list}', en: 'Connector "{id}": apps may use {list}' },
+  "connector.tools.all": { vi: "mọi tool", en: "every tool" },
   "connector.removed": { vi: 'Gỡ connector "{id}"', en: 'Removed connector "{id}"' },
   "err.connector.opJson": { vi: "op phải là JSON hợp lệ", en: "op must be valid JSON" },
   "err.connector.notAllowed": { vi: "method/path ngoài quyền connector", en: "method/path is outside the connector's permission" },

@@ -220,6 +220,48 @@ export const connectorCard = (r) => {
   card.append(row);
 };
 
+// The master proposes a new list of tools apps may call on a connector that is already registered. The card
+// shows the list as it is and as it will be; the device signs the record with the new list. Nothing else
+// about the connector changes.
+export const connectorToolsCard = (r) => {
+  const card = actionCard(t("conn.tools.title"), t("conn.tools.body", { id: r.id }));
+  const line = (k, v, cls) => {
+    const d = el("div", "a-body" + (cls ? " " + cls : ""));
+    d.append(el("b", "", k + ": "), document.createTextNode(v));
+    card.append(d);
+  };
+  const names = (list) => (list.length ? list.join(", ") : t("conn.tools.any"));
+  line(t("conn.tools.now"), names(r.before || []));
+  line(t("conn.tools.after"), names(r.tools || []));
+  if ((r.added || []).length) line(t("conn.tools.added"), r.added.join(", "));
+  if ((r.removed || []).length) line(t("conn.tools.removed"), r.removed.join(", "));
+  if ((r.unknown || []).length) line(t("conn.tools.unknown"), r.unknown.join(", "));
+  card.append(el("div", "a-body muted", t((r.tools || []).length ? "conn.tools.note" : "conn.tools.note.any")));
+  const row = el("div", "a-btns");
+  const ok = el("button", "btn primary", t("conn.ok"));
+  const no = el("button", "btn secondary", t("common.dismiss"));
+  no.onclick = () => card.remove();
+  ok.onclick = async () => {
+    ok.disabled = true;
+    try {
+      const send = async () => api("/connector/tools", { id: r.id, tools: r.tools, signature: await OS.sign(`connector-tools:${r.hash}`) });
+      let res = await send();
+      if (!res.ok && /device signature/i.test(res.error || "")) {
+        await rePairDevice(ORCH_URL);
+        res = await send();
+      }
+      card.remove();
+      if (res && res.ok) sysLine(t("conn.tools.done", { id: res.id }), "good");
+      else sysLine(t("conn.tools.fail", { err: (res && res.error) || "?" }), "error");
+    } catch (e) {
+      ok.disabled = false;
+      sysLine(t("conn.tools.fail", { err: String((e && e.message) || e) }), "error");
+    }
+  };
+  row.append(ok, no);
+  card.append(row);
+};
+
 // A service is missing secrets / API keys. The owner types them HERE (never in chat): each value is
 // device-signed and sent straight to the VM vault; the chat, the master and the service code never see
 // it. The server only accepts names that service was approved to use, then restarts the service.

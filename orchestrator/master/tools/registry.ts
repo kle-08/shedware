@@ -43,6 +43,7 @@ const PROMPT_ORDER = [
   "start_service",
   "modify_app",
   "propose_connector",
+  "propose_connector_tools",
   "propose_context",
   "edit_data",
   "delete_data",

@@ -28,8 +28,10 @@ import {
   regHash as mcpRegHash,
   secretNames as mcpSecretNames,
   normalizeReg as normalizeMcpReg,
+  normalizeToolList,
   removeMcpReg,
   saveMcpReg,
+  toolAllowed,
 } from "./mcps.mjs";
 import { listServices } from "../runtime/services.mjs";
 
@@ -72,11 +74,19 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
   const MCP_TOOLS_CACHE = paths.registry("mcp-tools.json");
   const loadToolsCache = () => readJsonOr(MCP_TOOLS_CACHE, {}) || {};
   const cachedTools = (id: any) => loadToolsCache()[id]?.tools || [];
-  /** List a connector's tools (a real call) and cache them so the master + build agents know what it offers. */
+  /**
+   * List a connector's tools (a real call) and cache them so the master + build agents know what it offers.
+   * The cache holds every tool the server offers, also those the registration does not allow: `listedTools`
+   * leaves those out for a build, and the master is told their names so it can propose allowing one.
+   */
   const probeConnector = async (id: any) => {
     const rec = getMcpReg(MCP_REGISTRY, id);
     if (!rec) return { ok: false, error: tx("err.connector.unregistered") };
-    const r = await handleMcpConnectorOp({ rec, op: { action: "list" }, ...(openMcp ? { open: openMcp } : {}) });
+    const r = await handleMcpConnectorOp({
+      rec: { ...rec, allow: { ...rec.allow, tools: [] } },
+      op: { action: "list" },
+      ...(openMcp ? { open: openMcp } : {}),
+    });
     if (!r.ok) return { ok: false, error: r.error };
     const tools = (r.tools || [])
       .slice(0, 80)
@@ -88,8 +98,10 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
     } catch (e) {
       log.warn("integrations/connectors", "writeFileSync failed", e);
     }
-    return { ok: true, tools };
+    return { ok: true, tools: tools.filter((t) => toolAllowed(rec.allow, t.name)), offered: tools.map((t) => t.name) };
   };
+  /** The tools of an MCP connector as the OS last listed them, without those its registration does not allow. */
+  const listedTools = (rec: any) => cachedTools(rec.id).filter((t: any) => toolAllowed(rec.allow, t.name));
   /** Every connector an app could name: MCP records + OAuth-HTTP records + services exposing one. No secrets. */
   const listConnectors = () => [
     ...Object.values(loadMcps(MCP_REGISTRY)).map((rec: any) => ({
@@ -99,7 +111,11 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
       allow: rec.allow?.tools || [],
       secrets: mcpSecretNames(rec),
       missing: mcpMissingSecrets(rec),
-      tools: cachedTools(rec.id).map((t: any) => ({ name: t.name, description: t.description })),
+      tools: listedTools(rec).map((t: any) => ({ name: t.name, description: t.description })),
+      // Offered by the server, not allowed by the registration: names only.
+      locked: cachedTools(rec.id)
+        .filter((t: any) => !toolAllowed(rec.allow, t.name))
+        .map((t: any) => t.name),
     })),
     ...(() => {
       try {
@@ -126,13 +142,6 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
       .filter((x) => x.connector)
       .map((x) => ({ id: x.connector, kind: "service", host: null, allow: [], secrets: [], missing: [], tools: [], service: x.id })),
   ];
-  /** The tools of an MCP connector as the OS last listed them, without those its registration does not allow. */
-  const listedTools = (rec: any) =>
-    cachedTools(rec.id).filter(
-      (t: any) =>
-        !rec.allow?.tools?.length ||
-        rec.allow.tools.some((p: any) => p === t.name || (p.endsWith("*") && t.name.startsWith(p.slice(0, -1)))),
-    );
   /** The connector ids an app's request text or current caps refer to → tool lists for the build agent. */
   const connectorToolsFor = (text: any, caps: any) => {
     const hay = String(text || "").toLowerCase();
@@ -253,6 +262,52 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
     else reportConnector(norm.rec.id).catch(() => {});
     return { ok: true, id: norm.rec.id, missing };
   };
+  // ── Changing which tools a registered connector allows ────────────────────────────────────────────────
+  // Only the allow list changes: the command, the address and the secret names stay as registered, so this
+  // also serves a connector registered by hand. The device signs the hash of the whole record as it will be
+  // stored; a record that changed in between no longer matches.
+  const withTools = (rec: any, tools: string[]) => ({ ...rec, allow: { ...rec.allow, tools } });
+  const proposeConnectorTools = async (action: any) => {
+    const id = String(action.id || "");
+    const refuse = (text: string, error: string) => {
+      broadcast({ type: "reply", text });
+      return { tool: "propose_connector_tools", status: "noop", error };
+    };
+    const rec = getMcpReg(MCP_REGISTRY, id);
+    if (!rec) return refuse(tx("connector.tools.unknown", { id }), "not a registered MCP connector");
+    const norm: any = normalizeToolList(action.tools);
+    if (!norm.ok) return refuse(tx("connector.tools.failed", { id, error: norm.error }), norm.error);
+    const before: string[] = (rec.allow?.tools || []).map(String);
+    if (before.length === norm.tools.length && before.every((x) => norm.tools.includes(x)))
+      return refuse(tx("connector.tools.same", { id }), "no change");
+    // Ask the server what it offers, so the card can say which of the names it does not have.
+    const probe: any = await probeConnector(id).catch(() => ({ ok: false }));
+    return {
+      tool: "propose_connector_tools",
+      status: "connector_tools_proposal",
+      id,
+      kind: rec.transport === "http" ? "mcp-http" : "mcp-stdio",
+      before,
+      tools: norm.tools,
+      added: before.length ? norm.tools.filter((x: string) => !before.includes(x)) : [],
+      removed: norm.tools.length ? before.filter((x) => !norm.tools.includes(x)) : [],
+      unknown: probe.ok ? norm.tools.filter((x: string) => !x.endsWith("*") && !probe.offered.includes(x)) : [],
+      hash: mcpRegHash(withTools(rec, norm.tools)),
+    };
+  };
+  const handleConnectorTools = async (body: any) => {
+    if (!isPaired()) return { ok: false, error: "no paired device" };
+    const id = String(body.id || "");
+    const rec = getMcpReg(MCP_REGISTRY, id);
+    if (!rec) return { ok: false, error: tx("err.connector.unregistered") };
+    const norm: any = normalizeToolList(body.tools);
+    if (!norm.ok) return { ok: false, error: norm.error };
+    const next = withTools(rec, norm.tools);
+    if (!verifyDevice(`connector-tools:${mcpRegHash(next)}`, body.signature)) return { ok: false, error: "bad device signature" };
+    saveMcpReg(MCP_REGISTRY, next);
+    logActivity("connector", tx("connector.tools.changed", { id, list: norm.tools.join(", ") || tx("connector.tools.all") }));
+    return { ok: true, id, tools: norm.tools };
+  };
   const handleConnectorRemove = async (body: any) => {
     if (!isPaired()) return { ok: false, error: "no paired device" };
     const id = String(body.id || "");
@@ -363,8 +418,10 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
     listConnectors,
     connectorInfo,
     proposeConnector,
+    proposeConnectorTools,
     reportConnector,
     handleConnectorRegister,
+    handleConnectorTools,
     handleConnectorRemove,
     handleConnectorOp,
   };

@@ -9,7 +9,15 @@ import { actLine, timeAgo } from "./activity.js";
 import { api } from "./api.js";
 import { findInstalled } from "./app-sheet.js";
 import { activeSkinId } from "./app.js";
-import { approvalCard, connectorCard, secretsCard, serviceApprovalCard, showFileCard, surfacePending } from "./cards.js";
+import {
+  approvalCard,
+  connectorCard,
+  connectorToolsCard,
+  secretsCard,
+  serviceApprovalCard,
+  showFileCard,
+  surfacePending,
+} from "./cards.js";
 import { designWins, isPhone, relayout } from "./design-pane.js";
 import { $, copyText, el, renderMarkdown, toast } from "./dom.js";
 import { clearPending, openFiles, uploadFile } from "./files-ui.js";
@@ -529,6 +537,8 @@ export const handleResult = async (r) => {
     contextCard(r);
   } else if (r.status === "connector_proposal") {
     connectorCard(r);
+  } else if (r.status === "connector_tools_proposal") {
+    connectorToolsCard(r);
   } else if (r.status === "need_secrets") {
     secretsCard(r);
   } else if (r.status === "remembered") {

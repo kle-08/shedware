@@ -179,6 +179,20 @@ export const saveMcpReg = (registryPath, rec) => {
   return all[rec.id];
 };
 
+const TOOL_NAME_RE = /^[A-Za-z0-9_.:/-]{1,80}\*?$/;
+/** A list of allowed tools as someone sent it → trimmed names (or prefix globs), each once. [] means every tool. */
+export const normalizeToolList = (input) => {
+  if (!Array.isArray(input)) return { ok: false, error: "tools must be an array" };
+  if (input.length > 60) return { ok: false, error: "at most 60 tools" };
+  const tools = [];
+  for (const x of input) {
+    const name = typeof x === "string" ? x.trim() : "";
+    if (!TOOL_NAME_RE.test(name)) return { ok: false, error: `not a tool name: ${JSON.stringify(x).slice(0, 60)}` };
+    if (!tools.includes(name)) tools.push(name);
+  }
+  return { ok: true, tools };
+};
+
 /** Tool allow — exact name or a trailing-* glob ("search_*"). Empty/absent list = all tools (owner's risk). */
 export const toolAllowed = (allow, tool) => {
   const list = allow?.tools;

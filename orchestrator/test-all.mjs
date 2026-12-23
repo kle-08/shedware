@@ -93,6 +93,7 @@ const FAST = [
   "design-promote-test",
   "manifest-tier-test",
   "connector-check-test",
+  "connector-tools-test",
   "notif-settle-test",
   "widget-size-test",
 ];
