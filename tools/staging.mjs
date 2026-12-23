@@ -142,6 +142,11 @@ const start = async () => {
   for (const k of Object.keys(env))
     if (/^PAI_(DB|.*_FILE|REGISTRY_DIR|WORKSPACE_DIR|TRASH_DIR|WEB_APPS_DIR|BACKUP_DIR|SCHED_DIR|DESIGNS_DIR)$/.test(k)) delete env[k];
   delete env.PAI_AUTH;
+  // Installed apps have a variable of their own (config/paths.ts): PAI_WEB_DIR alone leaves them in the folder
+  // of the checkout the code runs from, while the shell started below serves the copy. An app approved in
+  // staging was then installed where its shell never looked, and the old version stayed on screen.
+  env.PAI_WEB_APPS_DIR = join(STAGE, "web", "apps");
+  mkdirSync(env.PAI_WEB_APPS_DIR, { recursive: true });
   if (has("mock")) delete env.AGENT;
   else env.AGENT = "1";
   const run = (name, cwd, args, extra = {}) => {

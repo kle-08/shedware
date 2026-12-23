@@ -18,6 +18,7 @@ const ok = (c, m, extra = "") => {
   c ? pass++ : fail++;
 };
 const TOOL = fileURLToPath(new URL("../../tools/staging.mjs", import.meta.url));
+const PATHS = new URL("../config/paths.ts", import.meta.url).href;
 const box = mkdtempSync(join(tmpdir(), "pai-staging-test-"));
 const install = join(box, "install"),
   keys = join(box, "keys"),
@@ -80,6 +81,27 @@ try {
     .then((r) => r.status)
     .catch(() => 0);
   ok(page === 200, "its shell is served on the same address", String(page));
+  // Where this orchestrator installs an approved app, asked of the code it runs with the environment it was
+  // given, and where its shell serves apps from: the same folder of the copy. (They were two: apps went to the
+  // checkout the code runs from, and the staging shell kept showing the version copied at start.)
+  const running = JSON.parse(readFileSync(join(stage, "staging.json"), "utf8"));
+  const envOf = (pid) =>
+    Object.fromEntries(
+      readFileSync(`/proc/${pid}/environ`, "utf8")
+        .split("\0")
+        .filter(Boolean)
+        .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
+    );
+  const installsTo = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", `import { paths } from ${JSON.stringify(PATHS)}; console.log(paths.webApps());`],
+    { env: envOf(running.orch), encoding: "utf8" },
+  ).stdout.trim();
+  ok(
+    installsTo === join(stage, "web", "apps") && envOf(running.web).PAI_WEB_DIR === join(stage, "web"),
+    "an app approved in staging is installed where the staging shell serves apps from",
+    `installs to ${installsTo}, serves ${envOf(running.web).PAI_WEB_DIR}`,
+  );
   ok(
     !existsSync(join(stage, "data", "registry", "device.pub")) && !existsSync(join(stage, "data", "registry", "devices.json")),
     "the copy holds no paired device",
