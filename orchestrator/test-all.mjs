@@ -71,6 +71,8 @@ const FAST = [
   "turn-state-test",
   "code-reader-test",
   "graphics-tier-test",
+  "skin-links-test",
+  "preview-rule-test",
   "backup-test",
   "unattended-agent-test",
   "service-tier-test",
