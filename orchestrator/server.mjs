@@ -342,7 +342,8 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   scheduler.register("distill", 24 * 60 * 60 * 1000, runDistill, { hour: settings.num("PAI_DISTILL_HOUR") });
   // 60s tick so the schedule sweep (registered below, after its handlers exist) has minute granularity.
   // backup/nightly/distill stay gated by their own everyMs + hour, so the faster tick is harmless.
-  scheduler.start(60 * 1000);
+  // PAI_NO_JOBS=1: an instance on a copy of the data (tools/staging.mjs) runs none of them a second time.
+  if (settings.raw("PAI_NO_JOBS") !== "1") scheduler.start(60 * 1000);
   // Service tier: if rootless podman is available, re-start enabled services on boot — re-opening
   // each one's data-API socket (so shared-data writes keep working after a VM reboot).
   // PAI_NO_SERVICES=1: a throwaway orchestrator (skin gate, widget-board check — a temp DB on the SAME
