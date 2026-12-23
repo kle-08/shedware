@@ -15,7 +15,7 @@ import { measureLook, modeProblems } from "./look-modes.mjs";
 import { measureWallpaper, wallpaperProblems } from "./look-wallpaper.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { cpSync, rmSync, mkdirSync } from "node:fs";
+import { cpSync, lstatSync, rmSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 
@@ -44,6 +44,11 @@ const SERVED = join(ISO_ENV.PAI_DATA_DIR, "registry", "presentations", CANDIDATE
 
 rmSync(DB, { force: true });
 mkdirSync(dirname(SERVED), { recursive: true });
+// A skin is a file. A link in its place would be copied from wherever it points, with this process's access.
+if (!lstatSync(skinPath).isFile()) {
+  console.log(JSON.stringify({ ok: false, reason: "the skin is not a plain file" }));
+  process.exit(1);
+}
 cpSync(skinPath, SERVED);
 
 let orch, web, browser;

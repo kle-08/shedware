@@ -9,7 +9,7 @@
 import { jsonObjectIn } from "../lib/json-file.ts";
 import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, copyFileSync, existsSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, copyFileSync, existsSync, lstatSync, rmSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
@@ -20,6 +20,7 @@ import { runClaudeOnce } from "../llm/claude-once.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { skinCriticPrompt, skinModifyPrompt, skinPrompt, skinRepairPrompt } from "../prompts/skin/prompts.ts";
 import { MESSAGES } from "../i18n/messages/core.mjs";
+import { isPlainFile, readPlainFile } from "../lib/no-links.ts";
 
 const t = makeT(MESSAGES);
 
@@ -166,11 +167,31 @@ const runBoardCheck = (skinFile) =>
  * headless boot/render/CSP gate before it is stored + offered. On a gate failure the agent is
  * re-run with the reason (error-informed repair) up to `rounds` times. If `base` (the current
  * applied skin's source) is given, it EDITS that in place (a redesign builds on the live look).
+ *
+ * The agent's folder is read from outside its cage, so what it left there is not trusted to be a file: a
+ * `skin.js` that is a link (to the vault, to a key) was read with the orchestrator's own access, its text put
+ * into the next round's prompt, and a line appended through the link. So the agent's skin.js is read only as a
+ * plain file, nothing is written back into the agent's folder after it ran, and what is checked is a copy in a
+ * folder the agent never saw (the gate's screenshot is written beside that copy).
+ * @param {{runAgent?: Function, gate?: Function, board?: Function, critique?: Function}} [deps] for a test
  * @returns {Promise<{ok:boolean, id?:string, error?:string}>}
  */
-export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null, reason = "", base = null }) => {
+export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null, reason = "", base = null }, deps = {}) => {
+  const { runAgent = runAgentPrompt, gate: gateOf = runGate, board: boardOf = runBoardCheck, critique = visionCritique } = deps;
   const dir = mkdtempSync(join(tmpdir(), "pai-skin-"));
+  const own = mkdtempSync(join(tmpdir(), "pai-skin-checked-"));
   const file = join(dir, "skin.js");
+  const checked = join(own, "skin.js");
+  /** The agent's skin.js when it is a plain file; "" when there is none; null when something else is there. */
+  const agentSkin = () => {
+    if (isPlainFile(file)) return readPlainFile(file, "utf8");
+    try {
+      lstatSync(file);
+      return null; // a link, a folder, a special file
+    } catch {
+      return "";
+    }
+  };
   try {
     copyFileSync(BASELINE_SKIN, join(dir, "reference-skin.js"));
     copyFileSync(BASELINE_INDEX, join(dir, "reference-index.html")); // the real chrome DOM + classes to style
@@ -182,26 +203,28 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
       const modifying = !!base && round === 0; // round 0 edits the current skin; later rounds repair
       const repairing = !modifying && (round > 0 || !!seed);
       if (onProgress) onProgress({ phase: t(modifying ? "skin.phase.modify" : repairing ? "skin.phase.repair" : "skin.phase.write") });
-      const broken = (repairing || modifying) && existsSync(file) ? readFileSync(file, "utf8") : "";
+      const broken = repairing || modifying ? agentSkin() || "" : "";
       const prompt = modifying ? skinModifyPrompt(text) : repairing ? skinRepairPrompt(text, lastErr, broken) : skinPrompt(text);
-      await runAgentPrompt(dir, prompt, onProgress);
-      if (!existsSync(file)) {
+      await runAgent(dir, prompt, onProgress);
+      let content = agentSkin();
+      if (content === null) {
+        lastErr = "skin.js must be a plain file you write in this directory: a link or a folder in its place is not read";
+        continue;
+      }
+      if (!content) {
         lastErr = t("skin.noFile");
         continue;
       }
-      let content = readFileSync(file, "utf8");
-      if (!content.includes("__PAI_SKIN")) {
-        content += "\nglobalThis.__PAI_SKIN = initSkin;\n";
-        writeFileSync(file, content);
-      }
+      if (!content.includes("__PAI_SKIN")) content += "\nglobalThis.__PAI_SKIN = initSkin;\n";
+      writeFileSync(checked, content); // the orchestrator's own copy: what is checked, and what is stored
       if (onProgress) onProgress({ phase: t("skin.phase.gate") });
-      const gate = await runGate(file);
+      const gate = await gateOf(checked);
       if (!gate.ok) {
         lastErr = gate.reason || "fail";
         continue;
       }
       if (onProgress) onProgress({ phase: t("skin.phase.board") });
-      const board = await runBoardCheck(file);
+      const board = await boardOf(checked);
       if (!board.ok) {
         lastErr = `the home WIDGET BOARD does not work under this skin: ${board.reason}. Keep ALL home widget tiles as direct children of ONE ".soft-row" element (each with data-pid), give that row real width, never hide it, and do not size, position or re-flow the tiles yourself — the core lays them out on its grid.`;
         continue;
@@ -210,7 +233,7 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
       // feed any issues back so the agent can actually fix them. On the last round we accept a
       // bootable skin anyway (the owner's preview is the final visual check).
       if (onProgress) onProgress({ phase: t("skin.phase.vision") });
-      const vis = await visionCritique(gate.shot, text);
+      const vis = await critique(gate.shot, text);
       const lastRound = round === Math.max(1, rounds) - 1;
       if (vis.good || lastRound) {
         const id = "skin-" + createHash("sha256").update(content).digest("hex").slice(0, 8);
@@ -224,6 +247,7 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
     return { ok: false, error: String((e && e.message) || e) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(own, { recursive: true, force: true });
   }
 };
 
