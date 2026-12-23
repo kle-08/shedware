@@ -24,7 +24,8 @@ Hard constraints (verified; rejected otherwise):
   memcpy/memmove/memset/memcmp exactly. No wasi, no net.
 - Import only canvas/storage/log. present() one frame per update; scene <= 256KB.
 - Edit ONLY src/lib.rs, manifest.toml, flows.json, and DEV_LOG.md (id "ran", version
-  "0.1.0", capabilities: canvas=true, storage="own" only if you save).
+  "0.1.0", capabilities: canvas=true, storage="own" only if you save). In manifest.toml leave
+  tier = "cards" as it is: a canvas game is a "cards" app with canvas = true, there is no "canvas" tier.
 Iterate `cargo component build --release` until it compiles cleanly.
 ALSO WRITE ONE EXTRA FILE named "icon.svg" in this directory (icon.svg + DEV_LOG.md are the only extra
 files allowed — still edit the app's source + manifest.toml as instructed above). It is a minimalist LINE-ART icon so

@@ -82,7 +82,8 @@ export const canvasPrompt = (spec: any) =>
     `  memcpy/memmove/memset/memcmp exactly. No wasi, no net.`,
     `- Import only canvas/storage/log. present() one frame per update; scene <= 256KB.`,
     `- Edit ONLY src/lib.rs, manifest.toml, flows.json, and DEV_LOG.md (id "${spec.id}", version`,
-    `  "${spec.version}", capabilities: canvas=true, storage="own" only if you save).`,
+    `  "${spec.version}", capabilities: canvas=true, storage="own" only if you save). In manifest.toml leave`,
+    `  tier = "cards" as it is: a canvas game is a "cards" app with canvas = true, there is no "canvas" tier.`,
     `Iterate \`cargo component build --release\` until it compiles cleanly.`,
   ].join("\n");
 
