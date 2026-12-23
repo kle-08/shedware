@@ -3,7 +3,7 @@
 // (which hides where the request came from), and read the answer with the owner's session. This starts a
 // throwaway orchestrator with one paired device and a session, a stand-in service whose page tries exactly
 // that, and drives Chrome.   Needs Chrome.   node tests/service-page-origin-test.mjs
-import "./test-env.mjs";
+import { TEST_REGISTRY } from "./test-env.mjs";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -54,8 +54,8 @@ const up = createServer((req, res) => {
 });
 await new Promise((r) => up.listen(0, "127.0.0.1", r));
 const UP = up.address().port;
-mkdirSync(process.env.PAI_REGISTRY_DIR, { recursive: true });
-writeFileSync(join(process.env.PAI_REGISTRY_DIR, "services.json"), JSON.stringify({ evil: { hostPort: UP, enabled: false } }));
+mkdirSync(TEST_REGISTRY, { recursive: true });
+writeFileSync(join(TEST_REGISTRY, "services.json"), JSON.stringify({ evil: { hostPort: UP, enabled: false } }));
 
 const shell = createServer((_req, res) => res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><title>shell</title>"));
 await new Promise((r) => shell.listen(0, "127.0.0.1", r));
