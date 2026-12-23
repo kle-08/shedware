@@ -352,6 +352,16 @@ export const CASES: Case[] = [
     expect: { tools: ["propose_task"], check: (a) => (first(a, "propose_task")?.every === "4h" ? null : "interval is not 4h") },
   },
   {
+    id: "remind-at-a-time",
+    lesson: "tool form remind: a time worked out from NOW, no app, no task",
+    ctx: { now: "2027-03-01T09:00, Monday" },
+    say: "3 giờ chiều mai nhắc t gọi ngân hàng nha",
+    expect: {
+      tools: ["remind"],
+      check: (a) => (first(a, "remind")?.at === "2027-03-02T15:00" && !first(a, "remind")?.every ? null : "not once at 15:00 the next day"),
+    },
+  },
+  {
     id: "one-off-is-research",
     lesson: "228-233 a single lookup is research, not a task",
     say: "giá vé SGN đi HAN ngày 20/12 hiện bao nhiêu?",

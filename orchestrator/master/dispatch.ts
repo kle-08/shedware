@@ -480,6 +480,25 @@ export const createDispatch = ({
       logActivity("task", tx("task.proposed", { name: r.task.title, every: r.task.every }));
       return { tool: action.tool, status: "task_proposal", task: r.task, runCost: TASK_RUN_USD };
     },
+    // A reminder is set at once: nothing is looked up and no model is called when its time comes, so there is
+    // no card to approve. One the OS cannot keep (a time that has passed) is said in the chat.
+    remind: async (action) => {
+      const r = tasks.remind(action);
+      if (!r.ok) {
+        broadcast({ type: "reply", text: tx("remind.failed", { error: r.error }) });
+        return { tool: action.tool, status: "noop", error: r.error };
+      }
+      logActivity(
+        "task",
+        tx(r.task.every ? "remind.set.every" : "remind.set", {
+          text: r.task.title,
+          when: action.at.replace("T", " "),
+          every: r.task.every,
+        }),
+      );
+      broadcast({ type: "tasks" });
+      return { tool: action.tool, status: "answer", ok: true, task: r.task };
+    },
     set_task: async (action) => {
       const r = setTask(action.id, action.action);
       if (!r.ok) broadcast({ type: "reply", text: tx("task.set.failed", { error: r.error }) });

@@ -1,7 +1,18 @@
 // Tests for the master's recurring tasks (tasks.mjs): proposal → owner's decision → runs → what is told.
 // The web lookup and the model are stand-ins, the clock is virtual. Run: node orchestrator/tests/tasks-test.mjs
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
-import { createTasks, taskEveryMs, MAX_ACTIVE, MAX_FAILS } from "../master/tasks.mjs";
+process.env.TZ = "America/Los_Angeles"; // a clock that changes twice a year, for the reminders below
+import {
+  createTasks,
+  taskEveryMs,
+  reminderAtMs,
+  localStamp,
+  nextReminderMs,
+  MAX_ACTIVE,
+  MAX_FAILS,
+  MAX_REMINDERS,
+  KEEP_DONE_REMINDERS,
+} from "../master/tasks.mjs";
 import { judgePrompt } from "../prompts/master/task-judge.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,7 +32,7 @@ let nextFind = { ok: true, summary: "Giá vé SGN-HAN ngày 20/12: 1.450.000đ" 
   events = [],
   asked = [],
   n = 0;
-const tasks = createTasks({
+let tasks = createTasks({
   file: join(dir, "tasks.json"),
   now: () => clock,
   newId: () => "t-" + ++n,
@@ -132,6 +143,112 @@ try {
   }
   r = tasks.propose({ title: "thừa", prompt: "p", every: "1d" });
   ok(tasks.decide(r.task.id, true).ok === false, `no more than ${MAX_ACTIVE} active tasks`);
+
+  // ── reminders: a text told at its time. No proposal, no lookup, no model. A list of their own here, so
+  // the tasks above (all due by now) do not run in between. ──
+  const M = 60000;
+  const all = tasks;
+  tasks = createTasks({
+    file: join(dir, "reminders.json"),
+    now: () => clock,
+    newId: () => "t-" + ++n,
+    research: async (q) => (asked.push(q), nextFind),
+    judge: async () => ({ ok: true, text: JSON.stringify(nextVerdict) }),
+    onEvent: (e) => events.push(e),
+  });
+  ok(all.remindDue() === 0, "a list with only tasks has no reminder to say");
+  clock = reminderAtMs("2027-03-01T09:00");
+  ok(localStamp(clock) === "2027-03-01T09:00", "a time is read and written on the machine's own clock");
+  ok(
+    reminderAtMs("2027-02-30T09:00") === null && reminderAtMs("2027-03-01 09:00") === null && reminderAtMs("2027-03-01T25:00") === null,
+    "a date that does not exist, or another shape, is not a time",
+  );
+  events = [];
+  asked = [];
+  ok(
+    tasks.remind({ text: "", at: "2027-03-01T10:00" }).ok === false &&
+      tasks.remind({ text: "x", at: "tomorrow" }).ok === false &&
+      tasks.remind({ text: "x", at: "2027-03-01T10:00", every: "1m" }).ok === false &&
+      tasks.remind({ text: "x", at: "2027-03-01T10:00", every: "often" }).ok === false,
+    "a reminder needs words, a real time and a sane repeat",
+  );
+  r = tasks.remind({ text: "x", at: "2027-03-01T08:00" });
+  ok(r.ok === false && /passed/.test(r.error), "a time that has passed is refused, and the error says so");
+  r = tasks.remind({ text: "Gọi cho An về hợp đồng", at: "2027-03-01T09:10" });
+  const rid = r.task.id;
+  ok(
+    r.ok && r.task.kind === "reminder" && r.task.status === "active" && r.task.nextRun === new Date(clock + 10 * M).toISOString(),
+    "a reminder is set at once, with no approval",
+  );
+  ok(tasks.remindDue() === 0 && events.length === 0, "before its time nothing is said");
+  ok((await tasks.sweep()) === 0 && (await tasks.run(rid)).ok === false && asked.length === 0, "a reminder never looks anything up");
+  clock += 10 * M;
+  ok(
+    tasks.remindDue() === 1 && events.length === 1 && events[0].kind === "reminder" && events[0].title === "Gọi cho An về hợp đồng",
+    "at its time the owner is told the text as it was given",
+  );
+  ok(
+    tasks.get(rid).status === "done" && tasks.get(rid).nextRun === null && tasks.remindDue() === 0,
+    "a reminder for one time is said once",
+  );
+
+  // repeating: every day at the same clock time, across the day the clocks change (2027-03-14 in this zone)
+  clock = reminderAtMs("2027-03-12T07:00");
+  r = tasks.remind({ text: "Uống thuốc", at: "2027-03-13T08:00", every: "1d" });
+  const daily = r.task.id;
+  const said = [];
+  for (let i = 0; i < 3; i++) {
+    clock = Date.parse(tasks.get(daily).nextRun);
+    said.push(localStamp(clock));
+    tasks.remindDue();
+  }
+  ok(
+    said.join() === "2027-03-13T08:00,2027-03-14T08:00,2027-03-15T08:00" && tasks.get(daily).status === "active",
+    "a daily reminder stays at the same time of day when the clocks change",
+  );
+  ok(
+    nextReminderMs(reminderAtMs("2027-03-01T09:00"), "2h", reminderAtMs("2027-03-01T14:30")) === reminderAtMs("2027-03-01T15:00") &&
+      nextReminderMs(reminderAtMs("2027-03-01T09:00"), "1w", reminderAtMs("2027-03-01T09:00")) === reminderAtMs("2027-03-08T09:00"),
+    "the next time is the first one after now",
+  );
+  // the OS was off for four days: said once, late, and then back on its own times
+  events = [];
+  clock = reminderAtMs("2027-03-20T13:00");
+  ok(
+    tasks.remindDue() === 1 && events.length === 1 && localStamp(Date.parse(tasks.get(daily).nextRun)) === "2027-03-21T08:00",
+    "reminders missed while the OS was off are said once, not once per day missed",
+  );
+  ok(tasks.set(daily, "pause").ok, "a reminder can be paused");
+  clock = reminderAtMs("2027-03-25T12:00");
+  ok(tasks.remindDue() === 0, "a paused reminder says nothing");
+  events = [];
+  ok(
+    tasks.set(daily, "resume").ok && tasks.remindDue() === 0 && localStamp(Date.parse(tasks.get(daily).nextRun)) === "2027-03-26T08:00",
+    "resumed, it waits for its next time (what passed while paused is not said late)",
+  );
+  ok(tasks.set(daily, "delete").removed && !tasks.get(daily), "a reminder can be deleted");
+
+  // bounds: reminders do not use up the ten task places, have their own limit, and old ones are cleared away
+  nextVerdict = { notify: false, title: "", body: "", state: "", done: false };
+  for (let i = 0; i < 12; i++) tasks.remind({ text: "p" + i, at: localStamp(clock + 30 * 24 * 3600000) });
+  let approved = 0;
+  for (let i = 0; i < MAX_ACTIVE; i++)
+    approved += tasks.decide(tasks.propose({ title: "t" + i, prompt: "p", every: "1d" }).task.id, true).ok;
+  ok(approved === MAX_ACTIVE, "waiting reminders do not use up the places of the tasks");
+  for (const t of tasks.list()) if (/^p\d+$/.test(t.prompt) && t.kind === "reminder") tasks.set(t.id, "delete");
+  for (let i = 0; i < KEEP_DONE_REMINDERS + 5; i++) {
+    tasks.remind({ text: "r" + i, at: localStamp(clock + M) });
+    clock += 2 * M;
+    tasks.remindDue();
+  }
+  tasks.remind({ text: "one more", at: localStamp(clock + M) });
+  ok(
+    tasks.list().filter((t) => t.kind === "reminder" && t.status === "done").length === KEEP_DONE_REMINDERS,
+    `only the last ${KEEP_DONE_REMINDERS} reminders already said are kept`,
+  );
+  let set = 1;
+  while (tasks.remind({ text: "w" + set, at: localStamp(clock + 3600000) }).ok && set < 200) set++;
+  ok(set === MAX_REMINDERS, `no more than ${MAX_REMINDERS} reminders wait at a time`);
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

@@ -38,7 +38,15 @@ type InboxItem = {
   tag?: string | null;
 };
 type Source = { id: string; kind: string; name: string; on: boolean };
-type NotifyArgs = Note & { source: string; push?: boolean; unbounded?: boolean; perHour?: number; perDay?: number };
+type NotifyArgs = Note & {
+  source: string;
+  push?: boolean;
+  unbounded?: boolean;
+  /** Set for a time the owner chose (a reminder): quiet hours and the gap do not hold it. */
+  timed?: boolean;
+  perHour?: number;
+  perDay?: number;
+};
 type NotifyResult = {
   ok: boolean;
   id?: string;
@@ -182,7 +190,7 @@ export const createNotifications = ({ db, entities, broadcast, tx }: Deps) => {
     }
     return batch.length;
   };
-  const OS_SOURCES = ["os:chat", "os:tasks", "os:approval", "os:failed"];
+  const OS_SOURCES = ["os:chat", "os:tasks", "os:reminders", "os:approval", "os:failed"];
   /** Every source that can reach a device, with its switch: the OS's own notices, then each app that can
    *  notify while closed (notify + schedule). */
   const notifySources = (): Source[] => {
@@ -283,6 +291,7 @@ export const createNotifications = ({ db, entities, broadcast, tx }: Deps) => {
     os = false,
     push: toDevices = true,
     unbounded = false,
+    timed = false,
     perHour = PUSH_PER_HOUR,
     perDay = PUSH_PER_DAY,
   }: NotifyArgs): Promise<NotifyResult> => {
@@ -312,12 +321,13 @@ export const createNotifications = ({ db, entities, broadcast, tx }: Deps) => {
     broadcast({ type: "notification", item });
     if (!toDevices) return { ok: true, id: item.id };
     // Quiet hours / the gap: kept in the inbox above, sent later as one (the owner's own test goes now).
-    if (!unbounded && !canPushNow(now)) {
+    // A reminder goes at the time the owner asked for, and does not push what is held further back.
+    if (!unbounded && !timed && !canPushNow(now)) {
       held.push({ title, body, app, tag, os });
       if (held.length > 50) held.shift();
       return { ok: true, id: item.id, held: true };
     }
-    lastPushAt = now;
+    if (!timed) lastPushAt = now;
     try {
       return await push.send({ title, body, app, tag, os });
     } catch {

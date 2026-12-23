@@ -22,6 +22,7 @@ import { ownerStyle } from "./owner-style.mjs";
 import { factsForMaster, filesForMaster } from "./turn-state.ts";
 import { latestSource, listTrash } from "../build/pipeline.mjs";
 import { researchWeb } from "./research.mjs";
+import { localStamp } from "./tasks.mjs";
 import { reviewForMaster } from "./review-store.mjs";
 import { ensureServiceSource, listServices, readServiceSource, serviceLogs } from "../runtime/services.mjs";
 import { langOf, regionOf, regionText } from "../i18n/i18n.mjs";
@@ -190,6 +191,7 @@ export const createMasterTurn = ({
     const seen = new Set(images.map((i) => i.id));
     const attached = sent.map((f: any) => (seen.has(f.id) ? { ...f, shown: true } : f));
     const planCtx: any = {
+      now: `${localStamp(Date.now())}, ${new Date().toLocaleDateString("en-US", { weekday: "long" })}`,
       region: regionText(regionOf(entities)),
       apps: appsForContext(),
       openApp: body.open_app || null,
