@@ -121,7 +121,7 @@ Three pieces, each small enough to land alone.
    - The shell asks once for the picture icons of all installed apps (`POST /app-icon-urls`) when it lists
      the apps, and `appIconEl` (`host-web/js/launcher.js`) lays the picture over the line icon of the
      manifest (or the letter). Those stay underneath: a picture that does not load is taken away and they
-     show as before (`host-web/e2e/app-icon-test.mjs`). An app without a picture icon is drawn as before.
+     show as before (`host-web/e2e/app-icon-picture-test.mjs`). An app without a picture icon is drawn as before.
    - Not built: making the picture (at a build, or for an app that is installed), the owner's choice between
      line icons and pictures, one style for all icons, a smaller copy of the picture for the icon's size (the
      picture maker's PNG is far larger than an icon needs).

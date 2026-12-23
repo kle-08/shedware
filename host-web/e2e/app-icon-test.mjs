@@ -1,129 +1,70 @@
-// An app's icon as a PICTURE (the image model drew it; orchestrator/files/app-pictures.ts): the shell lays it
-// over the line icon of the manifest, and when the picture does not load the line icon (or the letter) shows
-// as before. A throwaway box, its own fixture app, the picture put where the OS keeps one.
-// Needs Chrome.   node host-web/e2e/app-icon-test.mjs
-import { ISO_ENV } from "./iso.mjs";
+// An app's icon must be visible on every look. The shell colours it (an app supplies the shape only): its line
+// and its tile are derived from the look's own colours, so the line stands out on a light look as on a dark
+// one. Reads the shell's real stylesheets; no server needed.   node host-web/e2e/app-icon-test.mjs
 import { launchBrowser } from "./browser.mjs";
-import { installFixtureWidgets, FIXTURE_APP } from "./fixture-widgets.mjs";
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 
-const HOST_WEB = fileURLToPath(new URL("..", import.meta.url));
-const ORCH = fileURLToPath(new URL("../../orchestrator", import.meta.url));
-const NODE_PREFIX = process.execPath.replace(/\/bin\/node$/, "");
-const WEB_PORT = 8851,
-  ORCH_PORT = 8852;
-const DIR = mkdtempSync(join(tmpdir(), "pai-app-icon-"));
-// A real picture (one pixel), and a file that only starts like one.
-const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-const NOT_A_PICTURE = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("not a picture at all")]);
-const ICON = join(ISO_ENV.PAI_DATA_DIR, "registry", FIXTURE_APP.id, "pictures", "os-app-icon.png");
-
+const css = ["base.css", "windows.css"].map((f) => readFileSync(new URL(`../css/${f}`, import.meta.url), "utf8")).join("\n");
 let pass = 0,
   fail = 0;
 const ok = (c, m, extra = "") => {
-  console.log(`${c ? "ok  " : "FAIL"}  ${m}${c || !extra ? "" : "  — " + extra}`);
+  console.log(`${c ? "ok  " : "FAIL"}  ${m}${extra ? "  — " + extra : ""}`);
   c ? pass++ : fail++;
 };
-
-let orch, web, browser;
+const browser = await launchBrowser();
 try {
-  orch = spawn(`${NODE_PREFIX}/bin/node`, ["run.mjs"], {
-    cwd: ORCH,
-    env: {
-      ...process.env,
-      ...ISO_ENV,
-      PORT: String(ORCH_PORT),
-      PAI_DB: join(DIR, "t.db"),
-      PAI_NO_SERVICES: "1",
-      PAI_DEVICE_PUB: join(DIR, "device.pub"),
-      PATH: `${NODE_PREFIX}/bin:${process.env.PATH}`,
-    },
-  });
-  orch.stderr.on("data", () => {});
-  await new Promise((res, rej) => {
-    const t = setTimeout(() => rej(new Error("orch timeout")), 8000);
-    orch.stdout.on("data", (d) => d.toString().includes("orchestrator on") && (clearTimeout(t), res()));
-  });
-  await installFixtureWidgets();
-  web = spawn("node", ["serve.mjs", String(WEB_PORT)], { cwd: HOST_WEB, env: { ...process.env, PAI_WEB_DIR: ISO_ENV.PAI_WEB_DIR } });
-  await new Promise((res, rej) => {
-    const t = setTimeout(() => rej(new Error("web timeout")), 5000);
-    web.stdout.on("data", (d) => d.toString().includes("serving at") && (clearTimeout(t), res()));
-  });
-
-  browser = await launchBrowser();
-  const ctx = await browser.newContext({ viewport: { width: 1100, height: 760 } });
-  await ctx.addInitScript((u) => {
-    try {
-      localStorage.setItem("orchUrl", u);
-    } catch {}
-  }, `http://localhost:${ORCH_PORT}`);
-  const page = await ctx.newPage();
-  const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(`http://localhost:${WEB_PORT}`, { waitUntil: "load" });
-  await page.locator(".rail .wsitem").first().waitFor({ timeout: 15000 });
-
-  /** What the launcher shows for the fixture app's icon, read from the page's own list of apps. */
-  const iconOf = () =>
-    page.evaluate(async (id) => {
-      const { installedApps, appIconEl } = await import("/js/launcher.js");
-      const app = (await installedApps()).find((a) => a.id === id);
-      if (!app) return { found: false };
-      const icon = appIconEl(app);
-      document.body.append(icon);
-      await new Promise((r) => setTimeout(r, 1500));
-      const img = icon.querySelector("img");
-      const under = icon.querySelector("svg") ? "svg" : icon.textContent.trim() ? "letter" : "nothing";
-      const shown = {
-        found: true,
-        given: typeof app.iconPicture === "string" ? new URL(app.iconPicture).pathname : "",
-        picture: !!img && img.naturalWidth > 0 && icon.classList.contains("has-pic"),
-        img: !!img,
-        under,
-        underSeen:
-          under === "svg"
-            ? getComputedStyle(icon.querySelector("svg")).visibility === "visible"
-            : getComputedStyle(icon).color !== "rgba(0, 0, 0, 0)",
+  const page = await browser.newPage();
+  const HUES = [0, 30, 60, 73, 120, 180, 220, 270, 320];
+  const icons = HUES.map(
+    (h) =>
+      `<span class="app-ic has-svg" data-hue="${h}" style="--ic-hue:${h}"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg></span>`,
+  ).join("");
+  await page.setContent(`<style>${css}</style><div id="os" class="os"><div id="page" style="background:var(--bg)">${icons}</div></div>`);
+  // The worst line-to-tile contrast over the hues, under one look.
+  const worst = (setup) =>
+    page.evaluate((setup) => {
+      const os = document.getElementById("os");
+      os.className = "os" + (setup.light ? " light" : "");
+      for (const [k, v] of Object.entries(setup.vars || {})) os.style.setProperty(k, v);
+      // A colour as it is SEEN: painted over the page's own background (a tile may be translucent).
+      const pageBg = getComputedStyle(document.getElementById("page")).backgroundColor;
+      const rgb = (s) => {
+        const c = document.createElement("canvas").getContext("2d");
+        c.fillStyle = pageBg;
+        c.fillRect(0, 0, 1, 1);
+        c.fillStyle = s;
+        c.fillRect(0, 0, 1, 1);
+        return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => v / 255);
       };
-      icon.remove();
-      return shown;
-    }, FIXTURE_APP.id);
-
-  let s = await iconOf();
-  ok(s.found && !s.given && !s.img && s.underSeen, "an app without a picture icon shows its line icon or its letter", JSON.stringify(s));
-
-  mkdirSync(join(ICON, ".."), { recursive: true });
-  writeFileSync(ICON, PNG);
-  s = await iconOf();
-  ok(
-    s.given === `/app-picture/${FIXTURE_APP.id}/os-app-icon.png`,
-    "an app with one is listed with the picture's address",
-    JSON.stringify(s),
-  );
-  ok(s.picture && !s.underSeen, "…and the shell shows the picture, over the line icon", JSON.stringify(s));
-
-  writeFileSync(ICON, NOT_A_PICTURE);
-  utimesSync(ICON, new Date(), new Date(Date.now() + 5000)); // another address: the browser must not answer from its cache
-  s = await iconOf();
-  ok(
-    !s.picture && !s.img && s.underSeen && s.under !== "nothing",
-    "a picture that does not load is taken away, and the line icon or the letter shows",
-    JSON.stringify(s),
-  );
-  ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
+      const lum = (c) => {
+        const [r, g, b] = c.map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const ratio = (a, b) => {
+        const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+        return (hi + 0.05) / (lo + 0.05);
+      };
+      let low = { ratio: 99, hue: -1 };
+      for (const el of document.querySelectorAll(".app-ic")) {
+        const cs = getComputedStyle(el);
+        const r = ratio(rgb(cs.color), rgb(cs.backgroundColor));
+        if (r < low.ratio) low = { ratio: Math.round(r * 100) / 100, hue: Number(el.dataset.hue) };
+      }
+      for (const k of Object.keys(setup.vars || {})) os.style.removeProperty(k);
+      return low;
+    }, setup);
+  const dark = await worst({ light: false });
+  ok(dark.ratio >= 3, "on the dark look every icon's line stands out from its tile", `worst ${dark.ratio}:1 at hue ${dark.hue}`);
+  const light = await worst({ light: true });
+  ok(light.ratio >= 3, "on the light look too (it was 1.05:1: a blank block)", `worst ${light.ratio}:1 at hue ${light.hue}`);
+  const custom = await worst({ light: true, vars: { "--bg": "#eef3fb", "--fg": "#1b1b1f", "--accent": "#0067C0" } });
+  ok(custom.ratio >= 3, "and on a look with a palette of its own (a light blue one)", `worst ${custom.ratio}:1 at hue ${custom.hue}`);
+  const ink = await worst({ light: false, vars: { "--bg": "#101418", "--fg": "#f2efe6" } });
+  ok(ink.ratio >= 3, "and on a dark one with its own colours", `worst ${ink.ratio}:1 at hue ${ink.hue}`);
 } catch (e) {
   ok(false, "exception", String(e).split("\n")[0]);
 } finally {
-  await browser?.close();
-  web?.kill();
-  orch?.kill();
-  rmSync(DIR, { recursive: true, force: true });
-  rmSync(ICON, { force: true });
+  await browser.close();
 }
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);

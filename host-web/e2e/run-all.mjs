@@ -32,7 +32,7 @@ const SET = [
   "s5-skin",
   "view-app-test",
   "graphics-app-test",
-  "app-icon-test",
+  "app-icon-picture-test",
   "flow-run-test",
   "shot-look-test",
   "app-icon-test",
