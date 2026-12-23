@@ -16,6 +16,7 @@
   "dependencies": {
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
+    "esbuild": "0.28.2",
     "smol-toml": "^1.3.1",
     "yaml": "^2.5.1"
   },
@@ -25,7 +26,6 @@
   "devDependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@types/node": "^22.20.8",
-    "esbuild": "0.28.2",
     "prettier": "^3.10.2",
     "quickjs-emscripten-core": "0.32.0",
     "typescript": "^7.0.2"

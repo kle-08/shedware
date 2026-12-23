@@ -35,6 +35,7 @@ const FAST = [
   "app-imports-data-test",
   "app-repo-test",
   "architecture-test",
+  "deps-test",
   "bucket-stream-test",
   "bucket-test",
   "build-agents-test",
