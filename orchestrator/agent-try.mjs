@@ -25,6 +25,7 @@ import { runPlaytest } from "./runtime/playtest.mjs";
 import { parseManifestCaps } from "./runtime/capabilities.mjs";
 import { parseDataTypes } from "./data/contracts.ts";
 import { checkJsSource, packageJsApp } from "./runtime/js-engine/package-app.ts";
+import { bundleJsSource } from "./build/js-source.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const dir = process.cwd();
@@ -92,7 +93,10 @@ let kind = "Rust → WASM";
 if (existsSync(jsSrc) && !existsSync(join(dir, "Cargo.toml"))) {
   // JS: packaged exactly as the build packages it, so the trial runs in the app runtime itself
   // (runtime/js-engine) — the same engine, limits and missing pieces the owner's screen will have.
-  const source = readFileSync(jsSrc, "utf8");
+  // One file, or the app's files under src/ joined into one, as the build joins them (build/js-source.ts).
+  const joined = await bundleJsSource(dir);
+  if (!joined.ok) die("the app's source cannot be put together:\n" + joined.log);
+  const source = joined.source;
   const why = await checkJsSource(source);
   if (why) die("src/app.js cannot be packaged:\n" + why);
   run.webDir = join(tmp, "web");

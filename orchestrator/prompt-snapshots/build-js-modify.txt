@@ -7,7 +7,7 @@ MODIFY an EXISTING pai:os JavaScript app in THIS directory. src/app.js, manifest
 already hold its WORKING code. READ src/app.js FIRST, then make the SMALLEST change that satisfies:
 "thêm nút xoá từng ghi chú".
 
-Change ONLY the lines the request needs. PRESERVE everything else — all existing features, screens, capabilities + imports, structure, and roughly the file's length. A modify is a SMALL DIFF, NEVER a rewrite. Edit ONLY: src/app.js, manifest.toml, flows.json.
+Change ONLY the lines the request needs. PRESERVE everything else — all existing features, screens, capabilities + imports, structure, and roughly the file's length. A modify is a SMALL DIFF, NEVER a rewrite. Edit ONLY: src/app.js (and the .js files under src/ it imports — CLAUDE.md "More than one file"), manifest.toml, flows.json.
 
 HOW A pai:os JS APP WORKS (follow EXACTLY):
 - src/app.js is an ES module exporting TWO functions:

@@ -11,8 +11,9 @@
 import { REPO } from "../config/paths.ts";
 import { paths } from "../config/paths.ts";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, existsSync, readFileSync, cpSync } from "node:fs";
+import { mkdirSync, existsSync, readFileSync, cpSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { jsSourceFiles } from "./js-source.ts";
 import { fileURLToPath } from "node:url";
 
 // (the repository root is defined once, in config/paths.ts)
@@ -70,8 +71,11 @@ export const commitBuild = ({ id, bundleDir, version, message }) => {
         cpSync(s, join(dir, rel));
       }
     };
+    // The source in the history is the source of this version: a file the app no longer has goes too.
+    if (existsSync(join(bundleDir, "src"))) rmSync(join(dir, "src"), { recursive: true, force: true });
     copy("src/lib.rs"); // a Rust app's source
-    copy("src/app.js"); // a JS app's source (it used to be left out of the history — AUDIT.md B22)
+    // A JS app's source (it used to be left out of the history — AUDIT.md B22): one file or several.
+    for (const rel of existsSync(join(bundleDir, "src", "app.js")) ? jsSourceFiles(bundleDir) : []) copy(rel);
     copy("src/app.mjs"); // a graphics app's module
     copy("manifest.toml");
     copy("DEV_LOG.md");
