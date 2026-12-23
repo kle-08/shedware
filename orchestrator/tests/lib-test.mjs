@@ -283,7 +283,7 @@ try {
     const wt = join(base, "wt");
     fs.mkdirSync(join(wt, "src"), { recursive: true });
     fs.mkdirSync(join(wt, "web"));
-    fs.writeFileSync(join(wt, "manifest.toml"), 'id = "x"\n');
+    fs.writeFileSync(join(wt, "manifest.toml"), 'id = "x"\ntier = "view"\n');
     fs.writeFileSync(join(wt, "src", "lib.rs"), "// app\n");
     fs.writeFileSync(join(wt, "web", "app.js"), "export {};\n");
     fs.writeFileSync(join(wt, "app.wasm"), "\0asm");

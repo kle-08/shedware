@@ -19,6 +19,19 @@ const RENDER_TOOL = join(REPO, "host-web", "e2e", "graphics-render.mjs");
 /** Does this manifest text say the app is a graphics app? */
 export const isGraphicsManifest = (toml: string): boolean => new RegExp(`^\\s*tier\\s*=\\s*"${GRAPHICS_TIER}"`, "m").test(toml);
 
+/** The tiers of an app that is a component (every app but a graphics app). */
+const COMPONENT_TIERS = ["cards", "view"];
+
+/** The top-level `tier` of a worktree's manifest.toml, or "" when it has none or cannot be read. */
+const manifestTier = (dir: string): string => {
+  try {
+    const top = readFileSync(join(dir, "manifest.toml"), "utf8").split(/^\s*\[/m)[0];
+    return (top.match(/^\s*tier\s*=\s*"([^"]*)"/m) || [])[1] || "";
+  } catch {
+    return "";
+  }
+};
+
 /** A graphics app's worktree, or stored version: its manifest.toml declares the tier. */
 export const isGraphicsDir = (dir: string): boolean => {
   try {
@@ -36,12 +49,25 @@ export const isGraphicsDir = (dir: string): boolean => {
  * view to graphics) got a build one side took for a graphics app and the other for a component: sensitive
  * capabilities installed under the agent's signature alone, or an app turned into one that runs its own code
  * without the owner being told. The kind of an app is set when it is created and never changes.
- * @param spec the build's spec (its `runtime`)
+ *
+ * A tier the OS does not know is refused here too, with the line to write. An agent told to make a "canvas
+ * game" wrote tier = "canvas"; nothing looked at the tier until the test host refused the bundle, and the agent
+ * was then told to fix its code for a fault it did not have.
+ * @param spec the build's spec (its `runtime`, and the `tier` it was started for)
  * @param dir the worktree
  */
-export const kindChange = (spec: { runtime?: string }, dir: string): string | null => {
+export const kindChange = (spec: { runtime?: string; tier?: string; canvas?: boolean }, dir: string): string | null => {
   const wanted = spec?.runtime === "graphics";
-  if (isGraphicsDir(dir) === wanted) return null;
+  if (isGraphicsDir(dir) === wanted) {
+    if (wanted) return null;
+    const tier = manifestTier(dir);
+    if (COMPONENT_TIERS.includes(tier)) return null;
+    const right = COMPONENT_TIERS.includes(String(spec?.tier)) ? String(spec.tier) : "view";
+    return (
+      `manifest.toml ${tier ? `says tier = "${tier}", which is not a tier` : "has no tier"}. Write the line tier = "${right}" in manifest.toml and change nothing else there.` +
+      (spec?.canvas ? ` A canvas game is a "cards" app whose [capabilities] has canvas = true: "canvas" is a capability, not a tier.` : "")
+    );
+  }
   return wanted
     ? `manifest.toml no longer says tier = "${GRAPHICS_TIER}". This app is a graphics app and stays one: restore that line, keep the code in ${GRAPHICS_SOURCE}, and do not turn it into another kind of app.`
     : `manifest.toml says tier = "${GRAPHICS_TIER}", but this app is not a graphics app and cannot become one. Restore the tier it had and keep its code where it was.`;
