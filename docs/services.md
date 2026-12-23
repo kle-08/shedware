@@ -268,9 +268,13 @@ text, and what lies past 1 MiB is dropped. A status outside 200 to 299 is `ok: f
 There is a second door, for a browser: `/svc/<id>/…` on the orchestrator is proxied to the same port
 (`proxyToService` in `http/routes.ts`). It is behind the origin check and the session like every route. The
 session token and cookie are removed from what the service receives (`forwardedHeaders`), and a response
-cannot set a cookie named like the session (`serviceResponseHeaders`). A page served this way may call
-`/svc/` paths and nothing else of the API (`fromOwnPage` in `http/origin.ts`). The shell's own code does not
-use this route; an app in a frame cannot make requests at all.
+cannot set a cookie named like the session (`serviceResponseHeaders`). A page served this way is sandboxed
+by a header the proxy adds (`Content-Security-Policy: sandbox`, without `allow-same-origin`): it has an origin
+of its own, not the API's, so it cannot read an API answer it opens in a frame or a popup, and it cannot
+register a service worker. Its scripts therefore cannot call the service through `/svc/` with the owner's
+session either: such a page shows what the service renders, and its links and plain page loads work. A
+request it does make to the API is refused as before (`fromOwnPage` in `http/origin.ts`). The shell's own
+code does not use this route; an app in a frame cannot make requests at all.
 
 ## 9. Readiness, logs, failures
 

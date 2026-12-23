@@ -296,6 +296,26 @@ try {
       "a service cannot replace the owner's session cookie; its own cookies pass",
     );
     ok(!("set-cookie" in serviceResponseHeaders({ "set-cookie": "PAI_SESSION=x" })), "…whatever the spelling, and a lone one is dropped");
+    // A service's page shares the API's address. It must not share its origin: sandboxed, whatever the service sends.
+    const plain = serviceResponseHeaders({ "content-type": "text/html" });
+    const pol = [].concat(plain["content-security-policy"] || []).join(" | ");
+    ok(
+      /\bsandbox\b/.test(pol) && !/allow-same-origin/.test(pol),
+      "a service's page is given an origin of its own (sandbox, not same-origin)",
+      pol,
+    );
+    const sly = serviceResponseHeaders({
+      "Content-Security-Policy": "sandbox allow-same-origin allow-scripts",
+      "Service-Worker-Allowed": "/",
+    });
+    ok(
+      Array.isArray(sly["content-security-policy"]) &&
+        sly["content-security-policy"].length === 2 &&
+        !/allow-same-origin/.test(sly["content-security-policy"][0]),
+      "…its own policy is kept BESIDE the OS's, which it cannot replace",
+      JSON.stringify(sly["content-security-policy"]),
+    );
+    ok(!Object.keys(sly).some((k) => k.toLowerCase() === "service-worker-allowed"), "…and it cannot widen a service worker's scope");
   }
   r = await call("/pair", { body: { device_pub: device().pub } });
   ok(r.status === 200 && r.json.needs_code === true, "pairing stays reachable without a session (a new device has none yet)");

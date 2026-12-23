@@ -158,16 +158,37 @@ const JSON_BODY_MAX = 8 * MB;
  * for the orchestrator), with the service's own host.
  */
 /**
+ * What a service's page is allowed to be: a page with an origin of its own. It is answered from the API's
+ * address, and without this it IS the API's origin to the browser: it could open an API route in a frame or a
+ * popup (by way of a redirect on another site, which hides where the request came from), read the answer, and
+ * register a service worker over the whole API. `sandbox` without `allow-same-origin` gives the page an origin
+ * nothing else has. The cost: the page's own scripts cannot call its service through /svc/ with the owner's
+ * session (the browser sends no cookie from such a page); links and plain page loads still work.
+ */
+export const SERVICE_PAGE_POLICY = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads";
+
+/**
  * The response headers of a proxied service, as the browser gets them: its own, minus any cookie named like the
- * orchestrator's session (a service answers from the API's origin, so it could otherwise replace the owner's).
+ * orchestrator's session (a service answers from the API's origin, so it could otherwise replace the owner's),
+ * minus the header that would let its page register a service worker above its own path, and with
+ * SERVICE_PAGE_POLICY added beside whatever policy the service sent (a browser applies every policy it is
+ * given, so the service cannot take this one back).
  */
 export const serviceResponseHeaders = (headers: Record<string, any>) => {
-  const cookies = headers["set-cookie"];
-  if (!cookies) return headers;
-  const kept = (Array.isArray(cookies) ? cookies : [cookies]).filter((c) => !/^\s*pai_session\s*=/i.test(String(c)));
-  const out = { ...headers };
-  if (kept.length) out["set-cookie"] = kept;
-  else delete out["set-cookie"];
+  const out: Record<string, any> = {};
+  for (const [name, value] of Object.entries(headers || {})) {
+    const n = name.toLowerCase();
+    if (n === "service-worker-allowed") continue;
+    out[n] = value;
+  }
+  const own = out["content-security-policy"];
+  out["content-security-policy"] = [SERVICE_PAGE_POLICY, ...(own === undefined ? [] : Array.isArray(own) ? own : [own])];
+  const cookies = out["set-cookie"];
+  if (cookies) {
+    const kept = (Array.isArray(cookies) ? cookies : [cookies]).filter((c) => !/^\s*pai_session\s*=/i.test(String(c)));
+    if (kept.length) out["set-cookie"] = kept;
+    else delete out["set-cookie"];
+  }
   return out;
 };
 
