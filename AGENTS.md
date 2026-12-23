@@ -34,6 +34,7 @@ Paths are from the repository root. A change is not done until the checks that a
 | `node host-web/e2e/run-all.mjs` | the shell in a real browser (needs Chrome, minutes) | when `host-web/` or a route it calls changed |
 | `make check` | contracts and `host-test`; needs the Rust toolchain (`cargo-component`, `wasm-tools`) and takes minutes | when `contracts/` or `host-test/` changed |
 | `node tools/i18n-lint.mjs` | must print 0 | when a user-facing string changed |
+| `node tools/staging.mjs start --from <an install's checkout>` | this checkout's code on a COPY of that install's data, beside it (`CONTRIBUTING.md`, "Trying a branch on a real install before it is merged") | when what a change does can only be judged with real apps or a real model: before the merge, not after |
 
 Format with `npm run format` (in `orchestrator/`), the only way to format; `npm run format:check` and the
 `format-test` in the local set check it. Without the full toolchain, run what you can and say in the pull
@@ -46,6 +47,12 @@ else: a green run says nothing about the local set, the browser tests or `make c
 Paid tests (`agent-test`, `e2e-turn-test`, `service-e2e-test`), `orchestrator/evals/` and
 `tools/playthrough/playthrough.mjs` call real models and cost money. Run them only when whoever pays for the
 model usage has agreed to it.
+
+The staging instance is where a change is tried for real before it is merged: it has the install's apps, a
+real model and a real image model behind it (so it costs money), and nothing it does reaches the install
+except pictures you choose to keep. Never try a branch by merging it and pulling it into a running install.
+Starting it copies an owner's data and keys into a temporary folder: do it only on the owner's word, never
+open the copy to read it, and stop it (which deletes the copy) when the trial is over.
 
 Passing tests are not proof that an app works. For a change to what apps can do, say what was run for real
 (a build, a playthrough) and what was not.
