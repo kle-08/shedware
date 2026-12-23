@@ -114,6 +114,18 @@ Three pieces, each small enough to land alone.
      (At first a picture was drawn again whenever its words changed: see "The third real build".)
    - An app imported from a folder may bring its `pictures.json` (`docs/import-app.md`).
 
+4. **An app's icon as a picture** — the SHELL side is built (2026-12-22); nothing MAKES such a picture yet.
+   - The icon is one of the app's pictures, under the OS's own name `os-app-icon`
+     (`files/app-pictures.ts` `APP_ICON_PICTURE`): the same store, the same signed address, the same limits.
+     A build's `pictures.json` may not use a name that starts with `os-`.
+   - The shell asks once for the picture icons of all installed apps (`POST /app-icon-urls`) when it lists
+     the apps, and `appIconEl` (`host-web/js/launcher.js`) lays the picture over the line icon of the
+     manifest (or the letter). Those stay underneath: a picture that does not load is taken away and they
+     show as before (`host-web/e2e/app-icon-test.mjs`). An app without a picture icon is drawn as before.
+   - Not built: making the picture (at a build, or for an app that is installed), the owner's choice between
+     line icons and pictures, one style for all icons, a smaller copy of the picture for the icon's size (the
+     picture maker's PNG is far larger than an icon needs).
+
 Choices made while building, the owner's to change:
 
 - The whole list is made in one go; the owner sees the pictures in the app, not one by one before.

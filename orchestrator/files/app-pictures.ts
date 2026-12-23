@@ -7,6 +7,15 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { paths } from "../config/paths.ts";
 import { sameToken } from "../lib/secret-compare.ts";
 
+/**
+ * The name under which an app's ICON is kept when it is a picture (the image model drew it) and not the line
+ * drawing of its manifest. It is one of the app's pictures like any other, so the same store, the same signed
+ * address and the same limits apply. A build's own list may not use a name that starts with "os-".
+ */
+export const APP_ICON_PICTURE = "os-app-icon";
+/** Names the OS keeps for itself among an app's pictures. */
+export const isReservedPictureName = (name: string): boolean => name.startsWith("os-");
+
 /** A picture's name: lower-case letters, digits and dashes, as an app id. */
 export const isPictureName = (name: unknown): name is string => typeof name === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(name);
 const isAppId = (id: unknown): id is string => typeof id === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(id);
@@ -89,5 +98,25 @@ export const createAppPictures = ({ mediaSecret, tx, now = () => Date.now() }: D
     };
   };
 
-  return { store, list, read, handlePictureUrl, handlePicture };
+  /**
+   * For the shell's app list: the address of every app's picture icon, by app id. An app without one is left
+   * out, and the shell draws the line icon of its manifest as before.
+   */
+  const handleIconUrls = (): { ok: true; icons: Record<string, string> } => {
+    const icons: Record<string, string> = {};
+    let ids: string[] = [];
+    try {
+      ids = readdirSync(paths.registry());
+    } catch {
+      /* no registry yet: no icons */
+    }
+    for (const id of ids) {
+      if (!isAppId(id) || !existsSync(file(id, APP_ICON_PICTURE))) continue;
+      const r = handlePictureUrl({ app_id: id, name: APP_ICON_PICTURE });
+      if (r.ok && r.url) icons[id] = r.url;
+    }
+    return { ok: true, icons };
+  };
+
+  return { store, list, read, handlePictureUrl, handlePicture, handleIconUrls };
 };

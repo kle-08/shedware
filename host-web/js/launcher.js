@@ -4,6 +4,7 @@ import { t } from "./i18n.js";
 import { S } from "./state.js";
 import { openAppSheet } from "./app-sheet.js";
 import { $, el } from "./dom.js";
+import { api, ORCH_URL } from "./api.js";
 import { openAppById } from "./tasks-ui.js";
 
 // ---------- app launcher ----------
@@ -25,12 +26,16 @@ export const installedApps = async () => {
   // would otherwise print the raw "<svg…>" markup. Icons must go through core.appIconEl (which reads iconSvg).
   // Hide ONLY dedicated widget-only apps (a.widget). A FULL app that is ALSO pinned as a home widget stays in
   // the launcher — else the only way to open its full view is the widget tile, and it looks like the app vanished.
+  // `iconPicture`: the address of the app's picture icon, when the image model drew one (appIconEl lays it
+  // over the line icon). The orchestrator answers with a path; the picture is on its origin.
+  const pics = apps.length ? await iconPictures() : {};
   return apps
     .filter((a) => !a.widget)
     .sort((x, y) => (nameOf(x) > nameOf(y) ? 1 : -1))
     .map((a) => {
       const { icon, ...rest } = a;
-      return { ...rest, label: nameOf(a), iconSvg: icon };
+      const pic = typeof pics[a.id] === "string" && pics[a.id].startsWith("/app-picture/") ? ORCH_URL + pics[a.id] : "";
+      return { ...rest, label: nameOf(a), iconSvg: icon, ...(pic ? { iconPicture: pic } : {}) };
     });
 };
 
@@ -149,7 +154,30 @@ export const appIconEl = (app) => {
     wrap.classList.add("has-svg");
     wrap.append(svg);
   } else wrap.textContent = (nameOf(app).trim()[0] || "?").toUpperCase();
+  // A picture icon (the image model drew it; files/app-pictures.ts) lies over the line icon or the letter,
+  // which stay underneath: a picture that does not load is taken away and they show as before.
+  if (app && typeof app.iconPicture === "string" && app.iconPicture) {
+    const img = document.createElement("img");
+    img.className = "app-ic-pic";
+    img.alt = "";
+    img.decoding = "async";
+    img.draggable = false;
+    img.addEventListener("load", () => wrap.classList.add("has-pic"));
+    img.addEventListener("error", () => img.remove());
+    img.src = app.iconPicture;
+    wrap.append(img);
+  }
   return wrap;
+};
+
+/** The addresses of the installed apps' picture icons, by app id; none when the orchestrator does not answer. */
+const iconPictures = async () => {
+  try {
+    const r = await api("/app-icon-urls", {});
+    return r && r.ok && r.icons && typeof r.icons === "object" ? r.icons : {};
+  } catch {
+    return {};
+  }
 };
 
 const openLauncher = () => {

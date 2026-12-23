@@ -75,6 +75,10 @@ check(
   ),
 );
 check(
+  "a name the OS keeps for itself is refused",
+  /may not start with "os-"/.test(bad({ pictures: [{ name: "os-app-icon", shows: "s" }] })),
+);
+check(
   "a name listed twice is refused",
   /twice/.test(
     bad({

@@ -18,7 +18,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { paths } from "../config/paths.ts";
-import { isPictureName } from "../files/app-pictures.ts";
+import { isPictureName, isReservedPictureName } from "../files/app-pictures.ts";
 import { isFrameRow, pngSize } from "../files/picture-shrink.ts";
 import type { createAppPictures } from "../files/app-pictures.ts";
 import type { createPictureMaker } from "../integrations/picture-maker.ts";
@@ -72,6 +72,8 @@ export const readPictureList = (dir: string): PictureList | null | { error: stri
   for (const p of list) {
     if (!p || !isPictureName(p.name))
       return { error: `a picture's "name" must be lower-case letters, digits and dashes (got ${JSON.stringify(p?.name)})` };
+    if (isReservedPictureName(p.name))
+      return { error: `a picture's name may not start with "os-" (got "${p.name}"): those are the OS's own` };
     if (names.has(p.name)) return { error: `the picture "${p.name}" is listed twice` };
     if (typeof p.shows !== "string" || !p.shows.trim()) return { error: `the picture "${p.name}" needs "shows": what it shows, in words` };
     const frames = p.frames === undefined ? 1 : Number(p.frames);

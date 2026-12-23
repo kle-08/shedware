@@ -775,6 +775,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     handleSetModels,
     handlePictureUrl: appPictures.handlePictureUrl,
     handlePicture: appPictures.handlePicture,
+    handleIconUrls: appPictures.handleIconUrls,
     handleGetPictures: pictures.handleGetPictures,
     handleSetPictures: pictures.handleSetPictures,
     handleGetPictureModels: pictures.handleGetPictureModels,
