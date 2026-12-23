@@ -77,6 +77,18 @@ const proposeConnector: Validate = (a, _ctx) => {
   return actions;
 };
 
+// Shape only: whether the connector exists is checked when the proposal is made.
+const proposeConnectorTools: Validate = (a, _ctx) => {
+  const id = typeof a.id === "string" ? a.id.trim() : "";
+  const tools = Array.isArray(a.tools)
+    ? a.tools
+        .filter((t) => typeof t === "string" && t.trim())
+        .map((t) => t.trim())
+        .slice(0, 60)
+    : null;
+  return id && id.length <= 40 && tools ? [{ tool: "propose_connector_tools", id, tools }] : [];
+};
+
 // i18n-ok-begin: English text for the model. The Vietnamese in it is example owner phrases and sample
 // names, never text shown to the user.
 // A context pack is drafted FOR one installed app: the app must exist (the open app when none is named) and
@@ -151,6 +163,14 @@ export const servicesTools: ToolDef[] = [
       `  {"tool":"propose_connector","id":"<short lowercase id, e.g. notion>","url":"<the https URL of a REMOTE MCP server's endpoint>","auth":{"type":"bearer","secret":"<VAULT KEY NAME to hold the token, e.g. NOTION_TOKEN>"},"tools":["<optional allow-list of tool names or prefix globs like search_*; omit = all>"]}  // connect an EXTERNAL service through its hosted MCP server. Nothing runs on this machine. The owner sees a card (host, tools, secret name), signs it, then types the token into a secure form. Omit "auth" for a server that needs no key; use {"type":"header","header":"X-Api-Key","secret":"NAME"} when the key goes in a custom header.`,
     ],
     validate: proposeConnector,
+  },
+  {
+    name: "propose_connector_tools",
+    group: "services",
+    doc: () => [
+      `  {"tool":"propose_connector_tools","id":"<an MCP connector id from CONNECTORS>","tools":["<the COMPLETE list of tool names (or prefix globs like search_*) apps may call afterwards: the ones allowed now that should stay, plus the new ones>"]}  // change which tools a REGISTERED connector allows. The owner sees a card (what is added, what is removed) and signs it; nothing changes before that. Works for mcp-http and mcp-stdio connectors.`,
+    ],
+    validate: proposeConnectorTools,
   },
   {
     name: "propose_context",

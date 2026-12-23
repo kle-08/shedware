@@ -29,6 +29,8 @@ export type ConnectorRef = {
   service?: string;
   missing?: string[];
   tools?: { name: string }[];
+  /** offered by the server, not allowed by the registration */
+  locked?: string[];
   [key: string]: unknown;
 };
 export type ServiceRef = { id: string; stub?: boolean; [key: string]: any };

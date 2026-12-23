@@ -74,6 +74,7 @@
  "POST /bucket/list": "200 ok=false keys=error,ok",
  "POST /bucket-media-url": "200 ok=false keys=error,ok",
  "POST /connector/register": "200 ok=false keys=error,ok",
+ "POST /connector/tools": "200 ok=false keys=error,ok",
  "POST /connector/remove": "200 ok=false keys=error,ok",
  "POST /bucket/register": "200 ok=false keys=error,ok",
  "POST /connector/op": "200 ok=false keys=error,ok",
