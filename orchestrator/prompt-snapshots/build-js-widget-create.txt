@@ -7,7 +7,7 @@ Build a complete, genuinely useful pai:os app in THIS directory, in JAVASCRIPT. 
 request (do not reinterpret or substitute your own idea):
 "widget đếm ngược tới tết".
 
-Edit ONLY: src/app.js, manifest.toml, flows.json (and pictures.json when the app needs drawn pictures). (A working stub is in src/app.js — replace it.)
+Edit ONLY: src/app.js (and the .js files under src/ it imports — CLAUDE.md "More than one file"), manifest.toml, flows.json (and pictures.json when the app needs drawn pictures). (A working stub is in src/app.js — replace it.)
 
 HOW A pai:os JS APP WORKS (follow EXACTLY):
 - src/app.js is an ES module exporting TWO functions:

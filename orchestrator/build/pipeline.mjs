@@ -129,7 +129,10 @@ const firstPassGate = (spec, worktree, scopeBaseline, { canFix, logBefore, readL
     const now = snapshotSource(worktree);
     // The icon counts: a Rust modify that only redraws icon.svg IS the change that was asked for (it used to be
     // reported as "no change" — AUDIT.md B23). A JS app keeps its icon in manifest.toml.
-    const changed = ["src/app.js", "src/lib.rs", "src/app.mjs", "manifest.toml", "icon.svg", "icon.png", "pictures.json"].some((f) => {
+    // Every file under src/ counts: a JavaScript app may keep its code in several.
+    const watched = new Set(["manifest.toml", "icon.svg", "icon.png", "pictures.json"]);
+    for (const f of [...scopeBaseline.keys(), ...now.keys()]) if (f.startsWith("src/")) watched.add(f);
+    const changed = [...watched].some((f) => {
       const a = scopeBaseline.get(f),
         b = now.get(f);
       if (!a && !b) return false;

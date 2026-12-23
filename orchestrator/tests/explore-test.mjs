@@ -206,5 +206,35 @@ ok(
 );
 rmSync(app, { recursive: true, force: true });
 
+// An app written in several files (build/js-source.ts): agent-try joins them as the build does, also inside
+// the cage, where the program that joins them has to be able to run.
+{
+  const many = mkdtempSync(join(tmpdir(), "try-many-"));
+  mkdirSync(join(many, "src", "parts"), { recursive: true });
+  writeFileSync(
+    join(many, "manifest.toml"),
+    `id = "try-many"\nversion = "0.1.0"\ntier = "view"\nlang = "js"\n\n[capabilities]\nstorage = "own"\n`,
+  );
+  writeFileSync(join(many, "src", "parts", "label.js"), `export const label = (n) => "pressed " + n;\n`);
+  writeFileSync(
+    join(many, "src", "app.js"),
+    `import { present } from 'pai:os/view@0.1.0';\nimport { label } from './parts/label.js';\nlet n = 0;\nconst render = () => present(JSON.stringify({ style: '', root: { t: 'div', ch: [{ t: 'button', x: { click: 'go' }, txt: 'Go' }, { t: 'p', txt: label(n) }] } }));\nexport function init() { render(); }\nexport function onEvent(j) { if (JSON.parse(j).action === 'go') { n++; render(); } }\n`,
+  );
+  const steps = JSON.stringify([{ expectText: "pressed 0" }, { click: "Go" }, { expectText: "pressed 1" }]);
+  const tryMany = (caged) => {
+    const base = [join(HERE, "agent-try.mjs"), steps];
+    const w = caged ? wrapCommand(process.execPath, base, { dir: many, net: false }) : { cmd: process.execPath, args: base };
+    const r = spawnSync(w.cmd, w.args, { cwd: many, encoding: "utf8" });
+    return { code: r.status, out: String(r.stdout) + String(r.stderr) };
+  };
+  const open = tryMany(false);
+  ok(open.code === 0 && /pressed 1"\}\s+→ PASS/.test(open.out), "agent-try runs an app written in several files", open.out.slice(-300));
+  if (sandboxReady()) {
+    const caged = tryMany(true);
+    ok(caged.code === 0 && /pressed 1"\}\s+→ PASS/.test(caged.out), "…also inside the cage", caged.out.slice(-400));
+  }
+  rmSync(many, { recursive: true, force: true });
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);

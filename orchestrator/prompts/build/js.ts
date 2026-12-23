@@ -38,8 +38,8 @@ export const jsPrompt = (spec: any) =>
     `"${stripMarker(spec.brief) || spec.title}".`,
     ``,
     spec.isModify
-      ? `Change ONLY the lines the request needs. PRESERVE everything else — all existing features, screens, capabilities + imports, structure, and roughly the file's length. A modify is a SMALL DIFF, NEVER a rewrite. Edit ONLY: src/app.js, manifest.toml, flows.json.`
-      : `Edit ONLY: src/app.js, manifest.toml, flows.json (and pictures.json when the app needs drawn pictures). (A working stub is in src/app.js — replace it.)`,
+      ? `Change ONLY the lines the request needs. PRESERVE everything else — all existing features, screens, capabilities + imports, structure, and roughly the file's length. A modify is a SMALL DIFF, NEVER a rewrite. Edit ONLY: src/app.js (and the .js files under src/ it imports — CLAUDE.md "More than one file"), manifest.toml, flows.json.`
+      : `Edit ONLY: src/app.js (and the .js files under src/ it imports — CLAUDE.md "More than one file"), manifest.toml, flows.json (and pictures.json when the app needs drawn pictures). (A working stub is in src/app.js — replace it.)`,
     ``,
     `HOW A pai:os JS APP WORKS (follow EXACTLY):`,
     `- src/app.js is an ES module exporting TWO functions:`,

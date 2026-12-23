@@ -22,6 +22,7 @@ import {
   verifyGraphicsCaps,
 } from "./graphics-build.ts";
 import { GRAPHICS_ENTRY } from "./graphics-tier.ts";
+import { bundleJsSource } from "./js-source.ts";
 
 /** Package a JavaScript app for the JS runtime (runtime/js-engine): check that the source parses and imports
  *  only pai:os interfaces, then write the loader holding that source, plus the engine. `wasm` names the
@@ -31,9 +32,11 @@ export const buildJsWorktree = async (dir: any, targetDir: any) => {
   // Inside the worktree, like the build's other outputs (web/): the target folder is the Rust compiler's cache.
   const out = join(dir, ".js-package");
   const entry = join(out, "app.js");
-  const appJs = join(dir, "src", "app.js");
-  if (!existsSync(appJs)) return { ok: false, wasm: entry, log: "src/app.js missing" };
-  const src = readFileSync(appJs, "utf8");
+  // One file, or the app's files under src/ joined into one (build/js-source.ts): what is checked below, and
+  // packaged, is that one text.
+  const joined = await bundleJsSource(dir);
+  if (!joined.ok) return { ok: false, wasm: entry, log: joined.log };
+  const src = joined.source;
   const why = await checkJsSource(src);
   if (why) return { ok: false, wasm: entry, log: why };
   rmSync(out, { recursive: true, force: true });

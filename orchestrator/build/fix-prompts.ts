@@ -152,7 +152,7 @@ export const functionalFixInstruction = (v: any, expect: any, runtime: any, docs
     `  feature with a "cần quyền"/"chưa hỗ trợ"/"not supported" message. The app MUST keep fetching`, // i18n-ok: quotes the notices a lazy fix puts in the app, in both languages
     `  and MUST render the real data it gets back.`,
     isJs
-      ? `Edit ONLY src/app.js + manifest.toml. Keep the init + onEvent exports and the 'pai:os/<iface>@0.1.0' import specifiers (the @0.1.0 suffix is required). Do NOT add a lib.rs or any Rust.`
+      ? `Edit ONLY the app's .js files under src/ + manifest.toml. Keep the init + onEvent exports and the 'pai:os/<iface>@0.1.0' import specifiers (the @0.1.0 suffix is required). Do NOT add a lib.rs or any Rust.`
       : `Keep all hard constraints (no_std scaffolding, same tier, edit only src/lib.rs + manifest.toml).`,
   ]
     .filter(Boolean)

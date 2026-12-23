@@ -113,8 +113,9 @@ the same string twice in a row is skipped in the frame.
 The source is not run by the browser or by Node. It is handed as text to QuickJS, a JavaScript interpreter
 compiled to WebAssembly, which runs inside the runner (`createApp` in
 `orchestrator/runtime/js-engine/bridge.mjs`; the `README.md` in that folder is the reference). The source is
-one ES module, `src/app.js`. It must export `onEvent(eventJson)` and may export `init()`. It may import only
-from `pai:os/<interface>@0.1.0`. `template/js-template/` is the starting point: a `manifest.toml` (`tier =
+one ES module, `src/app.js`, which may import other `.js` files of the app under `src/` by relative path
+(the build joins them into one module: [build.md](build.md), step 7). It must export `onEvent(eventJson)` and
+may export `init()`. Beyond its own files it may import only from `pai:os/<interface>@0.1.0`. `template/js-template/` is the starting point: a `manifest.toml` (`tier =
 "view"`, `lang = "js"`, `storage = "own"`), an empty `flows.json`, a build reference for the build agent, and
 a nine-line `src/app.js`. A small app in the same shape:
 

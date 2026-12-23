@@ -3,8 +3,9 @@
 // Moved out of pipeline.mjs verbatim (AUDIT.md Phase 4).
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync, existsSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { seedDevLog } from "./app-repo.mjs";
+import { JS_ENTRY, jsSourceFiles } from "./js-source.ts";
 import { t, WORKSPACE, REGISTRY, ENV } from "../build/env.ts";
 import { REPO } from "../config/paths.ts";
 import { migrateLegacySource } from "../runtime/capabilities.mjs";
@@ -106,6 +107,15 @@ export const createWorktree = (spec: any) => {
     // The app may have been written when the protocol had its old name: its source is brought to the new one
     // here, so the change the owner asked for is built against today's contract (runtime/capabilities.mjs).
     writeFileSync(seeded, migrateLegacySource(readFileSync(spec.seedSrc, "utf8")));
+    // A JavaScript app written in several files: the others come along, each to its own place under src/.
+    if (spec.seedSrc.endsWith(join("src", "app.js"))) {
+      const from = dirname(dirname(spec.seedSrc));
+      for (const rel of jsSourceFiles(from)) {
+        if (rel === JS_ENTRY) continue;
+        mkdirSync(dirname(join(dir, rel)), { recursive: true });
+        writeFileSync(join(dir, rel), migrateLegacySource(readPlainFile(join(from, rel), "utf8")));
+      }
+    }
     // Also seed the app's REAL manifest (version bumped), NOT the template's blank one. Otherwise a
     // modify starts from empty caps and only RECONSTRUCTS them via the import check — which can recover
     // import-backed caps (data/ai/…) but NEVER a declaration-only capability like `schedule` (it has no

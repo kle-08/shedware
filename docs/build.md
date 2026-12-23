@@ -107,8 +107,14 @@ round starts from the top. The mock builder and an import are never re-prompted:
 file, or a `Cargo.toml` that is not a template's byte for byte. The OS puts the template's `Cargo.lock` in
 place and fetches the template's crates from its own copy of the template (`warmCrates`). Then `cargo
 component build --release` runs in the cage with the network off (`runCaged` in `build/env.ts`).
-**JavaScript:** nothing is compiled. `buildJsWorktree` checks that `src/app.js` parses and imports
-only `pai:os` interfaces (`checkJsSource`), then packages it with the engine.
+**JavaScript:** nothing is compiled. The app's source is `src/app.js`, alone or with other `.js` files under
+`src/` that it imports by relative path. `bundleJsSource` (`build/js-source.ts`) joins them into one module
+with esbuild; an app in one file is taken as it is, byte for byte. Only the app's own plain files under
+`src/` and `pai:os` interfaces can be imported (no package, no `import()`, nothing outside `src/`, no link).
+`buildJsWorktree` then checks that the joined module parses and imports only `pai:os` interfaces
+(`checkJsSource`), and packages it with the engine. What is installed is one file either way; the stored
+version, the app's history and the start of a later change hold all the files (`tests/js-source-test`).
+An imported app (`build/import.ts`) is still one file.
 
 **Step 8.** A Rust bundle goes through the Rust test host (`host-test fuzz`, 100 inputs). A trap, invalid
 output, a missing import, a failed instantiation or a limit fault fails it. A JavaScript bundle cannot be

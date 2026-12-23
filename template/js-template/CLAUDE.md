@@ -4,8 +4,9 @@ Everything you need to build or modify this app is in THIS directory + this file
 Do NOT read the OS source, run `git`, `ls`/`find` outside the worktree, or explore the
 repo — this doc IS the contract. Build the feature on `src/app.js` and stop.
 
-Edit ONLY: `src/app.js`, `manifest.toml`, `flows.json` (and `pictures.json`, below). On a MODIFY, `src/app.js`
-already holds the working app — make the SMALLEST diff (use Edit, don't rewrite it).
+Edit ONLY: `src/app.js` (and other `.js` files under `src/`, see "More than one file"), `manifest.toml`,
+`flows.json` (and `pictures.json`, below). On a MODIFY, `src/` already holds the working app — make the
+SMALLEST diff (use Edit, don't rewrite it).
 
 ## The app module (`src/app.js`)
 An ES module exporting TWO functions:
@@ -27,6 +28,21 @@ import { query, get as dataGet, commit } from 'pai:os/data@0.1.0'; // SYNC; enti
 ```
 view/storage/log/context/data are SYNCHRONOUS. net/connector/ai/files are ASYNC: they
 return a request-id string NOW; the result arrives LATER in `onEvent`.
+
+## More than one file (optional)
+A small app is ONE file, `src/app.js`. When it grows large (many hundreds of lines), you may keep parts of it
+in other files under `src/`, in subfolders if you like, and import them by relative path:
+```js
+import { simulate } from "./battle/simulate.js"; // the full name, ending in .js
+import { CSS } from "./style.js";
+```
+- `src/app.js` stays the entry and must itself export `init` and `onEvent`.
+- Only two things can be imported: your own `.js` files under `src/`, and `pai:os/<interface>@0.1.0`. No
+  packages, no `import()`, no `require`, nothing outside `src/`.
+- The OS joins the files into one when it builds: an error at run time names a line of that joined file, with
+  a `// src/<file>.js` comment above each file's code.
+- On a MODIFY, keep the files as they are and edit the one the change belongs in. Do not split or merge files
+  unless the request is about that.
 
 ## View document + nodes
 `present(JSON.stringify({ style: "<css>", root: <node> }))`.

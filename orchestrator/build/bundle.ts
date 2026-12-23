@@ -4,11 +4,12 @@
 import { pickCaps } from "../runtime/capabilities.mjs";
 import { cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
 import { findNotPlain, readPlainFile } from "../lib/no-links.ts";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { t, REGISTRY } from "../build/env.ts";
 import { gainedSensitive } from "../runtime/capabilities.mjs";
 import { graphicsCaps } from "./graphics-tier.ts";
 import { GRAPHICS_SOURCE, isGraphicsPackage, kindChange } from "./graphics-build.ts";
+import { JS_ENTRY, jsSourceFiles, jsSourceText } from "./js-source.ts";
 
 // Stored caps carry the quantity flag too so later modifies preserve it; the
 // capability fields themselves come from the registry (capabilities.mjs).
@@ -31,6 +32,12 @@ export const SOURCE_FILES = [join("src", "app.js"), join("src", "lib.rs"), GRAPH
 
 /** The text of an app's own source in a worktree or bundle folder, or "". */
 export const appSourceText = (dir: string): string => {
+  // A JavaScript app may be several files: all of them, so that a check that searches the code misses none.
+  try {
+    if (existsSync(join(dir, JS_ENTRY))) return jsSourceText(dir);
+  } catch {
+    /* unreadable or a link: fall through to the single files */
+  }
   for (const rel of SOURCE_FILES) {
     try {
       if (existsSync(join(dir, rel))) return readPlainFile(join(dir, rel), "utf8");
@@ -84,10 +91,12 @@ export const assembleBundle = (spec: any, wasm: any, worktree: any, webDir: any)
   }
   // JS app source: persist src/app.js so a later modify/heal can seed from it
   // (the Rust path above seeds lib.rs; a JS app has app.js instead).
-  const srcAppJs = join(worktree, "src", "app.js");
-  if (existsSync(srcAppJs)) {
-    mkdirSync(join(dir, "src"), { recursive: true });
-    cpSync(srcAppJs, join(dir, "src", "app.js"));
+  // …and its other files under src/, when it is written in several (build/js-source.ts).
+  if (existsSync(join(worktree, JS_ENTRY))) {
+    for (const rel of jsSourceFiles(worktree)) {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      cpSync(join(worktree, rel), join(dir, rel));
+    }
   }
   // …and a graphics app has src/app.mjs.
   const srcGraphics = join(worktree, GRAPHICS_SOURCE);
