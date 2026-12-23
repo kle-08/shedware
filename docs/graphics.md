@@ -114,17 +114,29 @@ Three pieces, each small enough to land alone.
      (At first a picture was drawn again whenever its words changed: see "The third real build".)
    - An app imported from a folder may bring its `pictures.json` (`docs/import-app.md`).
 
-4. **An app's icon as a picture** — the SHELL side is built (2026-12-22); nothing MAKES such a picture yet.
-   - The icon is one of the app's pictures, under the OS's own name `os-app-icon`
-     (`files/app-pictures.ts` `APP_ICON_PICTURE`): the same store, the same signed address, the same limits.
-     A build's `pictures.json` may not use a name that starts with `os-`.
-   - The shell asks once for the picture icons of all installed apps (`POST /app-icon-urls`) when it lists
-     the apps, and `appIconEl` (`host-web/js/launcher.js`) lays the picture over the line icon of the
-     manifest (or the letter). Those stay underneath: a picture that does not load is taken away and they
-     show as before (`host-web/e2e/app-icon-picture-test.mjs`). An app without a picture icon is drawn as before.
-   - Not built: making the picture (at a build, or for an app that is installed), the owner's choice between
-     line icons and pictures, one style for all icons, a smaller copy of the picture for the icon's size (the
-     picture maker's PNG is far larger than an icon needs).
+4. **An app's icon as a picture** — BUILT (2026-12-22); no picture from the image model has been looked at.
+   - Every app keeps the line icon of its manifest. A picture icon is an addition: one of the app's pictures,
+     under the OS's own name `os-app-icon` (`files/app-pictures.ts` `APP_ICON_PICTURE`), so the same store,
+     signed address, budget and ledger apply. A build's own pictures may not use a name that starts with `os-`.
+   - **Shown.** The shell asks once for the picture icons of all installed apps (`POST /app-icon-urls`) when
+     it lists the apps. `appIconEl` (`host-web/js/launcher.js`) lays the picture over the line icon or the
+     letter, on the icon's own tile, whose colour follows the look in use. A picture that does not load is
+     taken away and the line icon shows (`host-web/e2e/app-icon-picture-test.mjs`).
+   - **Asked for by a build.** `pictures.json` may hold `"icon": {"shows": "…"}` beside `"pictures"`, or
+     alone. It is made with the other pictures, kept across builds, and drawn again when its `"take"` is
+     raised (`build/pictures.ts` `iconOrder`). The agent is told to ask for one only when the owner's standing
+     rules for apps (the `app-style` notes the assistant keeps, handed verbatim to every build) or the request
+     say icons are pictures. So the owner's choice is a remembered rule, not a setting: nothing checks that an
+     agent followed it. JavaScript apps only (the others are not taught `pictures.json`).
+   - **Drawn for an installed app.** The assistant's `draw_icons` action: one entry per app (the app, what its
+     icon shows) and one style sentence for all. No build; it runs after the turn, one request after the
+     other, tells the shell after each, and says in the chat how many were drawn, what they cost, and how
+     many were not drawn and why. A refusal that would repeat (no budget, no key, switched off) ends the run.
+     At most 24 icons in one action. The assistant is told to say the count and ask first when there are more
+     than three; nothing enforces that, the budget is the limit.
+   - No budget, no key, or a refusal: no picture, and the app shows its line icon as before.
+   - Not built: a cost shown before the pictures are made; a look at the drawn icon before it is used; the
+     owner removing one picture icon (drawing again replaces it; deleting the file by hand removes it).
 
 Choices made while building, the owner's to change:
 

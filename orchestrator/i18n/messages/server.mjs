@@ -349,6 +349,12 @@ export const MESSAGES = {
   },
   "files.organize.done.log": { vi: "Dọn 📁: {grouped} tệp → {n} thư mục", en: "Tidied 📁: {grouped} file(s) → {n} folder(s)" },
   "app.renamed": { vi: "Đổi tên {id} → {name}", en: "Renamed {id} → {name}" },
+  "icons.start": { vi: "Đang vẽ {n} icon ảnh", en: "Drawing {n} picture icon(s)" },
+  "icons.drawn": { vi: "Đã vẽ xong {n} icon ảnh, hết ${usd}.", en: "Drew {n} picture icon(s), for ${usd}." },
+  "icons.partial": {
+    vi: "Vẽ được {n} icon ảnh (${usd}), còn {left} cái chưa vẽ: {why}. Các app đó vẫn dùng icon nét mảnh.",
+    en: "Drew {n} picture icon(s) (${usd}); {left} not drawn: {why}. Those apps keep their line icon.",
+  },
   "app.restored": { vi: "Khôi phục app: {name}{widgets}", en: "Restored app: {name}{widgets}" },
   "app.restored.widgets": { vi: " · đặt lại {n} widget", en: " · put back {n} widget(s)" },
   "app.reverted": { vi: "Hoàn tác {name} về {version}", en: "Reverted {name} to {version}" },

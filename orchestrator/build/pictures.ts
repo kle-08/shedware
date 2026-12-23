@@ -11,6 +11,10 @@
 // "like": the same drawing in another pose (same style). "of": the same CHARACTER drawn in another style, which
 // "shows" describes (a detailed portrait and its small fighter on the battlefield).
 //
+// The app's ICON as a picture (optional): "icon": { "shows": "a paper lantern" } beside "pictures". It is made
+// like the others and kept under the OS's own name (files/app-pictures.ts APP_ICON_PICTURE); the shell lays it
+// over the line icon of the manifest, which every app still has and which shows when there is no picture.
+//
 // A picture that exists is KEPT, whatever a later build does to its words. It is drawn again only when its entry
 // says so: "take": 2 (then 3…). At first a picture was drawn again whenever its words changed. Build agents
 // reword their list freely: in one afternoon the owner's game had its 32 pictures drawn three times ($1.75 of
@@ -18,7 +22,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { paths } from "../config/paths.ts";
-import { isPictureName, isReservedPictureName } from "../files/app-pictures.ts";
+import { APP_ICON_PICTURE, isPictureName, isReservedPictureName } from "../files/app-pictures.ts";
 import { isFrameRow, pngSize } from "../files/picture-shrink.ts";
 import type { createAppPictures } from "../files/app-pictures.ts";
 import type { createPictureMaker } from "../integrations/picture-maker.ts";
@@ -48,6 +52,18 @@ export type PicturesOutcome = {
   usd: number;
 };
 
+/** What is added to an icon's words: it is shown very small, on the OS's own tile, in a dark and a light look. */
+const ICON_WORDS =
+  "An app icon: ONE simple, bold subject, readable when shown very small; few details, a strong silhouette, colours that stand out on a dark and on a light background.";
+
+/** The order for an app's picture icon. */
+export const iconOrder = (shows: string, take = 1): PictureOrder => ({
+  name: APP_ICON_PICTURE,
+  shows: `${shows.trim().slice(0, SHOWS_MAX)}. ${ICON_WORDS}`,
+  frames: 1,
+  ...(take > 1 ? { take } : {}),
+});
+
 /**
  * Read and check a `pictures.json`. Returns the list, null when there is none, or what is wrong with it.
  * @param dir a worktree or a bundle folder
@@ -63,7 +79,15 @@ export const readPictureList = (dir: string): PictureList | null | { error: stri
   } catch (e: any) {
     return { error: `pictures.json cannot be read as JSON (${String(e?.message || e).slice(0, 80)})` };
   }
-  const list = Array.isArray(raw?.pictures) ? raw.pictures : null;
+  // The icon alone is a complete file: an app may want a picture icon and no other picture.
+  const icon = raw?.icon;
+  if (icon !== undefined && !(icon && typeof icon === "object" && typeof icon.shows === "string" && icon.shows.trim()))
+    return { error: 'pictures.json: "icon" must be { "shows": "<what the icon shows, in words>" }' };
+  if (icon && icon.take !== undefined && !(Number.isInteger(icon.take) && icon.take >= 1 && icon.take <= 99))
+    return {
+      error: `pictures.json: the icon has take = ${JSON.stringify(icon.take)}; a whole number from 1 (raise it to have it drawn again)`,
+    };
+  const list = Array.isArray(raw?.pictures) ? raw.pictures : icon ? [] : null;
   if (!list) return { error: 'pictures.json needs a "pictures" list' };
   if (list.length > PICTURES_MAX) return { error: `pictures.json lists ${list.length} pictures; at most ${PICTURES_MAX}` };
   const style = typeof raw.style === "string" ? raw.style.trim().slice(0, STYLE_MAX) : "";
@@ -105,6 +129,7 @@ export const readPictureList = (dir: string): PictureList | null | { error: stri
     if (ref && !names.has(ref)) return { error: `the picture "${p.name}" refers to "${ref}", which is not in the list` };
   }
   if (!depths(pictures)) return { error: "pictures.json: pictures refer to each other in a circle" };
+  if (icon) pictures.push(iconOrder(icon.shows, icon.take || 1));
   return { style, pictures };
 };
 
@@ -185,6 +210,59 @@ export const createPictureOrders = ({
   const ordersFile = (appId: string) => paths.registry(appId, "pictures", "orders.json");
   const takeKept = (v: unknown): number => (typeof v === "number" && v >= 1 ? v : 1);
 
+  /** Ask for one picture, bring it to the size it is shown at, keep it for the app and note its take. */
+  const makeAndKeep = async (
+    appId: string,
+    style: string,
+    o: PictureOrder,
+    known: Record<string, unknown>,
+  ): Promise<{ ok: true; usd: number } | { ok: false; error: string; stops?: boolean }> => {
+    const from = refOf(o);
+    const ref = from ? appPictures.read(appId, from) : null;
+    const layout = maker.layout ? maker.layout(o.frames) : { aspect: `${o.frames}:1`, rows: 1 };
+    const { prompt, aspect } = picturePrompt(style, o, !!ref, layout);
+    const r = await maker.make({ prompt, aspect, refs: ref ? [ref] : [], app: appId, purpose: o.name });
+    if (!r.ok) return { ok: false, error: r.error, stops: r.reason !== "failed" };
+    // Kept at the size it is shown at; a "like" picture is drawn from the kept one (smaller, same character).
+    const png = await shrink(r.png, o.frames, layout.rows).catch(() => r.png);
+    // An app shows a sheet as one row of square frames. A provider that makes another shape needs the
+    // scaler to rebuild it; left as it came it would be shown squeezed, so it is not kept (it was paid for:
+    // the owner is told why).
+    const size = pngSize(png);
+    if (o.frames > 1 && size && (layout.rows > 1 || layout.aspect !== `${o.frames}:1`) && !isFrameRow(size, o.frames))
+      return { ok: false, error: shapeError() };
+    const kept = appPictures.store(appId, o.name, png);
+    if (!kept.ok) return { ok: false, error: kept.error };
+    known[o.name] = o.take || 1;
+    writeJsonAtomic(ordersFile(appId), known);
+    return { ok: true, usd: r.usd };
+  };
+
+  /**
+   * Draw the picture icon of an app that is installed, without building it: one request to the picture maker,
+   * inside the owner's budget. An icon that is there is drawn again (the owner asked for it).
+   * @param appId the app
+   * @param shows what the icon shows, in words
+   * @param style one sentence of art style, the same for every icon drawn together
+   */
+  const drawIcon = async (
+    appId: string,
+    shows: string,
+    style = "",
+  ): Promise<{ ok: true; usd: number } | { ok: false; error: string; stops?: boolean }> => {
+    if (typeof shows !== "string" || !shows.trim()) return { ok: false, error: "the icon needs words for what it shows" };
+    const known: Record<string, unknown> = readJsonOr(ordersFile(appId), {});
+    const take = appPictures.read(appId, APP_ICON_PICTURE) ? takeKept(known[APP_ICON_PICTURE]) + 1 : 1;
+    return makeAndKeep(
+      appId,
+      String(style || "")
+        .trim()
+        .slice(0, STYLE_MAX),
+      iconOrder(shows, take),
+      known,
+    );
+  };
+
   /**
    * Make the pictures a built app asks for. Never throws: a picture that cannot be made is reported, and the
    * app is installed without it (its node stays empty).
@@ -221,30 +299,11 @@ export const createPictureOrders = ({
     const makeOne = async (o: PictureOrder): Promise<{ ok: true; usd: number } | { ok: false; error: string }> => {
       if (stopped) return { ok: false, error: stopped };
       onProgress({ name: o.name, n: ++n, total: todo.length });
-      const from = refOf(o);
-      const ref = from ? appPictures.read(appId, from) : null;
-      const layout = maker.layout ? maker.layout(o.frames) : { aspect: `${o.frames}:1`, rows: 1 };
-      const { prompt, aspect } = picturePrompt(list.style, o, !!ref, layout);
-      const r = await maker.make({ prompt, aspect, refs: ref ? [ref] : [], app: appId, purpose: o.name });
-      if (!r.ok) {
-        // No budget, no key, switched off, or the provider refusing every request: the next one would be
-        // refused the same way.
-        if (r.reason !== "failed") stopped = r.error;
-        return { ok: false, error: r.error };
-      }
-      // Kept at the size it is shown at; a "like" picture is drawn from the kept one (smaller, same character).
-      const png = await shrink(r.png, o.frames, layout.rows).catch(() => r.png);
-      // An app shows a sheet as one row of square frames. A provider that makes another shape needs the
-      // scaler to rebuild it; left as it came it would be shown squeezed, so it is not kept (it was paid for:
-      // the owner is told why).
-      const size = pngSize(png);
-      if (o.frames > 1 && size && (layout.rows > 1 || layout.aspect !== `${o.frames}:1`) && !isFrameRow(size, o.frames))
-        return { ok: false, error: shapeError() };
-      const kept = appPictures.store(appId, o.name, png);
-      if (!kept.ok) return { ok: false, error: kept.error };
-      known[o.name] = o.take || 1;
-      writeJsonAtomic(ordersFile(appId), known);
-      return { ok: true, usd: r.usd };
+      const r = await makeAndKeep(appId, list.style, o, known);
+      // No budget, no key, switched off, or the provider refusing every request: the next one would be
+      // refused the same way.
+      if (!r.ok && r.stops) stopped = r.error;
+      return r;
     };
     // A few at a time: one request takes 15 to 25 seconds, and a list may hold PICTURES_MAX of them. Level by
     // level, so every reference exists before the pictures drawn from it are asked for.
@@ -267,5 +326,5 @@ export const createPictureOrders = ({
     return out;
   };
 
-  return { fulfil };
+  return { fulfil, drawIcon };
 };

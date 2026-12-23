@@ -46,6 +46,11 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sa
   addWidget: ReturnType<typeof createShellLayout>["addWidget"];
   removeWidget: ReturnType<typeof createShellLayout>["removeWidget"];
   restoreWidgetsForApp: ReturnType<typeof createShellLayout>["restoreWidgetsForApp"];
+  drawIcon: (
+    appId: string,
+    shows: string,
+    style?: string,
+  ) => Promise<{ ok: true; usd: number } | { ok: false; error: string; stops?: boolean }>;
   resizeWidget: ReturnType<typeof createShellLayout>["resizeWidget"];
   moveWidget: ReturnType<typeof createShellLayout>["moveWidget"];
   TASK_RUN_USD: any;
@@ -97,6 +102,7 @@ export const createDispatch = ({
   addWidget,
   removeWidget,
   restoreWidgetsForApp,
+  drawIcon,
   resizeWidget,
   moveWidget,
   TASK_RUN_USD,
@@ -320,6 +326,40 @@ export const createDispatch = ({
       closeNetSocket(action.id);
       closeBucketSocket(action.id);
       return { tool: "stop_service", status: (await stopService(action.id)).ok ? "stopped" : "failed", id: action.id };
+    },
+    // Picture icons for installed apps: one paid request each (some twenty seconds), one after the other, so the
+    // turn does not wait for them: the outcome is said in the chat when they are done. The first refusal that
+    // would repeat (no budget, no key, switched off) ends the run; what was drawn stays.
+    draw_icons: async (action) => {
+      const icons: Array<{ app_id: string; shows: string }> = action.icons || [];
+      logActivity("picture", tx("icons.start", { n: icons.length }));
+      (async () => {
+        const drawn: string[] = [];
+        let usd = 0;
+        let why = "";
+        for (const it of icons) {
+          const r = await drawIcon(it.app_id, it.shows, action.style || "").catch((e: any) => ({
+            ok: false as const,
+            error: String(e?.message || e),
+            stops: false,
+          }));
+          if (r.ok) {
+            drawn.push(it.app_id);
+            usd = Math.round((usd + r.usd) * 10000) / 10000;
+            broadcast({ type: "registry" }); // the shell lists the apps again, with the new icon
+          } else {
+            why = r.error;
+            if (r.stops) break;
+          }
+        }
+        const left = icons.length - drawn.length;
+        sayDone(
+          left
+            ? tx("icons.partial", { n: drawn.length, left, usd: usd.toFixed(2), why: String(why).slice(0, 200) })
+            : tx("icons.drawn", { n: drawn.length, usd: usd.toFixed(2) }),
+        );
+      })();
+      return { tool: action.tool, status: "started", count: icons.length };
     },
     rename_app: async (action) => {
       renameApp(db, action.app_id, action.name);

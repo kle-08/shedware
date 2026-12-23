@@ -375,5 +375,59 @@ check("a file that is not JSON is refused", /JSON/.test(bad("{not json")));
 }
 
 const failed = results.filter((r) => !r).length;
+// The app's icon as a picture: asked for by the list, or drawn for an app that is installed.
+{
+  const m = standIn();
+  const orders = createPictureOrders({ maker: m, appPictures });
+  const iconOnly = dirWith({ style: "flat, pastel", icon: { shows: "a paper lantern" } });
+  const first = await orders.fulfil("icon-app-one", iconOnly);
+  check(
+    "a list may ask for the icon alone, and it is made under the OS's own name",
+    first && first.made.join() === "os-app-icon" && !!appPictures.read("icon-app-one", "os-app-icon"),
+    JSON.stringify(first),
+  );
+  check(
+    "the image model is told it is an icon, in the list's style",
+    m.asks.length === 1 &&
+      /Art style: flat, pastel/.test(m.asks[0].prompt) &&
+      /a paper lantern\. An app icon:/.test(m.asks[0].prompt) &&
+      m.asks[0].aspect === "1:1",
+    m.asks[0]?.prompt,
+  );
+  const again = await orders.fulfil("icon-app-one", iconOnly);
+  check("an icon that exists is kept by a later build", again.kept.join() === "os-app-icon" && m.asks.length === 1, JSON.stringify(again));
+  const retake = await orders.fulfil("icon-app-one", dirWith({ icon: { shows: "a paper lantern", take: 2 } }));
+  check("…and drawn again when its take is raised", retake.made.join() === "os-app-icon" && m.asks.length === 2, JSON.stringify(retake));
+  check('an "icon" without words is refused', /"icon" must be/.test(readPictureList(dirWith({ icon: { shows: " " } })).error || ""));
+  check(
+    "an app's own picture still may not take the icon's name",
+    /os-/.test(readPictureList(dirWith({ pictures: [{ name: "os-app-icon", shows: "x" }] })).error || ""),
+  );
+
+  const d1 = await orders.drawIcon("icon-app-two", "a steaming bowl", "flat, pastel");
+  check(
+    "an installed app's icon is drawn without a build",
+    d1.ok === true &&
+      !!appPictures.read("icon-app-two", "os-app-icon") &&
+      /a steaming bowl\. An app icon:/.test(m.asks.at(-1).prompt) &&
+      m.asks.at(-1).app === "icon-app-two",
+    JSON.stringify(d1),
+  );
+  const before = m.asks.length;
+  const d2 = await orders.drawIcon("icon-app-two", "a steaming bowl, seen from above");
+  check("…and drawn again when asked again", d2.ok === true && m.asks.length === before + 1);
+  check("…but not without words", (await orders.drawIcon("icon-app-two", "  ")).ok === false && m.asks.length === before + 1);
+  const broke = createPictureOrders({
+    maker: standIn(() => ({ ok: false, reason: "budget", error: "the month's budget is used up" })),
+    appPictures,
+  });
+  const d3 = await broke.drawIcon("icon-app-three", "a kite");
+  check(
+    "no budget: no icon, the reason is given, and the caller is told to stop asking",
+    d3.ok === false && d3.stops === true && /budget/.test(d3.error) && !appPictures.read("icon-app-three", "os-app-icon"),
+    JSON.stringify(d3),
+  );
+}
+
 console.log(`\n${results.length - failed}/${results.length} checks passed`);
 process.exit(failed ? 1 : 0);
