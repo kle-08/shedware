@@ -89,19 +89,10 @@ export const SETTINGS: Record<string, Setting> = {
 
   // ── pictures ──
   PAI_IMAGE_MODEL: { default: "gemini-nano-banana-3", doc: "Image model the picture maker asks (docs/graphics.md)." },
-  PAI_IMAGE_BUDGET_USD: {
-    default: 5,
-    doc: "What the picture maker may spend in a month, in USD, until the owner sets a budget in Settings. 0 = off.",
-    zero: true,
-  },
-  PAI_IMAGE_USD: { default: 0.0336, doc: "What one Gemini picture is taken to cost, in USD, for the ledger and the budget." },
   PAI_OPENAI_IMAGE_MODEL: {
     default: "gpt-image-2.5-flare",
     doc: "OpenAI image model asked when the owner chose OpenAI for pictures and no model of their own.",
   },
-  PAI_OPENAI_IMAGE_OUT_USD: { default: 30, doc: "OpenAI pictures: USD per million image tokens out, for the ledger." },
-  PAI_OPENAI_IMAGE_TEXT_USD: { default: 5, doc: "OpenAI pictures: USD per million text tokens in, for the ledger." },
-  PAI_OPENAI_IMAGE_IN_USD: { default: 8, doc: "OpenAI pictures: USD per million image tokens in (a reference picture), for the ledger." },
 
   // ── schedule ──
   PAI_NIGHTLY_HOUR: { default: 3, doc: "Local hour of the nightly improvement pass. 0 = midnight.", zero: true },

@@ -99,7 +99,7 @@ round starts from the top. The mock builder and an import are never re-prompted:
 | 6 | Transpile for the browser | `transpile` | Log sent back |
 | 7 | Bundle assembled in the registry | `assembleBundle` in `build/bundle.ts` | Throws when the output holds a link |
 | 8 | Fuzz or smoke run | `fuzz` | Faults sent back |
-| 9 | Pictures: the agent lists them in `pictures.json`; the OS makes them with an image model inside the owner's budget, each at most once per build. See [graphics.md](graphics.md) | `fulfil` in `build/pictures.ts` | Never fails the build |
+| 9 | Pictures: the agent lists them in `pictures.json`; the OS makes them with an image model, each at most once per build. See [graphics.md](graphics.md) | `fulfil` in `build/pictures.ts` | Never fails the build |
 | 10 | Playtest or browser probe | `probePlaytest`, `probeRuntime` in `build/probes.ts` | Observed behaviour sent back |
 | 11 | Design round (new app only) | `designPass` | Never fails the build |
 
@@ -260,7 +260,7 @@ builder and an import run rows 1 (without the scope check), 3, 4, 5 and 6; secti
 | API documentation after a failed network call | 0 or 1 per failing round | `PAI_DOCS_MODEL` |
 | Design round | 1 review call with a screenshot, then 1 agent run if there are notes | `PAI_AGENT_MODEL` |
 | Canvas rounds | Per round: 1 critic call, 1 agent run; up to 2 fix runs per failed rebuild | `PAI_AGENT_MODEL` |
-| Pictures | One image request per new picture, at most 64 listed | `PAI_IMAGE_MODEL`, budget in Settings |
+| Pictures | One image request per new picture, at most 64 listed | `PAI_IMAGE_MODEL`; no budget |
 | Each repair after install, each refine, each heal | A whole build again | as above |
 
 Settings are in `config/settings.ts`; the master's planning call (`PAI_MASTER_MODEL`) comes before these.

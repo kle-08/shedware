@@ -172,37 +172,23 @@ try {
     .waitForFunction((k) => !document.querySelector(`.vault-row[data-key="${k}"] .data-badge.ok`), KEY, { timeout: 8000 })
     .catch(() => {});
   check("deleting removes that key only", vault()[KEY] === undefined && vault().SYSTEM_THING === "sys-value-AAA");
-  // Configuration → Pictures: the monthly budget of the picture maker (docs/graphics.md), saved at once.
+  // Configuration → Pictures: no budget, no price, no spend (until 2026-12-22 there was a row for them).
   await page.locator(".settings-tab").nth(1).click();
-  const pics = page.locator('.set-row[data-row="pictures"]');
-  await pics.locator('[data-act="picture-budget"]:not([disabled])').waitFor({ timeout: 8000 });
-  check("the picture budget is shown with what the month took", /\$0\.00 of \$5\.00/.test(await pics.innerText()), await pics.innerText());
-  check("…and says that the image model has no key yet", /no key/.test(await pics.innerText()));
-  await pics.locator('[data-act="picture-budget"]').click();
-  await page.locator(".ask-input").fill("2.5");
-  await page.locator(".ask-input").press("Enter");
-  await page
-    .waitForFunction(() => /\$2\.50/.test(document.querySelector('.set-row[data-row="pictures"]')?.textContent || ""), null, {
-      timeout: 6000,
-    })
-    .catch(() => {});
-  const kept = await (await fetch(`http://localhost:${ORCH_PORT}/settings/pictures`)).json();
-  check(
-    "a new budget is saved at once and shown",
-    /of \$2\.50/.test(await pics.innerText()) && kept.budgetUsd === 2.5,
-    JSON.stringify(kept),
-  );
-  await pics.locator('[data-act="picture-budget"]').click();
-  await page.locator(".ask-input").fill("lots");
-  await page.locator(".ask-input").press("Enter");
-  await page.waitForTimeout(600);
-  check(
-    "a budget that is not a number is refused and the old one stays",
-    (await (await fetch(`http://localhost:${ORCH_PORT}/settings/pictures`)).json()).budgetUsd === 2.5,
-  );
   // Which image model: the provider, its model, the quality. Saved at once.
   const modelRow = page.locator('.set-row[data-row="picture-model"]');
   await modelRow.locator('select[data-pick="provider"]:not([disabled])').waitFor({ timeout: 6000 });
+  check(
+    "Settings has no budget row, and shows no price or spend for pictures",
+    (await page.locator('.set-row[data-row="pictures"]').count()) === 0 && !/\$\d/.test(await modelRow.innerText()),
+    await modelRow.innerText(),
+  );
+  check("the image model's row says that it has no key yet", /no key/.test(await modelRow.innerText()), await modelRow.innerText());
+  const kept = await (await fetch(`http://localhost:${ORCH_PORT}/settings/pictures`)).json();
+  check(
+    "the orchestrator reports no budget, price or spend either",
+    !["budgetUsd", "spentUsd", "priceUsd"].some((k) => k in kept),
+    JSON.stringify(kept),
+  );
   check("on Gemini the quality picker is not shown", await modelRow.locator('select[data-pick="quality"]').isHidden());
   await modelRow.locator('select[data-pick="provider"]').selectOption("openai");
   await page

@@ -213,13 +213,13 @@ check("a new start ends the old token", !localTokenValid(token));
   const appPictures = createAppPictures({ mediaSecret: "s", tx: (k) => k });
   const asked = [];
   const png = (tag) => Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from(tag)]);
-  // The picture maker is a stand-in: the first picture is made, the second is refused for the budget.
+  // The picture maker is a stand-in: the first picture is made, the second is refused by the provider.
   const maker = {
     make: async (ask) => {
       asked.push(ask.purpose);
       return asked.length === 1
-        ? { ok: true, png: png(ask.purpose), usd: 0.03 }
-        : { ok: false, reason: "budget", error: "the budget is used up" };
+        ? { ok: true, png: png(ask.purpose) }
+        : { ok: false, reason: "blocked", error: "the provider refuses this account" };
     },
   };
   ctx.makePictures = createPictureOrders({ maker, appPictures }).fulfil;
@@ -248,7 +248,7 @@ check("a new start ends the old token", !localTokenValid(token));
   check("the picture that could be made is kept for the app", appPictures.read("with-pictures", "hero")?.equals(png("hero")) === true);
   check(
     "the result says what was made and what was not",
-    r.pictures?.made?.join() === "hero" && r.pictures?.failed?.[0]?.name === "hero-walk" && r.pictures?.usd === 0.03,
+    r.pictures?.made?.join() === "hero" && r.pictures?.failed?.[0]?.name === "hero-walk",
     JSON.stringify(r.pictures),
   );
   check("…and so does the chat", said.includes("pictures.made") && said.includes("pictures.notMade"), said.join(" | "));

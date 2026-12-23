@@ -112,8 +112,7 @@ For anything that should be DRAWN (a character, an item, a scene), do not type S
 icons are pictures, ALSO ask for one: add `"icon": {"shows": "<what the icon shows, in a few words>"}` to
 `pictures.json`, beside `"pictures"` (a file with only `"icon"` and `"style"` is fine). Take `"style"` from
 the owner's words about icons when the file has no pictures of its own. `shows` is the app's subject (a paper
-lantern, a steaming bowl), never its name as text. The OS draws it within the owner's picture budget and lays
-it over the line icon; without budget the line icon stays. Do not ask for a picture icon otherwise.
+lantern, a steaming bowl), never its name as text. The OS draws it and lays it over the line icon; when it cannot be drawn the line icon stays. Do not ask for a picture icon otherwise.
 
 ## Interaction test (`flows.json`) — the build is GATED on it
 Replayed in a REAL browser (Playwright). Shape: `{"flows":[{"name":"..","steps":[...]}]}`.

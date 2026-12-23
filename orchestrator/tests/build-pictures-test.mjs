@@ -20,7 +20,7 @@ const dirWith = (list) => {
 };
 const appPictures = createAppPictures({ mediaSecret: "s", tx: (k) => k });
 /** A stand-in maker: `answer(ask, n)` decides each call; the asks are kept. */
-const standIn = (answer = (ask) => ({ ok: true, png: PNG(ask.purpose), usd: 0.03 })) => {
+const standIn = (answer = (ask) => ({ ok: true, png: PNG(ask.purpose) })) => {
   const asks = [];
   return {
     asks,
@@ -184,7 +184,6 @@ check("a file that is not JSON is refused", /JSON/.test(bad("{not json")));
     out.made.join() === "knight,village,knight-idle" && out.failed.length === 0,
     JSON.stringify(out),
   );
-  check("the cost of the build's pictures is summed", out.usd === 0.09);
   check("progress names each picture", seen.join("|") === "1/3 knight|2/3 village|3/3 knight-idle", seen.join("|"));
   const idle = maker.asks.find((a) => a.purpose === "knight-idle");
   check(
@@ -258,7 +257,7 @@ check("a file that is not JSON is refused", /JSON/.test(bad("{not json")));
       most = Math.max(most, ++running);
       await new Promise((r) => setTimeout(r, 15));
       running--;
-      return { ok: true, png: PNG(ask.purpose), usd: 0.03 };
+      return { ok: true, png: PNG(ask.purpose) };
     },
   };
   const heroes = Array.from({ length: 8 }, (_, i) => ({ name: "hero-" + i, shows: "hero " + i }));
@@ -279,16 +278,16 @@ check("a file that is not JSON is refused", /JSON/.test(bad("{not json")));
 // ── when it cannot be made ──
 {
   const broke = standIn((ask, n) =>
-    n === 1 ? { ok: true, png: PNG("a"), usd: 0.03 } : { ok: false, reason: "budget", error: "the budget is used up" },
+    n === 1 ? { ok: true, png: PNG("a") } : { ok: false, reason: "blocked", error: "the provider refuses this account" },
   );
   const out = await createPictureOrders({ maker: broke, appPictures }).fulfil("poor", dirWith(LIST));
   check(
-    "when the budget runs out the rest is not asked for, and each is reported",
-    out.made.length === 1 && out.failed.length === 2 && out.failed.every((f) => /budget/.test(f.error)) && broke.asks.length === 2,
+    "when the provider refuses the account the rest is not asked for, and each is reported",
+    out.made.length === 1 && out.failed.length === 2 && out.failed.every((f) => /refuses/.test(f.error)) && broke.asks.length === 2,
     JSON.stringify(out),
   );
   const flaky = standIn((ask) =>
-    ask.purpose === "knight" ? { ok: false, reason: "failed", error: "the model refused" } : { ok: true, png: PNG(ask.purpose), usd: 0.03 },
+    ask.purpose === "knight" ? { ok: false, reason: "failed", error: "the model refused" } : { ok: true, png: PNG(ask.purpose) },
   );
   const out2 = await createPictureOrders({ maker: flaky, appPictures }).fulfil("flaky", dirWith(LIST));
   check(
@@ -300,7 +299,7 @@ check("a file that is not JSON is refused", /JSON/.test(bad("{not json")));
     "a picture whose reference could not be made is asked for without one",
     flaky.asks.find((a) => a.purpose === "knight-idle").refs.length === 0,
   );
-  const notPng = standIn(() => ({ ok: true, png: Buffer.from("<html>"), usd: 0.03 }));
+  const notPng = standIn(() => ({ ok: true, png: Buffer.from("<html>") }));
   const out3 = await createPictureOrders({ maker: notPng, appPictures }).fulfil("odd", dirWith(LIST));
   check(
     "an answer that is not a PNG is not kept",
@@ -333,7 +332,7 @@ check("a file that is not JSON is refused", /JSON/.test(bad("{not json")));
     b.writeUInt32BE(h, 20);
     return b;
   };
-  const laid = standIn(() => ({ ok: true, png: head(1536, 512), usd: 0.002 }));
+  const laid = standIn(() => ({ ok: true, png: head(1536, 512) }));
   laid.layout = (frames) => (frames >= 8 ? { aspect: "3:2", rows: 2 } : { aspect: frames >= 4 ? "3:1" : "1:1", rows: 1 });
   const shapes = [];
   const sheets = {
@@ -418,13 +417,13 @@ const failed = results.filter((r) => !r).length;
   check("…and drawn again when asked again", d2.ok === true && m.asks.length === before + 1);
   check("…but not without words", (await orders.drawIcon("icon-app-two", "  ")).ok === false && m.asks.length === before + 1);
   const broke = createPictureOrders({
-    maker: standIn(() => ({ ok: false, reason: "budget", error: "the month's budget is used up" })),
+    maker: standIn(() => ({ ok: false, reason: "blocked", error: "the provider refuses this account" })),
     appPictures,
   });
   const d3 = await broke.drawIcon("icon-app-three", "a kite");
   check(
-    "no budget: no icon, the reason is given, and the caller is told to stop asking",
-    d3.ok === false && d3.stops === true && /budget/.test(d3.error) && !appPictures.read("icon-app-three", "os-app-icon"),
+    "the provider refuses the account: no icon, the reason is given, and the caller is told to stop asking",
+    d3.ok === false && d3.stops === true && /refuses/.test(d3.error) && !appPictures.read("icon-app-three", "os-app-icon"),
     JSON.stringify(d3),
   );
 }

@@ -15,7 +15,7 @@ The folder is what the OS keeps beside an installed version (`registry/<app>/<ve
 | `src/app.js` | required: the app |
 | `flows.json` | optional: the app's own interaction tests |
 | `icon.svg` | optional (the icon may also be in the manifest) |
-| `pictures.json` | optional: the pictures the app asks the OS to make (`docs/graphics.md`); they are made on this machine, from the owner's picture budget |
+| `pictures.json` | optional: the pictures the app asks the OS to make (`docs/graphics.md`); they are made on this machine, with the owner's key for the image model |
 | `DEV_LOG.md` | optional: the notes of the builds that made it; a later change to the app reads them |
 
 Nothing else in the folder is read, and a link is refused. `--widget` installs the app as a home tile only.

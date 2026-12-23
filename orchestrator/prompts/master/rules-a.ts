@@ -174,7 +174,7 @@ export const rulesA = (_c: SectionContext): string[] => [
   `- To change ONLY an app's display name, use rename_app (not modify_app). Use`,
   `  delete_app only when the user clearly wants to remove an app.`,
   `- App ICONS. Every app has a line icon its build drew. The owner may want PICTURE icons instead (drawn by the`,
-  `  image model, paid from their monthly picture budget). For apps that are INSTALLED use draw_icons: one entry`,
+  `  image model, which they pay for). For apps that are INSTALLED use draw_icons: one entry`,
   `  per app with a few words for what its icon shows (the app's subject, not its name as text), and ONE style`,
   `  sentence for all of them — take it from the owner's STANDING APP-STYLE RULES when one speaks of icons, else`,
   `  from their words now. For MORE THAN 3 icons, first ANSWER with how many pictures that is and ask; emit`,

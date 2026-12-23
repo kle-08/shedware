@@ -231,25 +231,18 @@ ok(
     for (let i = 0; i < 50 && !said.length; i++) await new Promise((res) => setTimeout(res, 10));
     return { r, asked, said, sent };
   };
-  const all = await run([
-    { ok: true, usd: 0.03 },
-    { ok: true, usd: 0.03 },
-    { ok: true, usd: 0.03 },
-  ]);
+  const all = await run([{ ok: true }, { ok: true }, { ok: true }]);
   ok(
     all.r.status === "started" &&
       all.asked.join() === "a|one|flat,b|two|flat,c|three|flat" &&
-      /^icons\.drawn.*"n":3.*"usd":"0\.09"/.test(all.said[0]) &&
+      /^icons\.drawn.*"n":3/.test(all.said[0]) &&
       all.sent.filter((t) => t === "registry").length === 3,
-    "draw_icons: every icon is drawn with the one style, the shell is told after each, and the total is said",
+    "draw_icons: every icon is drawn with the one style, the shell is told after each, and the count is said",
   );
-  const broke = await run([
-    { ok: true, usd: 0.03 },
-    { ok: false, error: "the month's budget is used up", stops: true },
-  ]);
+  const broke = await run([{ ok: true }, { ok: false, error: "the provider refuses this account", stops: true }]);
   ok(
-    broke.asked.length === 2 && /^icons\.partial.*"n":1.*"left":2.*budget/.test(broke.said[0]),
-    "draw_icons: when the budget ends, the rest is not asked for, and the owner is told how many were left and why",
+    broke.asked.length === 2 && /^icons\.partial.*"n":1.*"left":2.*refuses/.test(broke.said[0]),
+    "draw_icons: when the provider refuses the account, the rest is not asked for, and the owner is told how many were left and why",
   );
 }
 

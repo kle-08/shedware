@@ -292,7 +292,7 @@ to 200, newest first, grouped by folder when any file has one. Images get a smal
 cell scrolls into view. A click opens a larger view. Upload and delete are signed by the device.
 
 **Settings** (`openSettings`) has seven sections: memory (facts the OS keeps about the owner), configuration
-(language, dark or light, chat position, motion, region, the picture budget and model, the skin list), data
+(language, dark or light, chat position, motion, region, the image model, the skin list), data
 (every data type, with archive and restore), keys (names of stored secrets; values are entered or deleted with
 a signature and never shown), notifications, tasks and devices. Language, theme, chat position, motion and
 region are staged: nothing changes until Apply, which commits them and reloads the page.

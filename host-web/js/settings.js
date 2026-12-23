@@ -611,16 +611,9 @@ const renderConfig = (container, close) => {
   regionField("country", t("set.region.country"), t("set.region.country.desc"), "US", (v) => v.trim().toUpperCase().slice(0, 2));
   regionField("currency", t("set.region.currency"), t("set.region.currency.desc"), "USD", (v) => v.trim().toUpperCase().slice(0, 3));
   regionField("timeZone", t("set.region.tz"), t("set.region.tz.desc"), "America/New_York", (v) => v.trim().slice(0, 64));
-  // Pictures: what the picture maker may spend in a month (docs/graphics.md). Saved at once, on its own: it is
-  // the orchestrator's setting, not part of the shell's look that "Apply" commits.
+  // Pictures: which image model makes them (docs/graphics.md). Saved at once, on its own: it is the
+  // orchestrator's setting, not part of the shell's look that "Apply" commits.
   const pg = setGroup(t("set.pictures"));
-  const pr = setRow(t("set.pictures.budget"), t("set.pictures.loading"));
-  pr.row.dataset.row = "pictures";
-  const pChange = smallBtn(t("set.pictures.change"));
-  pChange.dataset.act = "picture-budget";
-  pChange.disabled = true;
-  pr.side.append(pChange);
-  pg.card.append(pr.row);
   // Which image model makes the pictures: the provider, its model (the account's own list is offered), and for
   // OpenAI the quality. Each change is saved at once.
   const pm = setRow(t("set.pictures.model"), t("set.pictures.loading"));
@@ -676,26 +669,14 @@ const renderConfig = (container, close) => {
       .catch(() => {});
   };
   const showPictures = (p) => {
-    const desc = pr.main.querySelector(".set-row-desc");
+    const desc = pm.main.querySelector(".set-row-desc");
     if (!p || !p.ok) {
       if (desc) desc.textContent = t("set.pictures.unavailable");
       return;
     }
-    const money = (v) => "$" + Number(v).toFixed(2);
-    if (desc)
-      desc.textContent =
-        p.budgetUsd > 0
-          ? t("set.pictures.state", { spent: money(p.spentUsd), budget: money(p.budgetUsd), price: "$" + Number(p.priceUsd).toFixed(3) })
-          : t("set.pictures.off");
-    pr.side.querySelector(".pill")?.remove();
-    pr.side.prepend(p.keySet ? pill(t("keys.set"), "ok") : pill(t("set.pictures.nokey"), "warn"));
-    pChange.disabled = false;
-    pChange.onclick = async () => {
-      const v = await askText({ title: t("set.pictures.ask"), value: String(p.budgetUsd), placeholder: "5", ok: t("common.save") });
-      if (v != null) await savePictures({ budgetUsd: v });
-    };
-    const mdesc = pm.main.querySelector(".set-row-desc");
-    if (mdesc) mdesc.textContent = t(p.provider === "openai" ? "set.pictures.model.openai" : "set.pictures.model.gemini");
+    if (desc) desc.textContent = t(p.provider === "openai" ? "set.pictures.model.openai" : "set.pictures.model.gemini");
+    pm.side.querySelector(".pill")?.remove();
+    pm.side.prepend(p.keySet ? pill(t("keys.set"), "ok") : pill(t("set.pictures.nokey"), "warn"));
     pProvider.value = p.provider;
     pQuality.value = p.quality;
     pQuality.hidden = p.provider !== "openai";

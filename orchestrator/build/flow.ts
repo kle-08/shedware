@@ -444,7 +444,6 @@ export const createBuildFlow = ({
           tx("pictures.made", {
             name,
             count: result.pictures.made.length,
-            usd: Number(result.pictures.usd).toFixed(2),
             list: result.pictures.made.join(", "),
           }),
         );

@@ -136,7 +136,7 @@ export const appsTools: ToolDef[] = [
     name: "draw_icons",
     group: "apps",
     doc: () => [
-      `  {"tool":"draw_icons","style":"<ONE sentence of art style, the same for every icon>","icons":[{"app_id":"<an installed app id>","shows":"<what that app's icon shows, in a few words>"}, …]}   // PICTURE icons for installed apps, drawn by the image model: each is paid from the owner's monthly picture budget. No build.`,
+      `  {"tool":"draw_icons","style":"<ONE sentence of art style, the same for every icon>","icons":[{"app_id":"<an installed app id>","shows":"<what that app's icon shows, in a few words>"}, …]}   // PICTURE icons for installed apps, drawn by the image model, which the owner pays for. No build.`,
     ],
     validate: drawIcons,
   },
