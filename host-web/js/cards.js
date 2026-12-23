@@ -5,7 +5,7 @@ import { OS } from "./kernel.js";
 import { S } from "./state.js";
 import { ORCH_URL, api, rePairDevice } from "./api.js";
 import { sha256Hex } from "./app-host.js";
-import { sysLine } from "./chat.js";
+import { onSay, sysLine } from "./chat.js";
 import { openDesignPreview } from "./design-pane.js";
 import { $, el, toast } from "./dom.js";
 import { blobUrl } from "./files-ui.js";
@@ -222,7 +222,8 @@ export const connectorCard = (r) => {
 
 // The master proposes a new list of tools apps may call on a connector that is already registered. The card
 // shows the list as it is and as it will be; the device signs the record with the new list. Nothing else
-// about the connector changes.
+// about the connector changes. Once it is stored, the shell says so to the assistant as the owner's next
+// message, and the assistant goes on with what it was doing.
 export const connectorToolsCard = (r) => {
   const card = actionCard(t("conn.tools.title"), t("conn.tools.body", { id: r.id }));
   const line = (k, v, cls) => {
@@ -251,7 +252,8 @@ export const connectorToolsCard = (r) => {
         res = await send();
       }
       card.remove();
-      if (res && res.ok) sysLine(t("conn.tools.done", { id: res.id }), "good");
+      // The assistant proposed this and is waiting for it: it is told at once, so the owner does not have to.
+      if (res && res.ok) onSay(t("conn.tools.done", { id: res.id, list: (res.tools || []).join(", ") || t("conn.tools.any") }));
       else sysLine(t("conn.tools.fail", { err: (res && res.error) || "?" }), "error");
     } catch (e) {
       ok.disabled = false;

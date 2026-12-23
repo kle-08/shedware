@@ -104,11 +104,22 @@ try {
     "dismissing the card changes nothing",
   );
 
+  // The assistant's turn is answered here: this box has no model to ask.
+  const said = [];
+  await page.route("**/say", (route) => {
+    said.push(route.request().postDataJSON());
+    return route.fulfill({ json: { reply: "Going on.", actions: [], results: [] } });
+  });
   await show(proposal(["list_*", "create_issue"]));
   await card.locator("button.primary").click();
   await card.waitFor({ state: "detached", timeout: 15000 });
-  ok(/tools of connector github changed/.test(await lastLine()), "signing the card reports the change", await lastLine());
-  ok(allowed().join() === "list_*,create_issue", "and the new list is in the registry", allowed().join());
+  await page.locator("#may-thread .turn.os", { hasText: "Going on." }).waitFor({ timeout: 8000 });
+  ok(allowed().join() === "list_*,create_issue", "signing the card stores the new list", allowed().join());
+  ok(
+    said.length === 1 && said[0].text === "Approved: connector github now lets apps use list_*, create_issue. Go on.",
+    "the assistant is told at once, without the owner writing it",
+    JSON.stringify(said.map((x) => x.text)),
+  );
 
   await show(proposal([]));
   const any = await card.innerText();

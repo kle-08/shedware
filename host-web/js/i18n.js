@@ -655,7 +655,10 @@ export const I18N = {
     vi: "Sau khi đổi, app được gọi mọi tool của máy chủ này, kể cả tool ghi và xoá.",
     en: "After the change apps may call every tool of this server, including ones that write and delete.",
   },
-  "conn.tools.done": { vi: "✓ đã đổi tool của connector {id}", en: "✓ tools of connector {id} changed" },
+  "conn.tools.done": {
+    vi: "Đã duyệt: connector {id} giờ cho app dùng {list}. Làm tiếp đi.",
+    en: "Approved: connector {id} now lets apps use {list}. Go on.",
+  },
   "conn.tools.fail": { vi: "Đổi tool của connector lỗi: {err}", en: "Could not change the connector's tools: {err}" },
   "conn.fail": { vi: "Đăng ký connector lỗi: {err}", en: "Could not register the connector: {err}" },
   "sec.title.conn": { vi: "Connector cần khoá", en: "The connector needs keys" },
