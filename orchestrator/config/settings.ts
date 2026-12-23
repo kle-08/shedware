@@ -57,6 +57,10 @@ export const SETTINGS: Record<string, Setting> = {
 
   // ── services ──
   PAI_NO_SERVICES: { default: "", doc: "`1` skips starting the container services at boot." },
+  PAI_NO_JOBS: {
+    default: "",
+    doc: "`1` starts no background job at all: no backup, nightly pass, distillation, scheduled app run, recurring task or held notification. For a second instance on a COPY of the data (`tools/staging.mjs`), which would otherwise do all of those a second time.",
+  },
   PAI_FIRST_LANG: {
     default: "",
     doc: "The language a FRESH install starts in, as a language code (e.g. `en`); empty = the built-in default. Test boxes and throwaway orchestrators set `en`. Ignored once the OS has a language.",
