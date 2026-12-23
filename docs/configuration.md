@@ -68,6 +68,7 @@ Single files and folders inside the registry can also be moved one by one (used 
 | `PAI_DIFF_SCOPE` | unset | `off` disables the check that a modify stays within what was asked. |
 | `PAI_NOOP_GUARD` | unset | `off` disables rejecting a modify that changed nothing. |
 | `PAI_NO_SERVICES` | unset | `1` skips starting the container services at boot. |
+| `PAI_NO_JOBS` | unset | `1` starts no background job at all: no backup, nightly pass, distillation, scheduled app run, recurring task or held notification. For a second instance on a COPY of the data (`tools/staging.mjs`), which would otherwise do all of those a second time. |
 | `PAI_FIRST_LANG` | unset | The language a FRESH install starts in, as a language code (e.g. `en`); empty = the built-in default. Test boxes and throwaway orchestrators set `en`. Ignored once the OS has a language. |
 | `PAI_SVC_NETWORK` | `pai-internal` | Container network the services join. |
 | `PAI_SVC_BUILD_MS` | 600000 (10 min) | Longest a service image build may take. |

@@ -73,6 +73,25 @@ Every pull request runs the fast set, the type check, the format check, `tools/i
 while that run is not green. Nothing else is run there: the local set, the browser tests and `make check`
 stay yours to run and to name in the pull request.
 
+### Trying a branch on a real install before it is merged
+
+The tests run on throwaway data. To see a branch with the apps of an install, without touching the install:
+
+```bash
+node tools/staging.mjs start --from <the install's checkout>   # from the checkout of the branch
+node tools/staging.mjs keep  --from <the install's checkout>   # pictures made there, copied to the install
+node tools/staging.mjs stop                                    # ends it and deletes the copy
+```
+
+`start` copies the install's registry, database, installed apps and key folder, and starts this checkout's
+orchestrator and shell on `127.0.0.2` (same ports), where the browser treats it as another site. The copy
+has no paired device (the first browser to open it pairs itself) and no credentials for the cloud file
+store; background jobs, container services and notifications to devices are off (`PAI_NO_JOBS`,
+`PAI_NO_SERVICES`). What it does not isolate: requests to models and to the image model are real and cost
+money, and an app holding credentials for an outside service reaches the real one. What is made there stays
+there, except pictures, which `keep` copies back. `tests/staging-test.mjs` runs all of this on a stand-in
+install.
+
 Tests that need Rust: `make check`, and in the local set those that compile an app or use the compiled test
 host (`host-test/target/release/host-test`), such as `caged-build-test` and `heal-test`.
 
