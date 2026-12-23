@@ -90,6 +90,7 @@ const FAST = [
   "routes-doc-test",
   "sched-runtime-test",
   "tasks-test",
+  "design-promote-test",
   "manifest-tier-test",
   "notif-settle-test",
   "widget-size-test",
