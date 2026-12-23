@@ -80,6 +80,7 @@ const PROMPT_ORDER = [
   "read_file",
   "open_files",
   "show_file",
+  "make_picture",
   "edit_file",
   "process_files",
   "import_file",

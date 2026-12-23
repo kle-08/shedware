@@ -1,5 +1,6 @@
 // dispatchAction: one validated action of the master's plan is carried out through the same deterministic paths a direct request uses. One branch per tool (the tool list is master/tools/).
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3).
+import type { createMadePictures } from "../files/made-pictures.ts";
 import type { createBuildFlow } from "../build/flow.ts";
 import type { createAppData } from "../data/app-data.ts";
 import type { createDesignDrafts } from "../design/drafts.ts";
@@ -49,6 +50,7 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sa
   drawIcon: (appId: string, shows: string, style?: string) => Promise<{ ok: true } | { ok: false; error: string; stops?: boolean }>;
   resizeWidget: ReturnType<typeof createShellLayout>["resizeWidget"];
   moveWidget: ReturnType<typeof createShellLayout>["moveWidget"];
+  makePicture: ReturnType<typeof createMadePictures>["makePicture"];
   TASK_RUN_USD: any;
   tasks: any;
   setTask: any;
@@ -99,6 +101,7 @@ export const createDispatch = ({
   removeWidget,
   restoreWidgetsForApp,
   drawIcon,
+  makePicture,
   resizeWidget,
   moveWidget,
   TASK_RUN_USD,
@@ -385,6 +388,13 @@ export const createDispatch = ({
     },
     open_app: async (action) => ({ tool: action.tool, status: "open_app", app_id: action.app_id }),
     open_files: async (action) => ({ tool: action.tool, status: "open_files" }),
+    // The image model draws a picture; it is kept as a file of the owner's and shown like any file. The turn
+    // waits for it (some twenty seconds): the picture is what the turn answers with.
+    make_picture: async (action) => {
+      const r = await makePicture(action);
+      if (!r.ok) return { tool: action.tool, status: "failed", error: r.error };
+      return { tool: action.tool, status: "show_file", file: r.file };
+    },
     show_file: async (action) => {
       const ent = entities.get({ id: action.file_id, grants: ALL_GRANTS }).entity;
       if (!ent || ent.type !== "file") return { tool: action.tool, status: "answer" };

@@ -3,6 +3,7 @@
 import { t } from "./i18n.js";
 import { OS } from "./kernel.js";
 import { $, el, toast } from "./dom.js";
+import { pictureModelTab } from "./picture-model.js";
 
 // Infra aliases → kernel. Call sites below stay unchanged.
 export const launchApp = OS.launchApp;
@@ -59,7 +60,28 @@ export const openChatSettings = async () => {
   const ov = el("div", "modal-ov");
   const box = el("div", "modal-box");
   const close = () => ov.remove();
-  box.append(el("div", "modal-h", "Model"), el("div", "modal-sub", t("model.sub")));
+  box.append(el("div", "modal-h", "Model"));
+  // Two tabs: the models that think and build, and the model that draws (picture-model.js).
+  const tabs = el("div", "seg modal-tabs");
+  const chatPane = el("div", "modal-pane");
+  chatPane.dataset.pane = "chat";
+  chatPane.append(el("div", "modal-sub", t("model.sub")));
+  const pics = await pictureModelTab(api);
+  pics.node.hidden = true;
+  const tabBtn = (name, label, pane) => {
+    const b = el("button", "seg-opt", label);
+    b.type = "button";
+    b.dataset.tab = name;
+    b.onclick = () => {
+      for (const p of [chatPane, pics.node]) p.hidden = p !== pane;
+      for (const other of tabs.children) other.setAttribute("aria-pressed", String(other === b));
+    };
+    tabs.append(b);
+    return b;
+  };
+  tabBtn("chat", t("model.tab.chat"), chatPane).setAttribute("aria-pressed", "true");
+  tabBtn("pictures", t("model.tab.pictures"), pics.node).setAttribute("aria-pressed", "false");
+  box.append(tabs, chatPane, pics.node);
   const mkSel = (label, value) => {
     const wrap = el("label", "modal-field");
     wrap.append(el("span", "modal-lbl", label));
@@ -72,7 +94,7 @@ export const openChatSettings = async () => {
       sel.append(o);
     }
     wrap.append(sel);
-    box.append(wrap);
+    chatPane.append(wrap);
     return sel;
   };
   const mSel = mkSel(t("model.master"), cur.master);
@@ -88,7 +110,12 @@ export const openChatSettings = async () => {
     save.textContent = "…";
     try {
       const r = await api("/settings/models", { master: mSel.value, builder: bSel.value });
-      if (r && r.ok) {
+      const p = r && r.ok ? await pics.save() : { ok: true, changed: false };
+      if (r && r.ok && !p.ok) {
+        save.disabled = false;
+        save.textContent = t("common.save");
+        toast(t("common.savefail"), p.error || "?");
+      } else if (r && r.ok) {
         toast(t("model.saved"), `master=${mSel.value} · builder=${bSel.value}`);
         showModelName(mSel.value);
         close();

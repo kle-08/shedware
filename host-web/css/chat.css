@@ -72,6 +72,9 @@
 .modal-h { font-weight: 700; font-size: 1rem; margin-bottom: 4px; }
 .modal-sub { color: var(--muted); font-size: 0.8rem; margin-bottom: 14px; }
 .modal-field { display: block; margin-bottom: 12px; }
+.modal-tabs { margin: 2px 0 12px; }
+.modal-tabs .seg-opt[aria-pressed="true"] { background: var(--bg); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,0.18); }
+.modal-pane[hidden] { display: none; }
 .modal-lbl { display: block; font-size: 0.76rem; color: var(--muted); margin-bottom: 5px; }
 .modal-sel { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--fg); font: inherit; }
 .modal-row { display: flex; gap: 9px; justify-content: flex-end; margin-top: 16px; }

@@ -109,6 +109,23 @@ setVault({ [PICTURE_KEY_NAMES[0]]: SECRET });
   check("what Settings is given holds no key", !JSON.stringify(m.handleGetPictures()).includes(SECRET));
 }
 
+// A whole picture (a wallpaper, an illustration) is asked without the transparent background.
+{
+  const { m, calls } = maker();
+  const r = await m.make({ prompt: "a field at dusk", aspect: "16:9", background: "opaque" });
+  const body = JSON.parse(calls[0].init.body);
+  check(
+    "a whole picture is asked with no transparent background, in its shape",
+    r.ok === true && !("background" in body.response_format) && body.response_format.aspect_ratio === "16:9",
+    JSON.stringify(body.response_format),
+  );
+  check(
+    "the answer says which provider and model drew it",
+    r.provider === "gemini" && typeof r.model === "string" && r.model.length > 0,
+    JSON.stringify({ ...r, png: undefined }),
+  );
+}
+
 // No budget: the OS keeps no count and stops nothing (it did until 2026-12-22, on an estimate that was off).
 {
   const { m, calls } = maker();

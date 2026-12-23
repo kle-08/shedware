@@ -28,7 +28,15 @@ export const PICTURE_QUALITIES = ["low", "medium", "high"];
 const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions";
 const OPENAI = "https://api.openai.com/v1";
 // The shapes the OpenAI models make, by the shape asked for.
-const OPENAI_SIZE: Record<string, string> = { "1:1": "1024x1024", "2:1": "1536x768", "3:1": "1536x512", "3:2": "1536x1024" };
+const OPENAI_SIZE: Record<string, string> = {
+  "1:1": "1024x1024",
+  "2:1": "1536x768",
+  "3:1": "1536x512",
+  "3:2": "1536x1024",
+  "16:9": "1536x1024", // the widest it makes that is not a strip
+  "2:3": "1024x1536",
+  "9:16": "1024x1536",
+};
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 
 /** How a row of frames is asked from a provider: the picture's shape, and how many rows the frames are in. */
@@ -46,8 +54,15 @@ export type PictureAsk = {
   /** Who it is for, kept in the ledger: an app id and a short word for the use. */
   app?: string;
   purpose?: string;
+  /**
+   * "transparent" (the default): a subject with nothing behind it, for an app to place (a sprite, an icon).
+   * "opaque": a whole picture with its own background (a wallpaper, an illustration).
+   */
+  background?: "transparent" | "opaque";
 };
-export type PictureAnswer = { ok: true; png: Buffer } | { ok: false; reason: "no-key" | "blocked" | "failed"; error: string };
+export type PictureAnswer =
+  | { ok: true; png: Buffer; provider: PictureProvider; model: string }
+  | { ok: false; reason: "no-key" | "blocked" | "failed"; error: string };
 
 type Deps = {
   tx: (key: string, vars?: Record<string, unknown>) => string;
@@ -90,13 +105,13 @@ export const createPictureMaker = ({ tx, logActivity, fetchImpl = fetch, now = (
   };
 
   /** One request to OpenAI: a new picture, or one drawn from reference pictures (the "edits" route). */
-  const askOpenAi = (secret: string, model: string, prompt: string, refs: Buffer[], aspect: string) => {
+  const askOpenAi = (secret: string, model: string, prompt: string, refs: Buffer[], aspect: string, background: string) => {
     const fields = {
       model,
       prompt,
       size: OPENAI_SIZE[aspect] || OPENAI_SIZE["1:1"],
       quality: quality(),
-      background: "transparent",
+      background,
       output_format: "png",
     };
     const signal = AbortSignal.timeout(180000);
@@ -128,10 +143,11 @@ export const createPictureMaker = ({ tx, logActivity, fetchImpl = fetch, now = (
     const aspect = /^\d{1,2}:\d{1,2}$/.test(String(ask.aspect || "")) ? String(ask.aspect) : "1:1";
     const who = provider();
     const model = modelOf(who);
+    const background = ask.background === "opaque" ? "opaque" : "transparent";
     try {
       const res =
         who === "openai"
-          ? await askOpenAi(secret, model, prompt, refs, aspect)
+          ? await askOpenAi(secret, model, prompt, refs, aspect, background)
           : await fetchImpl(ENDPOINT, {
               method: "POST",
               headers: { "x-goog-api-key": secret, "content-type": "application/json", "api-revision": "2026-05-20" },
@@ -143,7 +159,8 @@ export const createPictureMaker = ({ tx, logActivity, fetchImpl = fetch, now = (
                 ],
                 response_format: {
                   type: "image",
-                  background: "transparent",
+                  // Only asked for when wanted: without it the model paints its own background.
+                  ...(background === "transparent" ? { background: "transparent" } : {}),
                   mime_type: "image/png",
                   aspect_ratio: aspect,
                   image_size: "1K",
@@ -194,7 +211,7 @@ export const createPictureMaker = ({ tx, logActivity, fetchImpl = fetch, now = (
         }) + "\n",
       );
       logActivity("picture", tx("picture.made.log", { app: ask.app || "-", model }));
-      return { ok: true, png };
+      return { ok: true, png, provider: who, model };
     } catch (e: any) {
       const why = e?.name === "TimeoutError" || e?.name === "AbortError" ? "timed out" : String(e?.message || e).slice(0, 200);
       log.warn("picture", `the request to the image model failed: ${why}`);
