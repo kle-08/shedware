@@ -482,6 +482,8 @@ button:focus-visible,.ds-btn:focus-visible,input:focus-visible,select:focus-visi
 input,select,textarea{ font:inherit; color:var(--fg,#e8e8e8); background:var(--bg,#121214); border:1px solid var(--line,#333);
   border-radius:var(--ds-r1); padding:10px 12px; width:100%; transition:border-color var(--ds-dur) }
 input:focus,textarea:focus,select:focus{ border-color:var(--accent,#5b8dee) }
+/* iOS Safari zooms the whole page when a focused field has text under 16px; an app's own rule can still set a size. */
+@media (pointer:coarse){ input,select,textarea{ font-size:max(16px,1em) } }
 ::placeholder{ color:var(--muted,#888); opacity:.8 }
 /* Card / list row / chip */
 .ds-card{ background:var(--surface,#1e1e22); border:1px solid var(--line,#333); border-radius:var(--ds-r3); padding:var(--ds-s4);

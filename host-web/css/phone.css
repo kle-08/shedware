@@ -44,3 +44,10 @@
 .secret-name { font: 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; opacity: .85; }
 .secret-input { width: 100%; box-sizing: border-box; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line, rgba(128,128,128,.35)); background: transparent; color: inherit; font: inherit; }
 .secret-input:focus-visible { outline: 2px solid var(--accent, #6aa0ff); outline-offset: 1px; }
+
+/* iOS Safari zooms the whole page when a focused field has text under 16px, and does not zoom back out.
+   On a touch screen every field of the shell is 16px. The chat field is named because its own rule is
+   !important behind ids. */
+@media (pointer: coarse) {
+  input, textarea, select, #os #may #say-row textarea#say-input { font-size: 16px !important; }
+}
