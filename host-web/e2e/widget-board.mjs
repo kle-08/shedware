@@ -12,7 +12,7 @@ import { installFixtureWidgets } from "./fixture-widgets.mjs";
 import { WIDGET_SIZES, sizeBox, boardCols, CELL, GAP } from "../js/widget-sizes.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { cpSync, rmSync, mkdirSync } from "node:fs";
+import { cpSync, lstatSync, rmSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 
 const argv = process.argv.slice(2);
@@ -64,6 +64,7 @@ const homeWs = async () => ((await (await fetch(ORCH_URL + "/shell/state")).json
 try {
   rmSync(DB, { force: true });
   if (skinPath) {
+    if (!lstatSync(skinPath).isFile()) throw new Error("the skin is not a plain file"); // never copied through a link
     mkdirSync(dirname(SERVED), { recursive: true });
     cpSync(skinPath, SERVED);
   }
