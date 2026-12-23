@@ -283,3 +283,31 @@ export const connectorBlock = (list: any) => {
     ].join("\n")
   );
 };
+
+/**
+ * For a build whose manifest holds a connector the agent was never shown (build/connector-check.ts): what each
+ * one is and how it is called. Without it the agent wrote the calls from memory — an HTTP request to a connector
+ * that is an MCP server, which the OS refuses at the first call. "" when there is nothing to correct.
+ * @param info what integrations/connectors.ts connectorInfo returned
+ * @param srcFile the app's code file, as the fix prompts name it
+ */
+export const connectorFix = (info: any, srcFile: string): string => {
+  const list = (Array.isArray(info) ? info : []).filter((c) => c && (c.kind === "mcp" || c.kind === "none"));
+  if (!list.length) return "";
+  const lines = list.map((c) =>
+    c.kind === "none"
+      ? `- "${c.id}" is NOT a connector registered on this OS, so every call to it fails. Registered: ${(c.known || []).map((k: string) => `"${k}"`).join(", ") || "(none)"}. If one of those is the service you meant, use its id in manifest.toml and in every request(...) call.`
+      : `- "${c.id}" is an MCP server. Its op is {"action":"call","tool":"<tool name>","args":{...}} and nothing else: an HTTP request ({"method","path","query"}) is refused with "unknown connector action".` +
+        (c.tools.length
+          ? ""
+          : ` The OS could not list its tools just now${c.error ? ` (${c.error})` : ""}: keep the calls in that form and show the owner the error a call returns.`),
+  );
+  return (
+    [
+      `manifest.toml holds ${list.length > 1 ? "connectors" : "a connector"} you were not shown when you wrote the app, so the calls to ${list.length > 1 ? "them" : "it"} were written from memory:`,
+      ...lines,
+      `Go through every request(...) call to ${list.length > 1 ? "these connectors" : "this connector"} in ${srcFile}: the op it sends, how it reads the result, and the tools=[...] list in manifest.toml.`,
+      `A part of the app that no listed tool can do: take it out of the screen or show it as not available. Never call a tool that is not listed. Change nothing else.`,
+    ].join("\n") + connectorBlock(list.filter((c) => c.kind === "mcp"))
+  );
+};

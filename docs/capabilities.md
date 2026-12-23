@@ -342,7 +342,11 @@ then looks the id up in three backends, in this order:
    PATCH, DELETE; a response of at most 1 MiB; 110 seconds.
 
 Tokens and connections stay on the server. A build is given the tool names, descriptions and argument schemas
-of the connectors it uses (`connectorBlock` in `orchestrator/prompts/build/blocks.ts`). Not there: no daily
+of the connectors it uses (`connectorBlock` in `orchestrator/prompts/build/blocks.ts`): in its first prompt for
+a connector the request names by id or the app already holds, when the OS has a list of its tools. A connector
+the manifest holds that was not among them is looked up after the agent's first pass, its tools are listed with
+a real call when the OS has no list yet, and the agent is sent back once with what the connector is and what it
+offers, before anything is built (`orchestrator/build/connector-check.ts`). Not there: no daily
 count, and no extra check for a call from a scheduled run.
 
 ## context

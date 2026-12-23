@@ -36,12 +36,14 @@ import { listServices } from "../runtime/services.mjs";
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx"> & {
   ctx: any;
+  /** How an MCP connection is opened. A test passes its own. */
+  openMcp?: any;
 };
 
 /** The paired device's public key: owner-only routes are signed by it. */
 const DEVICE_PUB = paths.state("PAI_DEVICE_PUB", "device.pub");
 
-export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx }: Deps) => {
+export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx, openMcp }: Deps) => {
   // connector (docs/design/connector.md): OS-mediated external service. Resolve the app's declared connector cap,
   // match the requested id, route to the registered backend (MCP first, then OAuth-HTTP), enforcing the app's
   // allow (intersected server-side with the registry allow). Creds/token stay in the vault; the app never sees
@@ -74,7 +76,7 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
   const probeConnector = async (id: any) => {
     const rec = getMcpReg(MCP_REGISTRY, id);
     if (!rec) return { ok: false, error: tx("err.connector.unregistered") };
-    const r = await handleMcpConnectorOp({ rec, op: { action: "list" } });
+    const r = await handleMcpConnectorOp({ rec, op: { action: "list" }, ...(openMcp ? { open: openMcp } : {}) });
     if (!r.ok) return { ok: false, error: r.error };
     const tools = (r.tools || [])
       .slice(0, 80)
@@ -124,6 +126,13 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
       .filter((x) => x.connector)
       .map((x) => ({ id: x.connector, kind: "service", host: null, allow: [], secrets: [], missing: [], tools: [], service: x.id })),
   ];
+  /** The tools of an MCP connector as the OS last listed them, without those its registration does not allow. */
+  const listedTools = (rec: any) =>
+    cachedTools(rec.id).filter(
+      (t: any) =>
+        !rec.allow?.tools?.length ||
+        rec.allow.tools.some((p: any) => p === t.name || (p.endsWith("*") && t.name.startsWith(p.slice(0, -1)))),
+    );
   /** The connector ids an app's request text or current caps refer to → tool lists for the build agent. */
   const connectorToolsFor = (text: any, caps: any) => {
     const hay = String(text || "").toLowerCase();
@@ -133,17 +142,40 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
           connectorGrants(caps).some((g) => g.name === rec.id) ||
           new RegExp(`(^|[^a-z0-9-])${rec.id.replace(/[^a-z0-9-]/g, "")}([^a-z0-9-]|$)`).test(hay),
       )
-      .map((rec) => ({
-        id: rec.id,
-        tools: cachedTools(rec.id).filter(
-          (t: any) =>
-            !rec.allow?.tools?.length ||
-            rec.allow.tools.some((p: any) => p === t.name || (p.endsWith("*") && t.name.startsWith(p.slice(0, -1)))),
-        ),
-      }))
+      .map((rec) => ({ id: rec.id, tools: listedTools(rec) }))
       .filter((c) => c.tools.length);
   };
   ctx.connectorTools = connectorToolsFor;
+  /**
+   * What each of these connector ids is, for a build whose manifest holds one the agent was not shown
+   * (build/connector-check.ts). An MCP server comes with its tools; when the OS has no list of them yet (a
+   * connector registered by hand is never listed at registration), they are listed now, with a real call.
+   */
+  const connectorInfo = async (names: string[]) => {
+    const out: any[] = [];
+    for (const id of names) {
+      const rec = getMcpReg(MCP_REGISTRY, id);
+      if (rec) {
+        let tools = listedTools(rec);
+        let error = "";
+        if (!tools.length) {
+          const r: any = await probeConnector(id).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+          if (r.ok) tools = listedTools(rec);
+          else error = String(r.error || "").slice(0, 160);
+        }
+        out.push({ id, kind: "mcp", tools, ...(error ? { error } : {}) });
+        continue;
+      }
+      const other = listConnectors().find((c) => c.id === id);
+      out.push(
+        other
+          ? { id, kind: other.kind === "service" ? "service" : "http", tools: [] }
+          : { id, kind: "none", tools: [], known: listConnectors().map((c) => c.id) },
+      );
+    }
+    return out;
+  };
+  ctx.connectorInfo = connectorInfo;
   // The master proposes; nothing is stored until the owner signs the exact record shown on the card.
   const proposeConnector = (action: any) => {
     const norm: any = normalizeMcpReg({
@@ -329,6 +361,7 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
     MCP_REGISTRY,
     CONNECTORS_REGISTRY,
     listConnectors,
+    connectorInfo,
     proposeConnector,
     reportConnector,
     handleConnectorRegister,
