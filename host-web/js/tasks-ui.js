@@ -20,7 +20,7 @@ const taskEveryMs = (s) => {
 };
 
 const taskEveryText = (s) => {
-  const m = String(s || "").match(/^(\d+)(m|h|d)$/);
+  const m = String(s || "").match(/^(\d+)(m|h|d|w)$/);
   return m ? t("task.every." + m[2], { n: m[1] }) : String(s || "");
 };
 
@@ -94,9 +94,51 @@ export const renderTasks = async (container) => {
     renderTasks(container);
   };
   const order = { proposed: 0, active: 1, paused: 2, done: 3 };
-  const g = setGroup(null);
+  const byStatus = (a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9);
+  const stamp = (iso) =>
+    new Date(iso).toLocaleString(t("locale"), { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+  // Reminders (a text told at its time, no model): when, how often, and the same pause / resume / delete.
+  const reminders = list.filter((k) => k.kind === "reminder").sort(byStatus);
+  if (reminders.length) {
+    const rg = setGroup(t("task.remind.title"));
+    body.append(rg.wrap);
+    for (const k of reminders) {
+      const when = k.nextRun
+        ? t("task.remind.at", { when: stamp(k.nextRun) })
+        : k.lastRun
+          ? t("task.remind.said", { when: stamp(k.lastRun) })
+          : "";
+      const row = setRow(k.prompt || k.title, `${when}${when ? " · " : ""}${k.every ? taskEveryText(k.every) : t("task.remind.once")}`);
+      row.row.dataset.task = k.id;
+      row.row.dataset.kind = "reminder";
+      row.side.append(
+        pill(
+          t(k.status === "done" ? "task.status.said" : "task.status." + k.status),
+          k.status === "active" ? "ok" : k.status === "paused" ? "warn" : "idle",
+        ),
+      );
+      if (k.status === "active") {
+        const b = smallBtn(t("task.pause"));
+        b.onclick = () => act(k.id, "pause");
+        row.side.append(b);
+      }
+      if (k.status === "paused") {
+        const b = smallBtn(t("task.resume"), "primary");
+        b.onclick = () => act(k.id, "resume");
+        row.side.append(b);
+      }
+      const d = iconBtn(IC.trash, t("common.delete"), "danger");
+      d.onclick = () => act(k.id, "delete");
+      row.side.append(d);
+      rg.card.append(row.row);
+    }
+    body.append(el("p", "set-sub", t("task.remind.note")));
+  }
+  const watches = list.filter((k) => k.kind !== "reminder");
+  if (!watches.length) return;
+  const g = setGroup(reminders.length ? t("set.tab.tasks") : null);
   body.append(g.wrap);
-  for (const k of [...list].sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9))) {
+  for (const k of watches.sort(byStatus)) {
     const last = k.last
       ? k.last.ok
         ? k.last.title

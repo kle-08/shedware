@@ -6,6 +6,10 @@
 // small model call decides whether THIS finding is worth telling the owner, and what to remember for the
 // next run. Runs are bounded: a minimum interval, a cap on active tasks, an end date, and a pause after
 // repeated failures.
+//
+// A REMINDER is kept in the same list (kind "reminder"): a text and a time, with or without a repeat. It is not
+// proposed and not approved, because nothing is looked up and no model is called: when its time comes the
+// text is told to the owner as it is.
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { judgePrompt } from "../prompts/master/task-judge.ts";
 
@@ -25,6 +29,60 @@ export const taskEveryMs = (s) => {
   if (!m) return null;
   const ms = Number(m[1]) * { m: 60000, h: 3600000, d: 86400000 }[m[2]];
   return ms >= MIN_EVERY_MS && ms <= MAX_EVERY_MS ? ms : null;
+};
+
+export const MAX_REMINDERS = 50,
+  KEEP_DONE_REMINDERS = 20;
+const MIN_REPEAT_MS = 5 * 60 * 1000,
+  MAX_REPEAT_MS = 366 * 86400000;
+const UNIT_MS = { m: 60000, h: 3600000, d: 86400000, w: 7 * 86400000 };
+
+/** "2026-12-23T15:00", read on this machine's clock → ms; null when it is not that shape or not a real date. */
+export const reminderAtMs = (s) => {
+  const m = String(s || "")
+    .trim()
+    .match(/^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)$/);
+  if (!m) return null;
+  const [y, mo, d, h, mi] = m.slice(1).map(Number);
+  if (h > 23 || mi > 59) return null;
+  const at = new Date(y, mo - 1, d, h, mi);
+  return at.getFullYear() === y && at.getMonth() === mo - 1 && at.getDate() === d ? at.getTime() : null;
+};
+
+/** ms → "2026-12-23T15:00" on this machine's clock (what `reminderAtMs` reads). */
+export const localStamp = (ms) => {
+  const d = new Date(ms),
+    p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+/** "1d" | "1w" | "2h" | "30m" → {n, unit}, within what a reminder may repeat at; null otherwise. */
+export const reminderEvery = (s) => {
+  const m = String(s || "")
+    .replace(/\s+/g, "")
+    .match(/^(\d+)(m|h|d|w)$/);
+  if (!m) return null;
+  const n = Number(m[1]),
+    ms = n * UNIT_MS[m[2]];
+  return ms >= MIN_REPEAT_MS && ms <= MAX_REPEAT_MS ? { n, unit: m[2] } : null;
+};
+
+/**
+ * The first time after `now` that a reminder set for `fromMs` repeats. Days and weeks are counted on the
+ * calendar, so "every day at 08:00" stays at 08:00 when the clocks change; minutes and hours are plain time.
+ */
+export const nextReminderMs = (fromMs, every, now) => {
+  const e = reminderEvery(every);
+  if (!e) return null;
+  if (e.unit === "m" || e.unit === "h") {
+    const step = e.n * UNIT_MS[e.unit];
+    return fromMs + Math.max(1, Math.floor((now - fromMs) / step) + 1) * step;
+  }
+  const days = e.n * (e.unit === "w" ? 7 : 1),
+    d = new Date(fromMs);
+  do d.setDate(d.getDate() + days);
+  while (d.getTime() <= now);
+  return d.getTime();
 };
 
 const clip = (s, n) => {
@@ -51,7 +109,7 @@ const firstJson = (text) => {
  * @param {string} deps.file where the tasks are kept (JSON)
  * @param {(query:string)=>Promise<{ok:boolean, summary?:string, error?:string}>} deps.research
  * @param {(prompt:string)=>Promise<{ok:boolean, text?:string, error?:string}>} deps.judge
- * @param {(event:{kind:"result"|"ended"|"paused", task:Object, title:string, body:string})=>void} deps.onEvent
+ * @param {(event:{kind:"result"|"ended"|"paused"|"reminder", task:Object, title:string, body:string})=>void} deps.onEvent
  * @param {()=>number} [deps.now]
  * @param {()=>string} [deps.langName]
  * @param {()=>string} [deps.newId]
@@ -90,6 +148,70 @@ export const createTasks = ({
     fn(t);
     save(all);
     return t;
+  };
+
+  const isReminder = (t) => t.kind === "reminder";
+  const isActiveTask = (t) => t.status === "active" && !isReminder(t);
+
+  /**
+   * A reminder, set at once: `text` is told to the owner at `at` (this machine's clock, "2026-12-23T15:00"),
+   * and again every `every` when that is given.
+   */
+  const remind = ({ text, at, every } = {}) => {
+    const words = clip(text, 300);
+    if (!words) return { ok: false, error: "a reminder needs what to say" };
+    const atMs = reminderAtMs(at);
+    if (atMs == null) return { ok: false, error: "the time must be a date and a time, like 2026-12-23T15:00" };
+    if (atMs < now() - 60000) return { ok: false, error: `that time (${String(at).trim()}) has already passed` };
+    const rep = String(every || "").replace(/\s+/g, "");
+    if (rep && !reminderEvery(rep)) return { ok: false, error: "the repeat must be between 5 minutes and a year (e.g. 2h, 1d, 1w)" };
+    const all = load();
+    if (all.filter((t) => isReminder(t) && t.status !== "done").length >= MAX_REMINDERS)
+      return { ok: false, error: `at most ${MAX_REMINDERS} reminders can be waiting` };
+    const task = {
+      id: newId(),
+      kind: "reminder",
+      title: clip(words, 60),
+      prompt: words,
+      every: rep,
+      status: "active",
+      created: iso(now()),
+      runs: 0,
+      lastRun: null,
+      nextRun: iso(atMs),
+      last: null,
+    };
+    // The ones already said are kept for a while so the owner can see them in Settings, the oldest go.
+    const said = all.filter((t) => isReminder(t) && t.status === "done");
+    const drop = new Set(said.slice(0, Math.max(0, said.length - KEEP_DONE_REMINDERS)).map((t) => t.id));
+    save([...all.filter((t) => !drop.has(t.id)), task]);
+    return { ok: true, task };
+  };
+
+  /**
+   * Tell every reminder whose time has come (called every minute; no model, nothing to wait for). One that was
+   * missed while the OS was off is said once, late; a repeating one then goes on from its next time.
+   */
+  const remindDue = () => {
+    const at = now(),
+      all = load(),
+      due = [];
+    for (const t of all) {
+      if (!isReminder(t) || t.status !== "active" || !t.nextRun || Date.parse(t.nextRun) > at) continue;
+      t.runs = (t.runs || 0) + 1;
+      t.lastRun = iso(at);
+      t.last = { at: iso(at), ok: true, told: true, title: "" };
+      if (t.every) t.nextRun = iso(nextReminderMs(Date.parse(t.nextRun), t.every, at));
+      else {
+        t.nextRun = null;
+        t.status = "done";
+      }
+      due.push({ ...t });
+    }
+    if (!due.length) return 0;
+    save(all); // first: a reminder said twice is worse than one lost to a crash right here
+    for (const t of due) onEvent({ kind: "reminder", task: t, title: t.prompt, body: "" });
+    return due.length;
   };
 
   /** The master's proposal. Nothing runs until `decide(id, true)`. */
@@ -133,8 +255,7 @@ export const createTasks = ({
       save(all.filter((x) => x.id !== id));
       return { ok: true, removed: true, task: t };
     }
-    if (all.filter((x) => x.status === "active").length >= MAX_ACTIVE)
-      return { ok: false, error: `at most ${MAX_ACTIVE} tasks can be active` };
+    if (all.filter(isActiveTask).length >= MAX_ACTIVE) return { ok: false, error: `at most ${MAX_ACTIVE} tasks can be active` };
     t.status = "active";
     t.nextRun = iso(now());
     t.until = iso(now() + t.days * 86400000);
@@ -153,9 +274,13 @@ export const createTasks = ({
     }
     if (action === "pause" && t.status === "active") {
       t.status = "paused";
+    } else if (action === "resume" && t.status === "paused" && t.kind === "reminder") {
+      // Back on its own times: a repeat that passed while it was paused is not said late, the next one is.
+      // One that was for a single time and has passed is said at the next sweep.
+      t.status = "active";
+      if (t.every && Date.parse(t.nextRun) <= now()) t.nextRun = iso(nextReminderMs(Date.parse(t.nextRun), t.every, now()));
     } else if (action === "resume" && t.status === "paused") {
-      if (all.filter((x) => x.status === "active").length >= MAX_ACTIVE)
-        return { ok: false, error: `at most ${MAX_ACTIVE} tasks can be active` };
+      if (all.filter(isActiveTask).length >= MAX_ACTIVE) return { ok: false, error: `at most ${MAX_ACTIVE} tasks can be active` };
       t.status = "active";
       t.fails = 0;
       t.nextRun = iso(now());
@@ -168,7 +293,7 @@ export const createTasks = ({
   /** One run. Never throws: a failure is recorded on the task. */
   const run = async (id) => {
     const t0 = get(id);
-    if (!t0 || t0.status !== "active") return { ok: false, error: "not an active task" };
+    if (!t0 || !isActiveTask(t0)) return { ok: false, error: "not an active task" };
     if (running.has(id)) return { ok: false, error: "already running" };
     running.add(id);
     try {
@@ -222,12 +347,12 @@ export const createTasks = ({
     const at = now();
     let n = 0;
     for (const t of load()) {
-      if (t.status !== "active" || !t.nextRun || Date.parse(t.nextRun) > at) continue;
+      if (!isActiveTask(t) || !t.nextRun || Date.parse(t.nextRun) > at) continue;
       await run(t.id);
       n++;
     }
     return n;
   };
 
-  return { list, get, propose, decide, set, run, sweep };
+  return { list, get, propose, decide, set, run, sweep, remind, remindDue };
 };

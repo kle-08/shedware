@@ -76,7 +76,7 @@ try {
   });
   let st = await (await realFetch(O + "/push/state")).json();
   ok(
-    JSON.stringify(st.sources.map((s) => s.id)) === '["os:chat","os:tasks","os:approval","os:failed","app:nhac-viec"]' &&
+    JSON.stringify(st.sources.map((s) => s.id)) === '["os:chat","os:tasks","os:reminders","os:approval","os:failed","app:nhac-viec"]' &&
       st.sources.every((s) => s.on),
     "sources: the OS's own notices + only the app that can notify while closed: " + st.sources.map((s) => `${s.id}=${s.name}`).join(", "),
   );
@@ -198,6 +198,31 @@ try {
   await new Promise((r2) => setTimeout(r2, 200));
   ok(pushes.length === pc && (await get("/notifications")).unread === 2, "in quiet hours nothing is sent, and both are in the inbox");
   ok((await o.flushHeld()) === 0 && pushes.length === pc, "still quiet: still held");
+  // A reminder is for a time the owner chose: it goes out on time, quiet hours or not, and it has its own switch.
+  const { localStamp } = await import("../master/tasks.mjs");
+  const remindNow = async (text) => {
+    const set = o.tasks.remind({ text, at: localStamp(Date.now()) });
+    const told = o.tasks.remindDue();
+    await new Promise((r2) => setTimeout(r2, 200));
+    return set.ok && told === 1;
+  };
+  ok((await remindNow("Gọi cho An")) && pushes.length === pc + 1, "a reminder is sent at its time, in quiet hours too");
+  let box2 = await get("/notifications");
+  ok(
+    box2.items[0].source === "os:reminders" && box2.items[0].body === "Gọi cho An" && box2.unread === 3,
+    "it is in the inbox as a reminder, with the owner's words",
+  );
+  ok(
+    o.entities
+      .query({ filter: { type: "utterance", limit: 200 }, grants: { all: true } })
+      .items.some((u) => /Gọi cho An/.test(u.data.text)),
+    "and it is kept in the chat",
+  );
+  await post("/push/source", { source: "os:reminders", on: false });
+  ok((await remindNow("Đã tắt")) && pushes.length === pc + 1, "with its switch off a reminder reaches no device");
+  await post("/push/source", { source: "os:reminders", on: true });
+  ok((await o.flushHeld()) === 0, "a reminder does not let out what quiet hours hold");
+  pc = pushes.length;
   await post("/push/timing", { quiet: "off" });
   ok((await o.flushHeld()) === 2 && pushes.length === pc + 1, "quiet hours over: the two held go out as ONE notification");
   await post("/push/timing", { gap: 60 });

@@ -144,7 +144,7 @@ that every tool except `answer` and `research` has a handler in the dispatcher.
 | widgets (9) | `widgets.ts` | `add_widget`, `remove_widget`, `move_widget`, `resize_widget`, `set_home`, `new_workspace`, `switch_workspace`, `rename_workspace`, `delete_workspace` |
 | appearance (5) | `appearance.ts` | `set_theme`, `set_background`, `set_language`, `set_chat_position`, `redesign_shell` |
 | services (9) | `services.ts` | `create_service`, `modify_service`, `add_backing_service`, `start_service`, `stop_service`, `set_service_config`, `ask_secrets`, `propose_connector`, `propose_context` |
-| notify (4) | `notify.ts` | `set_notifications`, `set_notify_timing`, `propose_task`, `set_task` |
+| notify (5) | `notify.ts` | `set_notifications`, `set_notify_timing`, `propose_task`, `remind`, `set_task` |
 
 **Validation.** `validatePlan` calls `validateActions`: an action whose `tool` is not in the registry is
 dropped, and every other action goes through its tool's `validate`. `validateContext` gives the validators
@@ -168,7 +168,7 @@ notification sources, tasks, the attached file. What a validator checks differs 
 action. A tool with no handler (`answer`, `research`) gives the result `answer`. Actions run in order; a
 failed one does not undo the ones before it. Each handler calls the same function a direct request would.
 
-**Done before the turn answers** (34 tools, `answer` among them):
+**Done before the turn answers** (35 tools, `answer` among them):
 
 | Tools | What the handler does |
 |---|---|
@@ -181,6 +181,7 @@ failed one does not undo the ones before it. Each handler calls the same functio
 | The nine widget and workspace tools | `addWidget`, `removeWidget`, `moveWidget`, `resizeWidget`, `patchShell`, `workspaceOp` |
 | `set_theme`, `set_background`, `set_language`, `set_chat_position` | `patchShell` |
 | `set_notifications`, `set_notify_timing`, `set_task` | `setNotifySource`, `setNotifyTiming`, `setTask` |
+| `remind` | `tasks.remind` (`master/tasks.mjs`): a reminder is stored and active at once; see [tasks.md](tasks.md) |
 | `stop_service`, `start_service`, `set_service_config`, `ask_secrets` | Closes the service's sockets and stops it; `restartService`; `setServiceConfig`; `askSecrets` |
 
 **Started in the background** (16 tools). The handler returns a status at once and the outcome arrives in

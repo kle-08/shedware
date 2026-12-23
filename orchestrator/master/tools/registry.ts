@@ -63,6 +63,7 @@ const PROMPT_ORDER = [
   "set_background",
   "set_notifications",
   "propose_task",
+  "remind",
   "set_task",
   "set_notify_timing",
   "set_language",

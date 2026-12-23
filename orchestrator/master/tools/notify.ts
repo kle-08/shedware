@@ -23,6 +23,17 @@ const proposeTask: Validate = (a, _ctx) => {
   return actions;
 };
 
+const remind: Validate = (a, _ctx) => {
+  const actions: Action[] = [];
+  const text = typeof a.text === "string" ? a.text.replace(/\s+/g, " ").trim().slice(0, 300) : "",
+    at = typeof a.at === "string" ? a.at.trim() : "",
+    every = typeof a.every === "string" ? a.every.replace(/\s+/g, "") : "";
+  // The shape only: whether the time has passed is known when it is set (the dispatcher says so in the chat).
+  if (text && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(at) && (!every || /^\d+(m|h|d|w)$/.test(every)))
+    actions.push({ tool: "remind", text, at, ...(every ? { every } : {}) });
+  return actions;
+};
+
 const setTask: Validate = (a, { tasks }) => {
   const actions: Action[] = [];
   if (tasks.some((k) => k.id === a.id) && ["pause", "resume", "delete"].includes(a.action))
@@ -60,10 +71,18 @@ export const notifyTools: ToolDef[] = [
     validate: proposeTask,
   },
   {
+    name: "remind",
+    group: "notify",
+    doc: () => [
+      `  {"tool":"remind","text":"<what to tell the owner then — in their language, complete on its own, e.g. \"Gọi anh Bình về hợp đồng\">","at":"<when: YYYY-MM-DDTHH:MM on the OS's clock, worked out from NOW in the state below>","every":"<ONLY when it repeats: 1d | 1w | 2h | 30m … (5m to a year); leave it out for one time>"}  // REMIND the owner at a time they name ("nhắc t 3h chiều mai gọi anh Bình", "10 phút nữa nhắc t tắt bếp", "mỗi sáng 7h nhắc t uống thuốc"). It is SET AT ONCE — no card, no app, no web lookup, no cost: at that time the text goes into the chat and to their devices, also in quiet hours. Say the exact date and time back in your reply so a wrong one is caught. No time given ("nhắc t gọi anh Bình") → ask when, do not guess. Only some weekdays → one remind per weekday, each with every "1w". To move one: set_task delete, then a new remind. NOT for something to look up each time (propose_task), and not for a fact to keep with no time (remember)`,
+    ],
+    validate: remind,
+  },
+  {
     name: "set_task",
     group: "notify",
     doc: () => [
-      `  {"tool":"set_task","id":"<a task id from RECURRING TASKS>","action":"pause|resume|delete"}  // pause / resume / remove one recurring task on the owner's word`,
+      `  {"tool":"set_task","id":"<an id from RECURRING TASKS AND REMINDERS>","action":"pause|resume|delete"}  // pause / resume / remove one recurring task or one reminder on the owner's word`,
     ],
     validate: setTask,
   },

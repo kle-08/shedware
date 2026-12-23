@@ -469,11 +469,13 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
       // Into the chat (kept, so it is there after a reload) and to the owner's devices as ONE notification —
       // not a second one through the chat path.
       const text =
-        kind === "result"
-          ? `**${task.title}** — ${title}${body ? "\n\n" + body : ""}`
-          : kind === "paused"
-            ? tx("task.paused", { name: task.title, error: body })
-            : tx("task.ended", { name: task.title });
+        kind === "reminder"
+          ? tx("remind.said", { text: title })
+          : kind === "result"
+            ? `**${task.title}** — ${title}${body ? "\n\n" + body : ""}`
+            : kind === "paused"
+              ? tx("task.paused", { name: task.title, error: body })
+              : tx("task.ended", { name: task.title });
       try {
         entities.commit({ actor: "master", grants: ALL_GRANTS, ops: [{ kind: "create", type: "utterance", data: { role: "os", text } }] });
       } catch (e) {
@@ -482,6 +484,20 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
       broadcast({ type: "reply", text, noNotice: true });
       broadcast({ type: "tasks" });
       logActivity("task", kind === "result" ? `${task.title}: ${title}` : text);
+      if (kind === "reminder") {
+        // Its own switch, and on time: the owner chose that time, so quiet hours and the gap do not hold it.
+        notifyOwner({
+          source: "os:reminders",
+          os: true,
+          timed: true,
+          tag: "task-" + task.id,
+          perHour: 60,
+          perDay: 300,
+          title: tx("remind.push.title"),
+          body: title,
+        });
+        return;
+      }
       notifyOwner({
         source: "os:tasks",
         os: true,
@@ -524,6 +540,9 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
       taskSweeping = false;
     }
   });
+  // Reminders are told by their own job, so a slow web lookup of a task above never makes one late. Half the
+  // tick as its interval: it runs on every tick (a job is skipped when the timer comes a few ms early).
+  scheduler.register("reminders", 30 * 1000, () => tasks.remindDue());
   scheduler.register("notify-flush", 60 * 1000, () => flushHeld());
 
   // Owner uploads (single-shot and chunked) into the file store or an app's namespace: files/uploads.ts.

@@ -1,6 +1,7 @@
 // The state of the OS on THIS turn: what is installed and on screen, what is building or waiting, the
 // evidence for diagnosing, the files, and the conversation so far. Everything here can change between two calls.
 import type { FileRef, SectionContext } from "./context.ts";
+import { localStamp } from "../../master/tasks.mjs";
 
 // i18n-ok-begin: an English prompt for the model. The Vietnamese in it is example owner phrases (how the
 // owner asks for things, so the model recognises them) and sample app names — never text shown to the user.
@@ -19,6 +20,7 @@ export const state = ({
   designOpen,
   designs,
   region,
+  now,
 }: SectionContext): string[] => {
   // The data an app keeps: its types, with their declared fields when it declared them (edit_data names these).
   const dataText = (a: any) =>
@@ -56,7 +58,10 @@ export const state = ({
       : []),
     ...(diag.review ? ["", diag.review] : []),
   ].join("\n");
+  const watches = tasks.filter((k) => k.kind !== "reminder"),
+    reminders = tasks.filter((k) => k.kind === "reminder" && k.status !== "done");
   return [
+    `NOW on the OS's clock (every time you read or give — "tomorrow", "in 10 minutes", a reminder's "at" — is on this clock): ${now || "(not known — ask the owner for the date and time before you set a reminder)"}`,
     `Owner's region (from their settings; use it for money, dates, times and places unless they say otherwise): ${region || "(not known — ask when it matters)"}`,
     `Installed apps:`,
     list,
@@ -87,16 +92,25 @@ export const state = ({
     `for these — they finish on their own; to change or stop one use amend_build / cancel_build):`,
     building.length ? building.map((b) => `- ${b}`).join("\n") : "(none)",
     ``,
-    `RECURRING TASKS — instructions YOU run on a schedule for the owner (a web lookup each time; they are told`,
-    `only when the finding is worth it). "proposed" = waiting for the owner to approve the card:`,
-    tasks.length
-      ? tasks
+    `RECURRING TASKS AND REMINDERS. A task is an instruction YOU run on a schedule for the owner (a web lookup`,
+    `each time; they are told only when the finding is worth it); "proposed" = waiting for the owner to approve`,
+    `the card. A reminder is a text told to the owner at its time, as it is:`,
+    reminders.length
+      ? reminders
+          .map(
+            (k) =>
+              `- ${k.id} — reminder "${String(k.prompt || k.title).slice(0, 120)}"${k.nextRun ? ` at ${localStamp(Date.parse(k.nextRun))}` : ""}${k.every ? `, then every ${k.every}` : ""}: ${k.status}`,
+          )
+          .join("\n")
+      : "(no reminders)",
+    watches.length
+      ? watches
           .map(
             (k) =>
               `- ${k.id} — "${k.title}" every ${k.every}: ${k.status}${k.last && k.last.ok && k.last.title ? ` · last: ${String(k.last.title).slice(0, 60)}` : ""}${k.last && k.last.ok === false ? " · last run failed" : ""}`,
           )
           .join("\n")
-      : "(none)",
+      : "(no tasks)",
     ``,
     `Builds that are FINISHED and only wait for the owner's approval (the approval card is in the chat; nothing`,
     `is installed until they sign it):`,

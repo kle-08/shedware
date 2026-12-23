@@ -21,6 +21,32 @@ instruction the master runs itself. Nothing is built.
 The owner sees and changes tasks in Settings → Recurring tasks (pause, resume, delete); the master can do
 the same on their word (`set_task`), and sees the list with each task's last finding.
 
+## Reminders
+
+"Remind me at 3 pm tomorrow to call the bank." "Every morning at 7, remind me to take the medicine." A
+reminder is a text and a time, kept in the same list as the tasks (`kind: "reminder"`). The master emits
+`remind {text, at, every?}`:
+
+- `at` is `YYYY-MM-DDTHH:MM` on the orchestrator's clock. The master is told that clock's time on every turn
+  (`NOW` in the state part of its prompt), so it can work out "tomorrow" or "in ten minutes".
+- `every` is optional: `30m`, `2h`, `1d`, `1w` … (5 minutes to a year). Days and weeks are counted on the
+  calendar, so a daily reminder stays at the same time of day when the clocks change.
+
+A reminder is **not proposed and not approved**: it is active as soon as the master emits it. Nothing is
+looked up and no model is called when its time comes, so it costs nothing and there is nothing to decide. A
+time that has already passed is refused, and the chat says so.
+
+Every minute `remindDue` tells the ones that are due: the text goes into the chat (kept), the notification
+box, and the owner's devices (source `os:reminders`, its own switch). It is sent **on time even in quiet hours
+and inside the gap**, because the owner chose that time; it does not let out what those hold. A reminder
+missed while the OS was off is said once, late; a repeating one then goes on from its next time.
+
+In Settings → Recurring tasks, reminders have their own group: pause, resume, delete. The master does the
+same with `set_task`. To move one it deletes it and sets a new one.
+
+Bounds: at most 50 waiting reminders (they do not use the ten task places); the last 20 already said are kept
+for the list.
+
 ## Bounds
 
 - interval 15 minutes to 7 days; at most 10 active tasks, 5 waiting proposals;
@@ -40,6 +66,8 @@ Settings → Notifications → "When to notify", or the master's `set_notify_tim
 - **quiet hours** `HH:MM–HH:MM` (orchestrator's local time, may wrap midnight): nothing is sent;
 - **gap**: at most one send per N minutes.
 Nothing is lost: everything still lands in the notification box, and what was held goes out as ONE
-notification once sending is allowed again (`flushHeld`, every minute). The owner's own test button is never held.
+notification once sending is allowed again (`flushHeld`, every minute). The owner's own test button is never
+held, and neither is a reminder (above).
 
-Tests: `tasks-test.mjs` (the life cycle, virtual clock), `push-source-test.mjs` (quiet hours, the gap).
+Tests: `tasks-test.mjs` (the life cycle of a task and of a reminder, virtual clock), `push-source-test.mjs`
+(quiet hours, the gap, a reminder sent through them), `master-tools-test.mjs` (the `remind` tool).

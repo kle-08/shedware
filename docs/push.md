@@ -41,7 +41,7 @@ asking for something already done.
 
 ## Who may notify
 
-Every source has one switch, shared by all devices: `os:chat`, `os:tasks`, `os:approval`, `os:failed`, and `app:<id>` for each app
+Every source has one switch, shared by all devices: `os:chat`, `os:tasks`, `os:reminders`, `os:approval`, `os:failed`, and `app:<id>` for each app
 that can notify while closed (`notify = true` and `schedule`). Off means nothing from that source is sent;
 the app keeps running and keeps its permission. The owner flips them in Settings → Notifications; the master
 can too (`set_notifications {source, on}` — only a source in the list it is shown). Stored in

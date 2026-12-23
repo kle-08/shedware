@@ -11,7 +11,17 @@ export type FileRef = { id: string; name: string; mime?: string; summary?: strin
 export type DesignRef = { id: string; name?: string; targetAppId?: string | null };
 export type NotifySource = { id: string; name: string; on: boolean };
 export type NotifyTiming = { quiet: { from: string; to: string } | null; gap: number } | null;
-export type TaskRef = { id: string; title: string; every: string; status: string; last?: { ok?: boolean; title?: string } | null };
+export type TaskRef = {
+  id: string;
+  title: string;
+  every: string;
+  status: string;
+  last?: { ok?: boolean; title?: string } | null;
+  /** "reminder" for a text told at a set time; absent for a task that looks something up. */
+  kind?: string;
+  prompt?: string;
+  nextRun?: string | null;
+};
 export type ConnectorRef = {
   id: string;
   kind: string;
@@ -53,6 +63,8 @@ export type MasterContext = {
   region: string;
   designOpen: string | null;
   designs: DesignRef[];
+  /** The time on the OS's clock, "2026-12-22T15:04, Tuesday", or "" when the caller did not give it. */
+  now: string;
   /** Appended near the end: web research findings, or the retry nudge. */
   extra: string;
 };
@@ -85,6 +97,7 @@ export const withDefaults = (input: Partial<MasterContext>): SectionContext => {
     region: "",
     designOpen: null,
     designs: [],
+    now: "",
     extra: "",
     ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)),
   };

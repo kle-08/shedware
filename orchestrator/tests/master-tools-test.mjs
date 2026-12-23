@@ -17,7 +17,7 @@ const ok = (c, m) => {
 };
 const names = TOOL_DEFS.map((d) => d.name);
 
-ok(names.length === 58 && new Set(names).size === 58, `58 tools, each defined once (${names.length})`);
+ok(names.length === 59 && new Set(names).size === 59, `59 tools, each defined once (${names.length})`);
 const GROUPS = ["core", "apps", "design", "builds", "files", "data", "widgets", "appearance", "services", "notify"];
 ok(
   TOOL_DEFS.every((d) => GROUPS.includes(d.group) && typeof d.validate === "function" && typeof d.doc === "function"),
@@ -31,7 +31,7 @@ const badDoc = TOOL_DEFS.filter((d) => {
 }).map((d) => d.name);
 ok(badDoc.length === 0, "every doc line documents its own tool" + (badDoc.length ? ": " + badDoc.join(", ") : ""));
 const lines = toolDocLines();
-ok(lines.length === 64, `64 documented forms (${lines.length})`);
+ok(lines.length === 65, `65 documented forms (${lines.length})`);
 ok(
   promptFor({ apps: [], openApp: null, message: "x", recent: [] }).includes(lines.join("\n")),
   "the prompt contains the registry's tool block, in registry order",
@@ -198,6 +198,79 @@ ok(
   const not = createDispatch({ makePicture: async () => ({ ok: false, error: "the provider refuses this account" }) });
   const failed = await not.dispatchAction(full);
   ok(failed.status === "failed" && /refuses/.test(failed.error), "make_picture: one that was not made says why");
+}
+
+// remind: a text told to the owner at a set time. Set at once, so only a whole, well-formed one passes.
+{
+  const ctx = validateContext({ apps: [], openApp: null });
+  const one = (a) => validateActions([{ tool: "remind", ...a }], ctx);
+  ok(
+    one({ text: "Gọi cho An", at: "tomorrow 3pm" }).length === 0 &&
+      one({ text: " ", at: "2027-03-01T15:00" }).length === 0 &&
+      one({ text: "x", at: "2027-03-01T15:00", every: "daily" }).length === 0 &&
+      one({ at: "2027-03-01T15:00" }).length === 0,
+    "remind: no words, a time in another shape, or a repeat in another shape is no action",
+  );
+  const once = one({ text: "  Gọi cho   An ", at: " 2027-03-01T15:00 ", every: "" })[0];
+  ok(once.text === "Gọi cho An" && once.at === "2027-03-01T15:00" && !("every" in once), "remind: one time, tidied");
+  ok(one({ text: "Uống thuốc", at: "2027-03-01T07:00", every: "1 d" })[0].every === "1d", "remind: a repeat is kept");
+  const run = async (answer) => {
+    const said = [],
+      sent = [],
+      logged = [];
+    const { dispatchAction } = createDispatch({
+      tasks: { remind: () => answer },
+      broadcast: (m) => (sent.push(m.type), m.text && said.push(m.text)),
+      logActivity: (kind, text) => logged.push(text),
+      tx: (k, v) => k + JSON.stringify(v || {}),
+    });
+    return { r: await dispatchAction(once), said, sent, logged };
+  };
+  const set = await run({ ok: true, task: { id: "t-1", title: "Gọi cho An", every: "" } });
+  ok(
+    set.r.status === "answer" && set.r.ok === true && set.sent.join() === "tasks" && /^remind\.set\{.*2027-03-01 15:00/.test(set.logged[0]),
+    "remind: set without a card; the list in Settings is told, the activity feed says when",
+  );
+  const late = await run({ ok: false, error: "that time has already passed" });
+  ok(
+    late.r.status === "noop" && /^remind\.failed.*passed/.test(late.said[0]),
+    "remind: one that cannot be kept is said in the chat, after the reply that promised it",
+  );
+}
+
+// the master is told the time, and reads its reminders with their times
+{
+  const u = masterPromptParts({
+    apps: [],
+    openApp: null,
+    message: "a",
+    recent: [],
+    now: "2027-03-01T09:00, Monday",
+    tasks: [
+      {
+        id: "t-9",
+        kind: "reminder",
+        title: "Gọi cho An",
+        prompt: "Gọi cho An",
+        every: "1w",
+        status: "active",
+        nextRun: "2027-03-02T23:00:00.000Z",
+      },
+      { id: "t-8", kind: "reminder", title: "old", prompt: "old", every: "", status: "done", nextRun: null },
+    ],
+  }).user;
+  ok(u.includes("NOW on the OS's clock") && u.includes("2027-03-01T09:00, Monday"), "the turn's state says what time it is");
+  ok(
+    /- t-9 — reminder "Gọi cho An" at 2027-03-\d\dT\d\d:00, then every 1w: active/.test(u) && !u.includes("t-8"),
+    "a waiting reminder is listed with its id, its time and its repeat; one already said is not",
+  );
+  ok(
+    validateActions(
+      [{ tool: "set_task", id: "t-9", action: "delete" }],
+      validateContext({ apps: [], openApp: null, tasks: [{ id: "t-9" }] }),
+    ).length === 1,
+    "set_task reaches a reminder by its id",
+  );
 }
 
 // draw_icons: picture icons for installed apps. Each entry is a paid request, so only real apps with words pass.
