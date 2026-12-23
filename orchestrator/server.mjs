@@ -538,12 +538,13 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   // Pictures that belong to an app, served to that app by name (docs/graphics.md): files/app-pictures.ts.
   const appPictures = createAppPictures({ mediaSecret, tx });
   // A build that passed gets the pictures its app asks for (build/pictures.ts).
-  ctx.makePictures = createPictureOrders({
+  const pictureOrders = createPictureOrders({
     maker: pictures,
     appPictures,
     shrink: (png, frames, rows) => shrinkPicture(png, frames, undefined, rows),
     shapeError: () => tx("picture.shape"),
-  }).fulfil;
+  });
+  ctx.makePictures = pictureOrders.fulfil;
 
   // The external-bucket capability (an app reaching the owner's own cloud bucket through the OS): integrations/bucket.ts.
   const { BUCKETS_REGISTRY, bucketContext, handleBucketOp } = createBucketAccess({ db, ctx, tx });
@@ -687,6 +688,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     addWidget,
     removeWidget,
     restoreWidgetsForApp,
+    drawIcon: pictureOrders.drawIcon,
     resizeWidget,
     moveWidget,
     TASK_RUN_USD,
@@ -776,6 +778,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     handleSetModels,
     handlePictureUrl: appPictures.handlePictureUrl,
     handlePicture: appPictures.handlePicture,
+    handleIconUrls: appPictures.handleIconUrls,
     handleGetPictures: pictures.handleGetPictures,
     handleSetPictures: pictures.handleSetPictures,
     handleGetPictureModels: pictures.handleGetPictureModels,

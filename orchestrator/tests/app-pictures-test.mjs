@@ -2,7 +2,7 @@
 // signed for that app and that picture. (Its app ids are its own: the test runner gives every test file the
 // same registry folder, and another test keeping a picture under the same app and name made this one flaky.)
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
-import { createAppPictures, isPictureName, PICTURE_BYTES_MAX } from "../files/app-pictures.ts";
+import { APP_ICON_PICTURE, createAppPictures, isPictureName, isReservedPictureName, PICTURE_BYTES_MAX } from "../files/app-pictures.ts";
 
 const results = [];
 const check = (name, cond, extra = "") => {
@@ -65,5 +65,26 @@ clock += 25 * 3600 * 1000;
 check("the address stops working after a day", pics.handlePicture("shelf-one", "knight-idle.png", q(u.url)).status === 403);
 
 const failed = results.filter((r) => !r).length;
+// An app's icon as a picture: one of its pictures, under the OS's own name, listed for the shell by app.
+{
+  check(
+    "the icon's name is a picture name the OS keeps for itself",
+    isPictureName(APP_ICON_PICTURE) && isReservedPictureName(APP_ICON_PICTURE) && !isReservedPictureName("knight"),
+  );
+  const before = pics.handleIconUrls().icons;
+  check("an app without a picture icon is not listed", !("icon-shelf" in before), JSON.stringify(Object.keys(before)));
+  pics.store("icon-shelf", "knight", PNG);
+  check("…also when it has other pictures", !("icon-shelf" in pics.handleIconUrls().icons));
+  pics.store("icon-shelf", APP_ICON_PICTURE, PNG);
+  const url = pics.handleIconUrls().icons["icon-shelf"];
+  check(
+    "an app with one is listed with an address",
+    typeof url === "string" && url.startsWith(`/app-picture/icon-shelf/${APP_ICON_PICTURE}.png?`),
+    url,
+  );
+  const got = pics.handlePicture("icon-shelf", fileOf(url), q(url));
+  check("…and that address serves the picture", got.status === 200 && got.bytes.equals(PNG), String(got.status));
+}
+
 console.log(`\n${results.length - failed}/${results.length} checks passed`);
 process.exit(failed ? 1 : 0);

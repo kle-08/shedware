@@ -52,6 +52,7 @@ const PROMPT_ORDER = [
   "improve_app",
   "review_app",
   "rename_app",
+  "draw_icons",
   "delete_app",
   "restore_app",
   "revert_app",

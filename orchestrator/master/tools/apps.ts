@@ -50,6 +50,27 @@ const improveAppOrReviewApp: Validate = (a, { openApp, known }) => {
   return actions;
 };
 
+/** At most this many icons in one action: each is a paid request to the image model. */
+export const DRAW_ICONS_MAX = 24;
+// Picture icons for apps that are installed (build/pictures.ts drawIcon). One entry per app: the app and what
+// its icon shows. An entry whose app is not installed, or that has no words, is dropped.
+const drawIcons: Validate = (a, { known }) => {
+  const list = Array.isArray(a.icons) ? a.icons : a.app_id ? [{ app_id: a.app_id, shows: a.shows }] : [];
+  const seen = new Set<string>();
+  const icons: Array<{ app_id: string; shows: string }> = [];
+  for (const it of list) {
+    const id = it && typeof it.app_id === "string" ? it.app_id : "";
+    const shows = it && typeof it.shows === "string" ? it.shows.trim().slice(0, 300) : "";
+    if (!id || !known.has(id) || !shows || seen.has(id)) continue;
+    seen.add(id);
+    icons.push({ app_id: id, shows });
+    if (icons.length >= DRAW_ICONS_MAX) break;
+  }
+  if (!icons.length) return [];
+  const style = typeof a.style === "string" ? a.style.trim().slice(0, 300) : "";
+  return [{ tool: "draw_icons", icons, ...(style ? { style } : {}) }];
+};
+
 const renameApp: Validate = (a, { openApp, known }) => {
   const actions: Action[] = [];
   const id = targetApp(a, openApp, known);
@@ -110,6 +131,14 @@ export const appsTools: ToolDef[] = [
     group: "apps",
     doc: () => [`  {"tool":"review_app","app_id":"<an installed app id>"}   // screenshot + critique, no change`],
     validate: improveAppOrReviewApp,
+  },
+  {
+    name: "draw_icons",
+    group: "apps",
+    doc: () => [
+      `  {"tool":"draw_icons","style":"<ONE sentence of art style, the same for every icon>","icons":[{"app_id":"<an installed app id>","shows":"<what that app's icon shows, in a few words>"}, …]}   // PICTURE icons for installed apps, drawn by the image model: each is paid from the owner's monthly picture budget. No build.`,
+    ],
+    validate: drawIcons,
   },
   {
     name: "rename_app",

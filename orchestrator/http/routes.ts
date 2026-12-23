@@ -75,6 +75,7 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   handleSetModels: ReturnType<typeof createModelSettings>["handleSetModels"];
   handlePictureUrl: ReturnType<typeof createAppPictures>["handlePictureUrl"];
   handlePicture: ReturnType<typeof createAppPictures>["handlePicture"];
+  handleIconUrls: ReturnType<typeof createAppPictures>["handleIconUrls"];
   handleGetPictures: ReturnType<typeof createPictureMaker>["handleGetPictures"];
   handleSetPictures: ReturnType<typeof createPictureMaker>["handleSetPictures"];
   handleGetPictureModels: ReturnType<typeof createPictureMaker>["handleGetPictureModels"];
@@ -239,6 +240,7 @@ export const createHttpServer = ({
   handleSetModels,
   handlePictureUrl,
   handlePicture,
+  handleIconUrls,
   handleGetPictures,
   handleSetPictures,
   handleGetPictureModels,
@@ -374,6 +376,8 @@ export const createHttpServer = ({
     "POST /app-media-url": async ({ body, send }) => send(200, handleAppMediaUrl(await body())),
     // The address of one of an app's own pictures (files/app-pictures.ts).
     "POST /app-picture-url": async ({ body, send }) => send(200, handlePictureUrl(await body())),
+    // The picture icons of the installed apps, for the shell's app list (files/app-pictures.ts).
+    "POST /app-icon-urls": async ({ send }) => send(200, handleIconUrls()),
     // Delete an owner file: device-signed (destructive). Archives the `file` entity + removes the R2 blob.
     "POST /file/delete": async ({ body, send }) => {
       const b = await body();

@@ -106,6 +106,15 @@ For anything that should be DRAWN (a character, an item, a scene), do not type S
   width:400%;animation:spr .8s steps(4) infinite} @keyframes spr{to{transform:translateX(-100%)}}`.
 - Give the animated node a key (`k`): a movement goes on across redraws. To replay a one-shot, change the key.
 
+
+**The app's icon as a picture (only when asked for).** Every app has the line icon you put in `manifest.toml`
+(`icon = "<svg …>"`); always write it. When the OWNER'S STANDING PREFERENCES (or this request) say that app
+icons are pictures, ALSO ask for one: add `"icon": {"shows": "<what the icon shows, in a few words>"}` to
+`pictures.json`, beside `"pictures"` (a file with only `"icon"` and `"style"` is fine). Take `"style"` from
+the owner's words about icons when the file has no pictures of its own. `shows` is the app's subject (a paper
+lantern, a steaming bowl), never its name as text. The OS draws it within the owner's picture budget and lays
+it over the line icon; without budget the line icon stays. Do not ask for a picture icon otherwise.
+
 ## Interaction test (`flows.json`) — the build is GATED on it
 Replayed in a REAL browser (Playwright). Shape: `{"flows":[{"name":"..","steps":[...]}]}`.
 Step matching (EXACT semantics — write flows that pass):

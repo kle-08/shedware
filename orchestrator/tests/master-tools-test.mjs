@@ -17,7 +17,7 @@ const ok = (c, m) => {
 };
 const names = TOOL_DEFS.map((d) => d.name);
 
-ok(names.length === 56 && new Set(names).size === 56, `56 tools, each defined once (${names.length})`);
+ok(names.length === 57 && new Set(names).size === 57, `57 tools, each defined once (${names.length})`);
 const GROUPS = ["core", "apps", "design", "builds", "files", "data", "widgets", "appearance", "services", "notify"];
 ok(
   TOOL_DEFS.every((d) => GROUPS.includes(d.group) && typeof d.validate === "function" && typeof d.doc === "function"),
@@ -31,7 +31,7 @@ const badDoc = TOOL_DEFS.filter((d) => {
 }).map((d) => d.name);
 ok(badDoc.length === 0, "every doc line documents its own tool" + (badDoc.length ? ": " + badDoc.join(", ") : ""));
 const lines = toolDocLines();
-ok(lines.length === 62, `62 documented forms (${lines.length})`);
+ok(lines.length === 63, `63 documented forms (${lines.length})`);
 ok(
   promptFor({ apps: [], openApp: null, message: "x", recent: [] }).includes(lines.join("\n")),
   "the prompt contains the registry's tool block, in registry order",
@@ -172,6 +172,84 @@ ok(
   ok(
     bg({ image: "ent_01ABC" })[0].value === "image:ent_01ABC" && bg({ image: "../../x" }).length === 0,
     "set_background: an image is a file id",
+  );
+}
+
+// draw_icons: picture icons for installed apps. Each entry is a paid request, so only real apps with words pass.
+{
+  const ctx = validateContext({ apps: [{ id: "ghi-chu" }, { id: "bep-nha" }], openApp: null });
+  const d = validateActions(
+    [
+      {
+        tool: "draw_icons",
+        style: "flat, pastel",
+        icons: [
+          { app_id: "ghi-chu", shows: "a notebook" },
+          { app_id: "no-such-app", shows: "x" },
+          { app_id: "bep-nha", shows: " " },
+          { app_id: "ghi-chu", shows: "listed twice" },
+        ],
+      },
+    ],
+    ctx,
+  );
+  ok(
+    d.length === 1 && d[0].style === "flat, pastel" && JSON.stringify(d[0].icons) === '[{"app_id":"ghi-chu","shows":"a notebook"}]',
+    "draw_icons: only installed apps with words, each once",
+  );
+  ok(
+    validateActions([{ tool: "draw_icons", icons: [{ app_id: "no-such-app", shows: "x" }] }], ctx).length === 0,
+    "draw_icons: nothing left to draw is no action",
+  );
+  const many = validateActions(
+    [{ tool: "draw_icons", icons: Array.from({ length: 40 }, () => ({ app_id: "ghi-chu", shows: "a notebook" })) }],
+    ctx,
+  );
+  ok(many.length === 1 && many[0].icons.length === 1, "draw_icons: the same app forty times is one icon");
+
+  // Dispatched: it runs after the turn, one icon after the other, and says the outcome in the chat.
+  const run = async (answers) => {
+    const asked = [],
+      said = [],
+      sent = [];
+    const { dispatchAction } = createDispatch({
+      drawIcon: async (id, shows, style) => (asked.push(`${id}|${shows}|${style}`), answers[asked.length - 1]),
+      sayDone: (text) => said.push(text),
+      broadcast: (m) => sent.push(m.type),
+      logActivity: () => {},
+      tx: (k, v) => k + JSON.stringify(v || {}),
+    });
+    const r = await dispatchAction({
+      tool: "draw_icons",
+      style: "flat",
+      icons: [
+        { app_id: "a", shows: "one" },
+        { app_id: "b", shows: "two" },
+        { app_id: "c", shows: "three" },
+      ],
+    });
+    for (let i = 0; i < 50 && !said.length; i++) await new Promise((res) => setTimeout(res, 10));
+    return { r, asked, said, sent };
+  };
+  const all = await run([
+    { ok: true, usd: 0.03 },
+    { ok: true, usd: 0.03 },
+    { ok: true, usd: 0.03 },
+  ]);
+  ok(
+    all.r.status === "started" &&
+      all.asked.join() === "a|one|flat,b|two|flat,c|three|flat" &&
+      /^icons\.drawn.*"n":3.*"usd":"0\.09"/.test(all.said[0]) &&
+      all.sent.filter((t) => t === "registry").length === 3,
+    "draw_icons: every icon is drawn with the one style, the shell is told after each, and the total is said",
+  );
+  const broke = await run([
+    { ok: true, usd: 0.03 },
+    { ok: false, error: "the month's budget is used up", stops: true },
+  ]);
+  ok(
+    broke.asked.length === 2 && /^icons\.partial.*"n":1.*"left":2.*budget/.test(broke.said[0]),
+    "draw_icons: when the budget ends, the rest is not asked for, and the owner is told how many were left and why",
   );
 }
 
