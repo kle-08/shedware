@@ -811,11 +811,11 @@ export const process_ = async (ctx, request, builderIn, { onProgress } = {}) => 
   // A NEW app gets one design round inside the build, on its preview, before anyone is asked to approve it.
   // A change to an app does not: it does what was asked and leaves the rest of the app alone.
   const design = shouldVisionReview(spec, builder !== mockBuilder && !isImport(builder)) && ctx.designReview ? ctx.designReview : null;
-  // The pictures the app asks for (its pictures.json), inside the owner's budget, kept for the app
+  // The pictures the app asks for (its pictures.json), kept for the app
   // (build/pictures.ts). The build calls this once it has something that runs, in every round; a picture is
   // made at most ONCE per build, whatever the agent does to its words in a repair round.
   const madeNow = new Set();
-  const outcome = { made: [], kept: [], failed: [], usd: 0 };
+  const outcome = { made: [], kept: [], failed: [] };
   const makePictures = ctx.makePictures
     ? async (bundleDir) => {
         const r = await ctx.makePictures(spec.id, bundleDir, (p) => onProgress && onProgress({ phase: t("phase.picture", p) }), madeNow);
@@ -824,7 +824,6 @@ export const process_ = async (ctx, request, builderIn, { onProgress } = {}) => 
           madeNow.add(name);
           if (!outcome.made.includes(name)) outcome.made.push(name);
         }
-        outcome.usd = Math.round((outcome.usd + r.usd) * 10000) / 10000;
         outcome.kept = r.kept.filter((name) => !madeNow.has(name));
         outcome.failed = r.failed.filter((f) => !madeNow.has(f.name)); // the latest round's word on what is missing
         return outcome;

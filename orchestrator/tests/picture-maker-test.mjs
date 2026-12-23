@@ -1,5 +1,5 @@
-// The picture maker (integrations/picture-maker.ts): a key from the vault, a ledger, and a monthly budget
-// that is checked BEFORE anything is sent. The image model is a stand-in here: nothing is sent or paid.
+// The picture maker (integrations/picture-maker.ts): a key from the vault, a ledger of what was made, and no
+// price or budget of its own. The image model is a stand-in here: nothing is sent or paid.
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -78,7 +78,7 @@ setVault({ [PICTURE_KEY_NAMES[0]]: SECRET });
   const body = JSON.parse(calls[0].init.body);
   check(
     "a picture comes back as bytes",
-    r.ok === true && Buffer.compare(r.png, PNG) === 0 && r.usd === 0.0336,
+    r.ok === true && Buffer.compare(r.png, PNG) === 0 && !("usd" in r),
     JSON.stringify({ ...r, png: undefined }),
   );
   check(
@@ -95,59 +95,35 @@ setVault({ [PICTURE_KEY_NAMES[0]]: SECRET });
   );
   const rows = ledger();
   check(
-    "the paid request is in the ledger, with who it was for",
-    rows.length === 1 && rows[0].usd === 0.0336 && rows[0].app === "game" && rows[0].month === "2026-12",
+    "the request is in the ledger, with who it was for and which model, and no price",
+    rows.length === 1 && rows[0].app === "game" && typeof rows[0].model === "string" && !("usd" in rows[0]),
     JSON.stringify(rows),
   );
   check("the key is in no ledger line and no activity line", !JSON.stringify(rows).includes(SECRET) && !logged.join("|").includes(SECRET));
+  const shown = m.handleGetPictures();
   check(
-    "Settings sees what the month took",
-    m.handleGetPictures().spentUsd === 0.0336 && m.handleGetPictures().budgetUsd === 5 && m.handleGetPictures().keySet === true,
+    "the owner is shown the model and that a key is there, and no price, spend or budget",
+    shown.keySet === true && typeof shown.model === "string" && !["spentUsd", "budgetUsd", "priceUsd", "month"].some((k) => k in shown),
+    JSON.stringify(shown),
   );
   check("what Settings is given holds no key", !JSON.stringify(m.handleGetPictures()).includes(SECRET));
 }
 
-// The budget: checked before sending.
+// No budget: the OS keeps no count and stops nothing (it did until 2026-12-22, on an estimate that was off).
 {
   const { m, calls } = maker();
+  const many = await Promise.all(Array.from({ length: 12 }, (_, i) => m.make({ prompt: "picture " + i })));
+  check("a dozen pictures at once are all asked for: nothing is counted against a limit", many.every((r) => r.ok) && calls.length === 12);
   check(
-    "a budget must be a number in range",
-    m.handleSetPictures({ budgetUsd: "a lot" }).ok === false &&
-      m.handleSetPictures({ budgetUsd: -1 }).ok === false &&
-      m.handleSetPictures({ budgetUsd: 5000 }).ok === false,
+    "a budget sent by an old page changes nothing and is not kept",
+    m.handleSetPictures({ budgetUsd: 0 }).ok === true &&
+      !readFileSync(paths.registry("settings.json"), "utf8").includes("pictureBudgetUsd"),
   );
-  check(
-    "the owner's budget is kept",
-    m.handleSetPictures({ budgetUsd: "0.05" }).budgetUsd === 0.05 &&
-      readFileSync(paths.registry("settings.json"), "utf8").includes("pictureBudgetUsd"),
-  );
-  const r = await m.make({ prompt: "one more" });
-  check(
-    "a picture that would pass the budget is refused before anything is sent",
-    r.ok === false && r.reason === "budget" && calls.length === 0 && /0\.03 of 0\.05/.test(r.error),
-    JSON.stringify(r),
-  );
-  check("room() says the same without asking the model", m.room(1).ok === false && m.room(1).reason === "budget");
-  m.handleSetPictures({ budgetUsd: 0 });
-  const off = await m.make({ prompt: "x" });
-  check("a budget of 0 turns the picture maker off", off.ok === false && off.reason === "off" && calls.length === 0);
-  m.handleSetPictures({ budgetUsd: 5 });
+  const after = await m.make({ prompt: "still made" });
+  check("…and the picture maker is not turned off by it", after.ok === true);
 }
 
-// Two requests at once must not both fit in the last few cents.
-{
-  const { m } = maker();
-  m.handleSetPictures({ budgetUsd: 0.08 }); // 0.0336 spent: room for exactly one more
-  const both = await Promise.all([m.make({ prompt: "a" }), m.make({ prompt: "b" })]);
-  check(
-    "of two requests at once only the one that fits is sent",
-    both.filter((r) => r.ok).length === 1 && both.filter((r) => !r.ok)[0].reason === "budget",
-    JSON.stringify(both.map((r) => r.ok || r.reason)),
-  );
-  m.handleSetPictures({ budgetUsd: 5 });
-}
-
-// Failures are not paid for.
+// Failures are not in the ledger.
 {
   const before = ledger().length;
   const refused = maker(() => answer({ error: { message: "prompt was blocked" } }, 400));
@@ -159,11 +135,11 @@ setVault({ [PICTURE_KEY_NAMES[0]]: SECRET });
   });
   const r3 = await broken.m.make({ prompt: "x" });
   check(
-    "a refusal says why and is not paid for",
+    "a refusal says why and is not in the ledger",
     r1.ok === false && /prompt was blocked/.test(r1.error) && ledger().length === before,
     JSON.stringify(r1),
   );
-  check("an answer with no picture is not paid for", r2.ok === false && r2.reason === "failed" && ledger().length === before);
+  check("an answer with no picture is not in the ledger", r2.ok === false && r2.reason === "failed" && ledger().length === before);
   check("a broken connection does not throw", r3.ok === false && /socket hang up/.test(r3.error));
   check("no failure text holds the key", ![r1, r2, r3].some((r) => JSON.stringify(r).includes(SECRET)));
   const noCredit = maker(() => answer({ error: { message: "Your prepayment credits are depleted." } }, 402));
@@ -172,15 +148,6 @@ setVault({ [PICTURE_KEY_NAMES[0]]: SECRET });
     "an account the provider refuses (no credit left) is told apart from one refused picture",
     r4.ok === false && r4.reason === "blocked" && /credits are depleted/.test(r4.error) && r1.reason === "failed",
     JSON.stringify(r4),
-  );
-}
-
-// A new month starts at zero.
-{
-  const january = maker(undefined, () => new Date(2027, 0, 2, 9));
-  check(
-    "a new month starts from nothing spent",
-    january.m.handleGetPictures().spentUsd === 0 && january.m.handleGetPictures().month === "2027-01",
   );
 }
 
@@ -223,11 +190,10 @@ setVault({ [PICTURE_KEY_NAMES[0]]: SECRET });
       calls[0].init.headers.authorization === "Bearer sk-test-openai-do-not-leak",
     JSON.stringify(sent),
   );
-  // 196 out at $30/M + 80 text at $5/M + 1024 image at $8/M = 0.00588 + 0.0004 + 0.008192
   check(
-    "the ledger holds what the answer's tokens cost, not an estimate",
-    Math.abs(r.usd - 0.01447) < 0.00001 && ledger().at(-1).usd === r.usd && ledger().at(-1).provider === "openai",
-    String(r.usd),
+    "the ledger names the provider and the model, and no cost, although the answer reports tokens",
+    ledger().at(-1).provider === "openai" && typeof ledger().at(-1).model === "string" && !("usd" in ledger().at(-1)) && !("usd" in r),
+    JSON.stringify(ledger().at(-1)),
   );
   const withRef = await m.make({ prompt: "the knight again", refs: [PNG], app: "game" });
   check(

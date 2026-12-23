@@ -565,7 +565,7 @@ export const createHttpServer = ({
     },
     "GET /settings/models": async ({ send }) => send(200, handleGetModels()),
     "POST /settings/models": async ({ body, send }) => send(200, handleSetModels(await body())),
-    // The picture maker's monthly budget and what this month took (docs/graphics.md). Never the key.
+    // The owner's choice of image model, and which providers have a key (docs/graphics.md). Never the key.
     "GET /settings/pictures": async ({ send }) => send(200, handleGetPictures()),
     "POST /settings/pictures": async ({ body, send }) => send(200, handleSetPictures(await body())),
     // The image models the chosen provider's account offers (asked from the provider with the vault's key).

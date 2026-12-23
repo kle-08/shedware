@@ -1,6 +1,6 @@
 // The pictures a build asks for (docs/graphics.md, step 3). The build agent cannot make a picture: it holds no
 // key (it does have the network). It writes a short list, `pictures.json`, beside the app's source; after the build has
-// passed its checks the OS makes the pictures with the picture maker, inside the owner's budget, and keeps them
+// passed its checks the OS makes the pictures with the picture maker and keeps them
 // for the app (files/app-pictures.ts). The app shows one by its name.
 //
 //   { "style": "one sentence used for every picture",
@@ -49,7 +49,6 @@ export type PicturesOutcome = {
   kept: string[];
   /** Not made, with the reason the owner is told. */
   failed: Array<{ name: string; error: string }>;
-  usd: number;
 };
 
 /** What is added to an icon's words: it is shown very small, on the OS's own tile, in a dark and a light look. */
@@ -216,7 +215,7 @@ export const createPictureOrders = ({
     style: string,
     o: PictureOrder,
     known: Record<string, unknown>,
-  ): Promise<{ ok: true; usd: number } | { ok: false; error: string; stops?: boolean }> => {
+  ): Promise<{ ok: true } | { ok: false; error: string; stops?: boolean }> => {
     const from = refOf(o);
     const ref = from ? appPictures.read(appId, from) : null;
     const layout = maker.layout ? maker.layout(o.frames) : { aspect: `${o.frames}:1`, rows: 1 };
@@ -235,12 +234,12 @@ export const createPictureOrders = ({
     if (!kept.ok) return { ok: false, error: kept.error };
     known[o.name] = o.take || 1;
     writeJsonAtomic(ordersFile(appId), known);
-    return { ok: true, usd: r.usd };
+    return { ok: true };
   };
 
   /**
    * Draw the picture icon of an app that is installed, without building it: one request to the picture maker,
-   * inside the owner's budget. An icon that is there is drawn again (the owner asked for it).
+   * An icon that is there is drawn again (the owner asked for it).
    * @param appId the app
    * @param shows what the icon shows, in words
    * @param style one sentence of art style, the same for every icon drawn together
@@ -249,7 +248,7 @@ export const createPictureOrders = ({
     appId: string,
     shows: string,
     style = "",
-  ): Promise<{ ok: true; usd: number } | { ok: false; error: string; stops?: boolean }> => {
+  ): Promise<{ ok: true } | { ok: false; error: string; stops?: boolean }> => {
     if (typeof shows !== "string" || !shows.trim()) return { ok: false, error: "the icon needs words for what it shows" };
     const known: Record<string, unknown> = readJsonOr(ordersFile(appId), {});
     const take = appPictures.read(appId, APP_ICON_PICTURE) ? takeKept(known[APP_ICON_PICTURE]) + 1 : 1;
@@ -280,7 +279,7 @@ export const createPictureOrders = ({
   ): Promise<PicturesOutcome | null> => {
     const list = readPictureList(dir);
     if (!list) return null;
-    const out: PicturesOutcome = { made: [], kept: [], failed: [], usd: 0 };
+    const out: PicturesOutcome = { made: [], kept: [], failed: [] };
     if ("error" in list) {
       out.failed.push({ name: "pictures.json", error: list.error });
       return out;
@@ -296,11 +295,11 @@ export const createPictureOrders = ({
     let stopped = "";
     let n = 0;
     /** One picture: what became of it. */
-    const makeOne = async (o: PictureOrder): Promise<{ ok: true; usd: number } | { ok: false; error: string }> => {
+    const makeOne = async (o: PictureOrder): Promise<{ ok: true } | { ok: false; error: string }> => {
       if (stopped) return { ok: false, error: stopped };
       onProgress({ name: o.name, n: ++n, total: todo.length });
       const r = await makeAndKeep(appId, list.style, o, known);
-      // No budget, no key, switched off, or the provider refusing every request: the next one would be
+      // No key, or the provider refusing every request: the next one would be
       // refused the same way.
       if (!r.ok && r.stops) stopped = r.error;
       return r;
@@ -318,10 +317,8 @@ export const createPictureOrders = ({
     }
     for (const o of todo) {
       const r = results.get(o.name);
-      if (r?.ok) {
-        out.made.push(o.name);
-        out.usd = Math.round((out.usd + r.usd) * 10000) / 10000;
-      } else out.failed.push({ name: o.name, error: r?.error || stopped || "not made" });
+      if (r?.ok) out.made.push(o.name);
+      else out.failed.push({ name: o.name, error: r?.error || stopped || "not made" });
     }
     return out;
   };

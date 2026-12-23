@@ -194,7 +194,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
 
   // Which models the master and the build agent use, set from Settings: config/model-settings.ts.
   const { handleGetModels, handleSetModels } = createModelSettings({ logActivity, tx });
-  // The picture maker: an image model behind a monthly budget the owner sets in Settings (docs/graphics.md).
+  // The picture maker: an image model the owner chooses, asked with a key from the vault (docs/graphics.md).
   const pictures = createPictureMaker({ tx, logActivity });
 
   // Deterministic scheduler (kernel). Backup is a FIXED job — it fires on its own

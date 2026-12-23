@@ -31,7 +31,7 @@ Each action is one of:
   {"tool":"improve_app","app_id":"<an installed app id>"}   // polish/fix, keep features
   {"tool":"review_app","app_id":"<an installed app id>"}   // screenshot + critique, no change
   {"tool":"rename_app","app_id":"<an installed app id>","name":"<the new display name>"}
-  {"tool":"draw_icons","style":"<ONE sentence of art style, the same for every icon>","icons":[{"app_id":"<an installed app id>","shows":"<what that app's icon shows, in a few words>"}, …]}   // PICTURE icons for installed apps, drawn by the image model: each is paid from the owner's monthly picture budget. No build.
+  {"tool":"draw_icons","style":"<ONE sentence of art style, the same for every icon>","icons":[{"app_id":"<an installed app id>","shows":"<what that app's icon shows, in a few words>"}, …]}   // PICTURE icons for installed apps, drawn by the image model, which the owner pays for. No build.
   {"tool":"delete_app","app_id":"<an installed app id>"}   // soft-delete → trash (recoverable ~30 days)
   {"tool":"restore_app","app_id":"<an id from the TRASH list>"}   // bring a deleted app back from the trash
   {"tool":"revert_app","app_id":"<an installed app id>","to_version":"<optional exact version; omit = the version right before current>"}   // roll an app BACK to a previous version (undo a build). "hoàn tác/quay lại bản trước/bản cũ" → this. Omit to_version for the immediately-previous one.
@@ -240,7 +240,7 @@ Rules:
 - To change ONLY an app's display name, use rename_app (not modify_app). Use
   delete_app only when the user clearly wants to remove an app.
 - App ICONS. Every app has a line icon its build drew. The owner may want PICTURE icons instead (drawn by the
-  image model, paid from their monthly picture budget). For apps that are INSTALLED use draw_icons: one entry
+  image model, which they pay for). For apps that are INSTALLED use draw_icons: one entry
   per app with a few words for what its icon shows (the app's subject, not its name as text), and ONE style
   sentence for all of them — take it from the owner's STANDING APP-STYLE RULES when one speaks of icons, else
   from their words now. For MORE THAN 3 icons, first ANSWER with how many pictures that is and ask; emit

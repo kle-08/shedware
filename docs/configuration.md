@@ -84,12 +84,7 @@ Single files and folders inside the registry can also be moved one by one (used 
 | `PAI_FILE_PROCESS_MS` | 180000 (3 min) | Longest a generated file-processing script may run. |
 | `PAI_EXPORT_MS` | 60000 (1 min) | Longest a PDF export render may take. |
 | `PAI_IMAGE_MODEL` | `gemini-nano-banana-3` | Image model the picture maker asks (docs/graphics.md). |
-| `PAI_IMAGE_BUDGET_USD` | `5` | What the picture maker may spend in a month, in USD, until the owner sets a budget in Settings. 0 = off. |
-| `PAI_IMAGE_USD` | `0.0336` | What one Gemini picture is taken to cost, in USD, for the ledger and the budget. |
 | `PAI_OPENAI_IMAGE_MODEL` | `gpt-image-2.5-flare` | OpenAI image model asked when the owner chose OpenAI for pictures and no model of their own. |
-| `PAI_OPENAI_IMAGE_OUT_USD` | `30` | OpenAI pictures: USD per million image tokens out, for the ledger. |
-| `PAI_OPENAI_IMAGE_TEXT_USD` | `5` | OpenAI pictures: USD per million text tokens in, for the ledger. |
-| `PAI_OPENAI_IMAGE_IN_USD` | `8` | OpenAI pictures: USD per million image tokens in (a reference picture), for the ledger. |
 | `PAI_NIGHTLY_HOUR` | `3` | Local hour of the nightly improvement pass. 0 = midnight. |
 | `PAI_NIGHTLY_MAX` | `2` | Apps the nightly pass may improve. 0 = none. |
 | `PAI_DISTILL_HOUR` | `4` | Local hour of the nightly memory distillation. 0 = midnight. |

@@ -1,7 +1,7 @@
 # Graphics for apps: pictures an app did not draw in code
 
 Status (2026-12-18): a trial outside the OS was run and its result is below. Built in the OS: step 1, the
-picture maker with its budget; step 2, pictures that belong to an app; step 3, a build asking for pictures;
+picture maker; step 2, pictures that belong to an app; step 3, a build asking for pictures;
 and the fix that lets a movement go on across a redraw. The first real build ran on 2026-12-18 (below): the
 owner's game got twelve pictures and shows them. It also showed two faults, fixed the same day.
 
@@ -53,18 +53,20 @@ Three pieces, each small enough to land alone.
 
 1. **A picture maker the OS owns** — BUILT (`orchestrator/integrations/picture-maker.ts`,
    `tests/picture-maker-test.mjs`). One function, `make({prompt, refs, aspect, app, purpose})`: a PNG with a
-   transparent background, or a refusal with its reason (`off`, `no-key`, `budget`, `failed`, and `blocked` when the provider refuses the account).
+   transparent background, or a refusal with its reason (`no-key`, `failed`, and `blocked` when the provider refuses the account).
    - The key is read from the vault under `GEMINI` (also `GEMINI_API_KEY`, `gemini`); the owner enters it
      in Settings → Keys. It is sent in a header and appears in no log, ledger line or answer.
-   - Every request that returned a picture is one line of `registry/picture-ledger.jsonl` (time, month,
-     USD, model, app, purpose). A refusal or an answer without a picture is not counted.
-   - The budget is per calendar month of the machine's clock, in USD: 5 until the owner changes it in
-     Settings → Configuration → Pictures (`GET`/`POST /settings/pictures`, kept in
-     `registry/settings.json`); 0 turns the picture maker off. A request that would pass it is refused
-     before anything is sent, and requests under way count, so two at once cannot both take the last cents.
-   - `PAI_IMAGE_MODEL`, `PAI_IMAGE_USD` (what one picture is taken to cost) and `PAI_IMAGE_BUDGET_USD` (the
-     budget before the owner sets one) are in `docs/configuration.md`. The cost is the configured figure,
-     not one read from the provider's answer.
+   - Every request that returned a picture is one line of `registry/picture-ledger.jsonl` (time, provider,
+     model, app, purpose). A refusal or an answer without a picture is not written.
+   - **No price and no budget** (since 2026-12-22, the owner's decision). Until then the OS took a figure per
+     picture (a configured one for Gemini, an estimate and then the answer's tokens for OpenAI), summed it
+     per month and refused a request that would pass a monthly limit (5 USD by default, set in Settings).
+     The figures were off, a model the owner names by hand has no price the OS knows, and a limit counted
+     in wrong figures stopped pictures at the wrong time. What pictures cost is read at the provider; the
+     OS shows no price and no spend, and nothing but the provider's own limits stops a build that asks for
+     many pictures (64 per app at most, each made once: see below).
+   - `PAI_IMAGE_MODEL` and `PAI_OPENAI_IMAGE_MODEL` (the model asked until the owner names one) are in
+     `docs/configuration.md`.
    - It is called by a build that asks for pictures (piece 3, `orchestrator/build/pictures.ts`).
 2. **Pictures that belong to an app** — BUILT (`orchestrator/files/app-pictures.ts`,
    `tests/app-pictures-test.mjs`, browser checks in `host-web/e2e/view-app-test.mjs`).
@@ -104,11 +106,11 @@ Three pieces, each small enough to land alone.
      fix it.
    - The pictures are made as soon as the build compiles and has passed its static checks, BEFORE anything
      looks at the app in a browser, and at most once per build (see "The first real build"). Each is one request to the picture maker, so the
-     budget and the ledger apply. A picture the model refuses is reported and the others go on; when the
-     budget runs out (or there is no key) the rest is not asked for. The app is installed either way: a
+     ledger has a line for it. A picture the model refuses is reported and the others go on; when the
+     provider refuses the account (or there is no key) the rest is not asked for. The app is installed either way: a
      node whose picture is missing stays empty.
-   - What was made, what it cost and what could not be made is said in the chat, and is in the build's
-     result (`pictures: {made, kept, failed, usd}`).
+   - What was made and what could not be made is said in the chat, and is in the build's result
+     (`pictures: {made, kept, failed}`).
    - A picture that exists is KEPT, whatever a later build does to its entry. It is drawn again only when
      the entry says `"take": 2` (then 3…); `registry/<app>/pictures/orders.json` keeps the take of each.
      (At first a picture was drawn again whenever its words changed: see "The third real build".)
@@ -117,7 +119,7 @@ Three pieces, each small enough to land alone.
 4. **An app's icon as a picture** — BUILT (2026-12-22); no picture from the image model has been looked at.
    - Every app keeps the line icon of its manifest. A picture icon is an addition: one of the app's pictures,
      under the OS's own name `os-app-icon` (`files/app-pictures.ts` `APP_ICON_PICTURE`), so the same store,
-     signed address, budget and ledger apply. A build's own pictures may not use a name that starts with `os-`.
+     signed address and ledger apply. A build's own pictures may not use a name that starts with `os-`.
    - **Shown.** The shell asks once for the picture icons of all installed apps (`POST /app-icon-urls`) when
      it lists the apps. `appIconEl` (`host-web/js/launcher.js`) lays the picture over the line icon or the
      letter, on the icon's own tile, whose colour follows the look in use. A picture that does not load is
@@ -130,18 +132,18 @@ Three pieces, each small enough to land alone.
      agent followed it. JavaScript apps only (the others are not taught `pictures.json`).
    - **Drawn for an installed app.** The assistant's `draw_icons` action: one entry per app (the app, what its
      icon shows) and one style sentence for all. No build; it runs after the turn, one request after the
-     other, tells the shell after each, and says in the chat how many were drawn, what they cost, and how
-     many were not drawn and why. A refusal that would repeat (no budget, no key, switched off) ends the run.
+     other, tells the shell after each, and says in the chat how many were drawn, and how
+     many were not drawn and why. A refusal that would repeat (no key, the provider refusing the account) ends the run.
      At most 24 icons in one action. The assistant is told to say the count and ask first when there are more
-     than three; nothing enforces that, the budget is the limit.
-   - No budget, no key, or a refusal: no picture, and the app shows its line icon as before.
-   - Not built: a cost shown before the pictures are made; a look at the drawn icon before it is used; the
+     than three; nothing enforces that.
+   - No key, or a refusal: no picture, and the app shows its line icon as before.
+   - Not built: a look at the drawn icon before it is used; the
      owner removing one picture icon (drawing again replaces it; deleting the file by hand removes it).
 
 Choices made while building, the owner's to change:
 
 - The whole list is made in one go; the owner sees the pictures in the app, not one by one before.
-- A later change to the app may ask for more pictures without a separate approval, inside the budget.
+- A later change to the app may ask for more pictures without a separate approval.
 - The art style is one sentence per app, in its list. Nothing carries the owner's taste across apps.
 - Pictures are made before the browser checks and the approval, so a build that fails later, or an app
   the owner rejects, has already cost its pictures (they stay in `registry/<app>/pictures/`).
@@ -211,10 +213,9 @@ four-frame buff ring. The owner's word: good enough, better than expected.
 What differs from Gemini, and what the OS does about it:
 
 - **Price is by tokens**, not per picture: a low-quality square picture about 0.6 cent, a 3:1 sheet about
-  0.2 cent, a picture drawn from a reference about 1.4 cents (the reference is paid for as input). The
-  ledger holds the cost worked out from the tokens each answer reports (rates in `PAI_OPENAI_IMAGE_*_USD`;
-  they came from third-party pages, not from OpenAI's own price list). Before a picture is made the budget
-  check uses an estimate per quality.
+  0.2 cent, a picture drawn from a reference about 1.4 cents (the reference is paid for as input). Until
+  2026-12-22 the ledger held a cost worked out from the tokens each answer reports, at rates taken from
+  third-party pages; the OS no longer works out or keeps a cost.
 - **No picture wider than 3:1.** A row of four frames is asked at 3:1 (each frame taller than wide) and
   eight frames as two rows of four. Apps show a sheet as one row of square frames, so the scaler
   (`files/picture-shrink.ts`) cuts each frame out, fits it in a square standing on the bottom edge, and
@@ -224,8 +225,7 @@ What differs from Gemini, and what the OS does about it:
 - A picture drawn from another one goes to the "edits" route with the reference as a file.
 
 The owner chooses in Settings → Pictures → Image model: the provider, the model (the list is asked from the
-provider's account with the vault's key) and, for OpenAI, the quality. The monthly budget is one budget for
-both providers. Keys: `GEMINI` and `OPENAI` in the vault.
+provider's account with the vault's key) and, for OpenAI, the quality. Keys: `GEMINI` and `OPENAI` in the vault.
 
 Not tried: an attack sheet with a character (the hardest to keep consistent), eight frames in two rows with
 a real model, medium and high quality.

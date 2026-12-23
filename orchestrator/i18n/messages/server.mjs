@@ -21,25 +21,17 @@ export const MESSAGES = {
   "status.no_change": { vi: "không đổi gì (đã có sẵn)", en: "no change (already there)" },
 
   // ── settings ──
-  "picture.off": {
-    vi: "Trình tạo ảnh đang tắt (ngân sách là 0). Bật lại trong Cài đặt.",
-    en: "The picture maker is off (its budget is 0). Turn it on in Settings.",
-  },
   "picture.noKey": {
     vi: "Trình tạo ảnh chưa có khoá của mô hình ảnh. Thêm khoá GEMINI trong Cài đặt, mục khoá.",
     en: "The picture maker has no key for the image model. Add the GEMINI key in Settings, under keys.",
-  },
-  "picture.budget": {
-    vi: "Ngân sách tạo ảnh của tháng đã hết ({spent} trên {budget} USD). Tăng ngân sách trong Cài đặt nếu muốn tạo thêm.",
-    en: "This month's picture budget is used up ({spent} of {budget} USD). Raise it in Settings to make more.",
   },
   "say.repeated": {
     vi: 'Mình vừa nhận đúng tin này và đang làm rồi, nên không làm lần thứ hai. Nếu bạn muốn làm lại thật thì nói "làm lại".',
     en: 'I just got this same message and am already on it, so I am not doing it a second time. If you do want it again, say "do it again".',
   },
   "pictures.made": {
-    vi: "Đã tạo {count} ảnh cho {name} ({usd} USD): {list}.",
-    en: "Made {count} picture(s) for {name} ({usd} USD): {list}.",
+    vi: "Đã tạo {count} ảnh cho {name}: {list}.",
+    en: "Made {count} picture(s) for {name}: {list}.",
   },
   "pictures.notMade": { vi: "Chưa tạo được ảnh cho {name}: {list}.", en: "Could not make these pictures for {name}: {list}." },
   "picture.missing": { vi: 'App không có ảnh tên "{name}".', en: 'The app has no picture named "{name}".' },
@@ -59,12 +51,7 @@ export const MESSAGES = {
     en: "The picture quality must be low, medium or high.",
   },
   "picture.model.set.log": { vi: "Mô hình tạo ảnh: {provider} · {model}", en: "Image model: {provider} · {model}" },
-  "picture.made.log": { vi: "Tạo một ảnh cho {app} ({usd} USD)", en: "Made a picture for {app} ({usd} USD)" },
-  "picture.budget.invalid": {
-    vi: "Ngân sách phải là một số từ 0 đến {max} (USD).",
-    en: "The budget must be a number from 0 to {max} (USD).",
-  },
-  "picture.budget.set.log": { vi: "Ngân sách tạo ảnh: {budget} USD mỗi tháng", en: "Picture budget: {budget} USD a month" },
+  "picture.made.log": { vi: "Tạo một ảnh cho {app} ({model})", en: "Made a picture for {app} ({model})" },
   "err.model.invalid": { vi: "model không hợp lệ (sonnet/opus/haiku)", en: "invalid model (sonnet/opus/haiku)" },
 
   // ── backup / nightly improve / distill ──
@@ -350,10 +337,10 @@ export const MESSAGES = {
   "files.organize.done.log": { vi: "Dọn 📁: {grouped} tệp → {n} thư mục", en: "Tidied 📁: {grouped} file(s) → {n} folder(s)" },
   "app.renamed": { vi: "Đổi tên {id} → {name}", en: "Renamed {id} → {name}" },
   "icons.start": { vi: "Đang vẽ {n} icon ảnh", en: "Drawing {n} picture icon(s)" },
-  "icons.drawn": { vi: "Đã vẽ xong {n} icon ảnh, hết ${usd}.", en: "Drew {n} picture icon(s), for ${usd}." },
+  "icons.drawn": { vi: "Đã vẽ xong {n} icon ảnh.", en: "Drew {n} picture icon(s)." },
   "icons.partial": {
-    vi: "Vẽ được {n} icon ảnh (${usd}), còn {left} cái chưa vẽ: {why}. Các app đó vẫn dùng icon nét mảnh.",
-    en: "Drew {n} picture icon(s) (${usd}); {left} not drawn: {why}. Those apps keep their line icon.",
+    vi: "Vẽ được {n} icon ảnh, còn {left} cái chưa vẽ: {why}. Các app đó vẫn dùng icon nét mảnh.",
+    en: "Drew {n} picture icon(s); {left} not drawn: {why}. Those apps keep their line icon.",
   },
   "app.restored": { vi: "Khôi phục app: {name}{widgets}", en: "Restored app: {name}{widgets}" },
   "app.restored.widgets": { vi: " · đặt lại {n} widget", en: " · put back {n} widget(s)" },

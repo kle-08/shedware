@@ -85,7 +85,7 @@ HOW A pai:os JS APP WORKS (follow EXACTLY):
     • THE APP'S ICON AS A PICTURE — only when the owner's own rules for every app (at the end of this prompt, if there are any) or this request say app icons are pictures: keep the
       line icon in manifest.toml as always, and ALSO add "icon":{"shows":"<the app's subject in a few words, never its name as text>"} to
       pictures.json beside "pictures" (a file holding only "style" and "icon" is fine; take "style" from the owner's words about icons). The OS
-      draws it within the owner's picture budget and shows it over the line icon. Otherwise do not ask for one.
+      draws it and shows it over the line icon. Otherwise do not ask for one.
     • PICTURES THE OS MAKES FOR THE APP — for anything that should be DRAWN (a character, a creature, an item, a scene). You draw badly in
       SVG and you cannot fetch a picture, so do not try: LIST the pictures in a file "pictures.json" next to manifest.toml, and the OS makes them:
         {"style":"<ONE sentence of art style, reused for every picture so they match>",
