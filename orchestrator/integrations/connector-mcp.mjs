@@ -65,7 +65,15 @@ export const handleMcpConnectorOp = async ({ rec, appAllow = null, op, open = op
       if (!v.ok) return { ok: false, error: v.error };
       return { ok: true, result: await client.callTool(tool, op.args || {}) };
     }
-    return { ok: false, error: "unknown connector action" };
+    // An app written for an HTTP connector sends {"method","path"}: say what this kind of connector takes, so
+    // the message the app shows (and a repair reads) names the fault.
+    return {
+      ok: false,
+      error:
+        `unknown connector action${op.action ? ` "${String(op.action).slice(0, 40)}"` : ""}: "${rec.id}" is an MCP server, ` +
+        `its op is {"action":"call","tool":"<tool name>","args":{...}}` +
+        (op.method || op.path ? `, not an HTTP request ({"method","path"})` : ""),
+    };
   } catch (e) {
     return { ok: false, error: "mcp call failed: " + String((e && e.message) || e).slice(0, 160) };
   } finally {

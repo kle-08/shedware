@@ -55,6 +55,8 @@ import {
   lookupApiDocs,
 } from "./fix-prompts.ts";
 import { keepLanguageNote } from "../prompts/build/prompts.ts";
+import { connectorFix } from "../prompts/build/blocks.ts";
+import { connectorsNotShown } from "./connector-check.ts";
 import { shouldVisionReview } from "./decisions.ts";
 import { roundFixPrompt } from "../prompts/build/rounds.ts";
 import { importBuilder, isImport, markImported } from "./import.ts";
@@ -213,6 +215,19 @@ export const attachDataStore = (ctx, spec) => {
  * @param {object} spec the build's spec, with the permissions its manifest asks for now
  * @param {object|null} approvedCaps the permissions of the installed version (null: a new app)
  */
+/**
+ * Give a spec the connectors its build is told about: the tools of those the request names or the app already
+ * holds (in the agent's first prompt), and the lookup for one the manifest turns out to hold that was not among
+ * them (build/connector-check.ts). The lookup is not part of the spec's data, like the data store above.
+ * @param {string} text the request, or "" for a repair
+ * @param {object|null} caps the installed version's capabilities
+ */
+export const attachConnectors = (ctx, spec, text, caps) => {
+  spec.connectorTools = ctx?.connectorTools ? ctx.connectorTools(text, caps) : [];
+  if (ctx?.connectorInfo) Object.defineProperty(spec, "connectorInfo", { value: ctx.connectorInfo, enumerable: false, configurable: true });
+  return spec;
+};
+
 export const livePreviewAllowed = (spec, approvedCaps) =>
   !approvedCaps || requiredSigner(approvedCaps, capsOf(spec), { foreignTypes: foreignTypesOf(spec) }) === "agent";
 
@@ -281,6 +296,7 @@ export const buildVerify = async (
   // real manifest (createWorktree) starts it right; this GUARANTEES survival even if the agent rewrites
   // the manifest, by re-injecting the previous declaration below. Mirrors the prevWidget/prevIcon/
   // prevExpand preservation done at install time.
+  const connectorsAsked = new Set(); // connectors looked up for this build: each is corrected at most once
   let prevSchedule = "";
   try {
     const pm = spec.seedSrc ? join(spec.seedSrc, "..", "..", "manifest.toml") : null;
@@ -379,6 +395,38 @@ export const buildVerify = async (
           targetDir,
         ).catch(() => {});
         continue;
+      }
+      // A connector the manifest holds that the agent was never shown: look it up and send the agent back with
+      // what it is and the tools it has, before anything is built (build/connector-check.ts).
+      const unseen =
+        spec.connectorInfo && canFix && round < rounds - 1
+          ? connectorsNotShown(spec.capabilities, spec.connectorTools, connectorsAsked)
+          : [];
+      if (unseen.length) {
+        for (const name of unseen) connectorsAsked.add(name);
+        // A connector the installed version already held is corrected only when there is a tool list to give:
+        // a change to a working app is not sent round because a server did not answer just now.
+        const held = new Set(connectorGrants(approvedCaps).map((g) => g.name));
+        const info = (await spec.connectorInfo(unseen).catch(() => [])).filter(
+          (c) => !held.has(c.id) || (c.kind === "mcp" && c.tools.length),
+        );
+        throwIfCancelled();
+        const text = connectorFix(info, srcFile);
+        if (text) {
+          spec.connectorTools = [...(spec.connectorTools || []), ...info.filter((c) => c.kind === "mcp" && c.tools.length)];
+          lastErr = "connector not shown to the agent: " + unseen.join(", ");
+          onProgress({ phase: t("phase.fix", { round: round + 2, total: rounds, model: "" }) });
+          await reprompt(
+            worktree,
+            text + keepLanguageNote(spec) + selfTestFor(spec),
+            onProgress,
+            undefined,
+            fixToolsFor(spec),
+            false,
+            targetDir,
+          ).catch(() => {});
+          continue;
+        }
       }
       // The kind of app (a graphics app or not) is the spec's; a manifest that says otherwise is not built.
       const kind = kindChange(spec, worktree);
@@ -754,18 +802,18 @@ export const process_ = async (ctx, request, builderIn, { onProgress } = {}) => 
   spec.ownerStyle = ctx.ownerStyle ? ctx.ownerStyle() : [];
   // Tool lists of the registered connectors this request names (or the app already uses), so the agent
   // calls real tool names with real argument shapes instead of guessing.
-  spec.connectorTools = ctx.connectorTools
-    ? ctx.connectorTools(
-        request.text,
-        (() => {
-          try {
-            return prev ? JSON.parse(prev.caps) : null;
-          } catch {
-            return null;
-          }
-        })(),
-      )
-    : [];
+  attachConnectors(
+    ctx,
+    spec,
+    request.text,
+    (() => {
+      try {
+        return prev ? JSON.parse(prev.caps) : null;
+      } catch {
+        return null;
+      }
+    })(),
+  );
   // On a modify, seed from the newest source on disk (DB row or any registry
   // version) so it edits real code even if the DB and registry have drifted. Only
   // for modify — a create must start from the neutral template.
@@ -916,6 +964,7 @@ export const heal = async (ctx, report, builder) => {
   if (seed) spec.seedSrc = seed;
   spec.devMemory = recentMemory(id); // cross-session memory (leg 2)
   const prevCaps = JSON.parse(prev.caps);
+  attachConnectors(ctx, spec, "", prevCaps); // a repair of an app that calls a connector is shown its tools too
   const probe = { net: !!prevCaps.net, ai: !!prevCaps.ai };
   const bv = await buildVerify(spec, builder, { probe, approvedCaps: prevCaps });
   if (!bv.ok) {
