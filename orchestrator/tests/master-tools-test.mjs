@@ -238,6 +238,20 @@ ok(
   );
 }
 
+// Everything the turn hands over reaches the prompt. planActions passes the fields on one by one, and a field
+// left out there is dropped without a word: the time was (the master answered "the OS's clock has no time").
+{
+  const { withDefaults } = await import("../prompts/master/context.ts");
+  const src = readFileSync(new URL("../master/master.mjs", import.meta.url), "utf8");
+  const from = src.indexOf("masterPromptParts({"),
+    passed = new Set(src.slice(from, src.indexOf("})", from)).match(/[a-zA-Z]+/g));
+  const dropped = Object.keys(withDefaults({})).filter((k) => k !== "langName" && !passed.has(k));
+  ok(
+    dropped.length === 0,
+    "planActions hands every field of the turn's context to the prompt" + (dropped.length ? ": not " + dropped.join(", ") : ""),
+  );
+}
+
 // the master is told the time, and reads its reminders with their times
 {
   const u = masterPromptParts({
