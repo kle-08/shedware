@@ -443,11 +443,19 @@ export const appReadyCard = (appId, name) => {
   $("#may-thread").scrollTop = $("#may-thread").scrollHeight;
 };
 
-export const onSay = async (text) => {
-  if (!text.trim() && !S.pendingFiles.length) return;
+/**
+ * Send a message to the assistant.
+ * @param {string} text
+ * @param {{files?: boolean}} [opts] `files: false`: the files waiting in the composer are NOT sent with it and
+ *   stay there. For a message sent from somewhere the composer is not on screen (the chat button's bubble):
+ *   a file attached earlier went out with words that had nothing to do with it, unseen.
+ */
+export const onSay = async (text, { files: withFiles = true } = {}) => {
+  const waitingFiles = withFiles ? S.pendingFiles.length : 0;
+  if (!text.trim() && !waitingFiles) return;
   S.progressLine = null; // new turn → next build progress gets its own collapsed line
   let fileRefs = [];
-  if (S.pendingFiles.length) {
+  if (waitingFiles) {
     const files = S.pendingFiles;
     // show the attachment inline: images as thumbnails (local object URL), others as a 📎 chip
     const atts = files.map((f) => ({

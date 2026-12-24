@@ -16,7 +16,8 @@
 import { onSay } from "./chat.js";
 import { $ } from "./dom.js";
 import { t } from "./i18n.js";
-import { startVoice, stopVoice, voiceLive, voiceWay } from "./voice.js";
+import { S } from "./state.js";
+import { startVoice, stopVoice, voiceBusy, voiceLive, voiceWaiting, voiceWay } from "./voice.js";
 
 const PLACE_KEY = "chatButton.place"; // this device's place for the button: a phone and a desktop differ
 const HOLD_MS = 350; // a press held this long, in place, starts hearing
@@ -88,8 +89,13 @@ const wake = () => {
 
 // ── the bubble ──
 let heard = ""; // what this session has heard so far
-let dropped = false; // the owner cancelled: what comes back is not shown
 let byKey = false; // started from the keyboard: the review gets the focus
+
+/** Is the chat on screen (so the message box, and its own microphone, are the place for words)? */
+const chatOpen = () => {
+  const os = $("#os");
+  return !!os && (os.classList.contains("phone") ? os.classList.contains("chat-open") : !os.classList.contains("dock-hidden"));
+};
 
 const placeBubble = () => {
   const b = bubble();
@@ -97,19 +103,48 @@ const placeBubble = () => {
   if (!b || !btn) return;
   const r = btn.getBoundingClientRect();
   const onLeft = r.left + r.width / 2 < window.innerWidth / 2;
+  // It grows away from the nearer of the top and the bottom edge, so a long text stays inside the window.
+  const up = r.top + r.height / 2 >= window.innerHeight / 2;
   Object.assign(b.style, {
     left: onLeft ? `${Math.round(r.right + 10)}px` : "auto",
     right: onLeft ? "auto" : `${Math.round(window.innerWidth - r.left + 10)}px`,
-    bottom: `${Math.round(Math.max(EDGE, window.innerHeight - r.bottom))}px`,
+    bottom: up ? `${Math.round(Math.max(EDGE, window.innerHeight - r.bottom))}px` : "auto",
+    top: up ? "auto" : `${Math.round(Math.max(EDGE, r.top))}px`,
   });
   b.dataset.side = onLeft ? "left" : "right";
+  b.dataset.grows = up ? "up" : "down";
 };
 
 const WAIT_TEXT = { asking: "voice.asking", listening: "voice.listening", transcribing: "voice.busy" };
 
+/** Put words into the message box (after what is there), unsent. */
+const toBox = (text) => {
+  const box = /** @type {HTMLTextAreaElement | null} */ ($("#say-input"));
+  if (!box || !text) return;
+  box.value = box.value && !/\s$/.test(box.value) ? `${box.value} ${text}` : box.value + text;
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+  box.focus();
+};
+
 const show = (state, text = "") => {
   const b = bubble();
   if (!b) return;
+  // With the chat on screen there is no bubble: it would lie over the chat, or float with no button beside
+  // it. Words that are ready go into the message box; a session still running is stopped from there.
+  if (chatOpen()) {
+    b.hidden = true;
+    button()?.removeAttribute("data-voice");
+    if (state !== "review") return; // still hearing or waiting: what was heard so far is kept for the end
+    heard = "";
+    return toBox(text);
+  }
+  // A file waiting in the composer is not sent from here (onSay, files: false): say so, it is out of sight.
+  const note = $("#voice-bubble-note");
+  if (note) {
+    const n = state === "review" ? S.pendingFiles.length : 0;
+    note.hidden = !n;
+    note.textContent = n ? t("voice.files", { n }) : "";
+  }
   b.dataset.state = state;
   const words = $("#voice-bubble-text");
   if (words) words.textContent = text || (WAIT_TEXT[state] ? t(WAIT_TEXT[state]) : "");
@@ -133,20 +168,18 @@ const SINK = {
   name: "bubble",
   write: (text) => {
     heard = text;
-    if (!dropped) show("listening", text);
+    show("listening", text);
   },
 };
 
 const hear = (fromKey) => {
-  if (!voiceWay()) return false;
+  if (!voiceWay() || voiceBusy()) return false; // also while the last words are still on their way
   hide();
-  dropped = false;
   byKey = fromKey;
   return startVoice(SINK);
 };
 
 const cancel = () => {
-  dropped = true;
   stopVoice({ discard: true, where: "bubble" });
   hide();
 };
@@ -156,7 +189,7 @@ const reviewed = () => (bubble()?.dataset.state === "review" && !bubble()?.hidde
 const send = () => {
   const text = reviewed();
   hide();
-  if (text) onSay(text);
+  if (text) onSay(text, { files: false }); // the words that were shown, and nothing that was not
 };
 
 /** Open the chat with the words in the message box, to correct them there. */
@@ -164,15 +197,11 @@ const edit = () => {
   const text = reviewed();
   hide();
   button()?.click();
-  const box = /** @type {HTMLTextAreaElement | null} */ ($("#say-input"));
-  if (!box || !text) return;
-  box.value = box.value && !/\s$/.test(box.value) ? `${box.value} ${text}` : box.value + text;
-  box.dispatchEvent(new Event("input", { bubbles: true }));
-  box.focus();
+  toBox(text);
 };
 
 // ── one press, one meaning ──
-/** @type {{id: number, x: number, y: number, dx: number, dy: number, mode: "wait"|"drag"|"talk", timer: number, since: number} | null} */
+/** @type {{id: number, x: number, y: number, dx: number, dy: number, mode: "wait"|"drag"|"talk"|"busy", timer: number, since: number} | null} */
 let press = null;
 let skipClick = false; // the press was a drag or a hold: the click that follows it opens nothing
 
@@ -191,8 +220,9 @@ const onDown = (e) => {
   btn.setPointerCapture?.(e.pointerId);
   wake();
   press.timer = window.setTimeout(() => {
-    if (!press || press.mode !== "wait" || !hear(false)) return;
-    press.mode = "talk";
+    if (!press || press.mode !== "wait" || !voiceWay()) return; // a device that cannot hear: a hold is a press
+    // Held while the last words are still on their way: nothing to start, and not a press that opens the chat.
+    press.mode = hear(false) ? "talk" : "busy";
     press.since = performance.now();
   }, HOLD_MS);
 };
@@ -204,13 +234,13 @@ const onMove = (e) => {
     press.mode = "drag";
     clearTimeout(press.timer);
     btn.classList.add("dragging");
-    hide();
   }
   if (press.mode !== "drag") return; // while it hears, the finger may wander: it is not a drag
   const size = btn.offsetWidth;
   const left = Math.min(window.innerWidth - size - 4, Math.max(4, e.clientX - press.dx));
   const top = Math.min(window.innerHeight - size - 4, Math.max(4, e.clientY - press.dy));
   Object.assign(btn.style, { left: `${left}px`, top: `${top}px`, right: "auto", bottom: "auto" });
+  placeBubble(); // what the bubble shows goes with the button; a drag throws nothing away
 };
 
 const onUp = (e) => {
@@ -229,16 +259,12 @@ const onUp = (e) => {
       /* no storage: the place holds until the page is left */
     }
     applyPlace();
+    placeBubble();
     return;
   }
+  if (mode === "busy") return;
   if (performance.now() - since < SHORT_MS) cancel();
   else stopVoice({ where: "bubble" }); // the words arrive in the bubble
-};
-
-/** Is the chat on screen (so the message box, and its own microphone, are the place to dictate)? */
-const chatOpen = () => {
-  const os = $("#os");
-  return !!os && (os.classList.contains("phone") ? os.classList.contains("chat-open") : !os.classList.contains("dock-hidden"));
 };
 
 const onKey = (e) => {
@@ -250,7 +276,11 @@ const onKey = (e) => {
   if (!(e.ctrlKey && e.code === "Space") || e.altKey || e.metaKey || e.shiftKey) return;
   e.preventDefault();
   if (e.repeat) return;
-  if (voiceLive("bubble")) return stopVoice({ where: "bubble" });
+  if (voiceLive("bubble")) {
+    // While the words are on their way there is nothing to stop: a stop then would throw them away.
+    if (!voiceWaiting("bubble")) stopVoice({ where: "bubble" });
+    return;
+  }
   // With the chat on screen the words belong in the message box: its own button does that.
   if (chatOpen()) return $("#voice-btn")?.click();
   hear(true);
@@ -266,6 +296,9 @@ export const setupChatButton = () => {
   btn.addEventListener("pointermove", onMove);
   btn.addEventListener("pointerup", onUp);
   btn.addEventListener("pointercancel", onUp);
+  // The button lost the press without a release (it was hidden under the finger: the dock changed from
+  // another device). Without this the press was never ended: it went on hearing, then ignored every press.
+  btn.addEventListener("lostpointercapture", onUp);
   btn.addEventListener("pointerenter", wake);
   btn.addEventListener("focus", wake);
   btn.addEventListener("contextmenu", (e) => e.preventDefault()); // a long press on a phone must not open a menu
@@ -290,10 +323,18 @@ export const setupChatButton = () => {
   $("#voice-bubble-cancel")?.addEventListener("click", cancel);
   document.addEventListener("pai-voice", (e) => {
     const d = /** @type {CustomEvent} */ (e).detail || {};
-    if (d.where !== "bubble" || dropped) return;
+    if (d.where !== "bubble") return;
+    if (d.dropped) return hide(); // thrown away, here or elsewhere (a message was sent, the page is leaving)
     if (d.state !== "idle") return show(d.state, d.text || heard);
     heard = String(d.text || heard).trim();
     if (heard) show("review", heard);
     else hide(); // nothing was heard, or it failed (the message about that is shown by voice.js)
   });
+  // The chat comes on screen while the bubble is up (a press of the button, the dock changed elsewhere).
+  const os = $("#os");
+  if (os)
+    new MutationObserver(() => {
+      const b = bubble();
+      if (b && !b.hidden && chatOpen()) show(b.dataset.state || "", reviewed());
+    }).observe(os, { attributes: true, attributeFilter: ["class"] });
 };

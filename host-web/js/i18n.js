@@ -85,6 +85,10 @@ export const I18N = {
   "voice.send": { vi: "Gửi", en: "Send" },
   "voice.edit": { vi: "Sửa", en: "Edit" },
   "voice.cancel": { vi: "Hủy", en: "Cancel" },
+  "voice.files": {
+    vi: "{n} tệp đang chờ trong khung chat sẽ không được gửi kèm. Bấm Sửa để gửi cùng.",
+    en: "{n} file(s) waiting in the chat will not be sent with this. Press Edit to send them together.",
+  },
   "may.show.voice": { vi: "Máy: bấm để mở, giữ để nói, kéo để dời", en: "Assistant: press to open, hold to speak, drag to move" },
   "voice.err.title": { vi: "Chưa nghe được", en: "Dictation did not work" },
   "voice.err.denied": {

@@ -364,6 +364,124 @@ try {
   check("…and stops it", (await st(page)).pressed === "false");
   await hideChat(page);
 
+  // ── what a review found (2026-12-24) ──
+  // A drag while words wait to be read throws nothing away, and the bubble goes with the button.
+  await hold(page, 900, false);
+  await say(page, [["keep these words", true]]);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  c = await centre(page);
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(700, 300, { steps: 5 });
+  await page.mouse.move(1200, 30, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  s = await st(page);
+  check("a drag keeps the words that wait to be read", s.bubble === "review" && s.text === "keep these words", JSON.stringify(s));
+  check("…and the bubble follows the button", s.btn.right === 16 && s.inView && s.apart, JSON.stringify(s.btn));
+  await page.locator("#voice-bubble-cancel").click();
+
+  // The button is near the top: a long text must grow downwards, inside the window.
+  await hold(page, 900, false);
+  await say(page, [["a long sentence ".repeat(30), true]]);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  s = await st(page);
+  check(
+    "with the button near the top the bubble grows downwards and stays inside the window",
+    s.bubble === "review" && s.inView && s.btn.top < 60,
+    JSON.stringify(s.btn),
+  );
+  await page.locator("#voice-bubble-cancel").click();
+
+  // The button loses the press without a release (it was hidden under the pointer).
+  await hold(page, 900, false);
+  await say(page, [["lost the press", true]]);
+  await page.evaluate(() =>
+    document.querySelector("#may-show").dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1, bubbles: true })),
+  );
+  await page.waitForTimeout(300);
+  s = await st(page);
+  check(
+    "a press that is lost without a release stops hearing and keeps the words",
+    s.calls === "start,stop" && s.bubble === "review" && s.text === "lost the press",
+    JSON.stringify(s),
+  );
+  await page.mouse.up();
+  await page.locator("#voice-bubble-cancel").click();
+  await page.locator("#may-show").click();
+  await page.waitForTimeout(300);
+  check("…and the button still answers a press afterwards", (await st(page)).chat);
+  await hideChat(page);
+
+  // A session thrown away from elsewhere (the page is leaving, a message was sent) leaves no bubble behind.
+  await page.mouse.move(600, 400);
+  await page.keyboard.press("Control+Space");
+  await page.waitForTimeout(200);
+  await say(page, [["old words", false]]);
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await page.waitForTimeout(300);
+  s = await st(page);
+  check(
+    "words thrown away elsewhere are not offered to be sent",
+    s.bubble === "" && s.voice === "" && s.calls === "start,abort",
+    JSON.stringify(s),
+  );
+
+  // The chat is opened while words wait: they go to the message box, and no bubble lies over the chat.
+  await hold(page, 900, false);
+  await say(page, [["into the box", true]]);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  await page.locator("#may-show").click();
+  await page.waitForTimeout(400);
+  s = await st(page);
+  check(
+    "opening the chat moves the waiting words into the message box",
+    s.chat && s.bubble === "" && s.box === "into the box",
+    JSON.stringify(s),
+  );
+  await page.locator("#say-input").fill("");
+
+  // A file waits in the composer: Send from the bubble does not take it along, and says so.
+  await page
+    .locator("#attach-input")
+    .setInputFiles({ name: "private-notes.txt", mimeType: "text/plain", buffer: Buffer.from("not for this message") });
+  await page.waitForTimeout(300);
+  const pendingFiles = () => page.evaluate(async () => (await import("/js/state.js")).S.pendingFiles.map((f) => f.name));
+  check("(a file is waiting in the composer)", (await pendingFiles()).join() === "private-notes.txt", (await pendingFiles()).join());
+  await hideChat(page);
+  const turnsF = (await st(page)).userTurns.length;
+  await hold(page, 900, false);
+  await say(page, [["what time is it", true]]);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  const note = await page.evaluate(() => {
+    const n = /** @type {HTMLElement} */ (document.querySelector("#voice-bubble-note"));
+    return n.hidden ? "" : n.textContent;
+  });
+  check("the bubble says a waiting file is not sent from here", /1 file\(s\) waiting in the chat will not be sent/.test(note), note);
+  await page.locator("#voice-bubble-send").click();
+  await page.waitForTimeout(700);
+  s = await st(page);
+  const lastTurn = await page.evaluate(() => {
+    const n = [...document.querySelectorAll("#may-thread .turn.user")].at(-1);
+    return { text: n?.textContent || "", html: n?.innerHTML || "" };
+  });
+  check(
+    "Send sends the words only: the file is not in the message and still waits in the composer",
+    s.userTurns.length === turnsF + 1 &&
+      lastTurn.text.startsWith("what time is it") &&
+      !/private-notes/.test(lastTurn.html) &&
+      (await pendingFiles()).join() === "private-notes.txt",
+    JSON.stringify({ last: lastTurn.text, pending: await pendingFiles() }),
+  );
+  await page.locator("#may-show").click();
+  await page.waitForTimeout(300);
+  await page.locator("#attach-clear").click();
+  await hideChat(page);
+
   // Left alone, it fades.
   await page.mouse.move(600, 400);
   await page.waitForTimeout(4600);
@@ -410,6 +528,57 @@ try {
   );
   check("speech model: one recording was sent", model.sent.length === 1 && model.sent[0].bytes > 200, JSON.stringify(model.sent));
   await mp.locator("#voice-bubble-cancel").click();
+  // Ctrl+Space, or a second hold, while the words are on their way: nothing is thrown away, nothing opens.
+  await mp.mouse.move(600, 400);
+  await mp.keyboard.press("Control+Space");
+  await mp.waitForFunction(() => document.querySelector("#may-show").getAttribute("data-voice") === "listening", null, { timeout: 5000 });
+  await mp.waitForTimeout(600);
+  await mp.keyboard.press("Control+Space");
+  await mp.waitForFunction(
+    () => /** @type {HTMLElement} */ (document.querySelector("#voice-bubble")).dataset.state === "transcribing",
+    null,
+    { timeout: 5000 },
+  );
+  await mp.keyboard.press("Control+Space");
+  await hold(mp, 450);
+  s = await st(mp);
+  check(
+    "speech model: a key or a hold while the words are on their way opens nothing",
+    !s.chat && s.bubble === "transcribing",
+    JSON.stringify(s),
+  );
+  await mp
+    .waitForFunction(() => /** @type {HTMLElement} */ (document.querySelector("#voice-bubble")).dataset.state === "review", null, {
+      timeout: 5000,
+    })
+    .catch(() => {});
+  s = await st(mp);
+  check(
+    "speech model: …and the words still arrive",
+    s.bubble === "review" && s.text === "xin chao, open the calendar" && model.sent.length === 2,
+    `${JSON.stringify(s.text)} sent ${model.sent.length}`,
+  );
+  await mp.locator("#voice-bubble-cancel").click();
+  // The chat is opened while the words are on their way: they arrive in the message box, not in a bubble.
+  await hold(mp, 400, false);
+  await mp.waitForFunction(() => document.querySelector("#may-show").getAttribute("data-voice") === "listening", null, { timeout: 5000 });
+  await mp.waitForTimeout(600);
+  await mp.mouse.up();
+  await mp.waitForFunction(
+    () => /** @type {HTMLElement} */ (document.querySelector("#voice-bubble")).dataset.state === "transcribing",
+    null,
+    { timeout: 5000 },
+  );
+  await mp.locator("#may-show").click();
+  await mp.waitForTimeout(1500);
+  s = await st(mp);
+  check(
+    "speech model: words that arrive with the chat open go to the message box, with no bubble over it",
+    s.chat && s.bubble === "" && s.box === "xin chao, open the calendar",
+    JSON.stringify(s),
+  );
+  await mp.locator("#say-input").fill("");
+  await hideChat(mp);
   // The provider refuses: said in words, and no bubble is left behind.
   model.reply = { ok: false, reason: "blocked", error: "The speech model's provider is refusing this account (Invalid API Key)." };
   await hold(mp, 400, false);

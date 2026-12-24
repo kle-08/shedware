@@ -88,8 +88,9 @@ const input = () => /** @type {HTMLTextAreaElement | null} */ ($("#say-input"));
 // `pai-voice` event on the document ({state: "asking" | "listening" | "transcribing" | "idle", text, where}). A
 // skin draws on the classes and the event; it needs nothing else from this module. "asking": the browser is
 // asking the owner for the microphone; the button waits as it does for the words. `where` is the name of the
-// session's sink ("box", "bubble").
-const announce = (state, text = "", where = "box") => {
+// session's sink ("box", "bubble"). An "idle" with `dropped: true` ends a session whose words were thrown
+// away (a message was sent, the owner typed or cancelled, the page is leaving).
+const announce = (state, text = "", where = "box", dropped = false) => {
   const on = state === "listening";
   const busy = state === "transcribing" || state === "asking";
   const btn = $("#voice-btn");
@@ -104,10 +105,10 @@ const announce = (state, text = "", where = "box") => {
   }
   $("#os")?.classList.toggle("voice-on", on);
   $("#os")?.classList.toggle("voice-busy", busy);
-  document.dispatchEvent(new CustomEvent("pai-voice", { detail: { state, text, where } }));
+  document.dispatchEvent(new CustomEvent("pai-voice", { detail: { state, text, where, dropped } }));
 };
 
-const tell = (session, state, text = "") => announce(state, text, session.sink.name);
+const tell = (session, state, text = "", dropped = false) => announce(state, text, session.sink.name, dropped);
 
 /** Put what was heard into the box, where the caret was when the button was pressed; or hand it to the sink. */
 const write = (session, spoken) => {
@@ -270,7 +271,7 @@ export const stopVoice = ({ discard = false, where = "" } = {}) => {
   // their way): a stop then drops the session.
   if (discard || (s.way === "model" && !recording)) {
     live = null;
-    tell(s, "idle");
+    tell(s, "idle", "", true); // dropped: whoever shows this session's words must not show any
   }
   try {
     if (s.way === "browser") {
@@ -286,6 +287,12 @@ export const stopVoice = ({ discard = false, where = "" } = {}) => {
 
 /** Which way this device hears ("model", "browser"), or null: it cannot, or setupVoice has not finished. */
 export const voiceWay = () => way;
+
+/** Is any session running? */
+export const voiceBusy = () => !!live;
+
+/** Is the session of this sink waiting, with nothing a press or a key could stop (see `waiting`)? */
+export const voiceWaiting = (where) => !!live && live.sink.name === where && waiting(live);
 
 /** Is a session running whose words go to this sink (by name)? */
 export const voiceLive = (where) => !!live && live.sink.name === where;

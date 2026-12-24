@@ -160,8 +160,8 @@ device asked for it.
 **The chat button and its bubble, as a skin sees them.** The button is `#may-show`: class `idle` when it has
 been left alone for four seconds (the core fades it), `dragging` while it is moved, `data-side` (`left` or
 `right`) once the owner has placed it, and `data-voice` (`asking`, `listening`, `transcribing`, `review`)
-while it hears. What it heard is in `#voice-bubble` (`data-state` with the same four values, `data-side`), its
-words in `#voice-bubble-text`, its buttons `#voice-bubble-send`, `#voice-bubble-edit` and
+while it hears. What it heard is in `#voice-bubble` (`data-state` with the same four values, `data-side`, and `data-grows`: `up` or `down`, away from the nearer edge), its
+words in `#voice-bubble-text`, a line about files that are not sent in `#voice-bubble-note`, its buttons `#voice-bubble-send`, `#voice-bubble-edit` and
 `#voice-bubble-cancel`. A skin may draw these as it likes, the bubble as a layer over the whole screen
 included. The core sets the button's and the bubble's place inline (`left`, `right`, `top`, `bottom`): a skin
 that puts them elsewhere needs `!important`. What a press, a drag and a hold do is the core's.
@@ -170,7 +170,8 @@ that puts them elsewhere needs `!important`. What a press, a drag and a hold do 
 `#voice-btn` has `aria-pressed="true"`; while the browser asks for the microphone or a recording is with the speech
 model, `#os` carries `voice-busy` and the button `aria-busy="true"`. Each change is sent as a `pai-voice` event on `document`
 whose `detail` is `{state: "asking" | "listening" | "transcribing" | "idle", text, where}`, `text` being the
-words heard and `where` saying where they go (`"box"`: the message box; `"bubble"`: the chat button's bubble). A
+words heard and `where` saying where they go (`"box"`: the message box; `"bubble"`: the chat button's bubble). An
+`idle` with `dropped: true` ends a session whose words were thrown away. A
 skin can draw anything on these (a full-screen layer, the words in large type); the button's place in the
 composer and what dictation does are the core's.
 
@@ -330,7 +331,11 @@ browser's storage (`chatButton.place`), so a phone and a desktop each have their
 for 0.35 seconds hears the owner until the release, through either way above, without opening the chat; a
 finger that wanders while it hears does not drag. What was heard appears in a bubble beside the button, to
 be read first: *Send* sends it as a message, *Edit* opens the chat with the words in the message box,
-*Cancel* drops it. Nothing is sent before one of those presses. A hold let go within 0.3 seconds of hearing
+*Cancel* drops it. Nothing is sent before one of those presses, and *Send* sends the words alone: a file
+waiting in the composer is not taken along (`onSay` with `files: false`), and the bubble says so. With the
+chat on screen there is no bubble: words that are ready, or that arrive then, go into the message box. A
+drag keeps what the bubble shows and takes it along. While the words are on their way from the speech model,
+a hold or the key starts nothing and stops nothing. A hold let go within 0.3 seconds of hearing
 is taken for a slip and keeps nothing. Ctrl+Space does the same from the keyboard (once to start, once to
 stop, Escape to drop); with the chat on screen it presses the composer's microphone instead. The shell gets
 the key only while the focus is in the shell: an app's window is a frame of its own and keeps its keys. The

@@ -72,6 +72,8 @@ html[data-motion="on"] .may-show[data-voice="listening"] { animation: chat-hear 
 .voice-bubble-text { max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .voice-bubble:not([data-state="review"]) .voice-bubble-text { color: var(--muted); }
 .voice-bubble:not([data-state="review"]) .voice-bubble-acts { display: none; }
+.voice-bubble-note { font-size: 0.8rem; color: var(--muted); }
+.voice-bubble-note[hidden] { display: none; }
 .voice-bubble-acts { display: flex; gap: 6px; justify-content: flex-end; }
 .voice-bubble-btn { font: inherit; font-size: 0.84rem; min-height: 36px; padding: 6px 12px; border-radius: 9px; border: 1px solid var(--line-2); background: transparent; color: var(--fg); cursor: pointer; }
 .voice-bubble-btn.primary { background: var(--accent); border-color: var(--accent); color: #06131f; font-weight: 600; }
