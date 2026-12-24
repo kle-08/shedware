@@ -79,6 +79,7 @@ export const I18N = {
   "voice.start": { vi: "Nói để nhập", en: "Dictate" },
   "voice.stop": { vi: "Dừng nghe", en: "Stop dictating" },
   "voice.busy": { vi: "Đang chuyển thành chữ…", en: "Turning speech into text…" },
+  "voice.asking": { vi: "Đang chờ micro…", en: "Waiting for the microphone…" },
   "voice.err.title": { vi: "Chưa nghe được", en: "Dictation did not work" },
   "voice.err.denied": {
     vi: "Trình duyệt chưa cho trang này dùng micro. Mở cài đặt trang (biểu tượng cạnh địa chỉ) để cho phép.",

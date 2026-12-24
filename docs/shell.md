@@ -158,9 +158,9 @@ the preview and signature. A redesign builds on the applied skin (`redesignBase`
 device asked for it.
 
 **Dictation, as a skin sees it.** While the shell listens, `#os` carries the class `voice-on` and the button
-`#voice-btn` has `aria-pressed="true"`; while a recording is with the speech model, `#os` carries
-`voice-busy` and the button `aria-busy="true"`. Each change is sent as a `pai-voice` event on `document`
-whose `detail` is `{state: "listening" | "transcribing" | "idle", text}`, `text` being the words heard. A
+`#voice-btn` has `aria-pressed="true"`; while the browser asks for the microphone or a recording is with the speech
+model, `#os` carries `voice-busy` and the button `aria-busy="true"`. Each change is sent as a `pai-voice` event on `document`
+whose `detail` is `{state: "asking" | "listening" | "transcribing" | "idle", text}`, `text` being the words heard. A
 skin can draw anything on these (a full-screen layer, the words in large type); the button's place in the
 composer and what dictation does are the core's.
 
@@ -295,7 +295,9 @@ resized by its edge. It has two tabs (the conversation and the activity list), a
 turns on screen, and a button that picks the models. Files are attached with the button, by pasting an image,
 or by a drop on the panel. The microphone button dictates into the message box (`js/voice.js`): the words
 are written where the caret was and nothing is sent; a second press stops it, and sending the message or
-typing drops what would come after. There are two ways to hear, chosen when the shell starts:
+typing drops what would come after. While the browser asks for the microphone, or the words are on their way
+from the speech model, a press does nothing. There are two
+ways to hear, chosen when the shell starts:
 
 - *The OS's speech model*, when the vault holds a `GROQ` key (`GET /speech`). The shell records with the
   browser's recorder, for at most two minutes, and on the stop posts the recording to

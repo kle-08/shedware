@@ -224,6 +224,7 @@ try {
   await page.locator("#voice-btn").click();
   await page.waitForTimeout(100);
 
+
   // Sending while it listens.
   await page.locator("#say-input").fill("");
   await page.locator("#voice-btn").click();
@@ -319,8 +320,8 @@ try {
   );
   const mev = (await mp.evaluate(() => /** @type {any} */ (window).__seen.events)).map((e) => e.state + (e.text ? ":" + e.text : ""));
   check(
-    "speech model: pai-voice says listening, transcribing, then idle with the words",
-    mev.join(" > ") === "listening > transcribing > idle:xin chao, open the calendar",
+    "speech model: pai-voice says asking, listening, transcribing, then idle with the words",
+    mev.join(" > ") === "asking > listening > transcribing > idle:xin chao, open the calendar",
     mev.join(" > "),
   );
   if (SHOT) {
@@ -365,6 +366,62 @@ try {
     `${JSON.stringify(s.value)} ${model.sent.length - before}`,
   );
   check("speech model: and the microphone is let go", (await micsLive()) === 0, String(await micsLive()));
+  await mp.locator("#say-input").fill("");
+
+  // A press while the words are on their way must not throw them away (it did: the press dropped the
+  // session, the answer was discarded without a word, the box stayed empty).
+  let sentBefore = model.sent.length;
+  await mp.locator("#voice-btn").click();
+  await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-pressed") === "true");
+  await mp.waitForTimeout(400);
+  await mp.locator("#voice-btn").click();
+  await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-busy") === "true");
+  await mp.locator("#voice-btn").click();
+  s = await state(mp);
+  check(
+    "speech model: a press while the words are on their way changes nothing",
+    s.busy === "true" && s.pressed === "false",
+    JSON.stringify(s),
+  );
+  await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-busy") === "false", null, { timeout: 5000 });
+  s = await state(mp);
+  check(
+    "speech model: …and the words still arrive, from one recording",
+    s.value === "xin chao, open the calendar" && model.sent.length === sentBefore + 1 && (await micsLive()) === 0,
+    `${JSON.stringify(s.value)} sent ${model.sent.length - sentBefore}`,
+  );
+  await mp.locator("#say-input").fill("");
+
+  // While the browser asks for the microphone the button waits, and a press does not cancel the request.
+  await mp.evaluate(() => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    /** @type {any} */ (window).__realGum = real;
+    navigator.mediaDevices.getUserMedia = (c) => new Promise((res) => setTimeout(() => res(real(c)), 900));
+  });
+  await mp.locator("#voice-btn").click();
+  await mp.waitForTimeout(200);
+  s = await state(mp);
+  check(
+    "speech model: while the browser asks for the microphone the button waits, and says so",
+    s.busy === "true" && s.pressed === "false" && s.label === "Waiting for the microphone…",
+    JSON.stringify(s),
+  );
+  await mp.locator("#voice-btn").click();
+  await mp
+    .waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-pressed") === "true", null, { timeout: 5000 })
+    .catch(() => {});
+  s = await state(mp);
+  check(
+    "speech model: a press during the request does not cancel it: it then listens",
+    s.pressed === "true" && (await micsLive()) === 1,
+    JSON.stringify(s),
+  );
+  await mp.evaluate(() => (navigator.mediaDevices.getUserMedia = /** @type {any} */ (window).__realGum));
+  await mp.locator("#voice-btn").click(); // end that recording; its words are not what the next checks are about
+  await mp.waitForFunction(() => {
+    const b = document.querySelector("#voice-btn");
+    return b.getAttribute("aria-busy") === "false" && b.getAttribute("aria-pressed") === "false";
+  });
   await mp.locator("#say-input").fill("");
 
   // The provider refuses.

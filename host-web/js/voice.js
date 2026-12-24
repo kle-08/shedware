@@ -72,14 +72,15 @@ const input = () => /** @type {HTMLTextAreaElement | null} */ ($("#say-input"));
 
 // What every part of the screen may show about dictation: the button (`aria-pressed` while it listens,
 // `aria-busy` while the words are being worked out), the classes `voice-on` and `voice-busy` on #os, and a
-// `pai-voice` event on the document ({state: "listening" | "transcribing" | "idle", text}). A skin draws on
-// the classes and the event; it needs nothing else from this module.
+// `pai-voice` event on the document ({state: "asking" | "listening" | "transcribing" | "idle", text}). A skin
+// draws on the classes and the event; it needs nothing else from this module. "asking": the browser is asking
+// the owner for the microphone; the button waits as it does for the words.
 const announce = (state, text = "") => {
   const on = state === "listening";
-  const busy = state === "transcribing";
+  const busy = state === "transcribing" || state === "asking";
   const btn = $("#voice-btn");
   if (btn) {
-    const key = on ? "voice.stop" : busy ? "voice.busy" : "voice.start";
+    const key = on ? "voice.stop" : state === "asking" ? "voice.asking" : busy ? "voice.busy" : "voice.start";
     btn.setAttribute("aria-pressed", String(on));
     btn.setAttribute("aria-busy", String(busy));
     btn.dataset.i18nAria = key;
@@ -154,12 +155,16 @@ const startRecording = async () => {
     return;
   }
   const session = newSession("model");
-  live = session; // from here a second press, a sent message or a typed key can drop it
+  live = session; // from here a sent message, a typed key or a hidden chat can drop it
+  announce("asking");
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (e) {
-    if (live === session) live = null;
+    if (live === session) {
+      live = null;
+      announce("idle");
+    }
     toast(t("voice.err.title"), t(MIC_ERROR_KEY[e && e.name] || "voice.err.other"));
     return;
   }
@@ -171,6 +176,7 @@ const startRecording = async () => {
     rec = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32000 }); // speech needs no more
   } catch {
     live = null;
+    announce("idle");
     releaseMic(session);
     toast(t("voice.err.title"), t("voice.err.other"));
     return;
@@ -227,8 +233,15 @@ const startRecognition = () => {
 };
 
 /**
- * Stop dictation. Called with `discard` when the message was sent or the owner typed: what is heard, or
- * comes back from the speech model, after that moment must not be written into the box.
+ * Is the session waiting, with nothing a press could stop: the browser is asking for the microphone, or the
+ * recording has ended and its words are on their way? A press then is ignored. It used to drop the session,
+ * and words that came back a moment later were thrown away without a word.
+ */
+const waiting = (s) => s.way === "model" && !(s.rec && s.rec.state === "recording");
+
+/**
+ * Stop dictation. Called with `discard` when the message was sent, the owner typed or the chat was hidden: what
+ * is heard, or comes back from the speech model, after that moment must not be written into the box.
  * @param {{discard?: boolean}} [opts]
  */
 export const stopVoice = ({ discard = false } = {}) => {
@@ -275,6 +288,7 @@ export const setupVoice = async () => {
   if (!way) return;
   btn.hidden = false;
   btn.addEventListener("click", () => {
+    if (live && waiting(live)) return;
     if (live) stopVoice();
     else if (way === "model") startRecording();
     else startRecognition();
