@@ -41,6 +41,7 @@ import * as BufferGeometryUtils from "three/addons/utils/BufferGeometryUtils.js"
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
 import { orbitControls } from "shedware/orbit"; // the OS's camera controls, see "Camera"
+import RAPIER from "@dimforge/rapier3d-compat"; // a physics engine, see "Physics"
 ```
 
 Write each import as its own statement at the top of the file. No `import()`, no other file, no CDN.
@@ -106,6 +107,74 @@ farther. `polar` is the angle down from straight above, in radians; `minPolar` /
 time; `controls.enabled = false` stops it listening (while a menu is open); `controls.dragging` says whether
 the owner is turning it now (so a press that was a drag is not also a tap). Use it when the owner should look
 around a scene; a game that moves the camera itself does not need it.
+
+## Physics
+
+When things should fall, pile up, roll, bump into each other, swing or be pushed, do not write the collisions
+yourself: use the physics engine (Rapier). Hand-written physics is what makes a game feel fake.
+
+```js
+import RAPIER from "@dimforge/rapier3d-compat";
+
+export const start = async (canvas, env) => {
+  await RAPIER.init(); // once, before anything else of it; start may be async
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = 1 / 60;
+
+  // Something that never moves (the floor, walls, a machine's case): a collider with no body.
+  world.createCollider(RAPIER.ColliderDesc.cuboid(2, 0.1, 2).setTranslation(0, -0.1, 0).setFriction(0.9));
+
+  // Something that moves by itself: a dynamic body with one or more colliders.
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 2, 0));
+  world.createCollider(RAPIER.ColliderDesc.ball(0.3).setRestitution(0.3).setFriction(0.8).setDensity(0.5), body);
+
+  // Something the player or the game moves (a hand, a paddle, a platform): kinematic. It pushes, nothing pushes it.
+  const hand = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 3, 0));
+  world.createCollider(RAPIER.ColliderDesc.capsule(0.2, 0.05), hand);
+
+  let last = 0, acc = 0;
+  renderer.setAnimationLoop((now) => {
+    acc += Math.min(0.1, (now - last) / 1000 || 0);
+    last = now;
+    while (acc >= world.timestep) {           // fixed steps: the same on every device
+      hand.setNextKinematicTranslation({ x, y, z });   // where the player has moved it
+      world.step();
+      acc -= world.timestep;
+    }
+    const p = body.translation(), q = body.rotation();  // then copy every body onto its mesh
+    mesh.position.set(p.x, p.y, p.z);
+    mesh.quaternion.set(q.x, q.y, q.z, q.w);
+    renderer.render(scene, camera);
+  });
+};
+```
+
+- **Shapes.** `ColliderDesc.ball(r)`, `.cuboid(hx, hy, hz)` (half sizes), `.capsule(halfHeight, r)`,
+  `.cylinder(halfHeight, r)`, `.convexHull(new Float32Array([x, y, z, …]))`. A thing that is not one shape (a
+  toy animal: a body, a head, ears) is ONE body with several colliders, each placed with
+  `.setTranslation(x, y, z)` on the collider. Sizes are metres and masses come from `setDensity`: keep things
+  between a few centimetres and a few metres.
+- **Feel.** `setRestitution` (0 = dead, 1 = bounces for ever; soft toys 0.1 to 0.3), `setFriction` (rubber and
+  cloth 0.8 to 1, metal 0.3), and on the body `setLinearDamping` / `setAngularDamping` so things come to rest.
+- **Pushing things yourself.** `body.applyImpulse({ x, y, z }, true)`, `body.setLinvel({ x, y, z }, true)`,
+  `body.linvel()`. A kinematic body is moved with `setNextKinematicTranslation` and
+  `setNextKinematicRotation({ x, y, z, w })`, never by setting its place directly, or it passes through things.
+- **Joints.** A rope or chain: `world.createImpulseJoint(RAPIER.JointData.rope(length, anchorA, anchorB), a, b, true)`.
+  A hinge (a gripper's finger, a door): `RAPIER.JointData.revolute(anchorA, anchorB, axis)`, then
+  `joint.setLimits(min, max)` and `joint.configureMotorPosition(angle, stiffness, damping)` to drive it. Also
+  `JointData.spherical(anchorA, anchorB)` and `JointData.fixed(…)`. A thing that hangs from a joint swings by
+  itself.
+- **Grabbing.** Fingers that are bodies with real friction and close on a thing can hold it and can lose it,
+  which is what a crane or a robot hand should feel like. Do not attach the thing to the hand with code.
+- **Knowing what happened.** A zone that detects without blocking (a prize chute, a goal): a collider with
+  `.setSensor(true).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS)`; step with
+  `world.step(queue)` where `queue = new RAPIER.EventQueue(true)`, then
+  `queue.drainCollisionEvents((h1, h2, started) => …)` (compare with `collider.handle`). A ray:
+  `world.castRay(new RAPIER.Ray(origin, direction), maxDistance, true)`.
+- **Cost.** A few dozen moving bodies are nothing; a few hundred are too many for a phone. Give fast small
+  things `RigidBodyDesc.dynamic().setCcdEnabled(true)` so they do not pass through walls. Remove what left the
+  scene with `world.removeRigidBody(body)`.
+- Rapier prints one warning about its own initialisation at start; ignore it.
 
 ## Making it look real
 
