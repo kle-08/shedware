@@ -113,7 +113,7 @@ const POST = [
   "/reports",
   "/delete",
   "/purge",
-  "/skin/applied",
+  "/skin/apply",
   "/service/stop",
   "/push/test",
   "/backup/run",

@@ -95,7 +95,8 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   amendBuild: ReturnType<typeof createBuildFlow>["amendBuild"];
   pendingSkins: ReturnType<typeof createSkins>["pendingSkins"];
   readActiveSkin: ReturnType<typeof createSkins>["readActiveSkin"];
-  writeActiveSkin: ReturnType<typeof createSkins>["writeActiveSkin"];
+  appliedSkin: ReturnType<typeof createSkins>["appliedSkin"];
+  applySkin: ReturnType<typeof createSkins>["applySkin"];
   startRedesign: ReturnType<typeof createSkins>["startRedesign"];
   startRepair: ReturnType<typeof createSkins>["startRepair"];
   handleExportEntity: ReturnType<typeof createAppData>["handleExportEntity"];
@@ -261,7 +262,8 @@ export const createHttpServer = ({
   amendBuild,
   pendingSkins,
   readActiveSkin,
-  writeActiveSkin,
+  appliedSkin,
+  applySkin,
   startRedesign,
   startRepair,
   handleExportEntity,
@@ -428,7 +430,7 @@ export const createHttpServer = ({
     // Recently-built skin offers — the client fetches this on boot so a built skin is never
     // lost to a missed SSE event (restart / connection drop during the minutes-long build).
     "GET /skins": async ({ send }) => {
-      return send(200, { ok: true, pending: pendingSkins.slice(-10).reverse(), active: readActiveSkin() });
+      return send(200, { ok: true, pending: pendingSkins.slice(-10).reverse(), active: readActiveSkin(), applied: appliedSkin() });
     },
     // Pending owner-approvals (apps/services built + awaiting the owner's device-signature). The approval
     // card was previously a one-shot live broadcast — if the owner reloaded or the build finished while
@@ -475,12 +477,9 @@ export const createHttpServer = ({
       return send(200, { ok: !!r.ok, sent: r.sent || 0, failed: r.failed || 0, devices: r.devices || 0 });
     },
     "GET /pending": async ({ send }) => send(200, { ok: true, pending: pendingList(ctx.pending) }),
-    // The client tells us which skin it just applied (or reset to baseline) so a redesign can
-    // build on the CURRENT look by default. Owner-trust (same network boundary as other shell ops).
-    "POST /skin/applied": async ({ body, send }) => {
-      writeActiveSkin((await body()).id);
-      return send(200, { ok: true });
-    },
+    // The owner applied a skin (or went back to the built-in one): device-signed, and from then on the skin
+    // of every device (skins.ts applySkin).
+    "POST /skin/apply": async ({ body, send }) => send(200, applySkin(await body())),
     // Only a service the owner already approved can be started here, by id, with the envelope stored at
     // approval. (This route used to hand the request body — image, environment, mounts — straight to the
     // container launcher: AUDIT.md S3.)

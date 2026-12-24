@@ -408,7 +408,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   });
 
   // A design review pictures the app under the look the owner has applied, not the default one (the look in
-  // use is a pointer in the owner's browser; the orchestrator learns it from chat traffic — skins.ts).
+  // use is the one the owner signed for — skins.ts).
   const reviewUnderOwnersLook = (id) => {
     const look = readActiveSkin();
     return reviewApp(db, id, { skinPath: look ? paths.registry("presentations", look, "skin.js") : null });
@@ -417,7 +417,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   // PAI_REVIEW_FIX_ROUNDS=0 turns it off.
   if (settings.num("PAI_REVIEW_FIX_ROUNDS") > 0) ctx.designReview = reviewUnderOwnersLook;
   // Skins: building a new look for the shell, repairing a broken one, and which one is active: skins/skins.ts.
-  const { pendingSkins, readActiveSkin, writeActiveSkin, startRedesign, startRepair } = createSkins({
+  const { pendingSkins, readActiveSkin, appliedSkin, applySkin, startRedesign, startRepair } = createSkins({
     broadcast,
     logActivity,
     sayDone,
@@ -763,7 +763,6 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     appsForContext,
     awaitingForMaster,
     buildsForMaster,
-    writeActiveSkin,
     dispatchAction,
     waitingDesigns,
     tasks,
@@ -834,7 +833,8 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     amendBuild,
     pendingSkins,
     readActiveSkin,
-    writeActiveSkin,
+    appliedSkin,
+    applySkin,
     startRedesign,
     startRepair,
     handleExportEntity,

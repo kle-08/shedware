@@ -94,6 +94,7 @@ const FAST = [
   "manifest-tier-test",
   "connector-check-test",
   "connector-tools-test",
+  "skin-apply-test",
   "notif-settle-test",
   "widget-size-test",
 ];

@@ -27,7 +27,7 @@ of at most 8 MB.
 | `open_app` | The id of the app window in use, or null |
 | `design_open` | The id of the design draft open on screen, or null |
 | `files`, `file` | Files attached to this message, each `{id, name, mime}`. The shell uploads them first; a message with files and no text is stored and never reaches the master |
-| `skin` | The look the device has applied; `handleSay` records it (`writeActiveSkin`) |
+| `skin` | The look the device shows. A redesign builds on it only while the owner has not yet signed for an applied look (`redesignBase` in `skins/skins.ts`) |
 
 `handleSay` then does this, in order:
 

@@ -356,6 +356,7 @@ export const I18N = {
   "skins.btn.retry": { vi: "Dùng lại", en: "Retry" },
   "skins.btn.baseline": { vi: "Dùng bản gốc", en: "Use original" },
   "skins.btn.use": { vi: "Dùng", en: "Use" },
+  "skins.btn.share": { vi: "Dùng cho mọi thiết bị", en: "Use on every device" },
   "dsg.tag": { vi: "bản thiết kế", en: "design" },
   "dsg.name": { vi: "Bản thiết kế", en: "Design" },
   "dsg.err": { vi: "Lỗi xem trước", en: "Preview error" },
@@ -725,7 +726,11 @@ export const I18N = {
   "skin.dismissed": { vi: '🎨 Đã bỏ giao diện "{name}"', en: '🎨 Dismissed the skin "{name}"' },
   "skin.preview": { vi: "Xem thử: {name}", en: "Preview: {name}" },
   "skin.apply.title": { vi: "Áp dụng giao diện mới?", en: "Apply the new skin?" },
-  "skin.apply.body": { vi: '"{name}" sẽ thành giao diện chính.', en: '"{name}" becomes the main skin.' },
+  "skin.apply.body": {
+    vi: '"{name}" sẽ thành giao diện chính trên mọi thiết bị của bạn.',
+    en: '"{name}" becomes the main skin on every device of yours.',
+  },
+  "skin.apply.fail": { vi: "Chưa áp dụng được giao diện", en: "The skin was not applied" },
   "boot.ready": { vi: "Sẵn sàng. Nói với máy để bắt đầu.", en: "Ready. Tell the assistant what you need." },
   "boot.offline": { vi: "Chưa kết nối được orchestrator — sẽ thử lại.", en: "Can't reach the orchestrator yet — will retry." },
   // The baseline skin's own words (skin.js gets t() through core.t).

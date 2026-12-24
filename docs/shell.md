@@ -132,16 +132,30 @@ object with three functions. `buildSkin` in `app.js` checks this, throws "bad sk
 `appIconEl`, `t`. The core depends on the names in the table: it finds workspaces in the rail by `.wsitem` and
 `.wname` (`wsItemAt` in `js/windows.js`) and turns each `.soft-row` into the tile board (`adoptWidgetBoards`).
 
-**Loading.** `loadSkin` in `app.js` runs at boot. The active skin is `localStorage` `skin.active`; the known
-skins are in `skin.versions`. A model-written skin is fetched from `<orchestrator>/presentations/<id>/skin.js`
+**Loading.** `loadSkin` in `app.js` runs at boot. The active skin is `localStorage` `skin.active`, this
+device's copy of the applied skin (below); the known skins are in `skin.versions`. A model-written skin is fetched from `<orchestrator>/presentations/<id>/skin.js`
 and run as a module script from a `blob:` address; the loader takes the init function from
 `globalThis.__PAI_SKIN`. The source is kept in `localStorage` (`skin.src.<id>`), so later boots need no network.
 
 **Preview.** `?skin=<id>` in the address loads that skin for this page only, without moving the pointer.
 `previewSkin` opens the whole shell again in a frame with that parameter, under a bar with Cancel and Apply.
-Apply calls `OS.confirm` with the message `apply-skin:<id>`. Only when it returns a signature does the shell
-set `skin.active`, store the source, tell the orchestrator (`/skin/applied`) and reload. The signature itself
-is not sent anywhere. Going back to the built-in skin, from the skin list in Settings, needs no confirm.
+Apply calls `OS.confirm` with the message `apply-skin:<id>` and sends the signature to the orchestrator
+(`POST /skin/apply`). Only when the orchestrator accepts it does the shell set `skin.active`, store the source
+and reload. Going back to the built-in skin, from the skin list in Settings, shows no confirm: this device goes
+back at once, and signs `apply-skin:baseline` for the others.
+
+**One applied skin for every device.** The orchestrator holds the applied skin (`active-skin.json` in the skin
+state folder: `{id, ts, signed: true}`), written only by `applySkin` in `skins/skins.ts` after `verifyDevice`.
+`GET /skins` returns it as `applied`, and a change is sent to every open shell as the event `skin-applied`.
+A shell that sees an applied skin it has not taken yet (`adoptAppliedSkin` in `app.js`) stores the source,
+moves its pointer and reloads, with no question: the owner already signed. It remembers what it took in
+`skin.synced` (id and time), so a device follows each change once; a skin that breaks on one device and is
+reverted there is not taken again at every boot. A choice stored before this existed carries no `signed` mark
+and no device follows it. A device that boots with such a skin running, while the orchestrator holds no signed
+choice, signs for it with no dialog and it becomes the applied skin (the owner approved it on that device
+before). In the skin list, a skin in use on this device only shows "Use on every device", which goes through
+the preview and signature. A redesign builds on the applied skin (`redesignBase`), whichever
+device asked for it.
 
 **Failure.** If the source cannot be fetched and is not stored, the built-in skin is shown for this boot and
 the choice is kept. If the skin loads but its init function is missing, has the wrong shape or throws, the

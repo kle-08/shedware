@@ -46,7 +46,7 @@ token the orchestrator writes to its key folder at every start (`local-token`, r
 | POST | `/push/unsubscribe` | session |
 | POST | `/push/test` | session |
 | GET | `/pending` | session |
-| POST | `/skin/applied` | session |
+| POST | `/skin/apply` | session |
 | POST | `/service/start` | session |
 | POST | `/service/stop` | session |
 | GET | `/service/status` | session |
