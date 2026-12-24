@@ -161,6 +161,56 @@ says the app was not run.
 A new graphics app needs the owner's signature like every new app. The approval card adds a line that it runs
 its own code and cannot read the owner's data, files or the network.
 
+## What was measured (2026-12-24)
+
+One desktop: Linux, an Intel card (Alder Lake GT2, Mesa), Google Chrome 150 headless, started by
+`host-web/e2e/graphics-render.mjs` as the build starts it. Nothing here was run on another card, on macOS, in
+a container or on a phone.
+
+**Which way of starting Chrome reaches the card.** The name is what WebGL reports as its renderer.
+
+| Chrome started with | From a desktop session | From a process with no display |
+|---|---|---|
+| nothing | software (SwiftShader) | software |
+| `--use-angle=swiftshader` (the check until now) | software | software |
+| `--use-angle=gl` | the Intel card (OpenGL ES 3.2) | software; with only `DISPLAY` set, no WebGL 2 at all |
+| `--use-angle=gl-egl` (the check now) | the Intel card (OpenGL ES 3.2) | the Intel card |
+| `--use-angle=vulkan --enable-features=Vulkan` | the Intel card (Vulkan 1.4) | the Intel card |
+
+The orchestrator runs as a service, so the second column is the one that counts.
+
+**Frames a second**, as each app reports them every two seconds, in a 900 by 600 window.
+
+| App | On the card | In software |
+|---|---|---|
+| A 3D game with physical interactions, built by the build agent: a few dozen physics bodies, shadows, reflections | 2, 0, 2, 6 while it loads (eight seconds), then 49 to 56 | 0 to 3 for the whole 25 seconds; after 6 seconds only its loading screen was drawn |
+| The starter (`template/graphics-template/src/app.mjs`) | 39, then 60 | 1, then 6 |
+| The physics fixture (20 balls in a box, no shadows) | not run | 39, then 50 |
+
+That game, open in a browser tab for a night, stood at about 250 MB: read by the owner in the
+browser, not by a tool.
+
+**A grip that holds** (the engine alone, in Node, 60 steps a second). A hand with three fingers on hinges is
+lowered over a ball of 0.2 m, the fingers close, the hand rises one metre in three seconds and waits two.
+"Held": the ball rose with it.
+
+| Motor aims at | Motor | Friction | Result |
+|---|---|---|---|
+| 0.9 rad, well past the surface | stiffness 400 | 1 | held |
+| 0.9 rad | stiffness 150 | 1 | dropped |
+| 0.9 rad | stiffness 40 | 1 | dropped |
+| 0.9 rad | stiffness 400, fingers ten times as heavy | 1 | held |
+| 0.9 rad | stiffness 40, fingers ten times as heavy | 1 | dropped |
+| 0.9 rad | force-based, stiffness 0.05, 0.5 and 5 | 1 | held, all three |
+| 0.9 rad | stiffness 400 | 0.6 | dropped |
+| 0.9 rad | stiffness 400 | 0.3 | dropped |
+| 0.45 rad, barely past the surface | stiffness 400 | 1 | dropped |
+| 0.3 rad, the surface | stiffness 400 | 1 | dropped |
+
+Fingers that are moved by code instead (kinematic bodies) held the ball when they stopped 2 cm inside its
+surface, at friction 1 and at 0.3 alike, and did not when they stopped at the surface. Lower friction did not
+loosen that grip, so the guide tells the build agent to use hinged fingers with a motor, where it does.
+
 ## What it gives up
 
 Against an app of today, most worrying last:
