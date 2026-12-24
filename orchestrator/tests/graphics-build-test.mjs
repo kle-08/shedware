@@ -173,6 +173,28 @@ try {
     String(throws.error).slice(0, 200),
   );
 
+  check(
+    "…and the failure names what the browser saw, not only a fault",
+    /instantiation_error/.test(String(throws.error)) && /The app did not start/.test(String(throws.error)),
+    String(throws.error).slice(0, 200),
+  );
+  // A round that does not pass is written to the log with what the check said. Nothing was: a build that took
+  // four rounds could not be explained afterwards.
+  const logged = [];
+  const realLog = console.log;
+  console.log = (...a) => logged.push(a.join(" "));
+  try {
+    await tryBuild("throws-logged", (w) => writeFileSync(join(w, "src", "app.mjs"), src('throw new Error("boom at start");')));
+  } finally {
+    console.log = realLog;
+  }
+  const line = logged.find((l) => /round 1 of \d+ did not pass: fuzz: /.test(l)) || "";
+  check(
+    "a round that did not pass is logged, with what the browser saw under it",
+    /^\[build\] .*throws-logged/.test(line) && /\n {4}.*boom at start/.test(line),
+    logged.join(" | ").slice(0, 300),
+  );
+
   // --- the kind of an app cannot change in a build. The agent may edit manifest.toml. ---
   // A graphics app whose agent turns it into a view app that asks for the network: the spec says graphics (so
   // what is stored, and who must sign, are a graphics app's), the manifest says view (so it would be installed
