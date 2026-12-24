@@ -1053,6 +1053,7 @@ export const boot = async () => {
   });
   loadNotifs();
   $("#may-hide").addEventListener("click", () => {
+    stopVoice({ discard: true }); // the stop control is hidden with the chat: nothing may go on listening behind it
     if (isPhone()) {
       document.getElementById("os").classList.remove("chat-open");
       return;

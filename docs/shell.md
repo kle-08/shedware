@@ -296,7 +296,8 @@ turns on screen, and a button that picks the models. Files are attached with the
 or by a drop on the panel. The microphone button dictates into the message box (`js/voice.js`): the words
 are written where the caret was and nothing is sent; a second press stops it, and sending the message or
 typing drops what would come after. While the browser asks for the microphone, or the words are on their way
-from the speech model, a press does nothing. There are two
+from the speech model, a press does nothing. Hiding the chat ends dictation and drops it, since the stop
+control goes with the chat; a page that goes to the background stops and keeps what was said. There are two
 ways to hear, chosen when the shell starts:
 
 - *The OS's speech model*, when the vault holds a `GROQ` key (`GET /speech`). The shell records with the

@@ -293,6 +293,12 @@ export const setupVoice = async () => {
     else if (way === "model") startRecording();
     else startRecognition();
   });
+  // The page goes to the background (another tab, a locked phone): end it there and keep what was said. The
+  // page is closed or replaced: drop it.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopVoice();
+  });
+  window.addEventListener("pagehide", () => stopVoice({ discard: true }));
   // The owner types while dictation runs: the text under it changed, so stop writing into it.
   box.addEventListener("input", (e) => {
     if (e.isTrusted) stopVoice({ discard: true });

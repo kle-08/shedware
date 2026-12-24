@@ -224,6 +224,16 @@ try {
   await page.locator("#voice-btn").click();
   await page.waitForTimeout(100);
 
+  // The chat is hidden while it listens: the stop control is gone with it, so listening ends there (it went
+  // on, the room's sound going to the browser vendor's service with nothing on screen to end it).
+  await page.locator("#voice-btn").click();
+  await page.waitForTimeout(100);
+  await page.locator("#may-hide").click();
+  await page.waitForTimeout(200);
+  s = await state(page);
+  check("hiding the chat ends dictation", s.calls === "start,abort" && s.pressed === "false" && !s.osClass, JSON.stringify(s));
+  await page.locator("#may-show").click();
+  await page.waitForTimeout(300);
 
   // Sending while it listens.
   await page.locator("#say-input").fill("");
@@ -423,6 +433,29 @@ try {
     return b.getAttribute("aria-busy") === "false" && b.getAttribute("aria-pressed") === "false";
   });
   await mp.locator("#say-input").fill("");
+
+  // The chat is hidden while it records: the only stop control goes with it, so the recording ends there.
+  sentBefore = model.sent.length;
+  if ((await state(mp)).pressed !== "true") {
+    await mp.locator("#voice-btn").click();
+    await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-pressed") === "true");
+  }
+  await mp.waitForTimeout(300);
+  await mp.locator("#may-hide").click();
+  await mp.waitForTimeout(1200);
+  s = await state(mp);
+  check(
+    "speech model: hiding the chat ends the recording and lets the microphone go",
+    s.pressed === "false" && !s.osClass && (await micsLive()) === 0,
+    `${JSON.stringify(s.pressed)} mics ${await micsLive()}`,
+  );
+  check(
+    "speech model: …and nothing is sent or written",
+    model.sent.length === sentBefore && s.value === "",
+    `${model.sent.length - sentBefore} ${JSON.stringify(s.value)}`,
+  );
+  await mp.locator("#may-show").click();
+  await mp.waitForTimeout(400);
 
   // The provider refuses.
   model.reply = { ok: false, reason: "blocked", error: "The speech model's provider is refusing this account (Invalid API Key)." };

@@ -11,6 +11,7 @@ import { isPhone, relayout, setupAppWindow } from "./design-pane.js";
 import { $, el, stateView, toast } from "./dom.js";
 import { move } from "./motion.js";
 import { ensureAppTicker } from "./widgets.js";
+import { stopVoice } from "./voice.js";
 import { settleGraphics } from "./graphics/running.js";
 import { setPending } from "./files-ui.js";
 import { appWins, closeWin, focusWin, inWs, minimizeWin, restoreWin, saveSession, winsHere, wsDragHooks, wsOf } from "./windows.js";
@@ -189,7 +190,10 @@ const drop = () => {
  * {source:"open", item} once it runs (app-host.js, onLaunched), also when it was already open.
  */
 export const openApp = async (manifest, bust = "", item = "") => {
-  if (isPhone()) document.getElementById("os")?.classList.remove("chat-open"); // phone: opening an app dismisses the chat overlay so the full-screen app is visible
+  if (isPhone()) {
+    document.getElementById("os")?.classList.remove("chat-open"); // phone: opening an app dismisses the chat overlay so the full-screen app is visible
+    stopVoice({ discard: true }); // …and the dictation's stop control with it
+  }
   const existing = appWins.get(manifest.id);
   let ws = activeWs()?.id; // a new window opens in the workspace on screen
   if (existing) {
