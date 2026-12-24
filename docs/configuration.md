@@ -66,6 +66,7 @@ Single files and folders inside the registry can also be moved one by one (used 
 | `PAI_REVIEW_FIX_ROUNDS` | `1` | Repair rounds after an install when a check finds the app broken (trial run, data probe, its flows). 0 = none, and no design review of a new app's preview either. |
 | `PAI_HEAL_PER_DAY` | `4` | Repairs the OS starts by itself for ONE app in a day, whatever errors it reports (each is a paid build). 0 = never repair by itself. |
 | `PAI_DIFF_SCOPE` | unset | `off` disables the check that a modify stays within what was asked. |
+| `PAI_GRAPHICS_CHECK_GPU` | unset | `off` makes the build's run of a graphics app draw in software even when the machine has a graphics card. |
 | `PAI_NOOP_GUARD` | unset | `off` disables rejecting a modify that changed nothing. |
 | `PAI_NO_SERVICES` | unset | `1` skips starting the container services at boot. |
 | `PAI_NO_JOBS` | unset | `1` starts no background job at all: no backup, nightly pass, distillation, scheduled app run, recurring task or held notification. For a second instance on a COPY of the data (`tools/staging.mjs`), which would otherwise do all of those a second time. |

@@ -5,11 +5,14 @@ import {
   ADDONS,
   ADDON_DIR,
   APP_MODULE,
+  LIBRARIES,
+  LIB_PREFIX,
   OS_PREFIX,
   THREE_ENTRY,
   THREE_VERSION,
   collectModules,
   importsOf,
+  libraryOf,
   resolveImport,
 } from "../js/graphics/modules.js";
 import { settleGraphics } from "../js/graphics/running.js";
@@ -177,6 +180,37 @@ ok(
   fire("wheel", { deltaY: 100000 });
   c.update();
   ok(Math.abs(dist() - 2) < 1e-6, "after dispose it no longer listens");
+}
+
+// --- libraries that are not part of three.js (the physics engine) ---
+for (const [name, lib] of Object.entries(LIBRARIES)) {
+  const path = LIB_PREFIX + lib.dir + "/" + lib.file;
+  const dir = fileURLToPath(new URL(`../vendor/${lib.dir}/`, import.meta.url));
+  ok(resolveImport(APP_MODULE, name) === path && libraryOf(path) === lib, `an app may import "${name}"`);
+  ok(
+    throws(() => resolveImport(ADDON_DIR + "postprocessing/Pass.js", name)),
+    "…a three.js file may not",
+  );
+  ok(
+    throws(() => resolveImport(APP_MODULE, name + "/dist/other.js")) && throws(() => resolveImport(APP_MODULE, name.split("/")[0])),
+    "…and no other file under its name",
+  );
+  const text = existsSync(join(dir, lib.file)) ? readFileSync(join(dir, lib.file), "utf8") : "";
+  ok(
+    text.length > 1000 && importsOf(text).length === 0,
+    `vendor/${lib.dir} holds its one file, which imports nothing`,
+    importsOf(text).join(),
+  );
+  ok(
+    existsSync(join(dir, "LICENSE")) && readFileSync(join(dir, "VERSION"), "utf8").trim() === lib.version,
+    "…with its licence, in the version the shell puts in its address",
+    lib.version,
+  );
+  ok(readdirSync(dir).sort().join() === ["LICENSE", "VERSION", lib.file].sort().join(), "…and nothing else", readdirSync(dir).join());
+  const gathered = await collectModules(`import * as THREE from "three";\nimport X from "${name}";`, async (p) =>
+    p.startsWith(LIB_PREFIX) ? readFileSync(join(dir, lib.file), "utf8") : read(p),
+  );
+  ok(path in gathered.modules && gathered.deps[path].length === 0, "it is gathered with the app that imports it");
 }
 
 // --- sound: what an app asks to hear is brought into range ---

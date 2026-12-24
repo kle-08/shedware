@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { REPO } from "../config/paths.ts";
+import { settings } from "../config/settings.ts";
 import { readPlainFile } from "../lib/no-links.ts";
 import { parseManifestCaps } from "../runtime/capabilities.mjs";
 import { run } from "./env.ts";
@@ -112,11 +113,18 @@ export const graphicsWebFolder = (artifact: string, outDir: string): { ok: boole
 export type RenderReport = {
   ran: boolean;
   launched?: boolean;
+  /** Seconds the check waited for the app to start. */
+  waited?: number;
+  /** The worker's event loop was free while the app had not started (its own regular report arrived). */
+  alive?: boolean;
   errors?: string[];
   logs?: string[];
   fps?: number[];
   colours?: number;
   blank?: boolean;
+  /** What drew: the name of the WebGL renderer, and whether it is a graphics card (not software). */
+  renderer?: string;
+  gpu?: boolean;
   error?: string;
 };
 
@@ -124,10 +132,37 @@ export type RenderReport = {
 export const renderProblem = (r: RenderReport): string => {
   if (!r.ran) return "";
   const lines: string[] = [];
-  if (!r.launched) lines.push("The app did not start.");
-  for (const e of r.errors || []) lines.push(e);
+  const errors = r.errors || [];
+  if (!r.launched) {
+    const after = r.waited ? ` after ${r.waited} seconds` : "";
+    if (errors.some((e) => /did not answer/.test(e)))
+      // The page ended the worker: it was in one long piece of work and answered nothing.
+      lines.push(
+        `The app did not start: start(canvas, env) was still running${after} and the app answered nothing in that time, so it was stopped. ` +
+          "Something at the start runs too long in one go: a loop that does not end, a huge world built at once, thousands of physics steps to settle a pile. " +
+          "Do that work in pieces across frames, inside the render loop.",
+      );
+    else if (!errors.length)
+      lines.push(
+        r.alive
+          ? `The app did not start: start(canvas, env) had not returned${after}, and nothing was running in that time. It is waiting for something that does not come: ` +
+              "an await on a frame, a timer, an event or a promise nothing resolves. start must set the scene up, begin the render loop and return. " +
+              "The only thing to await in it is RAPIER.init()."
+          : `The app did not start: start(canvas, env) had not returned${after}, and the app was busy the whole time. ` +
+              "Something at the start runs too long in one go. Do that work in pieces across frames, inside the render loop.",
+      );
+    else lines.push("The app did not start.");
+    if (!errors.some((e) => /^launch-error: (?!stopped)/.test(e)))
+      lines.push(
+        (r.gpu
+          ? ""
+          : "This check has no graphics card: one frame can take a second here, so anything that waits for frames takes that long. ") +
+          'To see how far start got, put console.log("…") lines in it: what the app logs comes back here.',
+      );
+  }
+  for (const e of errors) lines.push(e);
   if (r.launched && r.blank) lines.push("The app started, but the whole window is one flat colour: nothing is drawn.");
-  if (lines.length && (r.logs || []).length) lines.push("What it logged: " + (r.logs || []).slice(0, 8).join(" | "));
+  if (lines.length) lines.push((r.logs || []).length ? "What it logged: " + (r.logs || []).slice(0, 8).join(" | ") : "It logged nothing.");
   return lines.join("\n");
 };
 
@@ -163,7 +198,9 @@ export const fuzzGraphicsPackage = async (
 /** Run the app in headless Chrome through the shell's own launcher (host-web/e2e/graphics-render.mjs). */
 export const renderInBrowser = async (webDir: string): Promise<RenderReport> => {
   if (!existsSync(RENDER_TOOL)) return { ran: false, error: "the render tool is not installed" };
-  const r: any = await run(process.execPath, [RENDER_TOOL, webDir, "5"], REPO);
+  // The tool uses the machine's graphics card when it has one, unless the setting says not to.
+  const noCard = settings.raw("PAI_GRAPHICS_CHECK_GPU") === "off" ? { PAI_GRAPHICS_CHECK_GPU: "off" } : {};
+  const r: any = await run(process.execPath, [RENDER_TOOL, webDir, "5"], REPO, noCard);
   try {
     const line =
       String(r.stdout || "")

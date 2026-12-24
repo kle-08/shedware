@@ -47,6 +47,7 @@ the worker (they exist there; the frame's origin is opaque), and timing channels
 | `host-web/js/graphics/orbit.js` | Camera controls an app may import as `shedware/orbit` |
 | `host-web/js/bridge-guard.js` `graphicsRefusal` | The messages a graphics frame may send |
 | `host-web/vendor/three/` | The part of three.js an app may import, written by `tools/vendor-three.mjs` |
+| `host-web/vendor/rapier/` | The physics engine an app may import, written by `tools/vendor-lib.mjs` |
 | `orchestrator/build/graphics-tier.ts` | The tier's rule on the server: `graphicsCaps` |
 | `orchestrator/build/graphics-check.ts`, `graphics-build.ts` | The build's checks and steps for the tier |
 | `template/graphics-template/` | What a build starts from, with the agent's instructions |
@@ -68,6 +69,29 @@ is not `three` or a listed add-on stops the launch.
 - `env.storage.get(key)` and `env.storage.set(key, text)`: the app's own storage, when its manifest has
   `storage = "own"`. A key is at most 1024 characters, a value 64 KB.
 - `env.sound.play(notes)`, `env.sound.volume(v)`, `env.sound.stop()`: see "Sound".
+
+The add-ons are post-processing (a composer, bloom, contact shadows with `GTAOPass`, edge smoothing with
+`FXAAPass`, the output pass), `RoomEnvironment` (a lit room for metal and glass to reflect), noise, geometry
+helpers and a sky. The template's `CLAUDE.md` tells the build agent how to use them: reflections, shadows,
+tone mapping, materials that differ, and what to leave out on a phone.
+
+**The standard.** How a graphics app looks and feels is not left to the request. The template's `CLAUDE.md`
+opens with eight points every new app meets without being asked (lit like a real place, a material for what
+each thing is made of, things built from several rounded parts, the physics engine for whatever touches, movement with weight, smooth on a phone, something on screen at
+once, able to stay open all night), the build prompt of a new app names them, and the starter the agent
+begins from already has the first of them. It came from one app (2026-12-24): a 3D game with physical interactions was a toy until two further requests spelled these points out. Where the camera stands is not among them: it depends on the app, and the request says
+it when it matters. The part about a grip that holds was measured in the engine (three hinged fingers on a
+ball: a motor aimed past the surface, a stiffness of 400 or a force-based motor, and friction 1 held it;
+without any one of them it was dropped). Not measured: whether a build from one rough line now reaches that
+level. No build has been run with this text.
+
+An app may also import **a physics engine**, `@dimforge/rapier3d-compat` (Rapier 0.21.0): rigid bodies,
+colliders, joints, sensors. It is one file under `host-web/vendor/rapier/`, with its WebAssembly carried
+inside it, so nothing is fetched; it runs in the worker as part of the app, and the frame's policy already
+allows WebAssembly (`wasm-unsafe-eval`, as for every app). `LIBRARIES` in `modules.js` is the list of such
+libraries; `tools/vendor-lib.mjs` copies one in. Measured in the build's browser (software rendering): the
+engine was ready 45 ms after the app started, and twenty balls in a box with a block pushing them ran at 44
+to 55 frames a second (`host-web/e2e/graphics-physics-test.mjs`).
 
 Besides three.js and the listed add-ons, an app may import `shedware/orbit`: camera controls that do what
 three.js's `OrbitControls` does, from the pointer and wheel events a worker gets (`OrbitControls` itself
@@ -123,12 +147,69 @@ The diff-scope check, the no-change guard, the manifest checks and the pictures 
 every app. The Node playtest, the design review and the checks after publishing (widget fit, the functional
 probe, the flow check) are skipped: they press and read a view, and a graphics app has none.
 
-The run in a browser uses Chrome's software renderer. It says whether the app starts and draws, not whether it
-is smooth or correct: a game whose rules are wrong passes. When no browser can be started on the machine the
-build goes on, and the log says the app was not run.
+The run in a browser draws with the machine's graphics card when it has one, and with Chrome's software
+renderer when it has none or `PAI_GRAPHICS_CHECK_GPU=off`; the report names what drew. The card matters: in
+software one frame of a scene with shadows and reflections takes a second or more, so an app that is fine in
+the owner's window can fail to start in the time the check waits. Measured on one desktop (Linux, an Intel
+card, 2026-12-24) with one such app: 49 to 56 frames a second on the card after eight seconds of loading, 0
+to 3 in software. Chrome is started with `--use-angle=gl-egl`,
+the one way found that reaches the card from a process with no display; not tried on another card, on macOS
+or in a container. The run says whether the app starts and draws, not whether it is smooth or correct: a game
+whose rules are wrong passes. When no browser can be started on the machine the build goes on, and the log
+says the app was not run.
 
 A new graphics app needs the owner's signature like every new app. The approval card adds a line that it runs
 its own code and cannot read the owner's data, files or the network.
+
+## What was measured (2026-12-24)
+
+One desktop: Linux, an Intel card (Alder Lake GT2, Mesa), Google Chrome 150 headless, started by
+`host-web/e2e/graphics-render.mjs` as the build starts it. Nothing here was run on another card, on macOS, in
+a container or on a phone.
+
+**Which way of starting Chrome reaches the card.** The name is what WebGL reports as its renderer.
+
+| Chrome started with | From a desktop session | From a process with no display |
+|---|---|---|
+| nothing | software (SwiftShader) | software |
+| `--use-angle=swiftshader` (the check until now) | software | software |
+| `--use-angle=gl` | the Intel card (OpenGL ES 3.2) | software; with only `DISPLAY` set, no WebGL 2 at all |
+| `--use-angle=gl-egl` (the check now) | the Intel card (OpenGL ES 3.2) | the Intel card |
+| `--use-angle=vulkan --enable-features=Vulkan` | the Intel card (Vulkan 1.4) | the Intel card |
+
+The orchestrator runs as a service, so the second column is the one that counts.
+
+**Frames a second**, as each app reports them every two seconds, in a 900 by 600 window.
+
+| App | On the card | In software |
+|---|---|---|
+| A 3D game with physical interactions, built by the build agent: a few dozen physics bodies, shadows, reflections | 2, 0, 2, 6 while it loads (eight seconds), then 49 to 56 | 0 to 3 for the whole 25 seconds; after 6 seconds only its loading screen was drawn |
+| The starter (`template/graphics-template/src/app.mjs`) | 39, then 60 | 1, then 6 |
+| The physics fixture (20 balls in a box, no shadows) | not run | 39, then 50 |
+
+That game, open in a browser tab for a night, stood at about 250 MB: read by the owner in the
+browser, not by a tool.
+
+**A grip that holds** (the engine alone, in Node, 60 steps a second). A hand with three fingers on hinges is
+lowered over a ball of 0.2 m, the fingers close, the hand rises one metre in three seconds and waits two.
+"Held": the ball rose with it.
+
+| Motor aims at | Motor | Friction | Result |
+|---|---|---|---|
+| 0.9 rad, well past the surface | stiffness 400 | 1 | held |
+| 0.9 rad | stiffness 150 | 1 | dropped |
+| 0.9 rad | stiffness 40 | 1 | dropped |
+| 0.9 rad | stiffness 400, fingers ten times as heavy | 1 | held |
+| 0.9 rad | stiffness 40, fingers ten times as heavy | 1 | dropped |
+| 0.9 rad | force-based, stiffness 0.05, 0.5 and 5 | 1 | held, all three |
+| 0.9 rad | stiffness 400 | 0.6 | dropped |
+| 0.9 rad | stiffness 400 | 0.3 | dropped |
+| 0.45 rad, barely past the surface | stiffness 400 | 1 | dropped |
+| 0.3 rad, the surface | stiffness 400 | 1 | dropped |
+
+Fingers that are moved by code instead (kinematic bodies) held the ball when they stopped 2 cm inside its
+surface, at friction 1 and at 0.3 alike, and did not when they stopped at the surface. Lower friction did not
+loosen that grip, so the guide tells the build agent to use hinged fingers with a motor, where it does.
 
 ## What it gives up
 
@@ -174,3 +255,7 @@ unpleasant, try to exploit the browser. It holds no data to send.
 build, the listed add-ons and what they import, the licence and a `VERSION` file, and removes what was there.
 An update changes what every graphics app runs on. To allow another add-on, add it to `ADDONS` in
 `host-web/js/graphics/modules.js` and run the tool again.
+
+A library that is not part of three.js (the physics engine) is updated the same way: change its version in
+`LIBRARIES`, `npm pack <its package>@<version>`, unpack it, then
+`node tools/vendor-lib.mjs <the name an app imports> <folder>`.

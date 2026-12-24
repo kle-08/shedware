@@ -53,6 +53,10 @@ export const SETTINGS: Record<string, Setting> = {
     zero: true,
   },
   PAI_DIFF_SCOPE: { default: "", doc: "`off` disables the check that a modify stays within what was asked." },
+  PAI_GRAPHICS_CHECK_GPU: {
+    default: "",
+    doc: "`off` makes the build's run of a graphics app draw in software even when the machine has a graphics card.",
+  },
   PAI_NOOP_GUARD: { default: "", doc: "`off` disables rejecting a modify that changed nothing." },
 
   // ── services ──

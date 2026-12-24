@@ -9,10 +9,11 @@ import { fetched, frameDoc, launchApp, newAppFrame, syncedStorage } from "../san
 import { writeKv } from "../store.js";
 import { getLang } from "../lang.js";
 import { graphicsRefusal } from "../bridge-guard.js";
-import { GRAPHICS_ENTRY, OS_PREFIX, THREE_VERSION, collectModules } from "./modules.js";
+import { GRAPHICS_ENTRY, LIB_PREFIX, OS_PREFIX, THREE_VERSION, collectModules, libraryOf } from "./modules.js";
 
 const HERE = new URL(".", import.meta.url);
 const VENDOR = new URL("../../vendor/three/", import.meta.url);
+const LIBS = new URL("../../vendor/", import.meta.url);
 const textOf = async (url) => (await fetched(url)).text();
 
 /** @param {{tier?: string}} [manifest] */
@@ -40,7 +41,9 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
   const graph = await collectModules(appSource, (path) =>
     path.startsWith(OS_PREFIX)
       ? textOf(new URL(path.slice(OS_PREFIX.length), HERE))
-      : textOf(new URL(`${path}?v=${THREE_VERSION}`, VENDOR)),
+      : path.startsWith(LIB_PREFIX)
+        ? textOf(new URL(`${path.slice(LIB_PREFIX.length)}?v=${libraryOf(path).version}`, LIBS))
+        : textOf(new URL(`${path}?v=${THREE_VERSION}`, VENDOR)),
   );
 
   const iframe = newAppFrame(frameDoc(), true);

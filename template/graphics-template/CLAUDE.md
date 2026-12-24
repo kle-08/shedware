@@ -21,6 +21,38 @@ export const start = (canvas, env) => { … };
   characters, a value up to 64 KB; use `JSON.stringify` for more than one value). This is the only thing that
   outlives the window. Keep the manifest's `storage = "own"` if you use it.
 
+## The standard
+
+Every graphics app meets this, whatever the request says and without being asked. The owner writes one
+rough line ("a pinball table", "a marble run", "a fish tank") and expects something that looks and feels like
+the real thing the first time, not after asking three more times for it to look better. Only a request that
+asks for another look (flat, low-poly, retro, a diagram) gets that look instead; the rest of the list still
+holds for it.
+
+1. **It is lit like a real place.** An environment to reflect, one light that casts soft shadows, tone
+   mapping. Nothing floats: what stands on something throws a shadow on it. See "Light, materials and shadows".
+2. **A material says what the thing is made of.** Metal, glass, painted plastic, wood, cloth, rubber and
+   skin each look different. One `MeshStandardMaterial` with a colour on everything is not acceptable.
+3. **Things have form and detail.** A thing is built from several rounded parts, not one box or one ball:
+   `RoundedBoxGeometry` for cases and buttons, spheres stretched with `scale`, `CapsuleGeometry` for limbs,
+   `LatheGeometry` for anything turned (a cup, a lamp, a wheel), `TubeGeometry` for cables and rails. An
+   animal or a figure has a head, ears, eyes, a nose, limbs, and is recognisable as what it is. A machine has
+   its seams, screws, buttons, labels, a coin slot. Sharp 90° edges are for things that are sharp. Surfaces
+   that have a pattern in life get one, painted in code: wood grain, a weave, a print, a brushed finish, a
+   printed label.
+4. **Whatever touches is physics.** Things that fall, pile up, roll, are pushed, hang, swing or are grabbed
+   are bodies in the physics engine, never positions animated by hand. See "Physics".
+5. **Movement has weight.** What the player drives speeds up and slows down, overshoots a little and
+   settles; what hangs sways after a stop; what closes, closes over a moment. Nothing snaps from one place
+   to the next.
+6. **It is smooth, on a phone too.** Choose the quality once from the window (see "Light, materials and
+   shadows"); when something must go, drop an effect or some of the objects, never the frame rate.
+7. **It shows something at once.** If the scene takes more than a moment to build, the first frame shows the
+   title and that it is loading, and the scene is built in pieces across frames (see "Rules that make it
+   work").
+8. **It can stay open all night.** Geometries and materials are made once and shared, what is replaced is
+   disposed of, bodies that left the scene are removed, and nothing is created every frame.
+
 ## What you can import
 
 Only these. Anything else fails the build.
@@ -32,12 +64,16 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
+import { FXAAPass } from "three/addons/postprocessing/FXAAPass.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { SimplexNoise } from "three/addons/math/SimplexNoise.js";
 import { ImprovedNoise } from "three/addons/math/ImprovedNoise.js";
 import * as BufferGeometryUtils from "three/addons/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
 import { orbitControls } from "shedware/orbit"; // the OS's camera controls, see "Camera"
+import RAPIER from "@dimforge/rapier3d-compat"; // a physics engine, see "Physics"
 ```
 
 Write each import as its own statement at the top of the file. No `import()`, no other file, no CDN.
@@ -104,16 +140,140 @@ time; `controls.enabled = false` stops it listening (while a menu is open); `con
 the owner is turning it now (so a press that was a drag is not also a tap). Use it when the owner should look
 around a scene; a game that moves the camera itself does not need it.
 
+## Physics
+
+When things should fall, pile up, roll, bump into each other, swing or be pushed, do not write the collisions
+yourself: use the physics engine (Rapier). Hand-written physics is what makes a game feel fake.
+
+```js
+import RAPIER from "@dimforge/rapier3d-compat";
+
+export const start = async (canvas, env) => {
+  await RAPIER.init(); // once, before anything else of it; start may be async
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = 1 / 60;
+
+  // Something that never moves (the floor, walls, a machine's case): a collider with no body.
+  world.createCollider(RAPIER.ColliderDesc.cuboid(2, 0.1, 2).setTranslation(0, -0.1, 0).setFriction(0.9));
+
+  // Something that moves by itself: a dynamic body with one or more colliders.
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 2, 0));
+  world.createCollider(RAPIER.ColliderDesc.ball(0.3).setRestitution(0.3).setFriction(0.8).setDensity(0.5), body);
+
+  // Something the player or the game moves (a hand, a paddle, a platform): kinematic. It pushes, nothing pushes it.
+  const hand = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 3, 0));
+  world.createCollider(RAPIER.ColliderDesc.capsule(0.2, 0.05), hand);
+
+  let last = 0, acc = 0;
+  renderer.setAnimationLoop((now) => {
+    acc += Math.min(0.1, (now - last) / 1000 || 0);
+    last = now;
+    while (acc >= world.timestep) {           // fixed steps: the same on every device
+      hand.setNextKinematicTranslation({ x, y, z });   // where the player has moved it
+      world.step();
+      acc -= world.timestep;
+    }
+    const p = body.translation(), q = body.rotation();  // then copy every body onto its mesh
+    mesh.position.set(p.x, p.y, p.z);
+    mesh.quaternion.set(q.x, q.y, q.z, q.w);
+    renderer.render(scene, camera);
+  });
+};
+```
+
+- **Shapes.** `ColliderDesc.ball(r)`, `.cuboid(hx, hy, hz)` (half sizes), `.capsule(halfHeight, r)`,
+  `.cylinder(halfHeight, r)`, `.convexHull(new Float32Array([x, y, z, …]))`. A thing that is not one shape (a
+  toy animal: a body, a head, ears) is ONE body with several colliders, each placed with
+  `.setTranslation(x, y, z)` on the collider. Sizes are metres and masses come from `setDensity`: keep things
+  between a few centimetres and a few metres.
+- **Feel.** `setRestitution` (0 = dead, 1 = bounces for ever; soft toys 0.1 to 0.3), `setFriction` (rubber and
+  cloth 0.8 to 1, metal 0.3), and on the body `setLinearDamping` / `setAngularDamping` so things come to rest.
+- **Pushing things yourself.** `body.applyImpulse({ x, y, z }, true)`, `body.setLinvel({ x, y, z }, true)`,
+  `body.linvel()`. A kinematic body is moved with `setNextKinematicTranslation` and
+  `setNextKinematicRotation({ x, y, z, w })`, never by setting its place directly, or it passes through things.
+- **Joints.** A rope or chain: `world.createImpulseJoint(RAPIER.JointData.rope(length, anchorA, anchorB), a, b, true)`.
+  A hinge (a gripper's finger, a door): `RAPIER.JointData.revolute(anchorA, anchorB, axis)`, then
+  `joint.setLimits(min, max)` and `joint.configureMotorPosition(angle, stiffness, damping)` to drive it. Also
+  `JointData.spherical(anchorA, anchorB)` and `JointData.fixed(…)`. A thing that hangs from a joint swings by
+  itself.
+- **Grabbing.** Fingers that are bodies and close on a thing can hold it and can lose it, which is what a
+  crane or a robot hand should feel like. Do not attach the thing to the hand with code. What holds is
+  friction times how hard the fingers squeeze, so a grip needs all three of these (measured with three hinged
+  fingers on a ball: each one alone, or two of them, dropped it):
+  - the fingers aim **well past** the thing's surface, not at it. A motor told to stop where the finger
+    touches presses with nothing: `joint.configureMotorPosition(closedAngle, stiffness, damping)` with
+    `closedAngle` where the finger would be if the thing were not there;
+  - the motor is **strong**: a stiffness in the hundreds (400 held, 150 did not), or
+    `joint.configureMotorModel(RAPIER.MotorModel.ForceBased)`, which held at any stiffness tried;
+  - friction of **1 or more** on the fingers and on the thing (0.6 slipped).
+  Find which sign of the angle closes the fingers by trying it. The strength of the grip is then the game's
+  difficulty: lower the stiffness or the friction a little and a thing held off-centre slips out on the way
+  up. Check it before you finish: log the height of a grabbed thing while the hand lifts.
+- **Knowing what happened.** A zone that detects without blocking (a prize chute, a goal): a collider with
+  `.setSensor(true).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS)`; step with
+  `world.step(queue)` where `queue = new RAPIER.EventQueue(true)`, then
+  `queue.drainCollisionEvents((h1, h2, started) => …)` (compare with `collider.handle`). A ray:
+  `world.castRay(new RAPIER.Ray(origin, direction), maxDistance, true)`.
+- **Cost.** A few dozen moving bodies are nothing; a few hundred are too many for a phone. Give fast small
+  things `RigidBodyDesc.dynamic().setCcdEnabled(true)` so they do not pass through walls. Remove what left the
+  scene with `world.removeRigidBody(body)`.
+- Rapier prints one warning about its own initialisation at start; ignore it.
+
+## Light, materials and shadows
+
+A scene of plain colours under one flat light looks like a toy. Every app does the first four of these (the
+starter in `src/app.mjs` already does: keep that part); each is a few lines.
+
+- **Quality, chosen once.** `const phone = Math.min(env.width, env.height) < 500;` and use it for everything
+  that costs: the shadow map's size, how many passes, how many objects.
+
+- **Light to reflect.** Metal, glass and glossy plastic are black without surroundings. Build them once:
+
+  ```js
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  ```
+
+  Then use `MeshStandardMaterial` or `MeshPhysicalMaterial` with a `roughness` and `metalness` that fit the
+  thing: polished metal (`metalness: 1, roughness: 0.2`), glossy plastic (`roughness: 0.3`, or `clearcoat: 1`),
+  cloth and felt (`roughness: 0.95`), glass (`transmission: 1, roughness: 0.05, thickness: 0.3`, and
+  `transparent: true`). Not every surface the same.
+- **Shadows.** `renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;` one
+  directional or spot light with `castShadow = true` and a shadow camera fitted to the scene
+  (`light.shadow.mapSize.set(1024, 1024)`), `castShadow` on the things and `receiveShadow` on the ground and
+  on what they stand on. A thing with no shadow floats.
+- **Colour.** `renderer.toneMapping = THREE.ACESFilmicToneMapping;` and keep light intensities sane. With an
+  `EffectComposer`, end the chain with `OutputPass`, which does the tone mapping and the colour space.
+- **Contact shadows**, when it runs on a desktop: `GTAOPass` after the `RenderPass` darkens where surfaces
+  meet. It is costly: leave it out when `Math.min(env.width, env.height) < 500` (a phone), and at half
+  resolution elsewhere.
+- **Edges.** `antialias: true` on the renderer smooths a plain render. Behind an `EffectComposer` it does
+  not: add `FXAAPass` as the last pass before `OutputPass`.
+- **Glow** for lamps and signs: `UnrealBloomPass`, with a high threshold so only the lamps glow.
+- **Textures painted in code** give wood its grain and cloth its weave: draw on a canvas, use it as a `map`,
+  and as a `bumpMap` or `roughnessMap` for relief.
+- **Movement with weight.** Ease in and out; let a thing overshoot and settle; a hanging thing swings.
+
+Keep it running on a phone: one shadow light, shadow maps of 1024, at most two post-processing passes there.
+`RoomEnvironment` is a plain lit room. For an outdoor scene take the environment from a `Sky` instead: put
+the sky in a scene of its own and call `pmrem.fromScene(thatScene)`.
+
 ## Rules that make it work
 
 - One render loop: `renderer.setAnimationLoop(now => …)`. Move things by elapsed time, not by frame count: the
   loop stops while the window is hidden and frame rates differ between devices.
+- `start` returns at once: it sets the scene up, begins the render loop and returns. Do not wait in it for a
+  frame, a timer or the owner, and do not run a pile of physics steps there to let things settle (step in the
+  render loop; things settle while the owner watches). The only thing to `await` in `start` is `RAPIER.init()`.
+  The OS's check after the build waits only seconds, and on some machines has no graphics card.
 - Do not block: no long synchronous loop at start or in a frame. An app that does not answer for 10 seconds is
   stopped. Build a large world in pieces across frames.
 - Cap the pixel ratio (`Math.min(env.dpr, 2)`) and keep the scene modest: it must run on a phone. Dispose of
   geometries, materials and textures you replace.
 - Handle `resize`: set the renderer's size and the camera's aspect.
-- The first frame must show something: a scene with light and a visible object, not a black screen.
+- The first frame must show something: a scene with light and a visible object, not a black screen. A scene
+  that takes more than a moment to build shows its title and "loading" first, then adds its parts over the
+  following frames (a list of steps, one or two a frame), and starts when the last one is in.
 - The whole job, not a demo: a game has a start, a way to lose or finish, a score or progress that is kept in
   `env.storage`, and a way to play again.
 
