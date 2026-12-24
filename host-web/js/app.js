@@ -92,6 +92,7 @@ import { openAppById, renderTasks } from "./tasks-ui.js";
 import { clearWidgetApps, layoutBoard, resolveWants, widgetApps, withBoard } from "./widgets.js";
 import { appsForChange } from "./data-refresh.js";
 import { appWins, renderCtxChip, restoreSession, syncWsWindows, sysCard } from "./windows.js";
+import { setupVoice, stopVoice } from "./voice.js";
 // ---------- purge (dev reset, triggered from the rail) ----------
 const doPurge = async () => {
   if (!(await askConfirm({ title: t("purge.title"), body: t("purge.body"), ok: t("purge.ok"), danger: true }))) return;
@@ -930,7 +931,13 @@ export const boot = async () => {
 
   // The command input is kernel-owned — we place it in the skin's compose row and handle
   // what the typed text does (onSay). A regenerated skin can't drop/fake this surface.
-  OS.mountCommandBar($("#cmd-mount"), { onSubmit: onSay });
+  OS.mountCommandBar($("#cmd-mount"), {
+    onSubmit: (text) => {
+      stopVoice({ discard: true }); // a message sent while dictation runs: later words must not refill the box
+      onSay(text);
+    },
+  });
+  setupVoice(); // the microphone button, in a browser that can recognise speech
   // Attach a file: 📎 button opens the picker; drag-drop onto the chat also works.
   $("#attach-btn").addEventListener("click", () => $("#attach-input").click());
   $("#attach-input").addEventListener("change", (e) => {

@@ -75,6 +75,28 @@ export const I18N = {
   "may.show": { vi: "Hiện Máy", en: "Show assistant" },
   "attach.clear": { vi: "Bỏ tệp", en: "Remove file" },
   "attach.btn": { vi: "Đính kèm tệp (PDF, văn bản…)", en: "Attach a file (PDF, text…)" },
+  "voice.locale": { vi: "vi-VN", en: "en-US" },
+  "voice.start": { vi: "Nói để nhập", en: "Dictate" },
+  "voice.stop": { vi: "Dừng nghe", en: "Stop dictating" },
+  "voice.err.title": { vi: "Chưa nghe được", en: "Dictation did not start" },
+  "voice.err.denied": {
+    vi: "Trình duyệt chưa cho trang này dùng micro. Mở cài đặt trang (biểu tượng cạnh địa chỉ) để cho phép.",
+    en: "The browser does not let this page use the microphone. Open the site settings (the icon by the address) to allow it.",
+  },
+  "voice.err.nomic": { vi: "Không tìm thấy micro nào.", en: "No microphone was found." },
+  "voice.err.network": {
+    vi: "Dịch vụ nhận giọng nói của trình duyệt không trả lời. Kiểm tra mạng rồi thử lại.",
+    en: "The browser's speech service did not answer. Check the connection and try again.",
+  },
+  "voice.err.lang": {
+    vi: "Trình duyệt này không nhận giọng nói bằng ngôn ngữ của OS.",
+    en: "This browser cannot recognise speech in the OS language.",
+  },
+  "voice.err.insecure": {
+    vi: "Máy này phải mở OS qua https mới dùng được micro.",
+    en: "This device must open the OS over https to use the microphone.",
+  },
+  "voice.err.other": { vi: "Trình duyệt không nhận được giọng nói lúc này.", en: "The browser could not recognise speech just now." },
   "set.title": { vi: "Cài đặt", en: "Settings" },
   "set.tab.mem": { vi: "Bộ nhớ", en: "Memory" },
   "set.tab.cfg": { vi: "Cấu hình", en: "Configurations" },
