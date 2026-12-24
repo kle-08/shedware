@@ -1,10 +1,12 @@
 // Settings on a phone, in a real browser. Under 640 px the rail is hidden, and the rail is where the Settings
-// button lives; the top bar carries the same control there, and only there. Throwaway orchestrator + temp DB.
+// button lives; the top bar carries the same control there, and only there. Also: on a touch screen no text field
+// has text under 16px, in the shell or in an app, because iOS Safari zooms the page on focus when one does.
+// Throwaway orchestrator + temp DB.
 import { ISO_ENV } from "./iso.mjs";
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -46,8 +48,8 @@ const check = (n, c, e = "") => {
   console.log(`${c ? "ok  " : "FAIL"}  ${n}${e ? "  — " + e : ""}`);
 };
 const browser = await chromium.launch({ channel: "chrome", headless: true });
-const open = async (width, height) => {
-  const ctx = await browser.newContext({ viewport: { width, height } });
+const open = async (width, height, touch = false) => {
+  const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
   await ctx.addInitScript((u) => {
     try {
       localStorage.setItem("orchUrl", u);
@@ -90,10 +92,61 @@ try {
   check("and it closes", (await phone.page.locator(".settings-box").count()) === 0);
   await phone.ctx.close();
 
+  // ── a touch phone: no text field under 16px ──
+  // Every text field in the document, shown or not: [smallest size in px, how many].
+  const fieldSizes = (page) =>
+    page.evaluate(() => {
+      const skip = ["file", "hidden", "checkbox", "radio", "range", "color", "button", "submit"];
+      const px = [...document.querySelectorAll("input, textarea, select")]
+        .filter((n) => !skip.includes(n.getAttribute("type") || ""))
+        .map((n) => parseFloat(getComputedStyle(n).fontSize));
+      return [Math.min(...px), px.length];
+    });
+  const touch = await open(390, 780, true);
+  check("a touch context reports a coarse pointer", await touch.page.evaluate(() => matchMedia("(pointer: coarse)").matches));
+  await touch.page.locator("#may-show").click();
+  const chatPx = await touch.page.evaluate(() => parseFloat(getComputedStyle(document.querySelector("#say-input")).fontSize));
+  check("touch: the chat field is 16px", chatPx === 16, `${chatPx}px`);
+  let [min, n] = await fieldSizes(touch.page);
+  check("touch: no field of the shell is under 16px", n >= 2 && min >= 16, `${n} fields, smallest ${min}px`);
+  await touch.page.evaluate(() => document.getElementById("os").classList.remove("chat-open"));
+  await touch.page.locator("#settings-btn").click();
+  await touch.page.locator(".settings-box").waitFor({ state: "visible", timeout: 5000 });
+  for (const tab of await touch.page.locator(".settings-box .settings-tab").all()) {
+    await tab.click();
+    await touch.page.waitForTimeout(400);
+    [min, n] = await fieldSizes(touch.page);
+    const name = await tab.getAttribute("data-tab");
+    check(`touch: Settings "${name}" has no field under 16px`, min >= 16, `${n} fields, smallest ${min}px`);
+  }
+  // An app gets its base styles from the SDK: the same rule must hold inside an app frame.
+  const sdk = readFileSync(join(HOST_WEB, "js", "sdk.js"), "utf8");
+  const from = sdk.indexOf("const DS_CSS = `") + "const DS_CSS = `".length;
+  const dsCss = sdk.slice(from, sdk.indexOf("`;", from));
+  const appHtml = `<style>${dsCss}</style><input id="a"><textarea id="b"></textarea><select id="c"></select><input id="d" style="font-size:28px">`;
+  const appPage = await touch.ctx.newPage();
+  await appPage.setContent(appHtml);
+  const appPx = await appPage.evaluate(() =>
+    ["a", "b", "c", "d"].map((i) => parseFloat(getComputedStyle(document.getElementById(i)).fontSize)),
+  );
+  check(
+    "touch: an app's fields are 16px",
+    appPx.slice(0, 3).every((v) => v === 16),
+    appPx.join(","),
+  );
+  check("touch: an app's own larger size is kept", appPx[3] === 28, String(appPx[3]));
+  await touch.ctx.close();
+
   // ── a desktop: one Settings button, the rail's ──
   const desk = await open(1300, 800);
   check("on a desktop the rail's Settings button is on screen", await shown(desk.page, "#rail .rail-settings"));
   check("…and the top bar shows no second one", !(await shown(desk.page, "#settings-btn")));
+  const deskPx = await desk.page.evaluate(() => parseFloat(getComputedStyle(document.querySelector("#say-input")).fontSize));
+  check("with a mouse the chat field keeps its own size", deskPx < 16, `${deskPx}px`);
+  const deskApp = await desk.ctx.newPage();
+  await deskApp.setContent(appHtml);
+  const deskAppPx = await deskApp.evaluate(() => parseFloat(getComputedStyle(document.getElementById("a")).fontSize));
+  check("with a mouse an app's field keeps its own size", deskAppPx < 16, `${deskAppPx}px`);
   await desk.ctx.close();
 
   check("no page errors", errors.length === 0, errors.join(" | "));
