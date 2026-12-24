@@ -1,16 +1,22 @@
-// Dictation into the message box (issue #54). The microphone button in the composer turns speech into text
-// with the browser's own speech recognition (the Web Speech API). The words go into the box and nowhere else:
-// the owner reads them, corrects them, and sends the message as any other.
-// The sound is handled by the browser's speech service, which in Chrome and Safari is a server of the
-// browser's vendor. It does not pass through the orchestrator. A browser with no speech recognition shows no
-// button.
+// Dictation into the message box (issue #54). The microphone button in the composer turns speech into text.
+// The words go into the box and nowhere else: the owner reads them, corrects them, and sends the message as
+// any other.
+//
+// Two ways to hear, chosen once at start:
+//   the OS's speech model — when the orchestrator has a key for it (GET /speech). The shell records, sends the
+//     recording to the orchestrator when the owner stops, and gets the words back. The model finds the
+//     language itself, so a sentence may mix two. The words appear after the stop, not while speaking.
+//   the browser's own speech recognition (the Web Speech API) — when there is no key. The words appear while
+//     speaking, in the OS language only. The sound then goes to the browser vendor's speech service.
+// A browser that can do neither shows no button.
+import { ORCH_URL, api } from "./api.js";
 import { $, toast } from "./dom.js";
 import { t } from "./i18n.js";
 
 /**
  * The field's text with the dictated words put where the caret was, one space apart from what is around them.
  * @param {string} before the text in front of the caret when dictation started
- * @param {string} spoken what was recognised so far
+ * @param {string} spoken what was recognised
  * @param {string} after the text behind the caret when dictation started
  * @returns {string}
  */
@@ -22,7 +28,11 @@ export const withDictation = (before, spoken, after) => {
   return before + lead + s + trail + after;
 };
 
-// Errors of the recognition that need no message: the owner said nothing, or dictation was stopped on purpose.
+// The longest recording sent to the speech model: it stops by itself then, and the words so far come back.
+const RECORD_MAX_MS = 120000;
+// The formats a recorder is asked for, best first (Chrome and Firefox make webm or ogg, Safari mp4).
+const RECORD_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+// Errors of the browser's recognition that need no message: the owner said nothing, or it was stopped on purpose.
 const QUIET = new Set(["no-speech", "aborted"]);
 const ERROR_KEY = {
   "not-allowed": "voice.err.denied",
@@ -31,82 +41,170 @@ const ERROR_KEY = {
   network: "voice.err.network",
   "language-not-supported": "voice.err.lang",
 };
+// Why the microphone was not given (the name of the error getUserMedia rejects with).
+const MIC_ERROR_KEY = {
+  NotAllowedError: "voice.err.denied",
+  SecurityError: "voice.err.denied",
+  NotFoundError: "voice.err.nomic",
+  OverconstrainedError: "voice.err.nomic",
+};
 
-/** @typedef {{rec: any, before: string, after: string, error: string}} Session */
+/**
+ * @typedef {Object} Session one press of the button, until its words are in the box or it is dropped
+ * @property {"model"|"browser"} way
+ * @property {string} before
+ * @property {string} after
+ * @property {any} [rec] the browser's recognition, or the recorder
+ * @property {MediaStream} [stream]
+ * @property {Blob[]} [chunks]
+ * @property {ReturnType<typeof setTimeout>} [timer]
+ * @property {boolean} [busy] the recording is with the speech model
+ * @property {string} [error]
+ */
 /** @type {Session | null} */
 let live = null;
+/** @type {"model"|"browser"|null} */
+let way = null;
 
 const recognitionClass = () =>
   /** @type {any} */ (globalThis).SpeechRecognition || /** @type {any} */ (globalThis).webkitSpeechRecognition || null;
+const input = () => /** @type {HTMLTextAreaElement | null} */ ($("#say-input"));
 
-// What every part of the screen may show about dictation: the button's pressed state, the class `voice-on` on
-// #os, and a `pai-voice` event on the document ({state: "listening" | "idle", text}). A skin draws on the
-// class and the event; it needs nothing else from this module.
+// What every part of the screen may show about dictation: the button (`aria-pressed` while it listens,
+// `aria-busy` while the words are being worked out), the classes `voice-on` and `voice-busy` on #os, and a
+// `pai-voice` event on the document ({state: "listening" | "transcribing" | "idle", text}). A skin draws on
+// the classes and the event; it needs nothing else from this module.
 const announce = (state, text = "") => {
   const on = state === "listening";
+  const busy = state === "transcribing";
   const btn = $("#voice-btn");
   if (btn) {
-    const key = on ? "voice.stop" : "voice.start";
+    const key = on ? "voice.stop" : busy ? "voice.busy" : "voice.start";
     btn.setAttribute("aria-pressed", String(on));
+    btn.setAttribute("aria-busy", String(busy));
     btn.dataset.i18nAria = key;
     btn.dataset.i18nTitle = key;
     btn.setAttribute("aria-label", t(key));
     btn.title = t(key);
   }
   $("#os")?.classList.toggle("voice-on", on);
+  $("#os")?.classList.toggle("voice-busy", busy);
   document.dispatchEvent(new CustomEvent("pai-voice", { detail: { state, text } }));
 };
 
-/** @returns {boolean} whether dictation is running */
-export const voiceOn = () => !!live;
+/** Put what was heard into the box, where the caret was when the button was pressed. */
+const write = (session, spoken) => {
+  const box = input();
+  if (!box) return;
+  box.value = withDictation(session.before, spoken, session.after);
+  box.dispatchEvent(new Event("input", { bubbles: true })); // the box grows with its text
+  box.scrollTop = box.scrollHeight;
+};
 
-/**
- * Stop dictation. Called with `discard` when the message was sent or the owner typed: what is recognised
- * after that moment must not be written into the box again.
- * @param {{discard?: boolean}} [opts]
- */
-export const stopVoice = ({ discard = false } = {}) => {
-  const s = live;
-  if (!s) return;
-  if (discard) {
+const newSession = (kind) => {
+  const box = input();
+  const at = box.selectionStart ?? box.value.length;
+  const end = box.selectionEnd ?? at;
+  return /** @type {Session} */ ({ way: kind, before: box.value.slice(0, at), after: box.value.slice(end), error: "" });
+};
+
+const releaseMic = (session) => {
+  clearTimeout(session.timer);
+  for (const track of session.stream?.getTracks() || []) track.stop();
+};
+
+// ── the OS's speech model ──
+const sendRecording = async (session, type) => {
+  releaseMic(session);
+  if (live !== session) return; // dropped while it recorded
+  const blob = new Blob(session.chunks, { type });
+  if (!blob.size) {
     live = null;
     announce("idle");
+    return;
   }
+  session.busy = true;
+  announce("transcribing");
+  let r;
   try {
-    if (discard) s.rec.abort();
-    else s.rec.stop(); // the last words still arrive, then `end`
-  } catch {
-    /* the recognition already ended: nothing to stop */
+    const res = await fetch(`${ORCH_URL}/speech/transcribe`, {
+      method: "POST",
+      headers: { "content-type": type.split(";")[0] },
+      body: blob,
+    });
+    r = await res.json();
+  } catch (e) {
+    r = { ok: false, error: String((e && e.message) || e) };
+  }
+  if (live !== session) return; // the message was sent, or the owner typed, while the words were on their way
+  live = null;
+  if (r && r.ok) {
+    const text = String(r.text || "");
+    write(session, text);
+    announce("idle", text.trim());
+  } else {
+    announce("idle");
+    toast(t("voice.err.title"), String((r && r.error) || t("voice.err.other")).slice(0, 200));
   }
 };
 
-const startVoice = () => {
-  const Rec = recognitionClass();
-  const input = /** @type {HTMLTextAreaElement | null} */ ($("#say-input"));
-  if (!Rec || !input) return;
+const startRecording = async () => {
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    toast(t("voice.err.title"), t("voice.err.insecure")); // the microphone is given to https or localhost only
+    return;
+  }
+  const session = newSession("model");
+  live = session; // from here a second press, a sent message or a typed key can drop it
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    if (live === session) live = null;
+    toast(t("voice.err.title"), t(MIC_ERROR_KEY[e && e.name] || "voice.err.other"));
+    return;
+  }
+  session.stream = stream;
+  if (live !== session) return releaseMic(session); // dropped while the browser was asking for the microphone
+  const type = RECORD_TYPES.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+  let rec;
+  try {
+    rec = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32000 }); // speech needs no more
+  } catch {
+    live = null;
+    releaseMic(session);
+    toast(t("voice.err.title"), t("voice.err.other"));
+    return;
+  }
+  session.rec = rec;
+  session.chunks = [];
+  rec.ondataavailable = (e) => e.data && e.data.size && session.chunks.push(e.data);
+  rec.onstop = () => sendRecording(session, rec.mimeType || type || "audio/webm");
+  rec.start();
+  session.timer = setTimeout(() => stopVoice(), RECORD_MAX_MS);
+  announce("listening");
+};
+
+// ── the browser's own recognition ──
+const startRecognition = () => {
   // The microphone is given to a page on https or localhost only. Say that, instead of "permission refused".
   if (!window.isSecureContext) {
     toast(t("voice.err.title"), t("voice.err.insecure"));
     return;
   }
-  const rec = new Rec();
+  const rec = new (recognitionClass())();
   rec.lang = t("voice.locale"); // the OS language, as the speech service names it
   rec.interimResults = true;
   // Chrome on Android repeats earlier words in every result when it listens on, so there it takes one
   // sentence at a time.
   rec.continuous = !/Android/i.test(navigator.userAgent);
   rec.maxAlternatives = 1;
-  const at = input.selectionStart ?? input.value.length;
-  const end = input.selectionEnd ?? at;
-  /** @type {Session} */
-  const session = { rec, before: input.value.slice(0, at), after: input.value.slice(end), error: "" };
+  const session = newSession("browser");
+  session.rec = rec;
   rec.onresult = (e) => {
     if (live !== session) return;
     let spoken = "";
     for (let i = 0; i < e.results.length; i++) spoken += e.results[i][0].transcript;
-    input.value = withDictation(session.before, spoken, session.after);
-    input.dispatchEvent(new Event("input", { bubbles: true })); // the box grows with its text
-    input.scrollTop = input.scrollHeight;
+    write(session, spoken);
     announce("listening", spoken.trim());
   };
   rec.onerror = (e) => {
@@ -128,15 +226,61 @@ const startVoice = () => {
   announce("listening");
 };
 
-/** Show the microphone button when this browser can recognise speech, and wire it. */
-export const setupVoice = () => {
+/**
+ * Stop dictation. Called with `discard` when the message was sent or the owner typed: what is heard, or
+ * comes back from the speech model, after that moment must not be written into the box.
+ * @param {{discard?: boolean}} [opts]
+ */
+export const stopVoice = ({ discard = false } = {}) => {
+  const s = live;
+  if (!s) return;
+  const recording = s.way === "model" && s.rec && s.rec.state === "recording";
+  // Nothing more can be heard (the browser is still asking for the microphone, or the words are already on
+  // their way): a stop then drops the session.
+  if (discard || (s.way === "model" && !recording)) {
+    live = null;
+    announce("idle");
+  }
+  try {
+    if (s.way === "browser") {
+      if (discard) s.rec.abort();
+      else s.rec.stop(); // the last words still arrive, then `end`
+    } else if (recording)
+      s.rec.stop(); // → sendRecording, which sees whether the session was dropped
+    else releaseMic(s);
+  } catch {
+    /* it already ended: nothing to stop */
+  }
+};
+
+/**
+ * Show the microphone button when this device can dictate, and wire it. Asks the orchestrator once whether it
+ * has a key for the speech model.
+ * @returns {Promise<void>}
+ */
+export const setupVoice = async () => {
   const btn = $("#voice-btn");
-  const input = $("#say-input");
-  if (!btn || !input || !recognitionClass()) return;
+  const box = input();
+  if (!btn || !box) return;
+  let model = false;
+  try {
+    const r = await api("/speech");
+    model = !!(r && r.ok && r.available);
+  } catch {
+    /* the orchestrator is unreachable or refused: the browser's recognition, if there is one */
+  }
+  // On a page that is not https the browser hides the recorder: the button still shows, and says why.
+  const canRecord = !!(navigator.mediaDevices?.getUserMedia && globalThis.MediaRecorder) || !window.isSecureContext;
+  way = model && canRecord ? "model" : recognitionClass() ? "browser" : null;
+  if (!way) return;
   btn.hidden = false;
-  btn.addEventListener("click", () => (live ? stopVoice() : startVoice()));
+  btn.addEventListener("click", () => {
+    if (live) stopVoice();
+    else if (way === "model") startRecording();
+    else startRecognition();
+  });
   // The owner types while dictation runs: the text under it changed, so stop writing into it.
-  input.addEventListener("input", (e) => {
+  box.addEventListener("input", (e) => {
     if (e.isTrusted) stopVoice({ discard: true });
   });
 };

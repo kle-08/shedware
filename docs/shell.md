@@ -157,11 +157,12 @@ before). In the skin list, a skin in use on this device only shows "Use on every
 the preview and signature. A redesign builds on the applied skin (`redesignBase`), whichever
 device asked for it.
 
-**Dictation, as a skin sees it.** While the shell listens, `#os` carries the class `voice-on`, the button
-`#voice-btn` has `aria-pressed="true"`, and each change is sent as a `pai-voice` event on `document` whose
-`detail` is `{state: "listening" | "idle", text}`, `text` being the words heard so far. A skin can draw
-anything on these (a full-screen layer, the words in large type); the button's place in the composer and what
-dictation does are the core's.
+**Dictation, as a skin sees it.** While the shell listens, `#os` carries the class `voice-on` and the button
+`#voice-btn` has `aria-pressed="true"`; while a recording is with the speech model, `#os` carries
+`voice-busy` and the button `aria-busy="true"`. Each change is sent as a `pai-voice` event on `document`
+whose `detail` is `{state: "listening" | "transcribing" | "idle", text}`, `text` being the words heard. A
+skin can draw anything on these (a full-screen layer, the words in large type); the button's place in the
+composer and what dictation does are the core's.
 
 **Failure.** If the source cannot be fetched and is not stored, the built-in skin is shown for this boot and
 the choice is kept. If the skin loads but its init function is missing, has the wrong shape or throws, the
@@ -207,7 +208,7 @@ Previewing a skin runs it too. See [security-claims.md](security-claims.md), sec
 | `cards.js` | Cards that ask the owner for something: approval, service, connector, secrets, a file to open. |
 | `tasks-ui.js` | The task, context and delete cards, the task list in Settings, `openAppById`. |
 | `activity.js` | The activity list, the notification box, the tab title and icon badge, presence reports. |
-| `voice.js` | Dictation into the message box with the browser's speech recognition; the microphone button. |
+| `voice.js` | Dictation into the message box, through the OS's speech model or the browser's speech recognition; the microphone button. |
 | **Apps and frames** | |
 | `sandbox.js` | `launchApp` and `launchPreview`: the sandboxed frame, its content policy, and the message bridge. |
 | `frame-boot.js` | `FRAME_BOOT`, the one inline script of an app frame. |
@@ -292,11 +293,20 @@ other workspaces are hidden, not closed. Dropping a window's title bar on a work
 **The chat panel** (`#may`) floats over the stage on the right or at the bottom, can be hidden, and can be
 resized by its edge. It has two tabs (the conversation and the activity list), a search box that filters the
 turns on screen, and a button that picks the models. Files are attached with the button, by pasting an image,
-or by a drop on the panel. The microphone button dictates into the message box (`js/voice.js`): it uses the
-browser's own speech recognition (the Web Speech API) in the OS language, writes the words where the caret
-was as they are heard, and sends nothing; a second press, sending the message or typing stops it. The button
-is shown only in a browser that has speech recognition. The sound goes to the browser's speech service (in
-Chrome and Safari a server of the browser's vendor), not to the orchestrator. `onSay` in `js/chat.js` uploads the files, posts the message to `/say`, and passes
+or by a drop on the panel. The microphone button dictates into the message box (`js/voice.js`): the words
+are written where the caret was and nothing is sent; a second press stops it, and sending the message or
+typing drops what would come after. There are two ways to hear, chosen when the shell starts:
+
+- *The OS's speech model*, when the vault holds a `GROQ` key (`GET /speech`). The shell records with the
+  browser's recorder, for at most two minutes, and on the stop posts the recording to
+  `POST /speech/transcribe`; `orchestrator/integrations/speech.ts` sends it to Groq's transcription route
+  (model `PAI_SPEECH_MODEL`) and returns the words. No language is named, so the model finds it and a
+  sentence may mix two. The words appear after the stop. Nothing of the recording or the words is kept.
+- *The browser's own speech recognition* (the Web Speech API), when there is no key. The words appear while
+  speaking, in the OS language only. The sound then goes to the browser's speech service (in Chrome and
+  Safari a server of the browser's vendor), not to the orchestrator.
+
+A browser that can do neither shows no button. `onSay` in `js/chat.js` uploads the files, posts the message to `/say`, and passes
 each result to `handleResult`. Cards in the thread:
 
 - *Build* (`startBuildCard`): a live timer, the phases as `progress` events arrive, and a cancel button. When

@@ -1,8 +1,12 @@
-// Dictation into the message box (issue #54), in a real browser with a stand-in for the browser's speech
-// recognition: the test says what was "heard". Checked: the button is there only when the browser can
-// recognise speech; it sits inside the composer and covers nothing; the words go into the box where the caret
-// was and are NOT sent; a second press stops; sending or typing while it listens stops it for good; a refused
-// microphone is said in words. Throwaway orchestrator + temp DB.
+// Dictation into the message box (issue #54), in a real browser. Two ways to hear are checked:
+//   the browser's own speech recognition, with a stand-in: the test says what was "heard";
+//   the OS's speech model: Chrome records from its built-in fake microphone with the real recorder, and the
+//     orchestrator's two speech routes are answered by the test (the server side has its own test,
+//     orchestrator/tests/speech-test.mjs). Nothing is sent to a speech service.
+// Checked: the button is there only when the device can dictate; it sits inside the composer and covers
+// nothing; the words go into the box where the caret was and are NOT sent; a second press stops; sending or
+// typing while it listens or waits drops what comes after; a refused microphone and a refusing provider are
+// said in words; the microphone is let go. Throwaway orchestrator + temp DB.
 import { ISO_ENV } from "./iso.mjs";
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
@@ -88,8 +92,33 @@ const noSpeech = () => {
     Object.defineProperty(window, k, { value: undefined, configurable: true });
 };
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
-const open = async (width, height, speech, touch = false) => {
+// What the page did that the test cannot see from the DOM: the pai-voice events, and the microphone streams.
+const watch = () => {
+  const w = /** @type {any} */ (window);
+  w.__seen = { events: [], streams: [] };
+  document.addEventListener("pai-voice", (e) => w.__seen.events.push(/** @type {CustomEvent} */ (e).detail));
+  const md = navigator.mediaDevices;
+  if (!md) return;
+  const real = md.getUserMedia.bind(md);
+  md.getUserMedia = async (c) => {
+    const stream = await real(c);
+    w.__seen.streams.push(stream);
+    return stream;
+  };
+};
+
+// Chrome's own fake microphone, given without a permission prompt: the recorder under test is the real one.
+const browser = await chromium.launch({
+  channel: "chrome",
+  headless: true,
+  args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+});
+const CORS = {
+  "access-control-allow-origin": `http://localhost:${WEB_PORT}`,
+  "access-control-allow-credentials": "true",
+  "access-control-allow-headers": "content-type, authorization",
+};
+const open = async (width, height, speech, touch = false, model = null) => {
   const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
   await ctx.addInitScript((u) => {
     try {
@@ -97,6 +126,19 @@ const open = async (width, height, speech, touch = false) => {
     } catch {}
   }, `http://localhost:${ORCH_PORT}`);
   await ctx.addInitScript(speech ? fakeSpeech : noSpeech);
+  await ctx.addInitScript(watch);
+  if (model) {
+    // The orchestrator of this box has no key for the speech model: the test answers for one that has.
+    const json = (r, body) => r.fulfill({ status: 200, headers: CORS, contentType: "application/json", body: JSON.stringify(body) });
+    await ctx.route(`http://localhost:${ORCH_PORT}/speech`, (r) => json(r, { ok: true, available: true }));
+    await ctx.route(`http://localhost:${ORCH_PORT}/speech/transcribe`, async (r) => {
+      const req = r.request();
+      if (req.method() === "OPTIONS") return r.fulfill({ status: 204, headers: CORS });
+      model.sent.push({ type: req.headers()["content-type"], bytes: (req.postDataBuffer() || Buffer.alloc(0)).length });
+      await new Promise((res) => setTimeout(res, 600)); // long enough to see the button wait
+      return json(r, model.reply);
+    });
+  }
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
   await page.goto(`http://localhost:${WEB_PORT}`, { waitUntil: "load" });
@@ -108,10 +150,12 @@ const state = (page) =>
   page.evaluate(() => ({
     value: /** @type {HTMLTextAreaElement} */ (document.querySelector("#say-input")).value,
     pressed: document.querySelector("#voice-btn").getAttribute("aria-pressed"),
+    busy: document.querySelector("#voice-btn").getAttribute("aria-busy"),
+    osBusy: document.querySelector("#os").classList.contains("voice-busy"),
     label: document.querySelector("#voice-btn").getAttribute("aria-label"),
     osClass: document.querySelector("#os").classList.contains("voice-on"),
-    calls: /** @type {any} */ (window).__voice.last?.calls.join(",") || "",
-    lang: /** @type {any} */ (window).__voice.last?.lang || "",
+    calls: /** @type {any} */ (window).__voice?.last?.calls.join(",") || "",
+    lang: /** @type {any} */ (window).__voice?.last?.lang || "",
     userTurns: document.querySelectorAll("#may-thread .turn.user").length,
     toasts: [...document.querySelectorAll("#toasts .toast")].map((n) => n.textContent).join(" | "),
   }));
@@ -157,7 +201,7 @@ try {
   s = await state(page);
   check("the final words replace the provisional ones", s.value === "Hello how are you", s.value);
   check("nothing was sent", s.userTurns === 0, String(s.userTurns));
-  const ev = await page.evaluate(() => /** @type {any} */ (window).__voice.events);
+  const ev = await page.evaluate(() => /** @type {any} */ (window).__seen.events);
   check(
     "a pai-voice event carries the state and the words (for a skin)",
     ev.some((e) => e.state === "listening" && e.text === "how are you"),
@@ -233,6 +277,120 @@ try {
   await page.locator("#voice-btn").click();
   await page.waitForTimeout(100);
   await ctx.close();
+
+  // ── the OS's speech model: a browser with no speech recognition of its own, an orchestrator with a key ──
+  const model = { sent: [], reply: { ok: true, text: " xin chao, open the calendar " } };
+  const m = await open(1300, 800, false, false, model);
+  const mp = m.page;
+  const micsLive = () =>
+    mp.evaluate(
+      () => /** @type {any} */ (window).__seen.streams.flatMap((st) => st.getTracks()).filter((tr) => tr.readyState === "live").length,
+    );
+  check("speech model: the button is there without the browser's recognition", await mp.locator("#voice-btn").isVisible());
+  const turns0 = (await state(mp)).userTurns; // the thread already holds what the test sent above
+  await mp.locator("#say-input").fill("Hello");
+  await mp.locator("#voice-btn").click();
+  await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-pressed") === "true", null, { timeout: 5000 });
+  s = await state(mp);
+  check(
+    "speech model: a press records, and the button and #os show it",
+    s.pressed === "true" && s.osClass && s.label === "Stop dictating",
+    JSON.stringify(s),
+  );
+  check("speech model: the microphone is in use", (await micsLive()) === 1, String(await micsLive()));
+  await mp.waitForTimeout(700);
+  await mp.locator("#voice-btn").click();
+  await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-busy") === "true", null, { timeout: 5000 });
+  s = await state(mp);
+  check(
+    "speech model: after the stop the button waits for the words",
+    s.pressed === "false" && s.osBusy && s.label === "Turning speech into text…",
+    JSON.stringify(s),
+  );
+  check("speech model: the microphone is let go at the stop", (await micsLive()) === 0, String(await micsLive()));
+  await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-busy") === "false", null, { timeout: 5000 });
+  s = await state(mp);
+  check("speech model: the words are put where the caret was", s.value === "Hello xin chao, open the calendar", JSON.stringify(s.value));
+  check("speech model: nothing was sent to the assistant", s.userTurns === turns0 && !s.osBusy && s.pressed === "false", JSON.stringify(s));
+  check(
+    "speech model: one recording went to the orchestrator, as the recorder made it",
+    model.sent.length === 1 && /^audio\/(webm|mp4|ogg)$/.test(model.sent[0].type) && model.sent[0].bytes > 200,
+    JSON.stringify(model.sent),
+  );
+  const mev = (await mp.evaluate(() => /** @type {any} */ (window).__seen.events)).map((e) => e.state + (e.text ? ":" + e.text : ""));
+  check(
+    "speech model: pai-voice says listening, transcribing, then idle with the words",
+    mev.join(" > ") === "listening > transcribing > idle:xin chao, open the calendar",
+    mev.join(" > "),
+  );
+  if (SHOT) {
+    await mp.locator("#voice-btn").click();
+    await mp.waitForTimeout(400);
+    await mp.locator("#voice-btn").click();
+    await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-busy") === "true");
+    await mp.screenshot({ path: SHOT.replace(/\.png$/, "-busy.png") });
+    await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-busy") === "false");
+    model.sent.length = 1;
+  }
+
+  // The message is sent while the words are on their way.
+  await mp.locator("#say-input").fill("note");
+  await mp.locator("#voice-btn").click();
+  await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-pressed") === "true");
+  await mp.waitForTimeout(400);
+  await mp.locator("#voice-btn").click();
+  await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-busy") === "true");
+  await mp.locator("#say-input").press("Enter");
+  s = await state(mp);
+  check("speech model: sending while it waits ends the wait", s.busy === "false" && !s.osBusy && s.value === "", JSON.stringify(s));
+  await mp.waitForTimeout(1000);
+  s = await state(mp);
+  check(
+    "speech model: words that come back after the message was sent are dropped",
+    s.value === "" && s.userTurns === turns0 + 1,
+    JSON.stringify(s),
+  );
+
+  // Typing while it records.
+  const before = model.sent.length;
+  await mp.locator("#voice-btn").click();
+  await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-pressed") === "true");
+  await mp.waitForTimeout(300);
+  await mp.locator("#say-input").pressSequentially("typed");
+  await mp.waitForTimeout(900);
+  s = await state(mp);
+  check(
+    "speech model: typing drops the recording; it is not sent",
+    s.pressed === "false" && s.value === "typed" && model.sent.length === before,
+    `${JSON.stringify(s.value)} ${model.sent.length - before}`,
+  );
+  check("speech model: and the microphone is let go", (await micsLive()) === 0, String(await micsLive()));
+  await mp.locator("#say-input").fill("");
+
+  // The provider refuses.
+  model.reply = { ok: false, reason: "blocked", error: "The speech model's provider is refusing this account (Invalid API Key)." };
+  await mp.locator("#voice-btn").click();
+  await mp.waitForFunction(() => document.querySelector("#voice-btn").getAttribute("aria-pressed") === "true");
+  await mp.waitForTimeout(300);
+  await mp.locator("#voice-btn").click();
+  await mp.waitForFunction(() => /refusing this account/.test(document.querySelector("#toasts").textContent), null, { timeout: 5000 });
+  s = await state(mp);
+  check(
+    "speech model: a refusal of the provider is said in its words, and the box is left alone",
+    s.value === "" && s.busy === "false",
+    JSON.stringify(s),
+  );
+
+  // The microphone is refused.
+  await mp.waitForTimeout(4200); // the last message goes away
+  await mp.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("no", "NotAllowedError"));
+  });
+  await mp.locator("#voice-btn").click();
+  await mp.waitForTimeout(300);
+  s = await state(mp);
+  check("speech model: a refused microphone is said in words", s.pressed === "false" && /microphone/.test(s.toasts), s.toasts);
+  await m.ctx.close();
 
   // ── a touch phone ──
   const phone = await open(390, 780, true, true);

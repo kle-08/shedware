@@ -78,7 +78,8 @@ export const I18N = {
   "voice.locale": { vi: "vi-VN", en: "en-US" },
   "voice.start": { vi: "Nói để nhập", en: "Dictate" },
   "voice.stop": { vi: "Dừng nghe", en: "Stop dictating" },
-  "voice.err.title": { vi: "Chưa nghe được", en: "Dictation did not start" },
+  "voice.busy": { vi: "Đang chuyển thành chữ…", en: "Turning speech into text…" },
+  "voice.err.title": { vi: "Chưa nghe được", en: "Dictation did not work" },
   "voice.err.denied": {
     vi: "Trình duyệt chưa cho trang này dùng micro. Mở cài đặt trang (biểu tượng cạnh địa chỉ) để cho phép.",
     en: "The browser does not let this page use the microphone. Open the site settings (the icon by the address) to allow it.",
