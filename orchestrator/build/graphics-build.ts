@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { REPO } from "../config/paths.ts";
+import { settings } from "../config/settings.ts";
 import { readPlainFile } from "../lib/no-links.ts";
 import { parseManifestCaps } from "../runtime/capabilities.mjs";
 import { run } from "./env.ts";
@@ -121,6 +122,9 @@ export type RenderReport = {
   fps?: number[];
   colours?: number;
   blank?: boolean;
+  /** What drew: the name of the WebGL renderer, and whether it is a graphics card (not software). */
+  renderer?: string;
+  gpu?: boolean;
   error?: string;
 };
 
@@ -150,7 +154,9 @@ export const renderProblem = (r: RenderReport): string => {
     else lines.push("The app did not start.");
     if (!errors.some((e) => /^launch-error: (?!stopped)/.test(e)))
       lines.push(
-        "This check has no graphics card: one frame can take a second here, so anything that waits for frames takes that long. " +
+        (r.gpu
+          ? ""
+          : "This check has no graphics card: one frame can take a second here, so anything that waits for frames takes that long. ") +
           'To see how far start got, put console.log("…") lines in it: what the app logs comes back here.',
       );
   }
@@ -192,7 +198,9 @@ export const fuzzGraphicsPackage = async (
 /** Run the app in headless Chrome through the shell's own launcher (host-web/e2e/graphics-render.mjs). */
 export const renderInBrowser = async (webDir: string): Promise<RenderReport> => {
   if (!existsSync(RENDER_TOOL)) return { ran: false, error: "the render tool is not installed" };
-  const r: any = await run(process.execPath, [RENDER_TOOL, webDir, "5"], REPO);
+  // The tool uses the machine's graphics card when it has one, unless the setting says not to.
+  const noCard = settings.raw("PAI_GRAPHICS_CHECK_GPU") === "off" ? { PAI_GRAPHICS_CHECK_GPU: "off" } : {};
+  const r: any = await run(process.execPath, [RENDER_TOOL, webDir, "5"], REPO, noCard);
   try {
     const line =
       String(r.stdout || "")
