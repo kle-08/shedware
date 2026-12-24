@@ -47,6 +47,7 @@ the worker (they exist there; the frame's origin is opaque), and timing channels
 | `host-web/js/graphics/orbit.js` | Camera controls an app may import as `shedware/orbit` |
 | `host-web/js/bridge-guard.js` `graphicsRefusal` | The messages a graphics frame may send |
 | `host-web/vendor/three/` | The part of three.js an app may import, written by `tools/vendor-three.mjs` |
+| `host-web/vendor/rapier/` | The physics engine an app may import, written by `tools/vendor-lib.mjs` |
 | `orchestrator/build/graphics-tier.ts` | The tier's rule on the server: `graphicsCaps` |
 | `orchestrator/build/graphics-check.ts`, `graphics-build.ts` | The build's checks and steps for the tier |
 | `template/graphics-template/` | What a build starts from, with the agent's instructions |
@@ -73,6 +74,14 @@ The add-ons are post-processing (a composer, bloom, contact shadows with `GTAOPa
 `FXAAPass`, the output pass), `RoomEnvironment` (a lit room for metal and glass to reflect), noise, geometry
 helpers and a sky. The template's `CLAUDE.md` tells the build agent how to use them for a scene that should
 look real: reflections, shadows, tone mapping, materials that differ, and what to leave out on a phone.
+
+An app may also import **a physics engine**, `@dimforge/rapier3d-compat` (Rapier 0.21.0): rigid bodies,
+colliders, joints, sensors. It is one file under `host-web/vendor/rapier/`, with its WebAssembly carried
+inside it, so nothing is fetched; it runs in the worker as part of the app, and the frame's policy already
+allows WebAssembly (`wasm-unsafe-eval`, as for every app). `LIBRARIES` in `modules.js` is the list of such
+libraries; `tools/vendor-lib.mjs` copies one in. Measured in the build's browser (software rendering): the
+engine was ready 45 ms after the app started, and twenty balls in a box with a block pushing them ran at 44
+to 55 frames a second (`host-web/e2e/graphics-physics-test.mjs`).
 
 Besides three.js and the listed add-ons, an app may import `shedware/orbit`: camera controls that do what
 three.js's `OrbitControls` does, from the pointer and wheel events a worker gets (`OrbitControls` itself
@@ -179,3 +188,7 @@ unpleasant, try to exploit the browser. It holds no data to send.
 build, the listed add-ons and what they import, the licence and a `VERSION` file, and removes what was there.
 An update changes what every graphics app runs on. To allow another add-on, add it to `ADDONS` in
 `host-web/js/graphics/modules.js` and run the tool again.
+
+A library that is not part of three.js (the physics engine) is updated the same way: change its version in
+`LIBRARIES`, `npm pack <its package>@<version>`, unpack it, then
+`node tools/vendor-lib.mjs <the name an app imports> <folder>`.

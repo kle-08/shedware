@@ -182,8 +182,16 @@ used by default, but certain options use it (e.g., the optional closure compiler
 flag will run closure compiler from third_party/).
 ```
 
-Nothing else in the tree is other people's code: no fonts, no icon sets, no CSS or JavaScript libraries are
-vendored. (Searched 2026-12-19. `host-web/favicon.ico` is the project's own logo.)
+Besides the two libraries below, nothing in the tree is other people's code: no fonts, no icon sets, no CSS or
+other JavaScript libraries are vendored. (Searched 2026-12-19. `host-web/favicon.ico` is the project's own logo.)
+
+### Rapier
+
+`host-web/vendor/rapier/rapier.mjs` is the file `dist/rapier.mjs` of the npm package
+`@dimforge/rapier3d-compat` 0.21.0 (the Rapier physics engine, by Dimforge), copied unchanged by
+`tools/vendor-lib.mjs`. It carries the engine's WebAssembly inside it. The shell hands it to the frame of a
+graphics app that imports it (`docs/graphics-apps.md`). Licence: Apache-2.0; the package's licence file is kept
+in full as `host-web/vendor/rapier/LICENSE`.
 
 ### three.js
 
