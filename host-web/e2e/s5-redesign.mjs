@@ -287,6 +287,39 @@ try {
     (await active2()) === "baseline" && base2,
     `active=${await active2()}`,
   );
+  // A device that chose its skin before skins were shared: its own pointer names a skin, the orchestrator
+  // holds no signed choice. It signs for the skin it runs, with no question, and the other device follows.
+  rmSync(`${SKIN_STATE}/active-skin.json`, { force: true });
+  let asked1 = false;
+  const watch1 = setInterval(async () => {
+    if (
+      (await page
+        .getByRole("button", { name: "Confirm" })
+        .count()
+        .catch(() => 0)) > 0
+    )
+      asked1 = true;
+  }, 200);
+  await page.evaluate((id) => {
+    localStorage.setItem("skin.active", JSON.stringify(id));
+    localStorage.removeItem("skin.synced");
+  }, active);
+  await page.reload({ waitUntil: "load" });
+  let old = null;
+  for (let i = 0; i < 40 && !(old && old.id === active); i++) {
+    await page.waitForTimeout(300);
+    old = (await (await fetch(`http://localhost:${ORCH_PORT}/skins`)).json()).applied;
+  }
+  clearInterval(watch1);
+  check(
+    "a skin chosen before skins were shared becomes the applied one, unasked",
+    old && old.id === active && !asked1,
+    JSON.stringify(old),
+  );
+  await page2
+    .waitForFunction((id) => JSON.parse(localStorage.getItem("skin.active") || '""') === id, active, { timeout: 12000 })
+    .catch(() => {});
+  check("…and the other device follows it", (await active2()) === active, `active=${await active2()}`);
   clearInterval(watchConfirm);
   await ctx2.close();
   check("no page errors", logs.filter((l) => l.startsWith("pageerror")).length === 0, logs.slice(-3).join(" | "));

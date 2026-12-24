@@ -151,8 +151,10 @@ A shell that sees an applied skin it has not taken yet (`adoptAppliedSkin` in `a
 moves its pointer and reloads, with no question: the owner already signed. It remembers what it took in
 `skin.synced` (id and time), so a device follows each change once; a skin that breaks on one device and is
 reverted there is not taken again at every boot. A choice stored before this existed carries no `signed` mark
-and no device follows it: in the skin list, the skin in use then shows "Use on every device", which goes
-through the same preview and signature. A redesign builds on the applied skin (`redesignBase`), whichever
+and no device follows it. A device that boots with such a skin running, while the orchestrator holds no signed
+choice, signs for it with no dialog and it becomes the applied skin (the owner approved it on that device
+before). In the skin list, a skin in use on this device only shows "Use on every device", which goes through
+the preview and signature. A redesign builds on the applied skin (`redesignBase`), whichever
 device asked for it.
 
 **Failure.** If the source cannot be fetched and is not stored, the built-in skin is shown for this boot and

@@ -730,12 +730,13 @@ const appliedStamp = (a) => `${a.id}@${a.ts}`;
  * Make a skin (or "baseline") the applied one on the orchestrator.
  * @param {string} id
  * @param {string} [signature] from OS.confirm; without one the device signs with no dialog
+ * @param {boolean} [quiet] never ask the owner anything (no pairing again when the signature is refused)
  * @returns {Promise<{ok: boolean, id?: string, ts?: string, error?: string}>}
  */
-const applySkinOnServer = async (id, signature) => {
+const applySkinOnServer = async (id, signature, quiet = false) => {
   const send = async (sig) => api("/skin/apply", { id, signature: sig });
   let r = await send(signature || (await OS.sign(`apply-skin:${id}`)));
-  if (!r.ok && /device signature/i.test(r.error || "")) {
+  if (!quiet && !r.ok && /device signature/i.test(r.error || "")) {
     await rePairDevice(ORCH_URL);
     r = await send(await OS.sign(`apply-skin:${id}`));
   }
@@ -1149,6 +1150,12 @@ export const boot = async () => {
     for (const s of pending) if (s.id) registerSkinVersion(s.id, s.label); // register all so the skin list in Settings lists them
     // The owner applied a skin on another device since this one last looked: take it, with no question.
     if (r.ok && r.applied && (await adoptAppliedSkin(r.applied, (pending.find((s) => s.id === r.applied.id) || {}).label))) return;
+    // A skin applied on this device before skins were shared: the orchestrator holds no signed choice yet.
+    // The owner approved this skin here and it is running, so this device signs for it and it becomes the one
+    // for every device. Once: after it the orchestrator has a choice.
+    const mine = activeSkinId();
+    if (r.ok && !r.applied && !previewSkinId() && mine !== "baseline" && S._renderedSkinId === mine)
+      applySkinOnServer(mine, undefined, true).catch(() => {});
     // Offer ONLY the latest build, and only while it is undecided. Not "the latest undecided one": that
     // walked back through the list, so deciding the newest dug up an older forgotten build on the next
     // reload, and the one after it on the reload after that. Older builds stay in the skin list in Settings.
