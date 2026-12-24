@@ -92,7 +92,8 @@ import { openAppById, renderTasks } from "./tasks-ui.js";
 import { clearWidgetApps, layoutBoard, resolveWants, widgetApps, withBoard } from "./widgets.js";
 import { appsForChange } from "./data-refresh.js";
 import { appWins, renderCtxChip, restoreSession, syncWsWindows, sysCard } from "./windows.js";
-import { setupVoice, stopVoice } from "./voice.js";
+import { setupVoice, stopVoice, voiceWay } from "./voice.js";
+import { setupChatButton } from "./chat-button.js";
 // ---------- purge (dev reset, triggered from the rail) ----------
 const doPurge = async () => {
   if (!(await askConfirm({ title: t("purge.title"), body: t("purge.body"), ok: t("purge.ok"), danger: true }))) return;
@@ -937,7 +938,15 @@ export const boot = async () => {
       onSay(text);
     },
   });
-  setupVoice(); // the microphone button, in a browser that can recognise speech
+  setupVoice().then(() => {
+    // The chat button says it can be held to speak only on a device that can hear.
+    const show = $("#may-show");
+    if (show && voiceWay()) {
+      show.dataset.i18nTitle = "may.show.voice";
+      show.title = t("may.show.voice");
+    }
+  }); // the microphone button, in a browser that can recognise speech
+  setupChatButton(); // the round button that opens the chat: dragged, held to speak (js/chat-button.js)
   // Attach a file: 📎 button opens the picker; drag-drop onto the chat also works.
   $("#attach-btn").addEventListener("click", () => $("#attach-input").click());
   $("#attach-input").addEventListener("change", (e) => {
@@ -1053,7 +1062,7 @@ export const boot = async () => {
   });
   loadNotifs();
   $("#may-hide").addEventListener("click", () => {
-    stopVoice({ discard: true }); // the stop control is hidden with the chat: nothing may go on listening behind it
+    stopVoice({ discard: true, where: "box" }); // the stop control is hidden with the chat: nothing may go on listening behind it
     if (isPhone()) {
       document.getElementById("os").classList.remove("chat-open");
       return;

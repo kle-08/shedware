@@ -9,6 +9,10 @@
 //   the browser's own speech recognition (the Web Speech API) — when there is no key. The words appear while
 //     speaking, in the OS language only. The sound then goes to the browser vendor's speech service.
 // A browser that can do neither shows no button.
+//
+// Where the words go is the session's *sink*: the message box (the button in the composer), or whatever
+// another part of the shell hands to startVoice (the chat button's bubble, js/chat-button.js). The box's rules
+// (typing drops the session, hiding the chat ends it) are the box's; another sink sets its own.
 import { ORCH_URL, api } from "./api.js";
 import { $, toast } from "./dom.js";
 import { t } from "./i18n.js";
@@ -50,8 +54,17 @@ const MIC_ERROR_KEY = {
 };
 
 /**
+ * @typedef {Object} Sink
+ * @property {string} name "box" for the message box; a sink of another part of the shell names itself
+ * @property {(text: string) => void} [write] gets what was heard so far (the box needs none: it is written here)
+ */
+/** @type {Sink} */
+const BOX = { name: "box" };
+
+/**
  * @typedef {Object} Session one press of the button, until its words are in the box or it is dropped
  * @property {"model"|"browser"} way
+ * @property {Sink} sink where the words go
  * @property {string} before
  * @property {string} after
  * @property {any} [rec] the browser's recognition, or the recorder
@@ -72,10 +85,11 @@ const input = () => /** @type {HTMLTextAreaElement | null} */ ($("#say-input"));
 
 // What every part of the screen may show about dictation: the button (`aria-pressed` while it listens,
 // `aria-busy` while the words are being worked out), the classes `voice-on` and `voice-busy` on #os, and a
-// `pai-voice` event on the document ({state: "asking" | "listening" | "transcribing" | "idle", text}). A skin
-// draws on the classes and the event; it needs nothing else from this module. "asking": the browser is asking
-// the owner for the microphone; the button waits as it does for the words.
-const announce = (state, text = "") => {
+// `pai-voice` event on the document ({state: "asking" | "listening" | "transcribing" | "idle", text, where}). A
+// skin draws on the classes and the event; it needs nothing else from this module. "asking": the browser is
+// asking the owner for the microphone; the button waits as it does for the words. `where` is the name of the
+// session's sink ("box", "bubble").
+const announce = (state, text = "", where = "box") => {
   const on = state === "listening";
   const busy = state === "transcribing" || state === "asking";
   const btn = $("#voice-btn");
@@ -90,11 +104,14 @@ const announce = (state, text = "") => {
   }
   $("#os")?.classList.toggle("voice-on", on);
   $("#os")?.classList.toggle("voice-busy", busy);
-  document.dispatchEvent(new CustomEvent("pai-voice", { detail: { state, text } }));
+  document.dispatchEvent(new CustomEvent("pai-voice", { detail: { state, text, where } }));
 };
 
-/** Put what was heard into the box, where the caret was when the button was pressed. */
+const tell = (session, state, text = "") => announce(state, text, session.sink.name);
+
+/** Put what was heard into the box, where the caret was when the button was pressed; or hand it to the sink. */
 const write = (session, spoken) => {
+  if (session.sink.write) return session.sink.write(spoken.trim());
   const box = input();
   if (!box) return;
   box.value = withDictation(session.before, spoken, session.after);
@@ -102,11 +119,12 @@ const write = (session, spoken) => {
   box.scrollTop = box.scrollHeight;
 };
 
-const newSession = (kind) => {
+const newSession = (kind, sink) => {
+  if (sink.write) return /** @type {Session} */ ({ way: kind, sink, before: "", after: "", error: "" });
   const box = input();
   const at = box.selectionStart ?? box.value.length;
   const end = box.selectionEnd ?? at;
-  return /** @type {Session} */ ({ way: kind, before: box.value.slice(0, at), after: box.value.slice(end), error: "" });
+  return /** @type {Session} */ ({ way: kind, sink, before: box.value.slice(0, at), after: box.value.slice(end), error: "" });
 };
 
 const releaseMic = (session) => {
@@ -121,11 +139,11 @@ const sendRecording = async (session, type) => {
   const blob = new Blob(session.chunks, { type });
   if (!blob.size) {
     live = null;
-    announce("idle");
+    tell(session, "idle");
     return;
   }
   session.busy = true;
-  announce("transcribing");
+  tell(session, "transcribing");
   let r;
   try {
     const res = await fetch(`${ORCH_URL}/speech/transcribe`, {
@@ -142,28 +160,28 @@ const sendRecording = async (session, type) => {
   if (r && r.ok) {
     const text = String(r.text || "");
     write(session, text);
-    announce("idle", text.trim());
+    tell(session, "idle", text.trim());
   } else {
-    announce("idle");
+    tell(session, "idle");
     toast(t("voice.err.title"), String((r && r.error) || t("voice.err.other")).slice(0, 200));
   }
 };
 
-const startRecording = async () => {
+const startRecording = async (sink) => {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     toast(t("voice.err.title"), t("voice.err.insecure")); // the microphone is given to https or localhost only
     return;
   }
-  const session = newSession("model");
+  const session = newSession("model", sink);
   live = session; // from here a sent message, a typed key or a hidden chat can drop it
-  announce("asking");
+  tell(session, "asking");
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (e) {
     if (live === session) {
       live = null;
-      announce("idle");
+      tell(session, "idle");
     }
     toast(t("voice.err.title"), t(MIC_ERROR_KEY[e && e.name] || "voice.err.other"));
     return;
@@ -176,7 +194,7 @@ const startRecording = async () => {
     rec = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32000 }); // speech needs no more
   } catch {
     live = null;
-    announce("idle");
+    tell(session, "idle");
     releaseMic(session);
     toast(t("voice.err.title"), t("voice.err.other"));
     return;
@@ -187,11 +205,11 @@ const startRecording = async () => {
   rec.onstop = () => sendRecording(session, rec.mimeType || type || "audio/webm");
   rec.start();
   session.timer = setTimeout(() => stopVoice(), RECORD_MAX_MS);
-  announce("listening");
+  tell(session, "listening");
 };
 
 // ── the browser's own recognition ──
-const startRecognition = () => {
+const startRecognition = (sink) => {
   // The microphone is given to a page on https or localhost only. Say that, instead of "permission refused".
   if (!window.isSecureContext) {
     toast(t("voice.err.title"), t("voice.err.insecure"));
@@ -204,14 +222,14 @@ const startRecognition = () => {
   // sentence at a time.
   rec.continuous = !/Android/i.test(navigator.userAgent);
   rec.maxAlternatives = 1;
-  const session = newSession("browser");
+  const session = newSession("browser", sink);
   session.rec = rec;
   rec.onresult = (e) => {
     if (live !== session) return;
     let spoken = "";
     for (let i = 0; i < e.results.length; i++) spoken += e.results[i][0].transcript;
     write(session, spoken);
-    announce("listening", spoken.trim());
+    tell(session, "listening", spoken.trim());
   };
   rec.onerror = (e) => {
     if (live === session) session.error = String(e.error || "error");
@@ -219,7 +237,7 @@ const startRecognition = () => {
   rec.onend = () => {
     if (live !== session) return;
     live = null;
-    announce("idle");
+    tell(session, "idle");
     if (session.error && !QUIET.has(session.error)) toast(t("voice.err.title"), t(ERROR_KEY[session.error] || "voice.err.other"));
   };
   try {
@@ -229,7 +247,7 @@ const startRecognition = () => {
     return;
   }
   live = session;
-  announce("listening");
+  tell(session, "listening");
 };
 
 /**
@@ -242,17 +260,17 @@ const waiting = (s) => s.way === "model" && !(s.rec && s.rec.state === "recordin
 /**
  * Stop dictation. Called with `discard` when the message was sent, the owner typed or the chat was hidden: what
  * is heard, or comes back from the speech model, after that moment must not be written into the box.
- * @param {{discard?: boolean}} [opts]
+ * @param {{discard?: boolean, where?: string}} [opts] `where`: only a session of that sink ("box": the message box)
  */
-export const stopVoice = ({ discard = false } = {}) => {
+export const stopVoice = ({ discard = false, where = "" } = {}) => {
   const s = live;
-  if (!s) return;
+  if (!s || (where && s.sink.name !== where)) return;
   const recording = s.way === "model" && s.rec && s.rec.state === "recording";
   // Nothing more can be heard (the browser is still asking for the microphone, or the words are already on
   // their way): a stop then drops the session.
   if (discard || (s.way === "model" && !recording)) {
     live = null;
-    announce("idle");
+    tell(s, "idle");
   }
   try {
     if (s.way === "browser") {
@@ -264,6 +282,24 @@ export const stopVoice = ({ discard = false } = {}) => {
   } catch {
     /* it already ended: nothing to stop */
   }
+};
+
+/** Which way this device hears ("model", "browser"), or null: it cannot, or setupVoice has not finished. */
+export const voiceWay = () => way;
+
+/** Is a session running whose words go to this sink (by name)? */
+export const voiceLive = (where) => !!live && live.sink.name === where;
+
+/**
+ * Start hearing, the words going to `sink`. Nothing starts while another session runs.
+ * @param {Sink} sink
+ * @returns {boolean} whether a session was started
+ */
+export const startVoice = (sink) => {
+  if (!way || live) return false;
+  if (way === "model") startRecording(sink);
+  else startRecognition(sink);
+  return true;
 };
 
 /**
@@ -290,8 +326,7 @@ export const setupVoice = async () => {
   btn.addEventListener("click", () => {
     if (live && waiting(live)) return;
     if (live) stopVoice();
-    else if (way === "model") startRecording();
-    else startRecognition();
+    else startVoice(BOX);
   });
   // The page goes to the background (another tab, a locked phone): end it there and keep what was said. The
   // page is closed or replaced: drop it.
@@ -301,6 +336,6 @@ export const setupVoice = async () => {
   window.addEventListener("pagehide", () => stopVoice({ discard: true }));
   // The owner types while dictation runs: the text under it changed, so stop writing into it.
   box.addEventListener("input", (e) => {
-    if (e.isTrusted) stopVoice({ discard: true });
+    if (e.isTrusted) stopVoice({ discard: true, where: "box" });
   });
 };

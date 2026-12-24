@@ -157,10 +157,20 @@ before). In the skin list, a skin in use on this device only shows "Use on every
 the preview and signature. A redesign builds on the applied skin (`redesignBase`), whichever
 device asked for it.
 
+**The chat button and its bubble, as a skin sees them.** The button is `#may-show`: class `idle` when it has
+been left alone for four seconds (the core fades it), `dragging` while it is moved, `data-side` (`left` or
+`right`) once the owner has placed it, and `data-voice` (`asking`, `listening`, `transcribing`, `review`)
+while it hears. What it heard is in `#voice-bubble` (`data-state` with the same four values, `data-side`), its
+words in `#voice-bubble-text`, its buttons `#voice-bubble-send`, `#voice-bubble-edit` and
+`#voice-bubble-cancel`. A skin may draw these as it likes, the bubble as a layer over the whole screen
+included. The core sets the button's and the bubble's place inline (`left`, `right`, `top`, `bottom`): a skin
+that puts them elsewhere needs `!important`. What a press, a drag and a hold do is the core's.
+
 **Dictation, as a skin sees it.** While the shell listens, `#os` carries the class `voice-on` and the button
 `#voice-btn` has `aria-pressed="true"`; while the browser asks for the microphone or a recording is with the speech
 model, `#os` carries `voice-busy` and the button `aria-busy="true"`. Each change is sent as a `pai-voice` event on `document`
-whose `detail` is `{state: "asking" | "listening" | "transcribing" | "idle", text}`, `text` being the words heard. A
+whose `detail` is `{state: "asking" | "listening" | "transcribing" | "idle", text, where}`, `text` being the
+words heard and `where` saying where they go (`"box"`: the message box; `"bubble"`: the chat button's bubble). A
 skin can draw anything on these (a full-screen layer, the words in large type); the button's place in the
 composer and what dictation does are the core's.
 
@@ -209,6 +219,7 @@ Previewing a skin runs it too. See [security-claims.md](security-claims.md), sec
 | `tasks-ui.js` | The task, context and delete cards, the task list in Settings, `openAppById`. |
 | `activity.js` | The activity list, the notification box, the tab title and icon badge, presence reports. |
 | `voice.js` | Dictation into the message box, through the OS's speech model or the browser's speech recognition; the microphone button. |
+| `chat-button.js` | The round button that opens the chat when it is not on screen: pressed, dragged to another place, held to speak; the bubble that shows what it heard; Ctrl+Space. |
 | **Apps and frames** | |
 | `sandbox.js` | `launchApp` and `launchPreview`: the sandboxed frame, its content policy, and the message bridge. |
 | `frame-boot.js` | `FRAME_BOOT`, the one inline script of an app frame. |
@@ -309,7 +320,24 @@ ways to hear, chosen when the shell starts:
   speaking, in the OS language only. The sound then goes to the browser's speech service (in Chrome and
   Safari a server of the browser's vendor), not to the orchestrator.
 
-A browser that can do neither shows no button. `onSay` in `js/chat.js` uploads the files, posts the message to `/say`, and passes
+A browser that can do neither shows no button.
+
+**The chat button** (`js/chat-button.js`) is the round button that opens the chat when the chat is not on
+screen: the dock is hidden, or the device is a phone. One pointer handler tells three gestures apart, so they
+cannot fight over a press. A press and release in place opens the chat. A move of more than 8 pixels drags
+the button: let go, it settles on the nearer side edge at that height, and the place is kept in this
+browser's storage (`chatButton.place`), so a phone and a desktop each have their own. A press held in place
+for 0.35 seconds hears the owner until the release, through either way above, without opening the chat; a
+finger that wanders while it hears does not drag. What was heard appears in a bubble beside the button, to
+be read first: *Send* sends it as a message, *Edit* opens the chat with the words in the message box,
+*Cancel* drops it. Nothing is sent before one of those presses. A hold let go within 0.3 seconds of hearing
+is taken for a slip and keeps nothing. Ctrl+Space does the same from the keyboard (once to start, once to
+stop, Escape to drop); with the chat on screen it presses the composer's microphone instead. The shell gets
+the key only while the focus is in the shell: an app's window is a frame of its own and keeps its keys. The
+button fades when left alone for four seconds and returns under the pointer, a press or the focus. The first
+hold on a device only brings up the browser's question about the microphone; the next one hears.
+
+`onSay` in `js/chat.js` uploads the files, posts the message to `/say`, and passes
 each result to `handleResult`. Cards in the thread:
 
 - *Build* (`startBuildCard`): a live timer, the phases as `progress` events arrive, and a cancel button. When
@@ -391,7 +419,7 @@ an open shell window, or opens the shell; for an app's notification it then open
 ## 8. How the shell is tested
 
 `host-web/e2e` holds browser scripts that use Playwright with the system's Chrome (`browser.mjs`).
-`node host-web/e2e/run-all.mjs` (or `make shell-test`) runs the 37 scripts that assert, one at a time, each
+`node host-web/e2e/run-all.mjs` (or `make shell-test`) runs the 38 scripts that assert, one at a time, each
 with a three-minute limit. The other files in the folder are screenshot tools and probes. Each script starts
 its own orchestrator and web server. `iso.mjs` gives that orchestrator a temporary folder for its data, keys
 and web files, turns services off, sets the language to English and turns the session check off
