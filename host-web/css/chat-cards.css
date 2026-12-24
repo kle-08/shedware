@@ -56,6 +56,28 @@
 .may-show { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: #06131f; border: 0; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,0.4); z-index: 6; display: flex; align-items: center; justify-content: center; }
 .may-show svg { width: 22px; height: 22px; display: block; }
 .may-show[hidden] { display: none; } /* the display:flex above would otherwise override [hidden] → button floats over the open chat */
+/* The chat button is dragged, held to speak, and fades when left alone (js/chat-button.js). */
+.may-show { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; transition: opacity 0.4s ease; }
+.may-show.idle { opacity: 0.45; }
+.may-show.idle:hover, .may-show.idle:focus-visible { opacity: 1; }
+.may-show.dragging { cursor: grabbing; opacity: 1; transition: none; box-shadow: 0 12px 30px rgba(0,0,0,0.5); }
+.may-show:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }
+.may-show[data-voice="listening"] { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent), 0 8px 24px rgba(0,0,0,0.4); }
+html[data-motion="on"] .may-show[data-voice="listening"] { animation: chat-hear 1.2s ease-out infinite; }
+.may-show[data-voice="asking"], .may-show[data-voice="transcribing"] { opacity: 0.7; }
+@keyframes chat-hear { from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent), 0 8px 24px rgba(0,0,0,0.4); } to { box-shadow: 0 0 0 14px transparent, 0 8px 24px rgba(0,0,0,0.4); } }
+/* What the button heard. Placed beside the button by the script (left / right / bottom, inline). */
+.voice-bubble { position: fixed; z-index: 60; box-sizing: border-box; width: max-content; max-width: min(340px, calc(100vw - 96px)); padding: 10px 12px; border-radius: 14px; background: var(--surface); color: var(--fg); border: 1px solid var(--line-2); box-shadow: 0 12px 32px rgba(0,0,0,0.45); display: flex; flex-direction: column; gap: 8px; font-size: 0.92rem; line-height: 1.4; }
+.voice-bubble[hidden] { display: none; }
+.voice-bubble-text { max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.voice-bubble:not([data-state="review"]) .voice-bubble-text { color: var(--muted); }
+.voice-bubble:not([data-state="review"]) .voice-bubble-acts { display: none; }
+.voice-bubble-note { font-size: 0.8rem; color: var(--muted); }
+.voice-bubble-note[hidden] { display: none; }
+.voice-bubble-acts { display: flex; gap: 6px; justify-content: flex-end; }
+.voice-bubble-btn { font: inherit; font-size: 0.84rem; min-height: 36px; padding: 6px 12px; border-radius: 9px; border: 1px solid var(--line-2); background: transparent; color: var(--fg); cursor: pointer; }
+.voice-bubble-btn.primary { background: var(--accent); border-color: var(--accent); color: #06131f; font-weight: 600; }
+.voice-bubble-btn:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 
 .toasts { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 12px); display: grid; gap: 8px; justify-items: center; pointer-events: none; z-index: 5; }
 .toast { background: var(--surface-2); color: var(--fg); border: 1px solid var(--accent); padding: 10px 16px; border-radius: 999px; font-size: 0.9rem; box-shadow: 0 6px 20px rgba(0,0,0,0.4); }

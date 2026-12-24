@@ -192,7 +192,7 @@ const drop = () => {
 export const openApp = async (manifest, bust = "", item = "") => {
   if (isPhone()) {
     document.getElementById("os")?.classList.remove("chat-open"); // phone: opening an app dismisses the chat overlay so the full-screen app is visible
-    stopVoice({ discard: true }); // …and the dictation's stop control with it
+    stopVoice({ discard: true, where: "box" }); // …and the dictation's stop control with it
   }
   const existing = appWins.get(manifest.id);
   let ws = activeWs()?.id; // a new window opens in the workspace on screen
