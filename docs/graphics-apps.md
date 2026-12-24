@@ -69,6 +69,11 @@ is not `three` or a listed add-on stops the launch.
   `storage = "own"`. A key is at most 1024 characters, a value 64 KB.
 - `env.sound.play(notes)`, `env.sound.volume(v)`, `env.sound.stop()`: see "Sound".
 
+The add-ons are post-processing (a composer, bloom, contact shadows with `GTAOPass`, edge smoothing with
+`FXAAPass`, the output pass), `RoomEnvironment` (a lit room for metal and glass to reflect), noise, geometry
+helpers and a sky. The template's `CLAUDE.md` tells the build agent how to use them for a scene that should
+look real: reflections, shadows, tone mapping, materials that differ, and what to leave out on a phone.
+
 Besides three.js and the listed add-ons, an app may import `shedware/orbit`: camera controls that do what
 three.js's `OrbitControls` does, from the pointer and wheel events a worker gets (`OrbitControls` itself
 expects a page element). It runs in the worker as part of the app.

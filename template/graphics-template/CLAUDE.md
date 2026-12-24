@@ -32,6 +32,9 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
+import { FXAAPass } from "three/addons/postprocessing/FXAAPass.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { SimplexNoise } from "three/addons/math/SimplexNoise.js";
 import { ImprovedNoise } from "three/addons/math/ImprovedNoise.js";
 import * as BufferGeometryUtils from "three/addons/utils/BufferGeometryUtils.js";
@@ -103,6 +106,40 @@ farther. `polar` is the angle down from straight above, in radians; `minPolar` /
 time; `controls.enabled = false` stops it listening (while a menu is open); `controls.dragging` says whether
 the owner is turning it now (so a press that was a drag is not also a tap). Use it when the owner should look
 around a scene; a game that moves the camera itself does not need it.
+
+## Making it look real
+
+A scene of plain colours under one flat light looks like a toy. When the request is for something that should
+look real or polished, do these; each is a few lines.
+
+- **Light to reflect.** Metal, glass and glossy plastic are black without surroundings. Build them once:
+
+  ```js
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  ```
+
+  Then use `MeshStandardMaterial` or `MeshPhysicalMaterial` with a `roughness` and `metalness` that fit the
+  thing: polished metal (`metalness: 1, roughness: 0.2`), glossy plastic (`roughness: 0.3`, or `clearcoat: 1`),
+  cloth and felt (`roughness: 0.95`), glass (`transmission: 1, roughness: 0.05, thickness: 0.3`, and
+  `transparent: true`). Not every surface the same.
+- **Shadows.** `renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;` one
+  directional or spot light with `castShadow = true` and a shadow camera fitted to the scene
+  (`light.shadow.mapSize.set(1024, 1024)`), `castShadow` on the things and `receiveShadow` on the ground and
+  on what they stand on. A thing with no shadow floats.
+- **Colour.** `renderer.toneMapping = THREE.ACESFilmicToneMapping;` and keep light intensities sane. With an
+  `EffectComposer`, end the chain with `OutputPass`, which does the tone mapping and the colour space.
+- **Contact shadows**, when it runs on a desktop: `GTAOPass` after the `RenderPass` darkens where surfaces
+  meet. It is costly: leave it out when `Math.min(env.width, env.height) < 500` (a phone), and at half
+  resolution elsewhere.
+- **Edges.** `antialias: true` on the renderer smooths a plain render. Behind an `EffectComposer` it does
+  not: add `FXAAPass` as the last pass before `OutputPass`.
+- **Glow** for lamps and signs: `UnrealBloomPass`, with a high threshold so only the lamps glow.
+- **Textures painted in code** give wood its grain and cloth its weave: draw on a canvas, use it as a `map`,
+  and as a `bumpMap` or `roughnessMap` for relief.
+- **Movement with weight.** Ease in and out; let a thing overshoot and settle; a hanging thing swings.
+
+Keep it running on a phone: one shadow light, shadow maps of 1024, at most two post-processing passes there.
 
 ## Rules that make it work
 
