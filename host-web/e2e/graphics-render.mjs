@@ -5,6 +5,12 @@
 // and say so, and for a slow start to finish. The report then says how long it waited and whether the worker
 // was answering, so that "did not start" comes with a reason.
 //
+// The browser draws with the machine's graphics card when it has one, as the owner's window will, and with
+// Chrome's software renderer when it has none (or PAI_GRAPHICS_CHECK_GPU=off). In software one frame of a
+// scene with shadows and reflections takes a second or more (one such app: 0 to 3 frames a second, against
+// 49 to 56 on an Intel card, 2026-12-24), so an app that is fine in the owner's window can fail to start in
+// the time this check waits. The report says which one drew (`renderer`, `gpu`).
+//
 //   node host-web/e2e/graphics-render.mjs <folder holding the app's app.mjs> [seconds] [file to save a picture in]
 //
 // It serves the shell's own files with the shell's own policy (serve.mjs) and launches the app with the
@@ -24,6 +30,41 @@ const from = process.argv[2] ? resolve(process.argv[2]) : "";
 const seconds = Math.min(30, Math.max(2, Number(process.argv[3]) || 5));
 const picture = process.argv[4] ? resolve(process.argv[4]) : "";
 const GRACE_SECONDS = 12;
+// EGL straight on the card: the one way found that works from a process with no display (a service).
+// "--use-angle=gl" drew in software there. Measured on Linux with an Intel card only.
+const HARDWARE = ["--use-angle=gl-egl"];
+const SOFTWARE = ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"];
+/** Is this WebGL renderer name a program rather than a graphics card? "" (no WebGL at all) counts as one. */
+const isSoftware = (name) => !name || /swiftshader|llvmpipe|softpipe|software/i.test(name);
+/** The name of what draws WebGL in this browser, or "" when it has no WebGL 2. */
+const rendererOf = async (b) => {
+  const page = await b.newPage();
+  try {
+    return await page.evaluate(() => {
+      const gl = new OffscreenCanvas(8, 8).getContext("webgl2");
+      const info = gl && gl.getExtension("WEBGL_debug_renderer_info");
+      return gl ? String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "unnamed") : "";
+    });
+  } finally {
+    await page.close().catch(() => {});
+  }
+};
+/** A browser that draws with the graphics card if this machine has one, else in software; and what draws. */
+const openBrowser = async () => {
+  if (process.env.PAI_GRAPHICS_CHECK_GPU !== "off") {
+    let b = null;
+    try {
+      b = await launchBrowser({ args: HARDWARE });
+      const renderer = await rendererOf(b);
+      if (!isSoftware(renderer)) return { browser: b, renderer, gpu: true };
+    } catch {
+      /* no browser that way: the software one below says so if there is none at all */
+    }
+    await b?.close().catch(() => {});
+  }
+  const b = await launchBrowser({ args: SOFTWARE });
+  return { browser: b, renderer: await rendererOf(b).catch(() => ""), gpu: false };
+};
 const done = (report) => {
   console.log(JSON.stringify(report));
   process.exit(0);
@@ -32,7 +73,7 @@ if (!from || !existsSync(join(from, "app.mjs"))) done({ ran: false, error: "no a
 
 const ID = "render-check";
 const web = mkdtempSync(join(tmpdir(), "pai-gfx-render-"));
-let server, browser;
+let server, browser, drawnBy;
 const cleanUp = async () => {
   await browser?.close().catch(() => {});
   server?.kill();
@@ -52,8 +93,8 @@ try {
     server.on("exit", () => rej(new Error("the web server stopped")));
   });
   const origin = `http://localhost:${port}`;
-  // WebGL without a GPU: Chrome's software renderer.
-  browser = await launchBrowser({ args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
+  drawnBy = await openBrowser();
+  browser = drawnBy.browser;
   const page = await (await browser.newContext({ viewport: { width: 900, height: 600 } })).newPage();
   const pageErrors = [];
   page.on("pageerror", (e) => pageErrors.push(String(e.message).slice(0, 300)));
@@ -140,6 +181,8 @@ try {
     fps: state.fps,
     colours: seen.count,
     blank: state.launched && seen.count <= 1,
+    renderer: drawnBy.renderer.slice(0, 120),
+    gpu: drawnBy.gpu,
   });
 } catch (e) {
   await cleanUp();

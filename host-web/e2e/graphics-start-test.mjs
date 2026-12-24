@@ -66,6 +66,24 @@ ok(
 );
 ok(renderProblem(slow) === "", "…with nothing to report");
 
+// What drew. On a machine with a graphics card the check uses it; told not to, or without one, it draws in
+// software, and only then is the build agent told that frames are slow here.
+ok(
+  typeof slow.gpu === "boolean" && typeof slow.renderer === "string" && slow.renderer.length > 0,
+  "the report names what drew",
+  `${slow.gpu} ${slow.renderer}`,
+);
+const soft = run("slow-start", { PAI_GRAPHICS_CHECK_GPU: "off" });
+ok(
+  soft.ran && soft.launched && soft.gpu === false && /swiftshader/i.test(soft.renderer),
+  "told not to use a graphics card, the check draws in software and says so",
+  JSON.stringify(soft).slice(0, 300),
+);
+ok(
+  /no graphics card/.test(renderProblem({ ...waits, gpu: false })) && !/no graphics card/.test(renderProblem({ ...waits, gpu: true })),
+  "the build is told frames are slow only when the check drew in software",
+);
+
 // The OS that runs the check listens on another address (a staging instance): the check's own server must not.
 const elsewhere = run("slow-start", { HOST: "127.0.0.2" });
 ok(

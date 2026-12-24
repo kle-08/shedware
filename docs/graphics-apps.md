@@ -137,9 +137,16 @@ The diff-scope check, the no-change guard, the manifest checks and the pictures 
 every app. The Node playtest, the design review and the checks after publishing (widget fit, the functional
 probe, the flow check) are skipped: they press and read a view, and a graphics app has none.
 
-The run in a browser uses Chrome's software renderer. It says whether the app starts and draws, not whether it
-is smooth or correct: a game whose rules are wrong passes. When no browser can be started on the machine the
-build goes on, and the log says the app was not run.
+The run in a browser draws with the machine's graphics card when it has one, and with Chrome's software
+renderer when it has none or `PAI_GRAPHICS_CHECK_GPU=off`; the report names what drew. The card matters: in
+software one frame of a scene with shadows and reflections takes a second or more, so an app that is fine in
+the owner's window can fail to start in the time the check waits. Measured on one desktop (Linux, an Intel
+card, 2026-12-24) with one such app: 49 to 56 frames a second on the card after eight seconds of loading, 0
+to 3 in software. Chrome is started with `--use-angle=gl-egl`,
+the one way found that reaches the card from a process with no display; not tried on another card, on macOS
+or in a container. The run says whether the app starts and draws, not whether it is smooth or correct: a game
+whose rules are wrong passes. When no browser can be started on the machine the build goes on, and the log
+says the app was not run.
 
 A new graphics app needs the owner's signature like every new app. The approval card adds a line that it runs
 its own code and cannot read the owner's data, files or the network.
