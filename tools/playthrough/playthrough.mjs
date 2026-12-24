@@ -822,7 +822,7 @@ const redesign = async (text) => {
   await waitEvent((ev) => ev.type === "job" && ev.app === "skin" && ev.status === "done", 1500, from);
   const offer = trace.slice(from).find((e) => e.k === "sse" && e.ev.type === "skin");
   check("skin-built", !!offer, offer ? `offered as ${offer.ev.id}` : "the redesign ended with no skin to preview");
-  if (offer) await api("/skin/applied", { id: offer.ev.id });
+  if (offer) await api("/skin/apply", { id: offer.ev.id, signature: signMsg(`apply-skin:${offer.ev.id}`) });
 };
 
 // Upload a file the way the shell does (device-signed over its hash). Returns {file_id, name, mime} or null.

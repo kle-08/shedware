@@ -9,10 +9,28 @@ import { shortTitle } from "../build/builder.mjs";
 import { paths } from "../config/paths.ts";
 import { readJsonOr } from "../lib/json-file.ts";
 import { buildSkin, buildSkinMock, buildSkinRepair } from "../build/skin-builder.mjs";
+import { isPaired, verifyDevice } from "../security/devices.ts";
+import { isPlainFile } from "../lib/no-links.ts";
+
+/** The id of a built skin: "skin-" and eight hex digits of its source's hash (build/skin-builder.mjs). */
+const SKIN_ID = /^skin-[0-9a-f]{8}$/;
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "broadcast" | "logActivity" | "sayDone" | "tx"> & {
   useAgent: any;
+};
+
+/**
+ * The skin a redesign builds on, or null for the built-in one. The skin the owner signed for is that skin,
+ * whatever device asked: a phone that had not loaded it yet used to send "baseline", and the look was started
+ * over. Before any signed apply, the asking device's own skin is taken, then what was last reported.
+ * @param applied the skin the owner signed for, if any
+ * @param own the skin of the device that asked
+ * @param reported what the stored file names when it carries no signature
+ */
+export const redesignBase = (applied: { id: string } | null, own: unknown, reported: string | null): string | null => {
+  if (applied) return applied.id === "baseline" ? null : applied.id;
+  return typeof own === "string" && own && own !== "baseline" ? own : reported;
 };
 
 export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: Deps) => {
@@ -32,25 +50,49 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
       log.warn("skins/skins", "writeFileSync failed", e);
     }
   };
-  // The skin the device currently has applied, remembered SERVER-SIDE. The apply itself is
-  // owner-signed client-side (localStorage pointer); the client also tells us here so a redesign
-  // can ALWAYS build on the current look by default — no matter how it's triggered (chat/curl/cron),
-  // the client never has to pass a base. Also makes the active skin cross-device + backed up.
+  // The skin the owner has applied, kept HERE: one choice for every device (issue #55). It is written only by
+  // applySkin, with a paired device's signature over "apply-skin:<id>"; each device's shell follows it
+  // (host-web/js/app.js adoptAppliedSkin) and keeps its own copy to boot from without the network.
+  // Before this, the choice lived in each browser, and the file held what a device last reported, unsigned:
+  // a file with no `signed` mark is still read as the base of a redesign, but no device follows it.
   const ACTIVE_SKIN = join(SKIN_STATE, "active-skin.json");
-  const readActiveSkin = () => {
+  const readStored = (): any => {
     try {
-      const v = JSON.parse(readFileSync(ACTIVE_SKIN, "utf8")).id;
-      return v && v !== "baseline" ? v : null;
+      return JSON.parse(readFileSync(ACTIVE_SKIN, "utf8"));
     } catch {
       return null;
     }
   };
-  const writeActiveSkin = (id: any) => {
+  /** The id of the skin in use, or null for the built-in one (or when nothing is known). */
+  const readActiveSkin = () => {
+    const v = readStored()?.id;
+    return typeof v === "string" && v !== "baseline" ? v : null;
+  };
+  /** The skin the owner signed for, or null when none was applied this way yet. */
+  const appliedSkin = (): { id: string; ts: string } | null => {
+    const v = readStored();
+    return v && v.signed === true && typeof v.id === "string" && typeof v.ts === "string" ? { id: v.id, ts: v.ts } : null;
+  };
+  const skinExists = (id: string) => SKIN_ID.test(id) && isPlainFile(paths.registry("presentations", id, "skin.js"));
+  /**
+   * Make a skin (or "baseline", the built-in one) the applied one for every device.
+   * @param body {id, signature}: the signature of a paired device over "apply-skin:<id>"
+   */
+  const applySkin = (body: any) => {
+    const id = String((body && body.id) || "");
+    if (!isPaired()) return { ok: false, error: "no paired device" };
+    if (id !== "baseline" && !skinExists(id)) return { ok: false, error: "no such skin" };
+    if (!verifyDevice(`apply-skin:${id}`, body.signature)) return { ok: false, error: "bad device signature" };
+    const ts = new Date().toISOString();
     try {
-      writeJsonAtomic(ACTIVE_SKIN, { id: id || "baseline", ts: new Date().toISOString() });
-    } catch (e) {
-      log.warn("skins/skins", "writeFileSync failed", e);
+      writeJsonAtomic(ACTIVE_SKIN, { id, ts, signed: true });
+    } catch (e: any) {
+      log.warn("skins/skins", "the applied skin could not be stored", e);
+      return { ok: false, error: String((e && e.message) || e).slice(0, 160) };
     }
+    logActivity("build", tx(id === "baseline" ? "skin.applied.baseline.log" : "skin.applied.log", { id }));
+    broadcast({ type: "skin-applied", id, ts });
+    return { ok: true, id, ts };
   };
 
   // S5 Phase 3b: build a new SKIN (the regenerable look). Unlike apps, the result is NOT
@@ -58,10 +100,8 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
   // client side). We build + store + serve it, record it as a pending offer, and announce it.
   const runRedesignFlow = async (body: any, label: any) => {
     try {
-      // baseId = the skin currently applied → the redesign builds ON it (not baseline). Default to the
-      // server-remembered active skin when the caller didn't pass one, so "build on current" is the
-      // guaranteed default (the client no longer has to supply it for correctness).
-      const baseId = body.baseId || readActiveSkin();
+      // The redesign builds ON the skin in use, not on the built-in one (redesignBase).
+      const baseId = redesignBase(appliedSkin(), body.baseId, readActiveSkin());
       const r: any = await (buildSkin as any)({
         text: body.text,
         baseId,
@@ -136,5 +176,5 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     runRepairFlow(body.id);
     return { ok: true, status: "queued" };
   };
-  return { pendingSkins, readActiveSkin, writeActiveSkin, startRedesign, startRepair };
+  return { pendingSkins, readActiveSkin, appliedSkin, applySkin, startRedesign, startRepair };
 };

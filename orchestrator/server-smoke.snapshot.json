@@ -1,5 +1,5 @@
 {
- "GET /skins": "200 ok=true keys=active,ok,pending",
+ "GET /skins": "200 ok=true keys=active,applied,ok,pending",
  "GET /push/state": "200 ok=true keys=devices,key,ok,sources,timing",
  "GET /tasks": "200 ok=true keys=ok,runCost,tasks",
  "GET /notifications": "200 ok=true keys=items,ok,unread",
@@ -87,7 +87,7 @@
  "POST /reports": "400 ok=false keys=error,ok",
  "POST /delete": "200 ok=false keys=error,ok",
  "POST /purge": "200 ok=false keys=error,ok",
- "POST /skin/applied": "200 ok=true keys=ok",
+ "POST /skin/apply": "200 ok=false keys=error,ok",
  "POST /service/stop": "200 ok=true keys=ok",
  "POST /push/test": "200 ok=false keys=devices,failed,ok,sent",
  "POST /backup/run": "200 ok=true keys=copy,entities,file,kv,ok,oplog,r2"

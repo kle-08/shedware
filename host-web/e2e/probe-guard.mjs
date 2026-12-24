@@ -22,7 +22,6 @@ export const READ_PATHS = [
   "/context/get",
   "/shell/query",
   "/shell/history",
-  "/skin/applied",
   "/skins",
   "/settings/models",
   "/pending",

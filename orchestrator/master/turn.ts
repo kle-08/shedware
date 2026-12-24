@@ -41,7 +41,6 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   appsForContext: ReturnType<typeof createBuildFlow>["appsForContext"];
   awaitingForMaster: ReturnType<typeof createBuildFlow>["awaitingForMaster"];
   buildsForMaster: ReturnType<typeof createBuildFlow>["buildsForMaster"];
-  writeActiveSkin: ReturnType<typeof createSkins>["writeActiveSkin"];
   dispatchAction: ReturnType<typeof createDispatch>["dispatchAction"];
   waitingDesigns: ReturnType<typeof createDesignDrafts>["waitingDesigns"];
   tasks: any;
@@ -85,7 +84,6 @@ export const createMasterTurn = ({
   appsForContext,
   awaitingForMaster,
   buildsForMaster,
-  writeActiveSkin,
   dispatchAction,
   waitingDesigns,
   tasks,
@@ -107,7 +105,6 @@ export const createMasterTurn = ({
   // The last message asked, to notice the same long message arriving twice (isRepeatedAsk).
   let lastAsk: { text: string; at: number } | null = null;
   const handleSay = async (body: any) => {
-    if (body.skin) writeActiveSkin(body.skin); // learn the device's current skin from normal chat traffic
     const text = String(body.text || "");
     const hasFile = !!(body.file || (Array.isArray(body.files) && body.files.length));
     if (!hasFile && isRepeatedAsk(lastAsk, text, Date.now())) {

@@ -1,6 +1,8 @@
 // S5 Phase 3b end-to-end: a built skin is announced over SSE → the shell offers a preview →
 // the owner previews it in an isolated iframe (real data) → signs to apply → the new skin
 // becomes active after reload. Triggered via POST /redesign (bypasses the master LLM).
+// Then a second device (a browser with empty storage): it takes the applied skin with no question, and follows
+// when the first device goes back to the original (issue #55).
 import { ISO_ENV } from "./iso.mjs";
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
@@ -112,6 +114,59 @@ try {
     `active=${active} marked=${applied} vers=${vers} logs=${logs.slice(-4).join(" | ")}`,
   );
 
+  // ---- a second device: the applied skin is the orchestrator's, so it follows with no question ----
+  const served = await (await fetch(`http://localhost:${ORCH_PORT}/skins`)).json();
+  check("the orchestrator holds the applied skin", served.applied && served.applied.id === active, JSON.stringify(served.applied));
+  const ctx2 = await browser.newContext({ viewport: { width: 390, height: 780 } });
+  await ctx2.addInitScript((u) => {
+    try {
+      localStorage.setItem("orchUrl", u);
+    } catch {}
+  }, `http://localhost:${ORCH_PORT}`);
+  const page2 = await ctx2.newPage();
+  page2.on("pageerror", (e) => logs.push("pageerror(2): " + e.message));
+  let asked2 = false;
+  const active2 = () => page2.evaluate(() => JSON.parse(localStorage.getItem("skin.active") || '"baseline"')).catch(() => "");
+  const watchConfirm = setInterval(async () => {
+    if (
+      (await page2
+        .getByRole("button", { name: "Confirm" })
+        .count()
+        .catch(() => 0)) > 0
+    )
+      asked2 = true;
+  }, 200);
+  await page2.goto(`http://localhost:${WEB_PORT}`, { waitUntil: "load" });
+  await page2
+    .waitForFunction((id) => JSON.parse(localStorage.getItem("skin.active") || '""') === id, active, { timeout: 15000 })
+    .catch(() => {});
+  await page2
+    .locator("#stage.home .hero .greet")
+    .waitFor({ timeout: 15000 })
+    .catch(() => {});
+  await page2.waitForTimeout(1500);
+  const marked2 = (
+    await page2
+      .locator("#stage.home .hero .greet")
+      .innerText()
+      .catch(() => "")
+  ).includes("✨");
+  check("a second device takes the applied skin", (await active2()) === active && marked2, `active=${await active2()} marked=${marked2}`);
+  // The new browser asked to be paired; the first device shows the kernel's question about it. Not what is
+  // checked here: answer no, so it does not cover the first device's screen.
+  const pairAsk = page.getByText("Show the pairing code?");
+  if (
+    await pairAsk.waitFor({ timeout: 3000 }).then(
+      () => true,
+      () => false,
+    )
+  )
+    await page.getByRole("button", { name: "Cancel" }).click();
+  check(
+    "…without being asked to approve it",
+    !asked2 && (await page2.locator(`#may-thread .turn.skin-offer[data-skin="${active}"]`).count()) === 0,
+  );
+
   // ---- one review at a time: the review frame is a whole shell, with its own offer card ----
   const redesign = (text) =>
     fetch(`http://localhost:${ORCH_PORT}/redesign`, {
@@ -207,6 +262,33 @@ try {
   await page.locator("#stage.home .hero .greet").waitFor({ timeout: 15000 });
   const backToBase = !(await page.locator("#stage.home .hero .greet").innerText()).includes("✨");
   check("'use original' inside the review returns the whole shell to the original", (await reviews()) === 0 && backToBase);
+  // The second device was open all along: it follows the first one back to the original.
+  await page2
+    .waitForFunction(() => JSON.parse(localStorage.getItem("skin.active") || '""') === "baseline", null, { timeout: 12000 })
+    .catch(() => {});
+  await page2
+    .locator("#stage.home .hero .greet")
+    .waitFor({ timeout: 15000 })
+    .catch(() => {});
+  const base2 = !(
+    await page2
+      .locator("#stage.home .hero .greet")
+      .innerText()
+      .catch(() => "✨")
+  ).includes("✨");
+  const servedBase = (await (await fetch(`http://localhost:${ORCH_PORT}/skins`)).json()).applied;
+  check(
+    "going back to the original is the orchestrator's choice too",
+    servedBase && servedBase.id === "baseline",
+    JSON.stringify(servedBase),
+  );
+  check(
+    "the second device, left open, follows back to the original",
+    (await active2()) === "baseline" && base2,
+    `active=${await active2()}`,
+  );
+  clearInterval(watchConfirm);
+  await ctx2.close();
   check("no page errors", logs.filter((l) => l.startsWith("pageerror")).length === 0, logs.slice(-3).join(" | "));
 } catch (e) {
   check("exception", false, String(e).split("\n")[0]);

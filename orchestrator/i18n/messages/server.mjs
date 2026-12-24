@@ -271,6 +271,8 @@ export const MESSAGES = {
     vi: 'Giao diện mới "{label}" đã dựng xong — mở xem thử rồi duyệt nhé.{caveat}',
     en: 'The new look "{label}" is built — open it to preview, then approve.{caveat}',
   },
+  "skin.applied.log": { vi: "Giao diện {id}: đã áp dụng cho mọi thiết bị", en: "Look {id}: applied on every device" },
+  "skin.applied.baseline.log": { vi: "Giao diện gốc: đã áp dụng cho mọi thiết bị", en: "The original look: applied on every device" },
   "skin.error.log": { vi: 'Giao diện "{label}": lỗi — {error}', en: 'Look "{label}": error — {error}' },
   "skin.build.failed": { vi: 'Dựng giao diện "{label}" không được: {error}', en: 'Couldn\'t build the look "{label}": {error}' },
   "skin.build.error": { vi: "Dựng giao diện lỗi: {error}", en: "Building the look failed: {error}" },

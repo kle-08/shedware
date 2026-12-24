@@ -249,9 +249,12 @@ const adoptBrowserDefaults = async () => {
 export const renderSkinList = async (grid, onPick) => {
   grid.replaceChildren(el("div", "set-empty", t("skins.loading")));
   let pend = [];
+  // The skin the orchestrator holds as applied: undefined = not known (offline), null = none signed for yet.
+  let applied;
   try {
     const r = await api("/skins");
     pend = (r && r.pending) || [];
+    if (r && r.ok) applied = r.applied || null;
   } catch {
     /* the orchestrator is unreachable or refused: what is on screen stays as it is */
   }
@@ -269,11 +272,24 @@ export const renderSkinList = async (grid, onPick) => {
     const rendered = s.id === S._renderedSkinId; // actually showing on screen right now
     const r = setRow(s.label || s.id, s.id === "baseline" ? t("skins.baseline.desc") : "");
     if (isActive) r.title.append(pill(t(rendered ? "skins.active" : "skins.unloaded"), rendered ? "ok" : "warn"));
-    // Active AND rendered → nothing to do. Active but NOT rendered (a transient load miss) → retry,
-    // not a dead "in use". Otherwise "use".
-    const settled = isActive && rendered;
+    // Active AND rendered AND the one every device follows → nothing to do. Active here but not the
+    // orchestrator's applied skin (chosen before skins were shared, or after a revert on this device) → offer
+    // to make it the one for every device. Active but NOT rendered (a transient load miss) → retry, not a dead
+    // "in use". Otherwise "use".
+    const everywhere = applied === undefined || (applied ? applied.id === s.id : s.id === "baseline");
+    const settled = isActive && rendered && everywhere;
     const use = smallBtn(
-      t(settled ? "skins.btn.active" : isActive ? "skins.btn.retry" : s.id === "baseline" ? "skins.btn.baseline" : "skins.btn.use"),
+      t(
+        settled
+          ? "skins.btn.active"
+          : isActive && rendered
+            ? "skins.btn.share"
+            : isActive
+              ? "skins.btn.retry"
+              : s.id === "baseline"
+                ? "skins.btn.baseline"
+                : "skins.btn.use",
+      ),
       settled ? "" : "primary",
     );
     use.disabled = settled;
@@ -283,11 +299,19 @@ export const renderSkinList = async (grid, onPick) => {
         previewSkin(s.id, s.label);
         return;
       } // preview → owner-confirm apply → caches locally → sticks
+      // The built-in skin is the floor: this device goes back to it at once, whatever the orchestrator
+      // answers. It is also signed for, so the other devices follow; if that fails, they keep their skin and
+      // this device does not take the shared one again until it changes.
       skinLsSet("skin.active", "baseline");
-      api("/skin/applied", { id: "baseline" }).catch(() => {});
-      // Inside a review only the frame would reload: the shell that owns the review does it instead.
-      if (inSkinReview()) tellReviewHost("baseline", "baseline");
-      else location.reload();
+      if (applied) skinLsSet(SKIN_SYNCED, appliedStamp(applied));
+      use.disabled = true;
+      applySkinOnServer("baseline")
+        .catch(() => {})
+        .then(() => {
+          // Inside a review only the frame would reload: the shell that owns the review does it instead.
+          if (inSkinReview()) tellReviewHost("baseline", "baseline");
+          else location.reload();
+        });
     };
     r.side.append(use);
     grid.append(r.row);
@@ -477,13 +501,18 @@ export const subscribe = () => {
       // A new SKIN version was built — register it and offer a preview (never auto-apply).
       registerSkinVersion(d.id, d.label);
       skinOfferCard(d.id, d.label);
+    } else if (d.type === "skin-applied") {
+      // The owner applied a skin on one of their devices: this one follows.
+      await adoptAppliedSkin({ id: d.id, ts: d.ts });
     }
   });
 };
 
 // ---------- skin versioning (the regenerable look is a versioned artifact) ----------
 // The active skin is a pointer (localStorage skin.active) into a registry (skin.versions);
-// the dev-shipped baseline (skin.js) is the guaranteed floor. A master-built skin is loaded
+// the dev-shipped baseline (skin.js) is the guaranteed floor. The pointer is this device's COPY of the skin
+// the owner applied, which the orchestrator holds for every device (applySkinOnServer / adoptAppliedSkin);
+// the copy is what lets a boot need no network. A master-built skin is loaded
 // by URL (it registers globalThis.__PAI_SKIN). On load/build failure the core reverts the
 // pointer to the baseline and reloads — the skin-level mirror of the kernel's Phase-2 recovery
 // (the kernel still guards the CORE; this guards the SKIN). See docs/design/shell-self-update.md.
@@ -691,6 +720,55 @@ const recordSkinDecision = (id, label, decision) => {
   skinLsSet("skin.decisions", list);
 };
 const skinDecided = (id) => id === activeSkinId() || skinDecisions().some((d) => d.id === id);
+// One applied skin for every device (issue #55). The orchestrator holds it, written only with a device's
+// signature over "apply-skin:<id>". `skin.synced` is the applied skin (id and time) this device last took or
+// set: a device follows a CHANGE of the applied skin once, so a skin that breaks here and is reverted to the
+// built-in one is not taken again on every boot.
+const SKIN_SYNCED = "skin.synced";
+const appliedStamp = (a) => `${a.id}@${a.ts}`;
+/**
+ * Make a skin (or "baseline") the applied one on the orchestrator.
+ * @param {string} id
+ * @param {string} [signature] from OS.confirm; without one the device signs with no dialog
+ * @returns {Promise<{ok: boolean, id?: string, ts?: string, error?: string}>}
+ */
+const applySkinOnServer = async (id, signature) => {
+  const send = async (sig) => api("/skin/apply", { id, signature: sig });
+  let r = await send(signature || (await OS.sign(`apply-skin:${id}`)));
+  if (!r.ok && /device signature/i.test(r.error || "")) {
+    await rePairDevice(ORCH_URL);
+    r = await send(await OS.sign(`apply-skin:${id}`));
+  }
+  if (r.ok) skinLsSet(SKIN_SYNCED, appliedStamp(r));
+  return r;
+};
+/**
+ * Follow the skin the owner applied on another device: store its source, move this device's pointer, reload.
+ * No question is asked here: the owner already signed for this skin.
+ * @param {{id: string, ts: string} | null | undefined} applied what the orchestrator holds
+ * @param {string} [label]
+ * @returns {Promise<boolean>} true when the page is reloading into that skin
+ */
+const adoptAppliedSkin = async (applied, label) => {
+  if (!applied || typeof applied.id !== "string" || previewSkinId()) return false;
+  const stamp = appliedStamp(applied);
+  if (skinLs(SKIN_SYNCED, "") === stamp) return false;
+  if (applied.id !== "baseline" && applied.id !== activeSkinId()) {
+    registerSkinVersion(applied.id, label);
+    if ((await cacheSkinSrc(skinById(applied.id))) == null) return false; // not reachable now: the next boot tries again
+  }
+  skinLsSet(SKIN_SYNCED, stamp);
+  if (applied.id === activeSkinId()) return false;
+  skinLsSet("skin.active", applied.id);
+  try {
+    sessionStorage.setItem("skin.attempts", "0");
+  } catch {
+    /* storage is unavailable (private mode, quota): go on without it */
+  }
+  if (applied.id !== "baseline") recordSkinDecision(applied.id, label, "applied");
+  location.reload();
+  return true;
+};
 const skinOfferCard = (id, label) => {
   for (const t of document.querySelectorAll("#may-thread .turn.skin-offer")) t.remove(); // only ONE offer at a time — a newer build supersedes the previous card (no pile-up)
   const card = actionCard(t("skin.offer.title"), t("skin.offer.body", { name: label || id }));
@@ -809,6 +887,20 @@ const previewSkin = (id, label) => {
       apply.textContent = t("common.apply");
       return;
     }
+    // The orchestrator takes the signature and holds the skin as applied, for every device. Only then does
+    // this device move its own pointer: a skin applied here alone is what made a phone ask again.
+    let r;
+    try {
+      r = await applySkinOnServer(id, sig);
+    } catch (e) {
+      r = { ok: false, error: String((e && e.message) || e) };
+    }
+    if (!r.ok) {
+      toast(t("skin.apply.fail"), String(r.error || "").slice(0, 160));
+      apply.disabled = false;
+      apply.textContent = t("common.apply");
+      return;
+    }
     skinLsSet("skin.active", id);
     try {
       sessionStorage.setItem("skin.attempts", "0");
@@ -817,11 +909,6 @@ const previewSkin = (id, label) => {
     }
     await cacheSkinSrc(skinById(id)); // cache the source NOW so the very next boot loads it from local, not the network
     recordSkinDecision(id, label, "applied"); // leave a read-only record + stop the offer re-appearing
-    try {
-      await api("/skin/applied", { id });
-    } catch (e) {
-      console.warn("[shell] could not tell the orchestrator which skin is applied", e);
-    } // tell the server so a redesign defaults to this skin
     closeSkinReview();
     location.reload(); // boot now loads the applied skin (3b-1 auto-revert guards the swap)
   };
@@ -1060,6 +1147,8 @@ export const boot = async () => {
     const r = await api("/skins");
     const pending = r.ok ? r.pending || [] : []; // newest-first
     for (const s of pending) if (s.id) registerSkinVersion(s.id, s.label); // register all so the skin list in Settings lists them
+    // The owner applied a skin on another device since this one last looked: take it, with no question.
+    if (r.ok && r.applied && (await adoptAppliedSkin(r.applied, (pending.find((s) => s.id === r.applied.id) || {}).label))) return;
     // Offer ONLY the latest build, and only while it is undecided. Not "the latest undecided one": that
     // walked back through the list, so deciding the newest dug up an older forgotten build on the next
     // reload, and the one after it on the reload after that. Older builds stay in the skin list in Settings.
