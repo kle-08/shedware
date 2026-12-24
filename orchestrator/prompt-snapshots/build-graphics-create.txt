@@ -20,7 +20,12 @@ WHAT THE OWNER MUST GET:
 - Every action reachable by touch as well as by mouse and keyboard, with targets large enough for a finger.
 - A first frame that shows the scene: lit, with something to look at, and the controls explained on screen.
 - It must run on a phone: a modest scene, the pixel ratio capped, movement by elapsed time.
-- Looks that fit the request: chosen colours, light and material, not the grey default.
+- THE STANDARD of CLAUDE.md, in full, without being asked. The request is a rough line from the owner; it
+  does not have to say "realistic", "detailed" or "with physics" to get them. Lit like a real place with soft
+  shadows, a material for what each thing is made of, things built from several rounded parts with their
+  details, the physics engine for whatever touches, falls,
+  swings or is grabbed, movement with weight. The owner must not have to ask a second time for it to look
+  and feel better. Only a request that asks for another look (flat, low-poly, retro) gets that look.
 
 MANIFEST (manifest.toml): keep id "maze", version "0.1.0" and tier = "graphics". The only
 capability a graphics app may have is `storage = "own"` under [capabilities]. Declare no other: the build
