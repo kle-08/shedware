@@ -1,6 +1,9 @@
 // Runs a built graphics app once, in a browser, before it is installed (the build's check for this tier:
 // orchestrator/build/graphics-build.ts). Prints one JSON line: did it start, what it logged, whether the
-// canvas shows anything, its frame rate.
+// canvas shows anything, its frame rate. An app that has not started when the time is up, and has reported no
+// error, is watched for GRACE_SECONDS more: long enough for the page to end a worker that hangs (ten seconds)
+// and say so, and for a slow start to finish. The report then says how long it waited and whether the worker
+// was answering, so that "did not start" comes with a reason.
 //
 //   node host-web/e2e/graphics-render.mjs <folder holding the app's app.mjs> [seconds] [file to save a picture in]
 //
@@ -20,6 +23,7 @@ const HOST_WEB = fileURLToPath(new URL("..", import.meta.url));
 const from = process.argv[2] ? resolve(process.argv[2]) : "";
 const seconds = Math.min(30, Math.max(2, Number(process.argv[3]) || 5));
 const picture = process.argv[4] ? resolve(process.argv[4]) : "";
+const GRACE_SECONDS = 12;
 const done = (report) => {
   console.log(JSON.stringify(report));
   process.exit(0);
@@ -99,6 +103,17 @@ try {
     if (state.errors.some((e) => e.startsWith("launch-error"))) break;
     await new Promise((r) => setTimeout(r, 400));
   }
+  // Not started, and no word why: wait on. `alive`: the worker's own two-second report arrived, so its event
+  // loop was free while start() had not returned.
+  if (!state.launched && !state.errors.length) {
+    while (Date.now() - t0 < (seconds + GRACE_SECONDS) * 1000) {
+      state = await page.evaluate(() => window.__r);
+      if (state.launched || state.errors.length) break;
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    if (state.launched) await new Promise((r) => setTimeout(r, 2500)); // time to draw a first frame
+  }
+  const waited = Math.round((Date.now() - t0) / 1000);
   const seen = state.launched ? await colours() : { count: 0, first: [] };
   if (picture) await page.screenshot({ path: picture }).catch(() => {});
   state = await page.evaluate(() => window.__r);
@@ -106,6 +121,8 @@ try {
   done({
     ran: true,
     launched: state.launched,
+    waited,
+    alive: state.fps.length > 0,
     errors: [...state.errors, ...pageErrors.map((e) => "shell: " + e)].slice(0, 8),
     logs: state.logs.slice(0, 20),
     fps: state.fps,

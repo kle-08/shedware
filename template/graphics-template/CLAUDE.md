@@ -214,6 +214,10 @@ Keep it running on a phone: one shadow light, shadow maps of 1024, at most two p
 
 - One render loop: `renderer.setAnimationLoop(now => …)`. Move things by elapsed time, not by frame count: the
   loop stops while the window is hidden and frame rates differ between devices.
+- `start` returns at once: it sets the scene up, begins the render loop and returns. Do not wait in it for a
+  frame, a timer or the owner, and do not run a pile of physics steps there to let things settle (step in the
+  render loop; things settle while the owner watches). The only thing to `await` in `start` is `RAPIER.init()`.
+  The OS's check after the build has no graphics card and waits only seconds.
 - Do not block: no long synchronous loop at start or in a frame. An app that does not answer for 10 seconds is
   stopped. Build a large world in pieces across frames.
 - Cap the pixel ratio (`Math.min(env.dpr, 2)`) and keep the scene modest: it must run on a phone. Dispose of
