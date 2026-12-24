@@ -29,6 +29,8 @@ const OS_KEYS = [
   { id: "tavily", nameKey: "vault.tavily", names: ["TAVILY", "TAVILY_API_KEY", "tavily"] },
   // The picture maker's image model (integrations/picture-maker.ts reads the same names).
   { id: "gemini", nameKey: "vault.pictures", names: ["GEMINI", "GEMINI_API_KEY", "gemini"] },
+  // Dictation's speech model (integrations/speech.ts reads the same names).
+  { id: "groq", nameKey: "vault.speech", names: ["GROQ", "GROQ_API_KEY", "groq"] },
 ];
 // The OS file store keeps its settings as ONE structured entry ("r2"). Its two credentials can be rotated
 // from here as "r2.<field>"; where it points (endpoint, bucket) cannot — changing that orphans every file —

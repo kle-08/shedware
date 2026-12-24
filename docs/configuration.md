@@ -86,6 +86,7 @@ Single files and folders inside the registry can also be moved one by one (used 
 | `PAI_EXPORT_MS` | 60000 (1 min) | Longest a PDF export render may take. |
 | `PAI_IMAGE_MODEL` | `gemini-nano-banana-3` | Image model the picture maker asks (docs/graphics.md). |
 | `PAI_OPENAI_IMAGE_MODEL` | `gpt-image-2.5-flare` | OpenAI image model asked when the owner chose OpenAI for pictures and no model of their own. |
+| `PAI_SPEECH_MODEL` | `whisper-large-v3-turbo` | Speech model dictation asks at Groq (integrations/speech.ts). |
 | `PAI_NIGHTLY_HOUR` | `3` | Local hour of the nightly improvement pass. 0 = midnight. |
 | `PAI_NIGHTLY_MAX` | `2` | Apps the nightly pass may improve. 0 = none. |
 | `PAI_DISTILL_HOUR` | `4` | Local hour of the nightly memory distillation. 0 = midnight. |

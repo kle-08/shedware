@@ -40,6 +40,18 @@ export const MESSAGES = {
     en: "The image model's provider is refusing this account ({error}). Check the credit, the key or the quota on the provider's side.",
   },
   "picture.failed": { vi: "Không tạo được ảnh: {error}", en: "The picture could not be made: {error}" },
+  "speech.noKey": {
+    vi: "Chưa có khoá của mô hình nhận giọng nói. Thêm khoá GROQ trong Cài đặt, mục khoá.",
+    en: "There is no key for the speech model. Add the GROQ key in Settings, under keys.",
+  },
+  "speech.type": { vi: "Định dạng ghi âm này không dùng được.", en: "This recording format cannot be used." },
+  "speech.empty": { vi: "Bản ghi âm trống.", en: "The recording is empty." },
+  "speech.tooLong": { vi: "Bản ghi âm quá dài.", en: "The recording is too long." },
+  "speech.blocked": {
+    vi: "Nhà cung cấp mô hình nhận giọng nói đang từ chối tài khoản này ({error}). Kiểm tra khoá, số dư hoặc hạn mức ở trang của nhà cung cấp.",
+    en: "The speech model's provider is refusing this account ({error}). Check the key, the credit or the quota on the provider's side.",
+  },
+  "speech.failed": { vi: "Chưa chuyển được giọng nói thành chữ: {error}", en: "The speech could not be turned into text: {error}" },
   "picture.shape": {
     vi: "Dải khung hình không xếp lại được thành một hàng (mô hình ảnh này cần ffmpeg trên máy chủ).",
     en: "The sheet of frames could not be put in one row (this image model needs ffmpeg on the server).",

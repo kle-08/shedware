@@ -98,6 +98,9 @@ export const SETTINGS: Record<string, Setting> = {
     doc: "OpenAI image model asked when the owner chose OpenAI for pictures and no model of their own.",
   },
 
+  // ── dictation ──
+  PAI_SPEECH_MODEL: { default: "whisper-large-v3-turbo", doc: "Speech model dictation asks at Groq (integrations/speech.ts)." },
+
   // ── schedule ──
   PAI_NIGHTLY_HOUR: { default: 3, doc: "Local hour of the nightly improvement pass. 0 = midnight.", zero: true },
   PAI_NIGHTLY_MAX: { default: 2, doc: "Apps the nightly pass may improve. 0 = none.", zero: true },

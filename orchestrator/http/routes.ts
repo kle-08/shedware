@@ -7,6 +7,7 @@ import type { createAppAdmin } from "../apps/admin.ts";
 import type { createBuildFlow } from "../build/flow.ts";
 import type { createModelSettings } from "../config/model-settings.ts";
 import type { createPictureMaker } from "../integrations/picture-maker.ts";
+import type { createSpeech } from "../integrations/speech.ts";
 import type { createAppData } from "../data/app-data.ts";
 import type { createDesignDrafts } from "../design/drafts.ts";
 import type { createFileOps } from "../files/ai-ops.ts";
@@ -52,6 +53,7 @@ import { revertApp } from "../build/pipeline.mjs";
 import { pendingList } from "../approvals/approvals.ts";
 import { loadR2, del as r2del, getBytes as r2getBytes } from "../storage/r2.mjs";
 import { THUMB_MAX, dropThumbs, getThumb, handleThumbPut } from "../files/thumbs.ts";
+import { SPEECH_MAX_BYTES } from "../integrations/speech.ts";
 import { getService, listServices, statusService, stopService } from "../runtime/services.mjs";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
@@ -79,6 +81,8 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   handleGetPictures: ReturnType<typeof createPictureMaker>["handleGetPictures"];
   handleSetPictures: ReturnType<typeof createPictureMaker>["handleSetPictures"];
   handleGetPictureModels: ReturnType<typeof createPictureMaker>["handleGetPictureModels"];
+  handleSpeechState: ReturnType<typeof createSpeech>["handleSpeechState"];
+  handleTranscribe: ReturnType<typeof createSpeech>["handleTranscribe"];
   runBackup: any;
   builds: any;
   runNightly: any;
@@ -246,6 +250,8 @@ export const createHttpServer = ({
   handleGetPictures,
   handleSetPictures,
   handleGetPictureModels,
+  handleSpeechState,
+  handleTranscribe,
   runBackup,
   builds,
   runNightly,
@@ -571,6 +577,12 @@ export const createHttpServer = ({
     "POST /settings/pictures": async ({ body, send }) => send(200, handleSetPictures(await body())),
     // The image models the chosen provider's account offers (asked from the provider with the vault's key).
     "GET /settings/picture-models": async ({ send }) => send(200, await handleGetPictureModels()),
+    // Dictation (integrations/speech.ts): is there a key for the speech model, and one recording turned into
+    // words. The body is the recording itself; nothing of it is kept.
+    "GET /speech": async ({ send }) => send(200, handleSpeechState()),
+    "POST /speech/transcribe": async ({ req, rawBody, send }) => {
+      return send(200, await handleTranscribe(await rawBody(SPEECH_MAX_BYTES), String(req.headers["content-type"] || "")));
+    },
     // Memory is USER DATA (facts the distiller learned about the owner). The owner can SEE + edit +
     // delete it from Settings. Ops reuse applyMemoryOps (add/update/remove), which only touches
     // distill-owned notes. Returns the fresh list so the UI re-renders from truth.

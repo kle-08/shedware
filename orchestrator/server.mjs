@@ -41,6 +41,7 @@ import { createLimits } from "./runtime/limits.ts";
 import { createActivity } from "./activity/log.ts";
 import { createModelSettings } from "./config/model-settings.ts";
 import { createPictureMaker } from "./integrations/picture-maker.ts";
+import { createSpeech } from "./integrations/speech.ts";
 import { createPictureOrders } from "./build/pictures.ts";
 import { createMadePictures } from "./files/made-pictures.ts";
 import { loadR2, getBytes as r2getBytes, put as r2put } from "./storage/r2.mjs";
@@ -198,6 +199,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   const { handleGetModels, handleSetModels } = createModelSettings({ logActivity, tx });
   // The picture maker: an image model the owner chooses, asked with a key from the vault (docs/graphics.md).
   const pictures = createPictureMaker({ tx, logActivity });
+  const speech = createSpeech({ tx });
 
   // Deterministic scheduler (kernel). Backup is a FIXED job — it fires on its own
   // schedule regardless of the master. More jobs (overnight improve, distill,
@@ -817,6 +819,8 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     handleGetPictures: pictures.handleGetPictures,
     handleSetPictures: pictures.handleSetPictures,
     handleGetPictureModels: pictures.handleGetPictureModels,
+    handleSpeechState: speech.handleSpeechState,
+    handleTranscribe: speech.handleTranscribe,
     runBackup,
     builds,
     runNightly,
