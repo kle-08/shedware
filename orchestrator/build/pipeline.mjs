@@ -255,6 +255,18 @@ export const buildVerify = async (
     stash = null,
     stashGood = null; // one optional usage-review round; the pre-review bundle is kept
   let lastErr = "";
+  // Why a round did not pass, in the orchestrator's log: the short reason, and under it what the check itself
+  // said (a compiler's last lines, what a run in a browser saw). The log used to hold nothing between "repair
+  // round 2" and the outcome, so a build that took four rounds could not be explained afterwards. Not what a
+  // live probe read: that is the owner's data.
+  const roundFailed = (round, detail = "") =>
+    log.info(
+      "build",
+      `${spec.id} v${spec.version}: round ${round + 1} of ${rounds} did not pass: ${lastErr}` +
+        (String(detail).trim() && !lastErr.includes(String(detail).trim())
+          ? "\n" + String(detail).trim().slice(-2000).replace(/^/gm, "    ")
+          : ""),
+    );
   // The design round. Returns the bundle to finish with, or null when the agent was given notes and the loop
   // must build again. The good bundle is stashed first (as for the usage review): a design round that breaks
   // the build, or burns the round budget, falls back to it.
@@ -349,6 +361,7 @@ export const buildVerify = async (
       const reserved = reservedDataTypesIn(readFileSync(join(worktree, "manifest.toml"), "utf8"));
       if (reserved.length && canFix && round < rounds - 1) {
         lastErr = "reserved data type: " + reserved.join(", ");
+        roundFailed(round);
         onProgress({ phase: t("phase.fix", { round: round + 2, total: rounds, model: "" }) });
         await runAgentPrompt(
           worktree,
@@ -380,6 +393,7 @@ export const buildVerify = async (
       spec.contractProblems = contract;
       if (contract.length && canFix && round < rounds - 1) {
         lastErr = "data contract: " + contract.join(" | ").slice(0, 300);
+        roundFailed(round);
         onProgress({ phase: t("phase.fix", { round: round + 2, total: rounds, model: "" }) });
         await runAgentPrompt(
           worktree,
@@ -415,6 +429,7 @@ export const buildVerify = async (
         if (text) {
           spec.connectorTools = [...(spec.connectorTools || []), ...info.filter((c) => c.kind === "mcp" && c.tools.length)];
           lastErr = "connector not shown to the agent: " + unseen.join(", ");
+          roundFailed(round);
           onProgress({ phase: t("phase.fix", { round: round + 2, total: rounds, model: "" }) });
           await reprompt(
             worktree,
@@ -432,8 +447,10 @@ export const buildVerify = async (
       const kind = kindChange(spec, worktree);
       const built = kind ? { ok: false, wasm: "", log: kind } : await buildWorktree(worktree, targetDir);
       let fix = "";
+      let detail = ""; // what the failed check said, for the log
       if (!built.ok) {
         lastErr = "build failed: " + cargoErrorSummary(built.log);
+        detail = built.log;
         fix =
           spec.runtime === "graphics"
             ? graphicsSourceFix(built.log.slice(-2500))
@@ -458,7 +475,18 @@ export const buildVerify = async (
             const bundleDir = assembleBundle(spec, built.wasm, worktree, web);
             const fz = await fuzz(bundleDir);
             if (!fz.ok) {
-              lastErr = "fuzz: " + fuzzWhy(fz);
+              // A graphics app's fault name says little ("instantiation_error"): the first line of what the
+              // browser saw goes with it, in the log and in what the owner is told when the build fails.
+              const seen =
+                spec.runtime === "graphics"
+                  ? String(fz.log || "")
+                      .split("\n")
+                      .slice(0, 2)
+                      .join(" ")
+                      .slice(0, 240)
+                  : "";
+              lastErr = "fuzz: " + fuzzWhy(fz) + (seen ? `: ${seen}` : "");
+              detail = String(fz.log || "");
               fix =
                 spec.runtime === "graphics"
                   ? graphicsRunFix(String(fz.log || fuzzWhy(fz)))
@@ -571,6 +599,7 @@ export const buildVerify = async (
       }
       // Failed. Re-prompt the agent with the exact error, unless out of rounds or the
       // builder is the deterministic mock. Escalate to the stronger model on the last try.
+      roundFailed(round, detail);
       if (!canFix || round >= rounds - 1) break;
       const lastTry = round === rounds - 2;
       onProgress({ phase: t("phase.fix", { round: round + 2, total: rounds, model: lastTry ? ` · ${HARD_MODEL}` : "" }) });
