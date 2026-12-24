@@ -5,6 +5,14 @@
 import { chromium } from "playwright";
 import { existsSync } from "node:fs";
 
+// A gate reaches the servers it starts itself (the web server, a throwaway orchestrator) as "localhost". The
+// OS that runs the gate may listen elsewhere (HOST=<an address>: a staging instance, a tailnet address), and
+// a child process inherits that variable: the gate's own server then listened on that address, its page asked
+// localhost, nothing loaded, and the app under check was failed for it ("did not start"; every graphics build
+// of a staging instance, 2026-12-24). So the servers of a gate listen on loopback, whatever the OS was told:
+// every gate imports this module before it starts one.
+delete process.env.HOST;
+
 const USUAL = [
   "/usr/bin/google-chrome",
   "/usr/bin/chromium",

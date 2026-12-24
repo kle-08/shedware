@@ -67,9 +67,16 @@ try {
   );
   await page.goto(`${origin}/render-check`, { waitUntil: "load" });
   await page.evaluate(async (id) => {
-    window.__r = { launched: false, errors: [], logs: [], fps: [] };
+    window.__r = { launched: false, errors: [], logs: [], fps: [], tool: "" };
+    let launchGraphicsApp;
     try {
-      const { launchGraphicsApp } = await import("/js/graphics/launch.js");
+      ({ launchGraphicsApp } = await import("/js/graphics/launch.js"));
+    } catch (e) {
+      // The shell's own launcher could not be loaded: this check is broken, not the app.
+      window.__r.tool = "the shell's launcher could not be loaded: " + String((e && e.message) || e).slice(0, 300);
+      return;
+    }
+    try {
       const manifest = await (await fetch(`/apps/${id}/manifest.json`)).json();
       await launchGraphicsApp(manifest, new URL(`/apps/${id}/`, location.href), {
         mount: document.getElementById("mount"),
@@ -96,6 +103,11 @@ try {
       return { count: seen.size, first: [d[0], d[1], d[2]] };
     }, shot.toString("base64"));
   };
+  const broken = await page.evaluate(() => window.__r.tool);
+  if (broken) {
+    await cleanUp();
+    done({ ran: false, error: broken });
+  }
   const t0 = Date.now();
   let state = null;
   while (Date.now() - t0 < seconds * 1000) {

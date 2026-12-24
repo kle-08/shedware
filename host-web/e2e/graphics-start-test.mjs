@@ -13,10 +13,11 @@ const ok = (c, m, extra = "") => {
   console.log(`${c ? "ok  " : "FAIL"}  ${m}${c || !extra ? "" : "  — " + extra}`);
   c ? pass++ : fail++;
 };
-const run = (fixture) => {
+const run = (fixture, env = {}) => {
   const out = spawnSync(process.execPath, [HERE + "graphics-render.mjs", HERE + "fixtures/graphics/" + fixture, "5"], {
     encoding: "utf8",
     timeout: 120000,
+    env: { ...process.env, ...env },
   });
   try {
     return JSON.parse(String(out.stdout).trim().split("\n").pop());
@@ -64,6 +65,14 @@ ok(
   JSON.stringify(slow).slice(0, 300),
 );
 ok(renderProblem(slow) === "", "…with nothing to report");
+
+// The OS that runs the check listens on another address (a staging instance): the check's own server must not.
+const elsewhere = run("slow-start", { HOST: "127.0.0.2" });
+ok(
+  elsewhere.ran && elsewhere.launched && (elsewhere.errors || []).length === 0,
+  "the check works when the OS itself listens on another address (HOST is set)",
+  JSON.stringify(elsewhere).slice(0, 300),
+);
 
 ok(
   /^The app did not start\.\nlaunch-error: boom\nWhat it logged: info: hi$/.test(
