@@ -72,8 +72,18 @@ is not `three` or a listed add-on stops the launch.
 
 The add-ons are post-processing (a composer, bloom, contact shadows with `GTAOPass`, edge smoothing with
 `FXAAPass`, the output pass), `RoomEnvironment` (a lit room for metal and glass to reflect), noise, geometry
-helpers and a sky. The template's `CLAUDE.md` tells the build agent how to use them for a scene that should
-look real: reflections, shadows, tone mapping, materials that differ, and what to leave out on a phone.
+helpers and a sky. The template's `CLAUDE.md` tells the build agent how to use them: reflections, shadows,
+tone mapping, materials that differ, and what to leave out on a phone.
+
+**The standard.** How a graphics app looks and feels is not left to the request. The template's `CLAUDE.md`
+opens with eight points every new app meets without being asked (lit like a real place, a material for what
+each thing is made of, things built from several rounded parts, the physics engine for whatever touches, movement with weight, smooth on a phone, something on screen at
+once, able to stay open all night), the build prompt of a new app names them, and the starter the agent
+begins from already has the first of them. It came from one app (2026-12-24): a 3D game with physical interactions was a toy until two further requests spelled these points out. Where the camera stands is not among them: it depends on the app, and the request says
+it when it matters. The part about a grip that holds was measured in the engine (three hinged fingers on a
+ball: a motor aimed past the surface, a stiffness of 400 or a force-based motor, and friction 1 held it;
+without any one of them it was dropped). Not measured: whether a build from one rough line now reaches that
+level. No build has been run with this text.
 
 An app may also import **a physics engine**, `@dimforge/rapier3d-compat` (Rapier 0.21.0): rigid bodies,
 colliders, joints, sensors. It is one file under `host-web/vendor/rapier/`, with its WebAssembly carried

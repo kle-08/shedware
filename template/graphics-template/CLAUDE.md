@@ -21,6 +21,38 @@ export const start = (canvas, env) => { … };
   characters, a value up to 64 KB; use `JSON.stringify` for more than one value). This is the only thing that
   outlives the window. Keep the manifest's `storage = "own"` if you use it.
 
+## The standard
+
+Every graphics app meets this, whatever the request says and without being asked. The owner writes one
+rough line ("a pinball table", "a marble run", "a fish tank") and expects something that looks and feels like
+the real thing the first time, not after asking three more times for it to look better. Only a request that
+asks for another look (flat, low-poly, retro, a diagram) gets that look instead; the rest of the list still
+holds for it.
+
+1. **It is lit like a real place.** An environment to reflect, one light that casts soft shadows, tone
+   mapping. Nothing floats: what stands on something throws a shadow on it. See "Light, materials and shadows".
+2. **A material says what the thing is made of.** Metal, glass, painted plastic, wood, cloth, rubber and
+   skin each look different. One `MeshStandardMaterial` with a colour on everything is not acceptable.
+3. **Things have form and detail.** A thing is built from several rounded parts, not one box or one ball:
+   `RoundedBoxGeometry` for cases and buttons, spheres stretched with `scale`, `CapsuleGeometry` for limbs,
+   `LatheGeometry` for anything turned (a cup, a lamp, a wheel), `TubeGeometry` for cables and rails. An
+   animal or a figure has a head, ears, eyes, a nose, limbs, and is recognisable as what it is. A machine has
+   its seams, screws, buttons, labels, a coin slot. Sharp 90° edges are for things that are sharp. Surfaces
+   that have a pattern in life get one, painted in code: wood grain, a weave, a print, a brushed finish, a
+   printed label.
+4. **Whatever touches is physics.** Things that fall, pile up, roll, are pushed, hang, swing or are grabbed
+   are bodies in the physics engine, never positions animated by hand. See "Physics".
+5. **Movement has weight.** What the player drives speeds up and slows down, overshoots a little and
+   settles; what hangs sways after a stop; what closes, closes over a moment. Nothing snaps from one place
+   to the next.
+6. **It is smooth, on a phone too.** Choose the quality once from the window (see "Light, materials and
+   shadows"); when something must go, drop an effect or some of the objects, never the frame rate.
+7. **It shows something at once.** If the scene takes more than a moment to build, the first frame shows the
+   title and that it is loading, and the scene is built in pieces across frames (see "Rules that make it
+   work").
+8. **It can stay open all night.** Geometries and materials are made once and shared, what is replaced is
+   disposed of, bodies that left the scene are removed, and nothing is created every frame.
+
 ## What you can import
 
 Only these. Anything else fails the build.
@@ -164,8 +196,19 @@ export const start = async (canvas, env) => {
   `joint.setLimits(min, max)` and `joint.configureMotorPosition(angle, stiffness, damping)` to drive it. Also
   `JointData.spherical(anchorA, anchorB)` and `JointData.fixed(…)`. A thing that hangs from a joint swings by
   itself.
-- **Grabbing.** Fingers that are bodies with real friction and close on a thing can hold it and can lose it,
-  which is what a crane or a robot hand should feel like. Do not attach the thing to the hand with code.
+- **Grabbing.** Fingers that are bodies and close on a thing can hold it and can lose it, which is what a
+  crane or a robot hand should feel like. Do not attach the thing to the hand with code. What holds is
+  friction times how hard the fingers squeeze, so a grip needs all three of these (measured with three hinged
+  fingers on a ball: each one alone, or two of them, dropped it):
+  - the fingers aim **well past** the thing's surface, not at it. A motor told to stop where the finger
+    touches presses with nothing: `joint.configureMotorPosition(closedAngle, stiffness, damping)` with
+    `closedAngle` where the finger would be if the thing were not there;
+  - the motor is **strong**: a stiffness in the hundreds (400 held, 150 did not), or
+    `joint.configureMotorModel(RAPIER.MotorModel.ForceBased)`, which held at any stiffness tried;
+  - friction of **1 or more** on the fingers and on the thing (0.6 slipped).
+  Find which sign of the angle closes the fingers by trying it. The strength of the grip is then the game's
+  difficulty: lower the stiffness or the friction a little and a thing held off-centre slips out on the way
+  up. Check it before you finish: log the height of a grabbed thing while the hand lifts.
 - **Knowing what happened.** A zone that detects without blocking (a prize chute, a goal): a collider with
   `.setSensor(true).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS)`; step with
   `world.step(queue)` where `queue = new RAPIER.EventQueue(true)`, then
@@ -176,10 +219,13 @@ export const start = async (canvas, env) => {
   scene with `world.removeRigidBody(body)`.
 - Rapier prints one warning about its own initialisation at start; ignore it.
 
-## Making it look real
+## Light, materials and shadows
 
-A scene of plain colours under one flat light looks like a toy. When the request is for something that should
-look real or polished, do these; each is a few lines.
+A scene of plain colours under one flat light looks like a toy. Every app does the first four of these (the
+starter in `src/app.mjs` already does: keep that part); each is a few lines.
+
+- **Quality, chosen once.** `const phone = Math.min(env.width, env.height) < 500;` and use it for everything
+  that costs: the shadow map's size, how many passes, how many objects.
 
 - **Light to reflect.** Metal, glass and glossy plastic are black without surroundings. Build them once:
 
@@ -209,6 +255,8 @@ look real or polished, do these; each is a few lines.
 - **Movement with weight.** Ease in and out; let a thing overshoot and settle; a hanging thing swings.
 
 Keep it running on a phone: one shadow light, shadow maps of 1024, at most two post-processing passes there.
+`RoomEnvironment` is a plain lit room. For an outdoor scene take the environment from a `Sky` instead: put
+the sky in a scene of its own and call `pmrem.fromScene(thatScene)`.
 
 ## Rules that make it work
 
@@ -223,7 +271,9 @@ Keep it running on a phone: one shadow light, shadow maps of 1024, at most two p
 - Cap the pixel ratio (`Math.min(env.dpr, 2)`) and keep the scene modest: it must run on a phone. Dispose of
   geometries, materials and textures you replace.
 - Handle `resize`: set the renderer's size and the camera's aspect.
-- The first frame must show something: a scene with light and a visible object, not a black screen.
+- The first frame must show something: a scene with light and a visible object, not a black screen. A scene
+  that takes more than a moment to build shows its title and "loading" first, then adds its parts over the
+  following frames (a list of steps, one or two a frame), and starts when the last one is in.
 - The whole job, not a demo: a game has a start, a way to lose or finish, a score or progress that is kept in
   `env.storage`, and a way to play again.
 
