@@ -12,6 +12,9 @@ export const ADDONS = [
   "postprocessing/ShaderPass.js",
   "postprocessing/UnrealBloomPass.js",
   "postprocessing/OutputPass.js",
+  "postprocessing/GTAOPass.js", // contact shadows: the dark where two surfaces meet
+  "postprocessing/FXAAPass.js", // smooth edges after other passes
+  "environments/RoomEnvironment.js", // a lit room to reflect, for metal and glass
   "math/SimplexNoise.js",
   "math/ImprovedNoise.js",
   "utils/BufferGeometryUtils.js",
