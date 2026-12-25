@@ -33,11 +33,13 @@ export const createShellLayout = ({ db, entities, storedLang, syncLang, LAYOUT_T
     // sends the side it changed. Written whole, a device that had been away wrote its older copy of the other
     // sides back over a size set elsewhere.
     const stored = entities.shellSettings();
-    const ops = (body.ops || []).map((op: any) =>
-      stored && op.kind === "patch" && op.id === stored.id && op.patch && typeof op.patch.chat === "object" && op.patch.chat
-        ? { ...op, patch: { ...op.patch, chat: mergeChat(stored.data?.chat, op.patch.chat) } }
-        : op,
-    );
+    const ops = !Array.isArray(body.ops)
+      ? body.ops // not a list: refused below, as before
+      : body.ops.map((op: any) =>
+          stored && op.kind === "patch" && op.id === stored.id && op.patch && typeof op.patch.chat === "object" && op.patch.chat
+            ? { ...op, patch: { ...op.patch, chat: mergeChat(stored.data?.chat, op.patch.chat) } }
+            : op,
+        );
     const prevLang = storedLang();
     const r = entities.commit({ actor: "owner", grants: ALL_GRANTS, ops });
     // The Settings dialog saves the language through here: follow it (and the seed workspace names) BEFORE
