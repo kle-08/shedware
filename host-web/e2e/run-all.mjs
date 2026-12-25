@@ -47,6 +47,7 @@ const SET = [
   "phone-settings",
   "voice-input",
   "chat-button",
+  "say-cut",
   "edge-resize",
 ];
 /** Asserting scripts that do not pass today and were not written off yet (AUDIT.md B39). */
