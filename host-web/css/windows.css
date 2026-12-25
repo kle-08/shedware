@@ -55,6 +55,7 @@
 .edge-h[data-edge="se"] { bottom: 0; right: 0; cursor: nwse-resize; border-bottom-right-radius: inherit; }
 .edge-h[data-edge="sw"] { bottom: 0; left: 0; cursor: nesw-resize; border-bottom-left-radius: inherit; }
 @media (hover: hover) { .edge-h:hover { background: color-mix(in srgb, var(--accent) 55%, transparent); } }
+.edge-h[hidden] { display: none; }
 .edge-h.active { background: color-mix(in srgb, var(--accent) 75%, transparent); }
 /* A finger needs more to land on: wider strips, though still thin enough to leave the content alone. */
 @media (pointer: coarse) {
@@ -70,7 +71,7 @@
 .resize-mode > .edge-h[data-edge="e"], .resize-mode > .edge-h[data-edge="w"] { width: 44px; top: 44px; bottom: 44px; }
 .resize-mode > .edge-h[data-edge="ne"], .resize-mode > .edge-h[data-edge="nw"], .resize-mode > .edge-h[data-edge="se"], .resize-mode > .edge-h[data-edge="sw"] { width: 44px; height: 44px; background: color-mix(in srgb, var(--accent) 55%, transparent); }
 .resize-mode > .edge-h.active { background: color-mix(in srgb, var(--accent) 75%, transparent); }
-.windows.tiled .edge-h, .pane.app-pane.maximized > .edge-h, #os.phone .pane.app-pane > .edge-h { display: none; }
+.windows.tiled .edge-h, .pane.app-pane.maximized > .edge-h, #os.phone .pane.app-pane > .edge-h, #os.phone #may > .edge-h, #os.dock-hidden #may > .edge-h { display: none; }
 .pane-head { display: flex; align-items: center; gap: 7px; padding: 8px 11px; border-bottom: 1px solid var(--line); touch-action: none; } /* touch-action:none so touch-drag fires pointermove instead of the browser scrolling */
 .pane-head .grip { color: var(--faint); cursor: grab; } .pane-head .ttl { font-size: 0.83rem; font-weight: 600; }
 .pane-head .tag { font-family: var(--mono); font-size: 0.6rem; color: var(--faint); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
