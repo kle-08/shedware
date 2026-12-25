@@ -73,6 +73,19 @@ release();
 ok((await noId).reply === "you said plain", "a turn sent without an id is answered as before");
 
 // ── the route a shell asks at (no turn is run here: a turn calls a model) ──
+// This orchestrator gets a key folder, a registry and a database of its own. The files of the fast set share
+// theirs, and one that writes keys while another reads them fails the other (issue #60): this test must not
+// add to that.
+{
+  const { mkdirSync } = await import("node:fs");
+  const { dirname, join } = await import("node:path");
+  const own = join(dirname(process.env.PAI_KEY_DIR), "say-results-test");
+  for (const [k, d] of Object.entries({ PAI_KEY_DIR: "keys", PAI_REGISTRY_DIR: "registry", PAI_WORKSPACE_DIR: "workspace" })) {
+    process.env[k] = join(own, d);
+    mkdirSync(process.env[k], { recursive: true });
+  }
+  process.env.PAI_DB = join(own, "test.db");
+}
 const { createOrchestrator } = await import("../server.mjs");
 process.env.PAI_AUTH = "off";
 const o = createOrchestrator({ useAgent: false });
