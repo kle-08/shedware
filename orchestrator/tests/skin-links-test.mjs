@@ -85,5 +85,52 @@ writeFileSync(secret, SECRET_TEXT);
 }
 
 rmSync(box, { recursive: true, force: true });
+// 3. A first round that runs but whose look the critic faults, and a second round that breaks the skin (seen
+// on a real request: the mended skin no longer followed the dark/light setting). The first one is offered; it
+// used to be thrown away and the request reported as failed.
+{
+  const FIRST = "export const initSkin = () => ({ applyChrome() {}, renderRail() {}, renderStage() {}, round: 1 });\n";
+  const SECOND = "export const initSkin = () => ({ applyChrome() {}, renderRail() {}, renderStage() {}, round: 2 });\n";
+  let round = 0;
+  const run = (secondGate) =>
+    buildSkinAgent(
+      { text: "a new look", rounds: 2 },
+      {
+        runAgent: async (dir) => writeFileSync(join(dir, "skin.js"), ++round % 2 ? FIRST : SECOND),
+        gate: async (f) => (readFileSync(f, "utf8").includes("round: 2") ? secondGate : { ok: true, shot: "" }),
+        board: async () => ({ ok: true, checked: true }),
+        critique: async () => ({ good: false, issues: ["the title overlaps the tabs"], note: "tabs" }),
+      },
+    );
+  const { paths } = await import("../config/paths.ts");
+  const stored = (id) => readFileSync(paths.registry("presentations", id, "skin.js"), "utf8");
+  const kept = await run({ ok: false, reason: "the owner's dark/light setting changes nothing visible" });
+  ok(kept.ok === true && !!kept.id, "a later round that breaks the skin does not fail the build", JSON.stringify(kept));
+  ok(kept.ok && stored(kept.id).includes("round: 1"), "the earlier skin that passed the checks is the one offered");
+  ok(
+    kept.ok && kept.issues.join() === "the title overlaps the tabs",
+    "…with what the critic said of its look",
+    JSON.stringify(kept.issues),
+  );
+  // A second round that passes is still the one offered (the look it was asked to mend).
+  const mended = await run({ ok: true, shot: "" });
+  ok(mended.ok && stored(mended.id).includes("round: 2"), "a later round that passes the checks is the one offered");
+  // With no round that ever passed the checks, the build fails as before, with the last reason.
+  const never = await buildSkinAgent(
+    { text: "a new look", rounds: 2 },
+    {
+      runAgent: async (dir) => writeFileSync(join(dir, "skin.js"), SECOND),
+      gate: async () => ({ ok: false, reason: "the stage did not render" }),
+      board: async () => ({ ok: true, checked: true }),
+      critique: async () => ({ good: true, issues: [], note: "" }),
+    },
+  );
+  ok(
+    never.ok === false && /the stage did not render/.test(never.error || ""),
+    "a build with no round that passed fails with the last reason",
+    JSON.stringify(never),
+  );
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);
