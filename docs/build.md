@@ -68,8 +68,20 @@ API's documentation (`lookupApiDocs` in `build/fix-prompts.ts`); `PAI_API_DOCS=o
    rejected, never started uncaged. [security-claims.md](security-claims.md) section 2 lists what the cage
    holds and what it does not. A JavaScript modify gets no `Write` tool: only `Read`, `Edit` and `node` (to try the
    app), so that it patches the source and cannot replace it.
-3. **Limits.** A run is killed after `PAI_AGENT_IDLE_MS` of silence (5 minutes) or `PAI_AGENT_HARD_MS` in
-   total (30 minutes). A failed first pass throws, and the build ends as `failed`. The prompt tells the
+3. **Limits.** Every run is stopped after `PAI_AGENT_IDLE_MS` of silence (5 minutes): a process that hangs
+   would hold its build slot for ever. The limit on a run's whole time depends on who is there. A build the
+   owner asked for (`watched` on its build record: a request in the chat, a service build) has none: the owner
+   sees its card and can stop it, and time does not say whether work is getting anywhere (a large game
+   written in one run was killed at its thirtieth minute while still writing). A run nobody watches (a
+   self-repair, the nightly pass) is stopped after `PAI_AGENT_HARD_MS` (30 minutes): an agent that loops
+   there would run all night. `PAI_AGENT_HARD_WATCHED_MS` sets a limit for watched builds where one is
+   wanted. A stop is written to the log with its reason and how long the run had lasted; what it cost is
+   not known, since the CLI reports that only when it ends itself.
+   A first pass that is stopped is **continued once**: the conversation so far is copied out of the
+   agent's home before it is deleted, and a second run resumes it with the files as they were left, told to
+   finish what is half-written and to list in `DEV_LOG.md` what it leaves out (`continuePrompt`). Stopped a
+   second time, or impossible to resume, the build ends as `failed`. A first pass that fails for another
+   reason throws, and the build ends as `failed`. The prompt tells the
    agent to run its app with `agent-try.mjs` before it finishes; the pipeline does not check that it did.
 
 ### The first-pass gate

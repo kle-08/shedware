@@ -12,6 +12,18 @@ export const MESSAGES = {
   },
   "agent.incomplete": { vi: "builder không hoàn tất: {reason}", en: "the builder did not finish: {reason}" },
   "agent.abnormalExit": { vi: "thoát bất thường (mã {code})", en: "exited abnormally (code {code})" },
+  "agent.stopped.hard": {
+    vi: "builder bị dừng vì hết thời gian cho một lượt chạy ({minutes} phút)",
+    en: "the builder was stopped: the time one run may take was up ({minutes} minutes)",
+  },
+  "agent.stopped.idle": {
+    vi: "builder bị dừng vì không in ra gì trong {minutes} phút",
+    en: "the builder was stopped: it printed nothing for {minutes} minutes",
+  },
+  "phase.continue": {
+    vi: "builder bị dừng giữa chừng — làm tiếp từ chỗ dở",
+    en: "the builder was stopped part-way — continuing from where it was",
+  },
   "phase.resume": {
     vi: "tiếp tục phiên trước (agent đã biết app)",
     en: "continuing the previous session (the agent already knows the app)",

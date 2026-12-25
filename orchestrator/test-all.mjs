@@ -103,6 +103,7 @@ const FAST = [
  *  `--local`: one at a time, each on its own temp data folder (safe since B28), with the real HOME so that
  *  cargo and the browser are found. */
 const LOCAL = [
+  "agent-limits-test",
   "test",
   "heal-test",
   "build-paths-test",

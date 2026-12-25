@@ -37,7 +37,14 @@ export const SETTINGS: Record<string, Setting> = {
   PAI_AGENT_LIVE: { default: "", doc: "`off` disables steering a running build agent." },
   PAI_AGENT_RESUME: { default: "", doc: "`off` disables resuming an agent session for a follow-up change." },
   PAI_AGENT_IDLE_MS: { default: 5 * MIN, doc: "Kill a build agent that has printed nothing for this long." },
-  PAI_AGENT_HARD_MS: { default: 30 * MIN, doc: "Longest a single build agent run may take." },
+  PAI_AGENT_HARD_MS: {
+    default: 30 * MIN,
+    doc: "Longest a single build agent run may take when nobody is watching (a self-repair, a nightly pass). `0`: no limit.",
+  },
+  PAI_AGENT_HARD_WATCHED_MS: {
+    default: 0,
+    doc: "The same limit for a build the owner asked for and can stop. `0` (the default): no limit; silence (`PAI_AGENT_IDLE_MS`) and the owner end it.",
+  },
   PAI_AGENT_ECHO_MS: { default: 1 * MIN, doc: "How long to wait for a live agent to acknowledge an amendment." },
   PAI_AGENT_RESUME_MS: { default: 45 * MIN, doc: "How old an agent session may be and still be resumed." },
   PAI_BUILD_SLOTS: { default: 3, doc: "Builds that may compile at the same time." },

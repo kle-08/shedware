@@ -359,7 +359,7 @@ export const createServices = ({
     if (svcBuilding.has(id))
       return { tool: modify ? "modify_service" : "create_service", status: "failed", error: tx("err.service.building") };
     svcBuilding.add(id);
-    const build = builds.begin({ id, kind: "service", name: label, text });
+    const build = builds.begin({ id, kind: "service", name: label, text, watched: true }); // the owner asked for it
     logActivity("service", tx(modify ? "svc.modify.start.log" : "svc.build.start.log", { name: label }));
     broadcast({ type: "reply", text: tx(modify ? "svc.modify.start" : "svc.build.start", { name: label }) });
     builds
