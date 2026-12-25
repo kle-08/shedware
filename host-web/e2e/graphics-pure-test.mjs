@@ -300,5 +300,65 @@ ok(b.state === "runs", "when the drawing one is closed, the one left draws");
 const loading = { id: "n", manifest: { tier: "graphics" }, handle: null };
 ok(!throws(() => settleGraphics([loading, b], "n")) && b.state === "runs", "a window still loading (no handle yet) is skipped");
 
+// ── the pictures a graphics app is handed (js/graphics/pictures.js) ──
+{
+  const { PICTURE_ASKS_MAX, PICTURE_BYTES_BUDGET, PICTURE_PIXELS_MAX, pictureFit, pngSize } = await import("../js/graphics/pictures.js");
+  const head = (w, h) => {
+    const b = new DataView(new ArrayBuffer(24));
+    b.setUint32(0, 0x89504e47);
+    b.setUint32(4, 0x0d0a1a0a);
+    b.setUint32(8, 13);
+    b.setUint32(12, 0x49484452);
+    b.setUint32(16, w);
+    b.setUint32(20, h);
+    return b.buffer;
+  };
+  const size = pngSize(head(512, 256));
+  ok(size && size.width === 512 && size.height === 256, "a PNG's size is read from its header");
+  ok(pngSize(new ArrayBuffer(24)) === null && pngSize(new ArrayBuffer(4)) === null, "bytes that are not a PNG have no size");
+  const own = { width: 512, height: 256 };
+  const full = pictureFit(own, 0, PICTURE_BYTES_BUDGET);
+  ok(
+    full.width === 512 && full.height === 256 && full.bytes === 512 * 256 * 4,
+    "with no width asked, a picture is handed over at its own size",
+  );
+  ok(
+    pictureFit(own, 128, PICTURE_BYTES_BUDGET).width === 128 && pictureFit(own, 128, PICTURE_BYTES_BUDGET).height === 64,
+    "a narrower width scales it down, keeping its shape",
+  );
+  const up = pictureFit(own, 4096, PICTURE_BYTES_BUDGET);
+  ok(
+    up.width === 512 && up.bytes === 512 * 256 * 4,
+    "a wider one does NOT scale it up (512 asked at 4096 was eight times the pixels each way)",
+  );
+  ok(pictureFit(own, 0, 512 * 256 * 4 - 1) === null, "a picture that does not fit what is left of the run's budget is not handed over");
+  ok(
+    pictureFit({ width: 8192, height: 8192 }, 16, PICTURE_BYTES_BUDGET) === null,
+    "a picture stored larger than the largest allowed is not decoded at all",
+  );
+  ok(
+    pictureFit(null, 0, PICTURE_BYTES_BUDGET) === null && pictureFit({ width: 0, height: 5 }, 0, PICTURE_BYTES_BUDGET) === null,
+    "no size, no picture",
+  );
+  // What one run can make the shell decode at the very most: the budget, whatever is asked and however often.
+  let left = PICTURE_BYTES_BUDGET,
+    handed = 0;
+  for (let i = 0; i < PICTURE_ASKS_MAX; i++) {
+    const f = pictureFit({ width: 4096, height: 4096 }, 4096, left);
+    if (!f) break;
+    left -= f.bytes;
+    handed++;
+  }
+  ok(
+    handed === Math.floor(PICTURE_BYTES_BUDGET / (4096 * 4096 * 4)) && handed <= 8,
+    "at the largest size, a run is handed a handful of pictures and then no more",
+    String(handed),
+  );
+  ok(
+    PICTURE_PIXELS_MAX === 4096 * 4096 && PICTURE_BYTES_BUDGET === 512 * 1024 * 1024 && PICTURE_ASKS_MAX === 256,
+    "the three limits are the ones the claims page names",
+  );
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);

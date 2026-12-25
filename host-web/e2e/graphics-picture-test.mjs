@@ -73,6 +73,8 @@ try {
   ok(r.ran && r.launched && (r.errors || []).length === 0, "an app that asks for its pictures starts", JSON.stringify(r).slice(0, 300));
   ok(/sheet: 64x32/.test(logs), "a picture of the app arrives as a bitmap of its own size", logs);
   ok(/sheet at width 32: 32x16/.test(logs), "asked for at a width, it arrives scaled to it", logs);
+  ok(/sheet at width 4096: 64x32/.test(logs), "asked for wider than it is, it arrives at its own size: never scaled up", logs);
+  ok(/80 asked at once: 80 arrived/.test(logs), "eighty requests posted at once all arrive: none is dropped on the way", logs);
   ok(/missing: null/.test(logs), "a picture the app does not have is null, not an error", logs);
   ok(/a name that is not a name: null/.test(logs), "what is not a picture name is answered null and never looked up", logs);
   ok(!r.blank && r.colours >= 3, "the picture is drawn: its two colours and the background are on screen", String(r.colours));

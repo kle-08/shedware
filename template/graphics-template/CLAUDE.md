@@ -190,9 +190,11 @@ const farmer = new THREE.Mesh(
 - It arrives the right way up for a texture: leave `flipY` alone. A frame of a sheet: give each thing its own
   `tex.clone()`, set `repeat.set(1 / frames, 1)` once and `offset.x = frame / frames` to show a frame; step
   the frame by elapsed time (8 to 12 a second for a walk).
-- `{ width }` is the width in pixels the whole picture is scaled to (a sheet of 4 frames drawn 96 px wide
-  each: 384). Ask for the size you draw at, times `env.dpr`: a picture at its full size takes 4 MB of memory
+- `{ width }` is the width in pixels the whole picture is scaled DOWN to (a sheet of 4 frames drawn 96 px
+  wide each: 384); a picture is never made wider than it was drawn. Ask for the size you draw at, times `env.dpr`: a picture at its full size takes 4 MB of memory
   once loaded, and sixty of them do not fit a phone. Load each picture once and share its texture.
+- One run of the app is handed at most 256 pictures and 512 MB of them in all (a full-size picture is 4 MB):
+  past that `env.picture` gives `null`. Ask for each picture once, at the size you draw it.
 - Do not wait for pictures inside `start` before the first frame: begin the render loop, then
   `Promise.all([...])` the pictures and build the scene when they are in ("It shows something at once").
 - A drawing lit by the scene's lights looks wrong: use `MeshBasicMaterial` for it. For crisp pixel art set

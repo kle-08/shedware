@@ -14,6 +14,12 @@ export const start = async (canvas, env) => {
   console.log("sheet:", sheet ? `${sheet.width}x${sheet.height}` : "null");
   const small = await env.picture("sheet", { width: 32 });
   console.log("sheet at width 32:", small ? `${small.width}x${small.height}` : "null");
+  const huge = await env.picture("sheet", { width: 4096 });
+  console.log("sheet at width 4096:", huge ? `${huge.width}x${huge.height}` : "null");
+  // A game asks for all its pictures at once, when it starts: none may be lost on the way.
+  const many = await Promise.all(Array.from({ length: 80 }, () => env.picture("sheet", { width: 16 })));
+  console.log(`80 asked at once: ${many.filter(Boolean).length} arrived`);
+  for (const b of many) b && b.close();
   const missing = await env.picture("no-such-picture");
   console.log("missing:", missing ? "a bitmap" : "null");
   const bad = await env.picture("../../etc/passwd");

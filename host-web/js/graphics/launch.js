@@ -11,13 +11,12 @@ import { writeKv } from "../store.js";
 import { getLang } from "../lang.js";
 import { graphicsRefusal } from "../bridge-guard.js";
 import { GRAPHICS_ENTRY, LIB_PREFIX, OS_PREFIX, THREE_VERSION, collectModules, libraryOf } from "./modules.js";
+import { PICTURE_ASKS_MAX, PICTURE_BYTES_BUDGET, pictureFit, pngSize } from "./pictures.js";
 
 const HERE = new URL(".", import.meta.url);
 const VENDOR = new URL("../../vendor/three/", import.meta.url);
 const LIBS = new URL("../../vendor/", import.meta.url);
 const textOf = async (url) => (await fetched(url)).text();
-/** The most pictures one run of an app is read for (the worker counts the same; this is the shell's own count). */
-const PICTURE_ASKS_MAX = 512;
 
 /** @param {{tier?: string}} [manifest] */
 export const isGraphicsApp = (manifest) => manifest?.tier === "graphics";
@@ -60,28 +59,44 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
   // (the frame can load nothing) and hands the app a bitmap, scaled when the app said how wide it draws it.
   // No picture by that name, or no way to read it here: the app is told there is none.
   let pictureAsks = 0;
-  const givePicture = async (m) => {
-    let bitmap = null;
-    try {
-      if (++pictureAsks <= PICTURE_ASKS_MAX && handlers.onPictureUrl) {
-        const r = await handlers.onPictureUrl(manifest, m.name);
-        const res = r && r.url ? await fetch(r.url) : null;
-        if (res && res.ok && /^image\/png\b/.test(res.headers.get("content-type") || "")) {
-          const blob = await res.blob();
-          // Made for a WebGL texture: turned over, because WebGL counts rows from the bottom and cannot turn a
-          // bitmap itself (three.js's flipY does nothing for one), and with colour not multiplied by alpha, so
-          // a transparent edge does not come out dark.
-          bitmap = await createImageBitmap(blob, {
-            imageOrientation: "flipY",
-            premultiplyAlpha: "none",
-            ...(m.width ? { resizeWidth: Math.max(8, Math.min(4096, m.width)), resizeQuality: "high" } : {}),
-          });
-        }
+  let pictureBytes = 0;
+  let pictureTurn = Promise.resolve(); // one picture is read and decoded at a time
+  const readPicture = async (m) => {
+    if (++pictureAsks > PICTURE_ASKS_MAX || !handlers.onPictureUrl) return null;
+    const r = await handlers.onPictureUrl(manifest, m.name);
+    const res = r && r.url ? await fetch(r.url) : null;
+    if (!res || !res.ok || !/^image\/png\b/.test(res.headers.get("content-type") || "")) return null;
+    const blob = await res.blob();
+    const fit = pictureFit(pngSize(await blob.slice(0, 24).arrayBuffer()), m.width || 0, PICTURE_BYTES_BUDGET - pictureBytes);
+    if (!fit) {
+      if (!refusedKinds.has("picture budget")) {
+        refusedKinds.add("picture budget");
+        console.warn(`[bridge] ${manifest.id}: a picture was not handed over — too large, or over what one run is given`);
       }
-    } catch {
-      bitmap = null; // unreadable: the same as not there
+      return null;
     }
-    send({ type: "gfx-picture-result", id: m.id, bitmap }, bitmap ? [bitmap] : []);
+    pictureBytes += fit.bytes;
+    // Made for a WebGL texture: turned over, because WebGL counts rows from the bottom and cannot turn a
+    // bitmap itself (three.js's flipY does nothing for one), and with colour not multiplied by alpha, so a
+    // transparent edge does not come out dark.
+    return createImageBitmap(blob, {
+      imageOrientation: "flipY",
+      premultiplyAlpha: "none",
+      resizeWidth: fit.width,
+      resizeHeight: fit.height,
+      resizeQuality: "high",
+    });
+  };
+  const givePicture = (m) => {
+    pictureTurn = pictureTurn.then(async () => {
+      let bitmap = null;
+      try {
+        bitmap = await readPicture(m);
+      } catch {
+        bitmap = null; // unreadable: the same as not there
+      }
+      send({ type: "gfx-picture-result", id: m.id, bitmap }, bitmap ? [bitmap] : []);
+    });
   };
   const refusedKinds = new Set();
   // Whether the shell wants this app to wait. Kept here because the shell may say so before the frame can

@@ -104,7 +104,10 @@ expects a page element). It runs in the worker as part of the app.
 The worker can load nothing, so it asks: `env.picture(name)` posts `gfx-picture` to the frame's page, which
 relays it to the shell; the shell asks the orchestrator for that picture of that app, reads the PNG and makes
 an `ImageBitmap` (turned over and with colour not multiplied by alpha, which is what a WebGL texture needs;
-scaled when the app says how wide it draws it), and the bitmap is transferred to the worker. A picture that
+scaled down when the app says how wide it draws it, never up), and the bitmap is transferred to the worker.
+What a run can ask of the shell is bounded: the worker sends four requests at a time and holds the rest, so
+none is dropped; the page lets eight be out at once and 256 in a run; the shell reads one at a time and hands
+over at most 512 MB of decoded pixels in a run (`js/graphics/pictures.js`). A picture that
 is not there is `null`: in the build's check and in the agent's own run every picture is, since they are made
 afterwards, so an app is told to draw a stand-in and work either way. With pictures, the tier is also the
 one for a 2D game: flat boards under an orthographic camera, which fill a window of any shape. The master

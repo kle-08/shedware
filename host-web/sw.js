@@ -43,6 +43,7 @@ const PRECACHE = [
   "js/graphics/host.js",
   "js/graphics/launch.js",
   "js/graphics/modules.js",
+  "js/graphics/pictures.js",
   "js/graphics/orbit.js",
   "js/graphics/running.js",
   "js/graphics/sound.js",
