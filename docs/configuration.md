@@ -58,7 +58,8 @@ Single files and folders inside the registry can also be moved one by one (used 
 | `PAI_AGENT_LIVE` | unset | `off` disables steering a running build agent. |
 | `PAI_AGENT_RESUME` | unset | `off` disables resuming an agent session for a follow-up change. |
 | `PAI_AGENT_IDLE_MS` | 300000 (5 min) | Kill a build agent that has printed nothing for this long. |
-| `PAI_AGENT_HARD_MS` | 1800000 (30 min) | Longest a single build agent run may take. |
+| `PAI_AGENT_HARD_MS` | 1800000 (30 min) | Longest a single build agent run may take when nobody is watching (a self-repair, a nightly pass). `0`: no limit. |
+| `PAI_AGENT_HARD_WATCHED_MS` | `0` | The same limit for a build the owner asked for and can stop. `0` (the default): no limit; silence (`PAI_AGENT_IDLE_MS`) and the owner end it. |
 | `PAI_AGENT_ECHO_MS` | 60000 (1 min) | How long to wait for a live agent to acknowledge an amendment. |
 | `PAI_AGENT_RESUME_MS` | 2700000 (45 min) | How old an agent session may be and still be resumed. |
 | `PAI_BUILD_SLOTS` | `3` | Builds that may compile at the same time. |

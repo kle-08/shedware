@@ -72,6 +72,8 @@ export const openAmendWindow = (onAmend) => {
  * @property {number} startedAt
  * @property {"starting"|"agent"|"checking"|"installed"} phase
  * @property {boolean} cancelled
+ * @property {boolean} watched the owner asked for this build and can see and stop it (not a self-repair, not a
+ *   nightly pass): its agent is given no limit on its whole time, only on silence (build/agent-runner.ts)
  * @property {boolean} injectable
  * @property {string[]} published versions installed by this build so far
  * @property {string[]} amendments folded into the running agent
@@ -86,7 +88,7 @@ export const createBuildControl = () => {
   const keyOf = (kind, id) => `${kind}:${id}`;
 
   /** @returns {BuildRecord} */
-  const begin = ({ id, kind = "app", name = "", text = "" }) => {
+  const begin = ({ id, kind = "app", name = "", text = "", watched = false }) => {
     const b = {
       id,
       kind,
@@ -95,6 +97,7 @@ export const createBuildControl = () => {
       startedAt: Date.now(),
       phase: "starting",
       cancelled: false,
+      watched: !!watched,
       injectable: false,
       published: [],
       amendments: [],

@@ -37,6 +37,31 @@ export const agentPrompt = (spec: any) => {
   );
 };
 
+/**
+ * What the agent is told when its run was stopped part-way (its time was up, or it went silent) and the same
+ * conversation is continued once. The files it wrote are still in the worktree.
+ * @param spec the build's spec
+ * @param why "hard": the time one run may take was up; "idle": it printed nothing for too long
+ */
+export const continuePrompt = (spec: any, why: string) => {
+  const src = spec.runtime === "js" ? "src/app.js" : spec.runtime === "graphics" ? "src/app.mjs" : "src/";
+  return [
+    why === "hard"
+      ? `Your run was stopped because the time one run may take was up. It was stopped in the middle of your work.`
+      : `Your run was stopped because it printed nothing for several minutes. It was stopped in the middle of your work.`,
+    `Nothing is lost: the files you wrote are in this directory as you left them. The last edit or command you`,
+    `started may not have finished, so look at what is in ${src} and manifest.toml before you go on.`,
+    ``,
+    `Now FINISH, in the shortest way that leaves a complete app:`,
+    `- Do not start again and do not rewrite what is there.`,
+    `- Complete what is half-written so the app builds and runs: every part that is referred to exists.`,
+    `- If a part of the request is not started yet and is not needed for the rest to work, leave it out, and`,
+    `  write in DEV_LOG.md, under "Not done", exactly what is missing, so the next change can add it.`,
+    `- Then check your work as you were told to, and stop.`,
+    `All the rules you were given for this app still apply. Keep id "${spec.id}" and version "${spec.version}".`,
+  ].join("\n");
+};
+
 export const resumePrompt = (spec: any, worktree: any) => {
   const src = spec.runtime === "js" ? "src/app.js" : spec.runtime === "graphics" ? "src/app.mjs" : "src/lib.rs";
   return (

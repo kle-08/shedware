@@ -732,7 +732,10 @@ export const buildWithFeedback = async (ctx, spec, builder, { rounds = 2, note =
       throwIfCancelled();
       let bi = await roundBuild(spec, worktree, targetDir);
       let tries = 0;
+      // Why a round of the game path did not pass, in the log, as buildVerify writes it for every other build.
+      const notBuilt = () => log.info("build", `${spec.id} v${spec.version}: picture round ${r} of ${rounds} did not build: ${bi.error}`);
       while (!bi.ok && tries < 2) {
+        notBuilt();
         await runAgentPrompt(
           worktree,
           roundFixPrompt(bi.error) + keepLanguageNote(spec),
@@ -745,6 +748,7 @@ export const buildWithFeedback = async (ctx, spec, builder, { rounds = 2, note =
         bi = await roundBuild(spec, worktree, targetDir);
         tries++;
       }
+      if (!bi.ok) notBuilt();
       if (!bi.ok) return { ok: false, error: bi.error };
       // Agent-sign + install so the screenshotter can launch it (device won't see
       // it until the final publish emits a version event).
@@ -762,6 +766,10 @@ export const buildWithFeedback = async (ctx, spec, builder, { rounds = 2, note =
         break;
       }
       const issues = (verdict.issues || []).map((i) => `- ${i}`).join("\n");
+      log.info(
+        "build",
+        `${spec.id} v${spec.version}: picture round ${r} of ${rounds}, the critic asked for changes:\n${issues.replace(/^/gm, "    ")}`,
+      );
       onProgress({ round: r, total: rounds, phase: "improving", issues: verdict.issues || [] });
       await runAgentPrompt(
         worktree,

@@ -14,10 +14,12 @@ import { tr } from "../build/builder-messages.ts";
 import { settings } from "../config/settings.ts";
 import { readVaultSecret } from "../security/vault.ts";
 import { logUsage } from "../llm/llm.mjs";
+import { log } from "../lib/log.ts";
 import {
   SELF_TEST_INSTRUCTION,
   DEVLOG_INSTRUCTION,
   agentPrompt,
+  continuePrompt,
   resumePrompt,
   iconPart,
   jsAuthoringPrompt,
@@ -59,10 +61,13 @@ export const selfTestFor = (spec: { runtime?: string }): string =>
 /** Run `claude -p` with an arbitrary prompt inside the worktree (restricted
  * tools, no key access). Used for the initial build and for feedback rounds.
  *
- * A real build legitimately runs for many minutes (cargo + the agent iterating),
- * so — like a normal Claude Code session — there is NO wall-clock cap on healthy
- * work. We watch for a process that goes SILENT (truly hung) and kill only that,
- * to free its build slot. `--output-format stream-json` gives us the event stream:
+ * A real build legitimately runs for many minutes (cargo + the agent iterating). A build the owner asked
+ * for (the build record's `watched`) has NO limit on its whole time: the owner sees its card and can stop
+ * it, and time does not say whether work is getting anywhere (a large game written in one run was killed
+ * at its thirtieth minute while it was still writing, 2026-12-24). A run nobody watches (a self-repair, a
+ * nightly pass) keeps a limit, PAI_AGENT_HARD_MS: an agent that loops there would run all night. Every run
+ * is ended when it goes SILENT (truly hung), to free its build slot. A run stopped by either limit is said
+ * in the log, and its conversation is handed back so the caller can continue it (agentBuilder). `--output-format stream-json` gives us the event stream:
  * it resets the idle clock and lets us surface real progress beats. onProgress is
  * called with {phase} for each agent tool step (cargo build, editing a file…).
  *
@@ -177,7 +182,10 @@ export const runAgentPrompt = (
       { cwd: worktree, env, stdio: [live ? "pipe" : "ignore", "pipe", "pipe"] }, // one-shot: EOF stdin -> no "no stdin" flake
     );
     const IDLE_MS = settings.num("PAI_AGENT_IDLE_MS"); // kill after this much silence
-    const HARD_MS = settings.num("PAI_AGENT_HARD_MS"); // last-ditch backstop
+    // The limit on the whole run: none (0) for a build the owner asked for and can stop.
+    const HARD_MS = build && build.watched ? settings.num("PAI_AGENT_HARD_WATCHED_MS") : settings.num("PAI_AGENT_HARD_MS");
+    const startedAt = Date.now();
+    const minutes = (ms: number) => Math.round(ms / 6000) / 10; // to a tenth: a test's limit is seconds
     let killedBy: any = null;
     let out = "";
     let err = "";
@@ -208,10 +216,32 @@ export const runAgentPrompt = (
         p.kill("SIGKILL");
       }, IDLE_MS);
     };
-    const hard = setTimeout(() => {
-      killedBy = "hard";
-      p.kill("SIGKILL");
-    }, HARD_MS);
+    const hard =
+      HARD_MS > 0
+        ? setTimeout(() => {
+            killedBy = "hard";
+            p.kill("SIGKILL");
+          }, HARD_MS)
+        : undefined;
+    // A run stopped by a limit: its conversation so far, copied out of the isolated home (which is deleted),
+    // so it can be continued. Null when there is none to keep, or when the caller keeps no session (a repair
+    // round: nobody would continue it, and the copy would be left behind).
+    const keepSession = () => {
+      if (!session || !live || !sessionId || !claudeHome) return null;
+      try {
+        const root = join(claudeHome, "projects");
+        for (const d of readdirSync(root)) {
+          const f = join(root, d, `${sessionId}.jsonl`);
+          if (!existsSync(f)) continue;
+          const kept = join(mkdtempSync(join(tmpdir(), "pai-agent-stopped-")), "session.jsonl");
+          copyFileSync(f, kept);
+          return { id: sessionId, file: kept };
+        }
+      } catch {
+        /* best effort: without it the run simply cannot be continued */
+      }
+      return null;
+    };
     // --- live session bookkeeping -------------------------------------------------------------------
     // `waiting` = messages written to stdin that the agent has not echoed (taken) yet. A turn's `result`
     // ends the run only when nothing is waiting; a message still waiting then starts another turn. If its
@@ -351,9 +381,30 @@ export const runAgentPrompt = (
       closed = true;
       detach();
       if (!killedBy && turnOk === true) saveSession();
+      const stopped = killedBy === "hard" || killedBy === "idle" ? killedBy : null;
+      const kept = stopped && !(build && build.cancelled) ? keepSession() : null;
       cleanupHome();
+      // A run that was stopped leaves a line: it used to leave none, and a build that ended this way could
+      // not be told from one that was cancelled. Its cost is not known: the CLI reports it when it ends itself.
+      if (killedBy)
+        log.warn(
+          "build",
+          `${build ? build.id : "agent"}: the build agent was stopped after ${Math.round((Date.now() - startedAt) / 1000)} s — ` +
+            (killedBy === "cancel"
+              ? "the build was cancelled"
+              : killedBy === "hard"
+                ? `the time one run may take was up (${minutes(HARD_MS)} min)`
+                : `it printed nothing for ${minutes(IDLE_MS)} min`) +
+            (kept ? "; its conversation was kept to be continued" : ""),
+        );
       if (killedBy === "cancel" || (build && build.cancelled)) return reject(cancelledError());
-      if (killedBy) return reject(new Error(`${agent.name} killed (${killedBy} timeout)`));
+      if (stopped)
+        return reject(
+          Object.assign(new Error(tr(`agent.stopped.${stopped}`, { minutes: minutes(stopped === "hard" ? HARD_MS : IDLE_MS) })), {
+            stoppedBy: stopped,
+            resume: kept,
+          }),
+        );
       // Live: the last turn's result is the outcome (the exit code only says how the CLI shut down after).
       if (live && turnOk === true) return resolve();
       if (code === 0 && turnOk !== false) resolve();
@@ -439,16 +490,50 @@ export const agentBuilder = async (spec: any, worktree: any, repoRoot: any, onPr
       onProgress({ phase: tr("phase.resumeFailed") });
     }
   }
+  // A first pass that was stopped part-way (its time was up, it went silent) is continued ONCE, in the same
+  // conversation, on the files it left: thirty minutes of work used to be thrown away with the worktree.
+  const continued = async (tools: string | undefined, first: () => Promise<any>) => {
+    try {
+      return await first();
+    } catch (e: any) {
+      if (isCancelled(e) || !e || !e.stoppedBy || !e.resume) throw e;
+      onProgress({ phase: tr("phase.continue") });
+      try {
+        return await runAgentPrompt(
+          worktree,
+          continuePrompt(spec, e.stoppedBy) + selfTestFor(spec) + DEVLOG_INSTRUCTION,
+          onProgress,
+          undefined,
+          tools,
+          false,
+          targetDir,
+          { ...session, resume: e.resume },
+        );
+      } catch (again: any) {
+        if (again && again.resume) rmSync(join(again.resume.file, ".."), { recursive: true, force: true }); // not continued twice
+        if (isCancelled(again)) throw again;
+        throw again && again.stoppedBy ? again : e; // stopped a second time, or could not be continued: the build fails
+      } finally {
+        rmSync(join(e.resume.file, ".."), { recursive: true, force: true });
+      }
+    }
+  };
   if (spec.runtime === "js") {
     // JS apps don't need cargo — the agent only writes files (packaging happens in buildWorktree).
     // A MODIFY gets Read,Edit (NO Write): the app's src/app.js is already seeded, so the agent must PATCH it
     // in place instead of overwriting the whole file. This structurally prevents the "fed the full app, wrote
     // a different UI" rewrite (a prompt alone didn't stop opus; removing Write does). A CREATE keeps Write to
     // author app.js from the stub.
-    return runAgentPrompt(worktree, jsAuthoringPrompt(spec), onProgress, undefined, jsTools, false, targetDir, session);
+    return continued(jsTools, () =>
+      runAgentPrompt(worktree, jsAuthoringPrompt(spec), onProgress, undefined, jsTools, false, targetDir, session),
+    );
   }
   // A graphics app is one JavaScript module too: the same tools, and a modify patches it in place.
   if (spec.runtime === "graphics")
-    return runAgentPrompt(worktree, graphicsAuthoringPrompt(spec), onProgress, undefined, jsTools, false, targetDir, session);
-  return runAgentPrompt(worktree, agentPrompt(spec), onProgress, undefined, undefined, false, targetDir, session);
+    return continued(jsTools, () =>
+      runAgentPrompt(worktree, graphicsAuthoringPrompt(spec), onProgress, undefined, jsTools, false, targetDir, session),
+    );
+  return continued(undefined, () =>
+    runAgentPrompt(worktree, agentPrompt(spec), onProgress, undefined, undefined, false, targetDir, session),
+  );
 };

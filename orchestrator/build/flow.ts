@@ -438,6 +438,9 @@ export const createBuildFlow = ({
       const result: any = await handleRequest(body);
       const detail = result.status === "failed" && result.error ? ` — ${String(result.error).slice(0, 240)}` : "";
       logActivity("build", `${name}: ${statusText(result.status)}${detail}`);
+      // How a build ended is in the orchestrator's log too, beside what its rounds said: the activity list is
+      // for the owner, and a build that ended in an error used to leave no line here at all.
+      log.info("build", `${id}: ended ${result.status}${detail}`);
       // The pictures the OS made for the app in this build, and the ones it could not make (build/pictures.ts).
       if (result.pictures?.made?.length)
         sayDone(
@@ -491,8 +494,10 @@ export const createBuildFlow = ({
       if (isCancelled(e)) {
         // The owner stopped it (cancelBuild already told them). Nothing was installed past the last publish.
         logActivity("build", tx("build.cancelled", { name }));
+        log.info("build", `${id}: ended cancelled`);
         broadcast({ type: "job-result", result: { tool: body.kind, status: "cancelled", app_id: id } });
       } else {
+        log.warn("build", `${id}: ended in an error`, e);
         logActivity("build", tx("name.error", { name, error: clipMsg((e && e.message) || e) }));
         sayDone(tx("build.error", { name, error: clipMsg((e && e.message) || e) }));
         broadcast({ type: "job-result", result: { tool: body.kind, status: "failed", error: String(e), app_id: id } });
@@ -523,7 +528,13 @@ export const createBuildFlow = ({
     inflight.add(id);
     broadcast({ type: "job", app: id, status: "building" });
     logActivity("build", tx(body.kind === "create_app" ? "build.start" : "build.modify", { name: body.name || id }));
-    const build = builds.begin({ id, kind: "app", name: body.name || db.appName(id) || id, text: body.text || "" });
+    const build = builds.begin({
+      id,
+      kind: "app",
+      name: body.name || db.appName(id) || id,
+      text: body.text || "",
+      watched: !body.unattended, // asked for by the owner, who sees its card and can stop it
+    });
     builds.run(build, () => runBuildFlow(body, id, body.name || id, build));
     return { tool: body.kind, status: "queued", app_id: id, name: body.name || id };
   };
@@ -560,7 +571,13 @@ export const createBuildFlow = ({
   const trackedRequest = async (body: any) => {
     if (body.kind !== "create_app" && body.kind !== "modify_app") return handleRequest(body);
     const id = body.app_id || slugify(body.name || shortTitle(body.text || ""));
-    const build = builds.begin({ id, kind: "app", name: body.name || db.appName(id) || id, text: body.text || "" });
+    const build = builds.begin({
+      id,
+      kind: "app",
+      name: body.name || db.appName(id) || id,
+      text: body.text || "",
+      watched: !body.unattended,
+    });
     try {
       return await builds.run(build, () => handleRequest(body));
     } catch (e) {
