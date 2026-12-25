@@ -91,6 +91,84 @@ try {
   await phone.page.locator(".settings-box .settings-close").click();
   check("and it closes", (await phone.page.locator(".settings-box").count()) === 0);
   await phone.ctx.close();
+  // ── the on-screen keyboard (issue #102) ──
+  // A real keyboard cannot be opened here: the shell is told what a phone's browser says when one is open
+  // (a visible height smaller than the window), and a page scrolled the way iOS Safari scrolls it.
+  const kb = await open(390, 780, true);
+  const fit = (seen) => kb.page.evaluate(async (v) => (await import("/js/keyboard.js")).fitToKeyboard(v), seen);
+  const tall = (sel) => kb.page.evaluate((q) => Math.round(document.querySelector(q).getBoundingClientRect().height), sel);
+  check("with no keyboard the OS is as tall as the window", (await fit({ height: 780, scale: 1 })) === null && (await tall("#os")) === 780);
+  await kb.page.locator("#may-show").click();
+  await kb.page.waitForTimeout(300);
+  check("the chat covers the screen on a phone", (await tall("#may")) === 780, String(await tall("#may")));
+  await fit({ height: 440, scale: 1 });
+  const top = await kb.page.evaluate(() => Math.round(document.querySelector(".os-top").getBoundingClientRect().top));
+  const box = await kb.page.evaluate(() => Math.round(document.querySelector("#say-input").getBoundingClientRect().bottom));
+  check(
+    "with a keyboard open the OS and the chat are as tall as what can be seen",
+    (await tall("#os")) === 440 && (await tall("#may")) === 440,
+    `${await tall("#os")} / ${await tall("#may")}`,
+  );
+  check("…the top bar is still at the top and the message box is above the keyboard", top === 0 && box <= 440, `${top} / ${box}`);
+  check(
+    "a page zoomed with two fingers is not a keyboard: the OS keeps the window's height",
+    (await fit({ height: 390, scale: 2 })) === null && (await tall("#os")) === 780,
+  );
+  await fit({ height: 440, scale: 1 });
+  check(
+    "when the keyboard closes the OS is as tall as the window again",
+    (await fit({ height: 780, scale: 1 })) === null && (await tall("#os")) === 780,
+  );
+  // The page pushed up, as Safari leaves it after the keyboard closes: it comes back to the top by itself.
+  const scrollY = () => kb.page.evaluate(() => Math.round(window.scrollY));
+  await kb.page.evaluate(() => {
+    const filler = document.createElement("div");
+    filler.id = "filler";
+    filler.style.cssText = "height:2000px;width:1px";
+    document.body.append(filler);
+    document.activeElement?.blur?.();
+    window.scrollTo(0, 180);
+  });
+  const pushed = await kb.page.evaluate(() => Math.round(window.scrollY));
+  await kb.page.waitForTimeout(400);
+  check(
+    "a page left pushed up comes back to the top with no field in use",
+    (await scrollY()) === 0,
+    `was ${pushed}, now ${await scrollY()}`,
+  );
+  // While a field is being typed in and the browser reports no smaller height, the page is left where the
+  // browser put it (bringing it back would put the field under the keyboard).
+  await kb.page.evaluate(() => {
+    document.querySelector("#say-input").focus({ preventScroll: true });
+    window.scrollTo(0, 180);
+  });
+  await kb.page.waitForTimeout(700);
+  const whileTyping = await scrollY();
+  await kb.page.evaluate(() => document.querySelector("#say-input").blur());
+  await kb.page.waitForTimeout(700);
+  check(
+    "…and is left alone while a field is in use, until the field is left",
+    whileTyping > 0 && (await scrollY()) === 0,
+    `${whileTyping} then ${await scrollY()}`,
+  );
+  await kb.page.evaluate(() => document.querySelector("#filler").remove());
+  // A full-screen app on a phone keeps to what can be seen as well, so its bar (the close button) stays on screen.
+  const paneRule = await kb.page.evaluate(() => {
+    const pane = document.createElement("div");
+    pane.className = "pane app-pane";
+    document.querySelector("#windows").append(pane);
+    document.documentElement.style.setProperty("--app-h", "440px");
+    const r = pane.getBoundingClientRect();
+    pane.remove();
+    document.documentElement.style.removeProperty("--app-h");
+    return { top: Math.round(r.top), height: Math.round(r.height) };
+  });
+  check(
+    "a full-screen app is as tall as what can be seen, from the top",
+    paneRule.top === 0 && paneRule.height === 440,
+    JSON.stringify(paneRule),
+  );
+  await kb.ctx.close();
 
   // ── a touch phone: no text field under 16px ──
   // Every text field in the document, shown or not: [smallest size in px, how many].

@@ -236,6 +236,7 @@ Previewing a skin runs it too. See [security-claims.md](security-claims.md), sec
 | `activity.js` | The activity list, the notification box, the tab title and icon badge, presence reports. |
 | `voice.js` | Dictation into the message box, through the OS's speech model or the browser's speech recognition; the microphone button. |
 | `chat-button.js` | The round button that opens the chat when it is not on screen: pressed, dragged to another place, held to speak; the bubble that shows what it heard; Ctrl+Space. |
+| `keyboard.js` | A phone's on-screen keyboard: the OS is made as tall as what can be seen while it is open (`--app-h`), and a page the browser left scrolled is put back at the top. |
 | `chat-place.js` | Where the chat panel is and how large: the four places, the stored sizes, the floating box, where a dropped panel docks. No DOM. |
 | `edge-resize.js` | Handles on the edges and corners of a thing that can be resized (an app window, a home tile, the chat panel): thin and lit under a mouse, a held press and a resize mode for a finger. |
 | **Apps and frames** | |

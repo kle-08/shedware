@@ -87,6 +87,7 @@ const PRECACHE = [
   "js/voice.js",
   "js/chat-button.js",
   "js/chat-place.js",
+  "js/keyboard.js",
   "js/widget-sizes.mjs",
   "js/widgets.js",
   "js/windows.js",

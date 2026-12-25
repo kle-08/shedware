@@ -95,6 +95,7 @@ import { appsForChange } from "./data-refresh.js";
 import { appWins, renderCtxChip, restoreSession, syncWsWindows, sysCard } from "./windows.js";
 import { setupVoice, stopVoice, voiceWay } from "./voice.js";
 import { setupChatButton } from "./chat-button.js";
+import { setupKeyboard } from "./keyboard.js";
 // ---------- purge (dev reset, triggered from the rail) ----------
 const doPurge = async () => {
   if (!(await askConfirm({ title: t("purge.title"), body: t("purge.body"), ok: t("purge.ok"), danger: true }))) return;
@@ -1083,6 +1084,7 @@ export const boot = async () => {
       show.title = t("may.show.voice");
     }
   }); // the microphone button, in a browser that can recognise speech
+  setupKeyboard(); // a phone's on-screen keyboard: the OS stays as tall as what can be seen (js/keyboard.js)
   setupChatButton(); // the round button that opens the chat: dragged, held to speak (js/chat-button.js)
   // Attach a file: 📎 button opens the picker; drag-drop onto the chat also works.
   $("#attach-btn").addEventListener("click", () => $("#attach-input").click());
