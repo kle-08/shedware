@@ -2,7 +2,8 @@
 // the owner previews it in an isolated iframe (real data) → signs to apply → the new skin
 // becomes active after reload. Triggered via POST /redesign (bypasses the master LLM).
 // Then a second device (a browser with empty storage): it takes the applied skin with no question, and follows
-// when the first device goes back to the original (issue #55).
+// when the first device goes back to the original (issue #55). Last, a skin is deleted from the list in Settings:
+// it is gone from the orchestrator and from both devices, and the skin in use cannot be deleted (issue #95).
 import { ISO_ENV } from "./iso.mjs";
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
@@ -238,10 +239,10 @@ try {
   check("no skin or dock button on the top bar", (await page.locator("#skins-btn, #dock-cycle").count()) === 0);
   await page.locator(".rail-settings").click();
   await page.locator(".settings-tab").nth(1).click();
-  await page.locator(".settings-box .skins-grid button").nth(1).waitFor({ timeout: 8000 });
+  await page.locator(".settings-box .skins-grid .set-btn").nth(1).waitFor({ timeout: 8000 });
   const dockOpts = await page.locator('.seg[data-setting="dock"] .seg-opt').count();
   check("Settings offers the chat panel position", dockOpts === 2, `options=${dockOpts}`);
-  await page.locator(".settings-box .skins-grid button:not([disabled])").last().click();
+  await page.locator(".settings-box .skins-grid .set-btn:not([disabled])").last().click();
   await page.locator(".skin-preview iframe").waitFor({ timeout: 8000 });
   check(
     "picking a skin in Settings opens one review and closes Settings",
@@ -250,8 +251,8 @@ try {
   // "Use original" pressed inside the review hands the reload to the shell that owns the review.
   await inner.locator(".rail-settings").click();
   await inner.locator(".settings-tab").nth(1).click();
-  await inner.locator(".settings-box .skins-grid button").first().waitFor({ timeout: 8000 });
-  await inner.locator(".settings-box .skins-grid button").first().click();
+  await inner.locator(".settings-box .skins-grid .set-btn").first().waitFor({ timeout: 8000 });
+  await inner.locator(".settings-box .skins-grid .set-btn").first().click();
   await page
     .waitForFunction(
       () => !document.querySelector(".skin-preview") && JSON.parse(localStorage.getItem("skin.active") || '""') === "baseline",
@@ -304,6 +305,10 @@ try {
     localStorage.setItem("skin.active", JSON.stringify(id));
     localStorage.removeItem("skin.synced");
   }, active);
+  // The second device will follow and reload: the GET /skins at the end of its boot says it has settled.
+  const booted2 = page2
+    .waitForResponse((r) => r.url().endsWith("/skins") && r.request().method() === "GET", { timeout: 30000 })
+    .catch(() => null);
   await page.reload({ waitUntil: "load" });
   let old = null;
   for (let i = 0; i < 40 && !(old && old.id === active); i++) {
@@ -320,6 +325,134 @@ try {
     .waitForFunction((id) => JSON.parse(localStorage.getItem("skin.active") || '""') === id, active, { timeout: 12000 })
     .catch(() => {});
   check("…and the other device follows it", (await active2()) === active, `active=${await active2()}`);
+
+  // ---- deleting a skin (issue #95): asked for in the kernel's dialog, never the one in use, gone everywhere ----
+  const known = (p) => p.evaluate(() => JSON.parse(localStorage.getItem("skin.versions") || "[]").map((v) => v.id)).catch(() => []);
+  const served2 = async () => (await fetch(`http://localhost:${ORCH_PORT}/skins`)).json();
+  const sourceStatus = async (id) => (await fetch(`http://localhost:${ORCH_PORT}/presentations/${id}/skin.js`)).status;
+  // The skin that is deleted is the NEWEST build, and an older one stays that the second device never decided
+  // on: were the deleted offer simply dropped, that older build would become "the newest" and be offered there.
+  const GONE = skinB,
+    KEPT = skinA;
+  // The second device has to be past its boot: from here on, only the event can tell it about a deletion. A
+  // mark on its page shows afterwards that it did not load again in between.
+  await booted2;
+  await page2.waitForTimeout(400);
+  await page2.evaluate(() => (window.__stayed = true));
+  const knewIt2 = (await known(page2)).includes(GONE); // it was open when that skin was built
+  const offer2 = (id) => page2.locator(`#may-thread .turn.skin-offer${id ? `[data-skin="${id}"]` : ""}`);
+  const offered2 = (await offer2(GONE).count()) === 1; // its boot offered the newest build, undecided there
+  // Its load may have raised the pairing question on the first device again: answer no, it would cover the page.
+  if (
+    await page
+      .getByText("Show the pairing code?")
+      .waitFor({ timeout: 1500 })
+      .then(
+        () => true,
+        () => false,
+      )
+  )
+    await page.getByRole("button", { name: "Cancel" }).click();
+  await page.locator(".rail-settings").click();
+  await page.locator(".settings-tab").nth(1).click();
+  const row = (id) => page.locator(`.settings-box .skins-grid .set-row[data-skin="${id}"]`);
+  await row(GONE).waitFor({ timeout: 8000 });
+  const delButtons = async (id) => row(id).locator(".skin-del").count();
+  check(
+    "the skin in use and the original have no delete button; a skin not in use has one",
+    (await delButtons(active)) === 0 && (await delButtons("baseline")) === 0 && (await delButtons(GONE)) === 1,
+    `in use=${await delButtons(active)} original=${await delButtons("baseline")} other=${await delButtons(GONE)}`,
+  );
+  await row(GONE).locator(".skin-del").click();
+  await page.getByRole("button", { name: "Confirm" }).waitFor({ timeout: 6000 });
+  check("deleting a skin raises the kernel confirm (sign) dialog", true);
+  await page.getByRole("button", { name: "Cancel" }).last().click();
+  await page.waitForTimeout(500);
+  check(
+    "cancelling deletes nothing",
+    (await row(GONE).count()) === 1 && (await served2()).stored.includes(GONE) && (await sourceStatus(GONE)) === 200,
+  );
+  await row(GONE).locator(".skin-del").click();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await row(GONE)
+    .waitFor({ state: "detached", timeout: 8000 })
+    .catch(() => {});
+  const afterDel = await served2();
+  check(
+    "a confirmed delete takes the skin out of the list, the offers and the orchestrator's store",
+    (await row(GONE).count()) === 0 &&
+      !afterDel.stored.includes(GONE) &&
+      !afterDel.pending.some((p) => p.id === GONE) &&
+      (await sourceStatus(GONE)) === 404 &&
+      !(await known(page)).includes(GONE),
+    `rows=${await row(GONE).count()} stored=${JSON.stringify(afterDel.stored)} source=${await sourceStatus(GONE)}`,
+  );
+  check(
+    "the other skins stay: in the list and in the store",
+    (await row(KEPT).count()) === 1 &&
+      (await row(active).count()) === 1 &&
+      afterDel.stored.includes(KEPT) &&
+      afterDel.stored.includes(active),
+  );
+  const refused = await (
+    await fetch(`http://localhost:${ORCH_PORT}/skin/delete`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: KEPT, signature: "" }),
+    })
+  ).json();
+  check("a delete with no signature is refused by the orchestrator", refused.ok === false && (await sourceStatus(KEPT)) === 200);
+  await page2
+    .waitForFunction((id) => !JSON.parse(localStorage.getItem("skin.versions") || "[]").some((v) => v.id === id), GONE, { timeout: 8000 })
+    .catch(() => {});
+  const stayed2 = await page2.evaluate(() => window.__stayed === true).catch(() => false);
+  check(
+    "the second device, left open, forgets the deleted skin on the event (no reload)",
+    knewIt2 && stayed2 && !(await known(page2)).includes(GONE),
+    `knew=${knewIt2} stayed=${stayed2}`,
+  );
+  check(
+    "…and its card offering that skin is taken away",
+    offered2 && (await offer2(GONE).count()) === 0,
+    `offered before=${offered2} cards now=${await offer2(GONE).count()}`,
+  );
+  // A device that was away when the skin was deleted: its own list still names it. Its Settings do not, and its
+  // boot does not take the build before the deleted one for a new skin.
+  await page2.evaluate((id) => {
+    const list = JSON.parse(localStorage.getItem("skin.versions") || "[]");
+    list.push({ id, label: "cool", url: "gone", status: "proposed", origin: "master" });
+    localStorage.setItem("skin.versions", JSON.stringify(list));
+  }, GONE);
+  const rebooted2 = page2
+    .waitForResponse((r) => r.url().endsWith("/skins") && r.request().method() === "GET", { timeout: 30000 })
+    .catch(() => null);
+  await page2.reload({ waitUntil: "load" });
+  await page2.locator("#stage.home .hero .greet").waitFor({ timeout: 15000 });
+  await rebooted2; // the boot's own question about skins: offers are made right after its answer
+  await page2.waitForTimeout(600);
+  const served3 = await served2();
+  check(
+    "the orchestrator still names the deleted skin as the last build, and no longer offers it",
+    served3.latest === GONE && !served3.pending.some((p) => p.id === GONE) && served3.pending[0]?.id === KEPT,
+    `latest=${served3.latest} pending=${JSON.stringify(served3.pending.map((p) => p.id))}`,
+  );
+  check(
+    "a device that was away is not offered the build before the deleted one as a new skin",
+    (await offer2().count()) === 0,
+    `cards=${await offer2().count()} for=${await offer2()
+      .first()
+      .getAttribute("data-skin", { timeout: 500 })
+      .catch(() => "-")}`,
+  );
+  await page2.locator("#settings-btn").click();
+  await page2.locator(".settings-tab").nth(1).click();
+  const row2 = (id) => page2.locator(`.settings-box .skins-grid .set-row[data-skin="${id}"]`);
+  await row2(KEPT).waitFor({ timeout: 8000 });
+  check(
+    "…and does not list the deleted skin, though its own storage still names it; the others are listed",
+    (await known(page2)).includes(GONE) && (await row2(GONE).count()) === 0 && (await row2(active).count()) === 1,
+    `kept in its own storage=${(await known(page2)).includes(GONE)} rows=${await row2(GONE).count()}`,
+  );
   clearInterval(watchConfirm);
   await ctx2.close();
   check("no page errors", logs.filter((l) => l.startsWith("pageerror")).length === 0, logs.slice(-3).join(" | "));

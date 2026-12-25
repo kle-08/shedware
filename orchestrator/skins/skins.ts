@@ -1,9 +1,9 @@
-// Skins (the regenerable look of the shell): building one on request, offering it for the owner to apply, repairing one the owner reports broken, and remembering which is active.
+// Skins (the regenerable look of the shell): building one on request, offering it for the owner to apply, repairing one the owner reports broken, remembering which is active, and deleting one the owner no longer wants.
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3).
 import type { CoreDeps } from "../types/os.ts";
 import { writeJsonAtomic } from "../lib/json-file.ts";
 import { log } from "../lib/log.ts";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { shortTitle } from "../build/builder.mjs";
 import { paths } from "../config/paths.ts";
@@ -63,6 +63,24 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
       return null;
     }
   };
+  /**
+   * Whether this skin is the one in use (the applied one, or the one last reported while nothing is signed
+   * for), for a deletion: true too when the stored choice is there but cannot be read, so that a skin is never
+   * deleted on a guess.
+   */
+  const mayBeInUse = (id: string): boolean => {
+    let text;
+    try {
+      text = readFileSync(ACTIVE_SKIN, "utf8");
+    } catch (e: any) {
+      return !(e && e.code === "ENOENT"); // no file: nothing is in use
+    }
+    try {
+      return JSON.parse(text)?.id === id;
+    } catch {
+      return true;
+    }
+  };
   /** The id of the skin in use, or null for the built-in one (or when nothing is known). */
   const readActiveSkin = () => {
     const v = readStored()?.id;
@@ -74,6 +92,18 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     return v && v.signed === true && typeof v.id === "string" && typeof v.ts === "string" ? { id: v.id, ts: v.ts } : null;
   };
   const skinExists = (id: string) => SKIN_ID.test(id) && isPlainFile(paths.registry("presentations", id, "skin.js"));
+  /**
+   * The ids of the skins whose source is stored. Each device shows only these in its list of skins, so a skin
+   * deleted while a device was away leaves that device's list too.
+   * @returns null when the folder could not be read, which says nothing about what is stored
+   */
+  const storedSkins = (): string[] | null => {
+    try {
+      return readdirSync(paths.registry("presentations")).filter(skinExists);
+    } catch (e: any) {
+      return e && e.code === "ENOENT" ? [] : null;
+    }
+  };
   /**
    * Make a skin (or "baseline", the built-in one) the applied one for every device.
    * @param body {id, signature}: the signature of a paired device over "apply-skin:<id>"
@@ -93,6 +123,41 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     logActivity("build", tx(id === "baseline" ? "skin.applied.baseline.log" : "skin.applied.log", { id }));
     broadcast({ type: "skin-applied", id, ts });
     return { ok: true, id, ts };
+  };
+
+  /**
+   * Delete a stored skin, for every device: its source and its place among the offers. The skin in use stays:
+   * the applied one, and the one last reported while nothing is signed for (a redesign builds on it). Its
+   * offer is marked, not removed: the last build stays the last build, so no device takes the one before it
+   * for a new skin and offers it again.
+   * @param body {id, signature}: the signature of a paired device over "delete-skin:<id>"
+   */
+  const handleSkinDelete = (body: any) => {
+    const id = String((body && body.id) || "");
+    if (!isPaired()) return { ok: false, error: "no paired device" };
+    if (!SKIN_ID.test(id)) return { ok: false, error: "no such skin" };
+    if (mayBeInUse(id)) return { ok: false, error: tx("skin.delete.inuse") };
+    if (!verifyDevice(`delete-skin:${id}`, body?.signature)) return { ok: false, error: "bad device signature" };
+    const label = pendingSkins.findLast((p: any) => p && p.id === id)?.label;
+    try {
+      // The folder itself, never what a link in its place points at: rmSync removes a link, it does not follow it.
+      rmSync(paths.registry("presentations", id), { recursive: true, force: true });
+    } catch (e: any) {
+      log.warn("skins/skins", "the skin could not be deleted", e);
+      return { ok: false, error: String((e && e.message) || e).slice(0, 160) };
+    }
+    const offers = pendingSkins.filter((p: any) => p && p.id === id && !p.deleted);
+    if (offers.length) {
+      for (const p of offers) p.deleted = true;
+      try {
+        writeJsonAtomic(PENDING_SKINS, pendingSkins);
+      } catch (e) {
+        log.warn("skins/skins", "the skin offers could not be stored", e);
+      }
+    }
+    logActivity("delete", tx("skin.deleted.log", { name: label || id }));
+    broadcast({ type: "skin-deleted", id });
+    return { ok: true, id };
   };
 
   // S5 Phase 3b: build a new SKIN (the regenerable look). Unlike apps, the result is NOT
@@ -176,5 +241,5 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     runRepairFlow(body.id);
     return { ok: true, status: "queued" };
   };
-  return { pendingSkins, readActiveSkin, appliedSkin, applySkin, startRedesign, startRepair };
+  return { pendingSkins, readActiveSkin, appliedSkin, storedSkins, applySkin, handleSkinDelete, startRedesign, startRepair };
 };

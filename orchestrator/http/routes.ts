@@ -101,7 +101,9 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   pendingSkins: ReturnType<typeof createSkins>["pendingSkins"];
   readActiveSkin: ReturnType<typeof createSkins>["readActiveSkin"];
   appliedSkin: ReturnType<typeof createSkins>["appliedSkin"];
+  storedSkins: ReturnType<typeof createSkins>["storedSkins"];
   applySkin: ReturnType<typeof createSkins>["applySkin"];
+  handleSkinDelete: ReturnType<typeof createSkins>["handleSkinDelete"];
   startRedesign: ReturnType<typeof createSkins>["startRedesign"];
   startRepair: ReturnType<typeof createSkins>["startRepair"];
   handleExportEntity: ReturnType<typeof createAppData>["handleExportEntity"];
@@ -270,7 +272,9 @@ export const createHttpServer = ({
   pendingSkins,
   readActiveSkin,
   appliedSkin,
+  storedSkins,
   applySkin,
+  handleSkinDelete,
   startRedesign,
   startRepair,
   handleExportEntity,
@@ -438,8 +442,21 @@ export const createHttpServer = ({
     "POST /skin/repair": async ({ body, send }) => send(200, startRepair(await body())),
     // Recently-built skin offers — the client fetches this on boot so a built skin is never
     // lost to a missed SSE event (restart / connection drop during the minutes-long build).
+    // `stored` is every skin whose source is still here: a device leaves the others out of its own list, so
+    // a skin deleted while it was away is gone there too (null: the folder could not be read, hide nothing).
+    // `latest` is the last skin built, deleted or not: only that one is ever offered as new.
     "GET /skins": async ({ send }) => {
-      return send(200, { ok: true, pending: pendingSkins.slice(-10).reverse(), active: readActiveSkin(), applied: appliedSkin() });
+      return send(200, {
+        ok: true,
+        pending: pendingSkins
+          .filter((p: any) => p && !p.deleted)
+          .slice(-10)
+          .reverse(),
+        latest: pendingSkins.at(-1)?.id ?? null,
+        active: readActiveSkin(),
+        applied: appliedSkin(),
+        stored: storedSkins(),
+      });
     },
     // Pending owner-approvals (apps/services built + awaiting the owner's device-signature). The approval
     // card was previously a one-shot live broadcast — if the owner reloaded or the build finished while
@@ -489,6 +506,8 @@ export const createHttpServer = ({
     // The owner applied a skin (or went back to the built-in one): device-signed, and from then on the skin
     // of every device (skins.ts applySkin).
     "POST /skin/apply": async ({ body, send }) => send(200, applySkin(await body())),
+    // The owner deleted a skin: device-signed, and never the skin in use (skins.ts handleSkinDelete).
+    "POST /skin/delete": async ({ body, send }) => send(200, handleSkinDelete(await body())),
     // Only a service the owner already approved can be started here, by id, with the envelope stored at
     // approval. (This route used to hand the request body — image, environment, mounts — straight to the
     // container launcher: AUDIT.md S3.)
