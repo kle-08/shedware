@@ -153,25 +153,33 @@ const dir = (name) => {
   mkdirSync(d, { recursive: true });
   return d;
 };
-const env = {
+/**
+ * The environment of one file of the fast set: a home, a key folder, a registry, a database and the rest, of
+ * its OWN. They used to be one set for all the files, which run four at a time: a file that wrote the vault,
+ * the keys or the local token while another read them failed the other, a different one in each run (issue
+ * #60: connector-tools-test, connector-check-test, app-import-test, picture-maker-test…), and a pull request
+ * that touched none of them was blocked by it.
+ * @param {string} name test file name without .mjs
+ */
+const fastEnv = (name) => ({
   ...process.env,
-  HOME: dir("home"),
-  PAI_KEY_DIR: dir("keys"),
-  PAI_REGISTRY_DIR: dir("registry"),
-  PAI_WORKSPACE_DIR: dir("workspace"),
-  PAI_WEB_APPS_DIR: dir("web/apps"),
-  PAI_TRASH_DIR: dir("trash"),
-  PAI_BLOB_DIR: dir("blobs"),
-  PAI_SCHED_DIR: dir("sched"),
-  PAI_DB: join(base, "test.db"),
+  HOME: dir(`${name}/home`),
+  PAI_KEY_DIR: dir(`${name}/keys`),
+  PAI_REGISTRY_DIR: dir(`${name}/registry`),
+  PAI_WORKSPACE_DIR: dir(`${name}/workspace`),
+  PAI_WEB_APPS_DIR: dir(`${name}/web/apps`),
+  PAI_TRASH_DIR: dir(`${name}/trash`),
+  PAI_BLOB_DIR: dir(`${name}/blobs`),
+  PAI_SCHED_DIR: dir(`${name}/sched`),
+  PAI_DB: join(dir(name), "test.db"),
   PAI_AUTH: "off", // tests call the API directly; access-test turns the check back on for itself
-};
+});
 
 /**
  * @param {string} name test file name without .mjs
  * @returns {Promise<{name:string, ok:boolean, ms:number, summary:string, output:string}>}
  */
-const runOne = (name, childEnv = env) =>
+const runOne = (name, childEnv = fastEnv(name)) =>
   new Promise((resolve) => {
     const t0 = Date.now();
     const p = spawn(process.execPath, [join(HERE, "tests", name + ".mjs")], {
