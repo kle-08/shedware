@@ -184,6 +184,74 @@ try {
   ok(!r.ok && r.stoppedBy === "hard" && r.ms < 12000, "a run stopped a second time fails the build", JSON.stringify(r).slice(0, 200));
   if (r.resume) rmSync(dirname(r.resume.file), { recursive: true, force: true });
   rmSync(dir, { recursive: true, force: true });
+
+  // ── a continued session (a change soon after a build) that works and then ends without finishing ──
+  limits(60000, 60000);
+  dir = worktree("fail-late");
+  const transcript = join(mkdtempSync(join(tmpdir(), "pai-agent-limits-s-")), "session.jsonl");
+  writeFileSync(transcript, JSON.stringify({ turn: "the build before" }) + "\n");
+  const change = {
+    ...spec,
+    isModify: true,
+    changeText: "add a second village",
+    brief: "add a second village",
+    resume: { id: "0f0f0f0f-aaaa-bbbb-cccc-000000000009", file: transcript, version: "0.1.0" },
+  };
+  logged.length = 0;
+  r = await attempt(() => agentBuilder(change, dir, REPO, () => {}, undefined));
+  ok(
+    r.ok && has(dir, "half.txt") && has(dir, "done.txt"),
+    "a continued session that ends without finishing is followed by a new agent, on the same files",
+    JSON.stringify(r).slice(0, 200),
+  );
+  ok(
+    logged.some((l) => /the build agent ended without finishing after \d+ s — .*error_max_turns/.test(l)),
+    "why the run ended is in the log",
+    logged.join(" | ").slice(0, 300),
+  );
+  ok(
+    logged.some((l) =>
+      /limits: the continued session did not finish \(\d+ s, \d+ steps\) — .*turn limit.*a new agent takes over its work/.test(l),
+    ),
+    "…and that a new agent takes over its work",
+    logged.join(" | ").slice(0, 300),
+  );
+  const fresh = has(dir, "fresh.txt") ? readFileSync(join(dir, "fresh.txt"), "utf8") : "";
+  ok(
+    /YOU ARE TAKING OVER/.test(fresh) &&
+      /Do not start over/.test(fresh) &&
+      /turn limit was reached/.test(fresh) &&
+      /add a second village/.test(fresh),
+    "the new agent is told it takes over: the request, that work is already there, and why the other run ended",
+    fresh.slice(-300),
+  );
+  rmSync(dir, { recursive: true, force: true });
+
+  // A continuation that cannot even start (its transcript is gone): a new agent builds the normal way.
+  dir = worktree("bad-resume");
+  logged.length = 0;
+  r = await attempt(() =>
+    agentBuilder(
+      { ...change, resume: { ...change.resume, file: join(tmpdir(), "no-such-transcript.jsonl") } },
+      dir,
+      REPO,
+      () => {},
+      undefined,
+    ),
+  );
+  const plain = has(dir, "fresh.txt") ? readFileSync(join(dir, "fresh.txt"), "utf8") : "";
+  ok(
+    r.ok && plain.length > 0 && !/TAKING OVER/.test(plain),
+    "a continuation that could not start is followed by a normal build: nothing to take over",
+    plain.slice(-120),
+  );
+  ok(
+    logged.some((l) => /the continued session did not finish .* a new agent starts/.test(l)),
+    "…and the log says which of the two it was",
+    logged.join(" | ").slice(0, 300),
+  );
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(dirname(transcript), { recursive: true, force: true });
 } catch (e) {
   ok(
     false,
