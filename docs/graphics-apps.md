@@ -107,7 +107,9 @@ an `ImageBitmap` (turned over and with colour not multiplied by alpha, which is 
 scaled down when the app says how wide it draws it, never up), and the bitmap is transferred to the worker.
 What a run can ask of the shell is bounded: the worker sends four requests at a time and holds the rest, so
 none is dropped; the page lets eight be out at once and 256 in a run; the shell reads one at a time and hands
-over at most 512 MB of decoded pixels in a run (`js/graphics/pictures.js`). A picture that
+over at most 512 MB of decoded pixels in a run (`js/graphics/pictures.js`). A picture that is not read within
+15 seconds is given up, and after one that could not be read at all the next are answered "none" at once for
+30 seconds, so an app with forty pictures does not wait forty times for an orchestrator that is not there. A picture that
 is not there is `null`: in the build's check and in the agent's own run every picture is, since they are made
 afterwards, so an app is told to draw a stand-in and work either way. With pictures, the tier is also the
 one for a 2D game: flat boards under an orthographic camera, which fill a window of any shape. The master

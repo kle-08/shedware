@@ -40,3 +40,12 @@ export const pictureFit = (own, asked, left) => {
   const bytes = width * height * 4;
   return bytes <= left ? { width, height, bytes } : null;
 };
+
+/** A picture that has not been read after this long is given up: the app is told there is none. */
+export const PICTURE_READ_MS = 15000;
+/**
+ * After a picture could not be read at all (no answer in time, no connection), the next ones are not tried for
+ * this long: they are answered "none" at once. Pictures are read one at a time, so without this a game of
+ * forty pictures waited forty times for a connection that was down before it learned it had no pictures.
+ */
+export const PICTURE_DOWN_MS = 30000;

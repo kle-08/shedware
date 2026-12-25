@@ -51,10 +51,16 @@ const png = (w, h, left, right) => {
 
 const dir = mkdtempSync(join(tmpdir(), "pai-gfx-pictures-"));
 writeFileSync(join(dir, "sheet.png"), png(64, 32, [220, 40, 40], [40, 90, 220]));
-const run = (withPictures) => {
+const run = (withPictures, seconds = "4") => {
   const out = spawnSync(
     process.execPath,
-    [HERE + "graphics-render.mjs", HERE + "fixtures/graphics/pictures", "4", "-", ...(withPictures ? [dir] : [])],
+    [
+      HERE + "graphics-render.mjs",
+      HERE + "fixtures/graphics/pictures",
+      seconds,
+      "-",
+      ...(withPictures === "hang" ? ["hang"] : withPictures ? [dir] : []),
+    ],
     {
       encoding: "utf8",
       timeout: 120000,
@@ -102,6 +108,24 @@ try {
     JSON.stringify(none).slice(0, 300),
   );
   ok(/sheet: null/.test(nlogs) && !none.blank, "…is told each one is missing, and draws its stand-in", nlogs);
+
+  // The orchestrator cannot be reached and the connection fails slowly: a request for a picture is never
+  // answered. Pictures are read one at a time, so every one in the line used to wait its turn for a failure;
+  // the app asks for 84 here. It must learn within one picture's time that it has none.
+  const t0 = Date.now();
+  const down = run("hang", "30");
+  const took = Math.round((Date.now() - t0) / 1000);
+  const dlogs = (down.logs || []).join(" | ");
+  ok(
+    down.ran && down.launched && /sheet: null/.test(dlogs) && /80 asked at once: 0 arrived/.test(dlogs),
+    "when no picture can be read, the app is told so for every one and still starts",
+    JSON.stringify(down).slice(0, 300),
+  );
+  ok(
+    down.waited <= 32 && took < 60,
+    "…after the time one picture may take, not that time for each",
+    `waited ${down.waited}s, ${took}s in all`,
+  );
 
   // The message a graphics frame sends to ask for a picture.
   const m = { capabilities: { storage: "own" } };

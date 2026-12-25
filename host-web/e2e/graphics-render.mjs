@@ -12,10 +12,11 @@
 // the time this check waits. The report says which one drew (`renderer`, `gpu`).
 //
 //   node host-web/e2e/graphics-render.mjs <folder holding the app's app.mjs> [seconds] [file to save a picture in]
-//                                         [folder of the app's pictures: <name>.png]
+//                                         [folder of the app's pictures: <name>.png | "hang"]
 //
 // With a folder of pictures the app is given them when it asks (env.picture); without one every picture it
-// asks for is missing, as in the build's check, where they are not made yet.
+// asks for is missing, as in the build's check, where they are not made yet. With "hang" a request for a
+// picture is never answered, as when the orchestrator cannot be reached.
 //
 // It serves the shell's own files with the shell's own policy (serve.mjs) and launches the app with the
 // shell's own launcher (js/graphics/launch.js), so what runs here is what the owner's window will run. It
@@ -33,7 +34,8 @@ const HOST_WEB = fileURLToPath(new URL("..", import.meta.url));
 const from = process.argv[2] ? resolve(process.argv[2]) : "";
 const seconds = Math.min(30, Math.max(2, Number(process.argv[3]) || 5));
 const picture = process.argv[4] && process.argv[4] !== "-" ? resolve(process.argv[4]) : "";
-const pictures = process.argv[5] ? resolve(process.argv[5]) : "";
+const hang = process.argv[5] === "hang";
+const pictures = process.argv[5] && !hang ? resolve(process.argv[5]) : "";
 const GRACE_SECONDS = 12;
 // EGL straight on the card: the one way found that works from a process with no display (a service).
 // "--use-angle=gl" drew in software there. Measured on Linux with an Intel card only.
@@ -112,6 +114,7 @@ try {
       body: '<!doctype html><meta charset="utf-8"><style>iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style><body style="margin:0;background:#000"><div id="mount" style="position:fixed;inset:0"></div></body>',
     }),
   );
+  if (hang) await page.route(`${origin}/apps/${ID}/pictures/**`, () => {}); // never answered
   await page.goto(`${origin}/render-check`, { waitUntil: "load" });
   await page.evaluate(async (id) => {
     window.__r = { launched: false, errors: [], logs: [], fps: [], tool: "" };

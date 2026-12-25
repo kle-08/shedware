@@ -11,7 +11,7 @@ import { writeKv } from "../store.js";
 import { getLang } from "../lang.js";
 import { graphicsRefusal } from "../bridge-guard.js";
 import { GRAPHICS_ENTRY, LIB_PREFIX, OS_PREFIX, THREE_VERSION, collectModules, libraryOf } from "./modules.js";
-import { PICTURE_ASKS_MAX, PICTURE_BYTES_BUDGET, pictureFit, pngSize } from "./pictures.js";
+import { PICTURE_ASKS_MAX, PICTURE_BYTES_BUDGET, PICTURE_DOWN_MS, PICTURE_READ_MS, pictureFit, pngSize } from "./pictures.js";
 
 const HERE = new URL(".", import.meta.url);
 const VENDOR = new URL("../../vendor/three/", import.meta.url);
@@ -61,12 +61,32 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
   let pictureAsks = 0;
   let pictureBytes = 0;
   let pictureTurn = Promise.resolve(); // one picture is read and decoded at a time
+  let picturesDownUntil = 0; // the orchestrator did not answer: until then, no picture is tried
+  /** `work`, or a rejection when it has not settled in the time one picture may take. */
+  const inTime = (work) =>
+    Promise.race([work, new Promise((_res, rej) => setTimeout(() => rej(new Error("the picture was not read in time")), PICTURE_READ_MS))]);
   const readPicture = async (m) => {
     if (++pictureAsks > PICTURE_ASKS_MAX || !handlers.onPictureUrl) return null;
-    const r = await handlers.onPictureUrl(manifest, m.name);
-    const res = r && r.url ? await fetch(r.url) : null;
-    if (!res || !res.ok || !/^image\/png\b/.test(res.headers.get("content-type") || "")) return null;
-    const blob = await res.blob();
+    if (Date.now() < picturesDownUntil) return null;
+    let blob;
+    try {
+      // The address, then the file: together within the time one picture may take. The call for the address
+      // has a limit of minutes of its own and the fetch had none, so a connection that was down held every
+      // picture in the line for as long as it took to fail.
+      blob = await inTime(
+        (async () => {
+          const r = await handlers.onPictureUrl(manifest, m.name);
+          if (!r || !r.url) return null; // answered: there is no such picture
+          const res = await fetch(r.url, { signal: AbortSignal.timeout(PICTURE_READ_MS) });
+          if (!res.ok || !/^image\/png\b/.test(res.headers.get("content-type") || "")) return null;
+          return res.blob();
+        })(),
+      );
+    } catch {
+      picturesDownUntil = Date.now() + PICTURE_DOWN_MS; // not answered: the next ones are not waited for
+      return null;
+    }
+    if (!blob) return null;
     const fit = pictureFit(pngSize(await blob.slice(0, 24).arrayBuffer()), m.width || 0, PICTURE_BYTES_BUDGET - pictureBytes);
     if (!fit) {
       if (!refusedKinds.has("picture budget")) {
