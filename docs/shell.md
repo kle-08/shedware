@@ -359,7 +359,13 @@ button fades when left alone for four seconds and returns under the pointer, a p
 hold on a device only brings up the browser's question about the microphone; the next one hears.
 
 `onSay` in `js/chat.js` uploads the files, posts the message to `/say`, and passes
-each result to `handleResult`. Cards in the thread:
+each result to `handleResult`. A turn is one request held open until the assistant has answered, and a
+phone cuts a held request the moment the browser leaves the screen. So each turn carries an id (`rid`); the
+orchestrator keeps what the turn answered under it for ten minutes, in memory (`http/say-results.ts`); and a
+shell whose request was cut asks `POST /say/result` for it, every second or two while the page is on screen,
+for up to ten minutes, instead of reporting that the assistant could not be reached. The message is never
+sent a second time. Only when the orchestrator does not know the turn (the message never arrived, or the
+orchestrator was restarted since) is the failure shown. Cards in the thread:
 
 - *Build* (`startBuildCard`): a live timer, the phases as `progress` events arrive, and a cancel button. When
   the build ends, a "ready" card that opens the app replaces it.
@@ -440,7 +446,7 @@ an open shell window, or opens the shell; for an app's notification it then open
 ## 8. How the shell is tested
 
 `host-web/e2e` holds browser scripts that use Playwright with the system's Chrome (`browser.mjs`).
-`node host-web/e2e/run-all.mjs` (or `make shell-test`) runs the 39 scripts that assert, one at a time, each
+`node host-web/e2e/run-all.mjs` (or `make shell-test`) runs the 40 scripts that assert, one at a time, each
 with a three-minute limit. The other files in the folder are screenshot tools and probes. Each script starts
 its own orchestrator and web server. `iso.mjs` gives that orchestrator a temporary folder for its data, keys
 and web files, turns services off, sets the language to English and turns the session check off
