@@ -69,6 +69,8 @@ is not `three` or a listed add-on stops the launch.
 - `env.storage.get(key)` and `env.storage.set(key, text)`: the app's own storage, when its manifest has
   `storage = "own"`. A key is at most 1024 characters, a value 64 KB.
 - `env.sound.play(notes)`, `env.sound.volume(v)`, `env.sound.stop()`: see "Sound".
+- `await env.picture(name, { width })`: one of the app's own pictures as an `ImageBitmap`, or `null`: see
+  "Pictures".
 
 The add-ons are post-processing (a composer, bloom, contact shadows with `GTAOPass`, edge smoothing with
 `FXAAPass`, the output pass), `RoomEnvironment` (a lit room for metal and glass to reflect), noise, geometry
@@ -96,6 +98,18 @@ to 55 frames a second (`host-web/e2e/graphics-physics-test.mjs`).
 Besides three.js and the listed add-ons, an app may import `shedware/orbit`: camera controls that do what
 three.js's `OrbitControls` does, from the pointer and wheel events a worker gets (`OrbitControls` itself
 expects a page element). It runs in the worker as part of the app.
+
+**Pictures.** A graphics app can draw with pictures the OS makes for it: the build agent lists them in
+`pictures.json` and the image model draws them after the build passes, as for a view app (`docs/graphics.md`).
+The worker can load nothing, so it asks: `env.picture(name)` posts `gfx-picture` to the frame's page, which
+relays it to the shell; the shell asks the orchestrator for that picture of that app, reads the PNG and makes
+an `ImageBitmap` (turned over and with colour not multiplied by alpha, which is what a WebGL texture needs;
+scaled when the app says how wide it draws it), and the bitmap is transferred to the worker. A picture that
+is not there is `null`: in the build's check and in the agent's own run every picture is, since they are made
+afterwards, so an app is told to draw a stand-in and work either way. With pictures, the tier is also the
+one for a 2D game: flat boards under an orthographic camera, which fill a window of any shape. The master
+chooses `"graphics"` for any real game, 2D or 3D; `"canvas"` (plain shapes, no pictures, one fixed shape)
+is left for small toys.
 
 **Sound.** A worker has no audio. The app describes notes (a wave or noise, a pitch or a glide between two, a
 length, a volume, a delay) and posts them to the frame's page, where `sound.js` plays them with WebAudio. The
@@ -217,7 +231,8 @@ Against an app of today, most worrying last:
 
 1. **The WebAssembly layer.** Only the frame's sandbox and policy remain, and the worker's lack of a page.
 2. **The mechanical proof of capabilities.** There are almost none left to prove: the install cuts the
-   grants to storage, and the shell answers a fixed list of messages whatever the manifest says.
+   grants to storage, and the shell answers a fixed list of messages whatever the manifest says (the one
+   that gives the app something back is a picture of its own, by name).
 3. **Running on the server**: scheduled runs, the playtest in Node, the fuzz host. A graphics app is a window.
 4. **Holding a pause.** Pausing works by holding back the frames the app asks for; an app that reaches for
    the browser's own function is not held. That is load on the machine, not a way out.
@@ -233,6 +248,10 @@ unpleasant, try to exploit the browser. It holds no data to send.
   build agent made drew a menu, a timer and a score this way). A way for the OS to draw an overlay the app
   describes, with real text and inputs, would need a new kind of message out of the frame; not built.
 - **Sound from a file, and music longer than a few notes.** Only what oscillators and noise can make.
+- **Models and pictures the app brings.** Only pictures the OS draws for the app, by name. No 3D model
+  files, no picture from the owner's files.
+- **A check of the app with its pictures.** The build runs the app before the pictures are made; nothing
+  looks at it afterwards with them in place.
 - **A check that the app is right.** The build sees that it starts and draws. Nothing plays it.
 - **Importing one from a folder** (`docs/import-app.md`): an import accepts a JavaScript view app only.
 - **A phone.** Nothing here was run on one.
@@ -242,6 +261,8 @@ unpleasant, try to exploit the browser. It holds no data to send.
 - `host-web/e2e/graphics-app-test.mjs` (needs Chrome): the fixture app in the real shell. It draws, takes a
   press and a resize, keeps its storage across a restart, is paused and resumed, tries eight ways out against
   a listener that is first shown to record a connection, sends three messages it may not, and hangs.
+- `host-web/e2e/graphics-picture-test.mjs` (needs Chrome): an app draws with a picture of its own, the right
+  way up, scaled when asked; without pictures it still starts; which requests for a picture are refused.
 - `host-web/e2e/graphics-pure-test.mjs`: the import list, that `vendor/three` holds exactly what it allows,
   the message list, which window draws.
 - `orchestrator/tests/graphics-tier-test.mjs`: the capability rule and the installed manifest.

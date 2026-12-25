@@ -24,7 +24,7 @@ const ERRORS_PER_SEC = 2;
 /** Sound requests are handled here and never reach the shell; this many a second, the rest are dropped. */
 const SOUNDS_PER_SEC = 30;
 /** What a worker may tell the shell. Anything else stays here. */
-const RELAYED = new Set(["launched", "launch-error", "app-error", "log", "storage-write", "gfx-stats"]);
+const RELAYED = new Set(["launched", "launch-error", "app-error", "log", "storage-write", "gfx-stats", "gfx-picture"]);
 
 const POINTER = [
   "clientX",
@@ -220,6 +220,11 @@ export const start = async (d, post) => {
     if (m.type === "gfx-pause" || m.type === "gfx-resume") {
       held = m.type === "gfx-pause";
       sync();
+    }
+    // The shell's answer to a picture the app asked for: the bitmap (or none) goes on to the worker.
+    if (m.type === "gfx-picture-result" && !ended) {
+      const bitmap = typeof ImageBitmap !== "undefined" && m.bitmap instanceof ImageBitmap ? m.bitmap : null;
+      worker.postMessage({ type: "picture", id: m.id, bitmap }, bitmap ? [bitmap] : []);
     }
   };
 };

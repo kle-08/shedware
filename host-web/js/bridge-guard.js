@@ -65,13 +65,34 @@ const RULES = {
   "pointer-down": {}, // a press somewhere in the frame: the shell brings the window forward, nothing else
   "open-app": { ok: (m) => str(m.item, 2000) }, // a tile asks for its own app's window: no capability, the shell checks the tap
   "gfx-stats": { ok: (m) => Number.isFinite(m.fps) && m.fps >= 0 && m.fps <= 1000 }, // a graphics app's frame rate, from its frame's page
+  // A graphics app asks for one of ITS OWN pictures (the ones the OS made for it) by name, as a bitmap to draw
+  // with. The name is a picture name and nothing else; the width, when given, is a size to scale it to.
+  "gfx-picture": {
+    ok: (m) =>
+      typeof m.name === "string" &&
+      /^[a-z0-9][a-z0-9-]{0,39}$/.test(m.name) &&
+      Number.isInteger(m.id) &&
+      (m.width === undefined || (Number.isFinite(m.width) && m.width >= 0 && m.width <= 4096)),
+  },
 };
 
 /**
  * The only messages the frame of a graphics app may send (js/graphics/). Such an app runs its own JavaScript,
  * so its frame is given no view, no data, no network and no file message at all, whatever its manifest says.
+ * The one thing it may ask for is a picture of its own (`gfx-picture`): made by the OS for this app, named by
+ * the app, never an address.
  */
-const GRAPHICS_TYPES = new Set(["ready", "launched", "launch-error", "app-error", "log", "storage-write", "pointer-down", "gfx-stats"]);
+const GRAPHICS_TYPES = new Set([
+  "ready",
+  "launched",
+  "launch-error",
+  "app-error",
+  "log",
+  "storage-write",
+  "pointer-down",
+  "gfx-stats",
+  "gfx-picture",
+]);
 
 /**
  * @param {{capabilities?: Object}} manifest the manifest the SHELL loaded for this frame

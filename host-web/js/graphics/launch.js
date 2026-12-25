@@ -4,7 +4,8 @@
 // connect-src 'none'), with the same boot script. What differs is what the boot script is given to import:
 // not the SDK that runs a WebAssembly component, but graphics/host.js, which runs the app's module in a worker
 // (graphics/worker.js). The shell reads every module the app needs and sends the texts; it answers a short,
-// fixed list of messages (bridge-guard.js graphicsRefusal) and none that reads the owner's data.
+// fixed list of messages (bridge-guard.js graphicsRefusal) and none that reads the owner's data. The one thing
+// it gives the app on request is a picture of the app's own, as a bitmap.
 import { fetched, frameDoc, launchApp, newAppFrame, syncedStorage } from "../sandbox.js";
 import { writeKv } from "../store.js";
 import { getLang } from "../lang.js";
@@ -15,6 +16,8 @@ const HERE = new URL(".", import.meta.url);
 const VENDOR = new URL("../../vendor/three/", import.meta.url);
 const LIBS = new URL("../../vendor/", import.meta.url);
 const textOf = async (url) => (await fetched(url)).text();
+/** The most pictures one run of an app is read for (the worker counts the same; this is the shell's own count). */
+const PICTURE_ASKS_MAX = 512;
 
 /** @param {{tier?: string}} [manifest] */
 export const isGraphicsApp = (manifest) => manifest?.tier === "graphics";
@@ -22,7 +25,7 @@ export const isGraphicsApp = (manifest) => manifest?.tier === "graphics";
 /**
  * @param {Object} manifest app manifest { id, tier: "graphics", capabilities }
  * @param {string|URL} baseUrl directory URL of the app bundle (ends with /)
- * @param {Object} handlers { mount, onLaunched, onError, onLog, onPointerDown, onStats, loadStorage, writeStorage }
+ * @param {Object} handlers { mount, onLaunched, onError, onLog, onPointerDown, onStats, loadStorage, writeStorage, onPictureUrl }
  * @param {string} [bust] cache-bust key (the app's version)
  * @returns {Promise<{sendEvent:Function, refreshData:Function, setTheme:Function, pause:Function, resume:Function, destroy:Function}>}
  * @throws {Error} when the app imports something a graphics app may not, or a file cannot be read
@@ -49,9 +52,36 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
   const iframe = newAppFrame(frameDoc(), true);
   (handlers.mount || document.body).append(iframe);
   const target = () => iframe.contentWindow;
-  const send = (m) => {
+  const send = (m, transfer = []) => {
     const win = target();
-    if (win) win.postMessage(m, "*");
+    if (win) win.postMessage(m, "*", transfer);
+  };
+  // A picture the app asked for by name: one of its own, made by the OS (docs/graphics.md). The shell reads it
+  // (the frame can load nothing) and hands the app a bitmap, scaled when the app said how wide it draws it.
+  // No picture by that name, or no way to read it here: the app is told there is none.
+  let pictureAsks = 0;
+  const givePicture = async (m) => {
+    let bitmap = null;
+    try {
+      if (++pictureAsks <= PICTURE_ASKS_MAX && handlers.onPictureUrl) {
+        const r = await handlers.onPictureUrl(manifest, m.name);
+        const res = r && r.url ? await fetch(r.url) : null;
+        if (res && res.ok && /^image\/png\b/.test(res.headers.get("content-type") || "")) {
+          const blob = await res.blob();
+          // Made for a WebGL texture: turned over, because WebGL counts rows from the bottom and cannot turn a
+          // bitmap itself (three.js's flipY does nothing for one), and with colour not multiplied by alpha, so
+          // a transparent edge does not come out dark.
+          bitmap = await createImageBitmap(blob, {
+            imageOrientation: "flipY",
+            premultiplyAlpha: "none",
+            ...(m.width ? { resizeWidth: Math.max(8, Math.min(4096, m.width)), resizeQuality: "high" } : {}),
+          });
+        }
+      }
+    } catch {
+      bitmap = null; // unreadable: the same as not there
+    }
+    send({ type: "gfx-picture-result", id: m.id, bitmap }, bitmap ? [bitmap] : []);
   };
   const refusedKinds = new Set();
   // Whether the shell wants this app to wait. Kept here because the shell may say so before the frame can
@@ -94,6 +124,9 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
         break;
       case "gfx-stats":
         handlers.onStats && handlers.onStats({ fps: m.fps });
+        break;
+      case "gfx-picture":
+        givePicture(m);
         break;
     }
   };

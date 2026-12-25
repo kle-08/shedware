@@ -440,7 +440,7 @@ an open shell window, or opens the shell; for an app's notification it then open
 ## 8. How the shell is tested
 
 `host-web/e2e` holds browser scripts that use Playwright with the system's Chrome (`browser.mjs`).
-`node host-web/e2e/run-all.mjs` (or `make shell-test`) runs the 39 scripts that assert, one at a time, each
+`node host-web/e2e/run-all.mjs` (or `make shell-test`) runs the 40 scripts that assert, one at a time, each
 with a three-minute limit. The other files in the folder are screenshot tools and probes. Each script starts
 its own orchestrator and web server. `iso.mjs` gives that orchestrator a temporary folder for its data, keys
 and web files, turns services off, sets the language to English and turns the session check off

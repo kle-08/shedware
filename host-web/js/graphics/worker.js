@@ -18,6 +18,10 @@
   const WRITES_A_SECOND = 8;
   /** The most keys that may wait to be sent. */
   const WAITING_KEYS_MAX = 2000;
+  /** The most pictures one run of the app may ask for (an app has at most 64; asking again for one is allowed). */
+  const PICTURE_ASKS_MAX = 512;
+  /** A picture that has not come after this long resolves to null: the app draws its stand-in. */
+  const PICTURE_WAIT_MS = 30000;
 
   // An uncaught error is reported once, from here. Left as it is, the browser fires it again on the Worker
   // object in the page (graphics/host.js), and the same error was reported twice.
@@ -205,6 +209,23 @@
     return link;
   };
 
+  // --- pictures: the app's own, made by the OS, asked for by name ---------------------------------------------
+  // The worker cannot load anything. It asks the shell (through the page) for a picture by name and gets a
+  // bitmap, or null: no such picture, or the app runs where there are none (the build's check, the agent's own
+  // run, a picture not made yet). The app must draw something either way.
+  const pictureWaits = new Map(); // id → resolve
+  let pictureAsks = 0;
+  const askPicture = (name, opts) =>
+    new Promise((resolve) => {
+      const n = String(name);
+      if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(n) || pictureAsks >= PICTURE_ASKS_MAX) return resolve(null);
+      const id = ++pictureAsks;
+      const width = Math.max(0, Math.min(4096, Math.round(Number(opts && opts.width) || 0)));
+      pictureWaits.set(id, resolve);
+      setTimeout(() => pictureWaits.delete(id) && resolve(null), PICTURE_WAIT_MS);
+      tell({ type: "gfx-picture", id, name: n, ...(width ? { width } : {}) });
+    });
+
   const start = async (d) => {
     applySize(d.env);
     const canvas = likeElement(d.canvas, true);
@@ -230,6 +251,8 @@
         volume: (v) => tell({ type: "gfx-sound", op: "volume", value: Number(v) }),
         stop: () => tell({ type: "gfx-sound", op: "stop" }),
       },
+      // One of the app's own pictures (pictures.json), as an ImageBitmap, or null when there is none here.
+      picture: askPicture,
       on: (name, fn) => {
         if (!listeners[name]) throw new Error(`env.on: unknown event "${text(name, 40)}" (resize, pause, resume)`);
         if (typeof fn === "function") listeners[name].push(fn);
@@ -269,6 +292,13 @@
         },
         (err) => tell({ type: "launch-error", message: text((err && (err.stack || err.message)) || err, 4000) }),
       );
+      return;
+    }
+    if (d.type === "picture") {
+      const resolve = pictureWaits.get(d.id);
+      pictureWaits.delete(d.id);
+      if (resolve) resolve(d.bitmap || null);
+      else if (d.bitmap && d.bitmap.close) d.bitmap.close(); // nobody waits for it any more
       return;
     }
     if (d.type === "input") return deliver(String(d.name), d.init);

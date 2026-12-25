@@ -20,6 +20,9 @@ What the tiers can show today:
 - **Canvas tier** (Rust): rectangles, circles, lines, text and a "sprite" that is a grid of characters with
   a palette, typed by the agent. Thirty frames a second. Imports only canvas, storage and log: no shared
   data, no schedule, no notifications, and no buttons or lists.
+- **Graphics tier** (three.js in a worker, `docs/graphics-apps.md`): since 2026-12-24 it draws with the
+  pictures described on this page too (`env.picture(name)`), which makes it the tier for a 2D game with
+  drawn art. The canvas tier still shows no picture.
 
 ## The trial: can an image model draw usable sprites?
 
