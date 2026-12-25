@@ -50,6 +50,7 @@ const rich = {
       widgets: [{ id: "w-01AAAAAA", title: "Thời tiết", widget: "app:thoi-tiet", size: "wide" }],
     },
   ],
+  chatPlace: "a column on the right, 300 px wide (it has no height of its own)",
   trash: [{ id: "cu", name: "App cũ" }],
   building: ["thoi-tiet — running 12s, agent is writing code (amend_build is applied live)"],
   awaiting: ["ghi-chu — built, waiting for the owner to approve (request 7)"],

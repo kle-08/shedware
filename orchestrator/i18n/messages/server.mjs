@@ -197,6 +197,10 @@ export const MESSAGES = {
   "push.held.title": { vi: "{n} thông báo mới", en: "{n} new notifications" },
   "push.timing.badQuiet": { vi: "giờ yên lặng phải có dạng 22:00-07:00", en: "quiet hours must look like 22:00-07:00" },
   "push.timing.badGap": { vi: "khoảng cách giữa hai lần báo phải từ 0 tới 240 phút", en: "the gap between sends must be 0 to 240 minutes" },
+  "chat.place.unused": {
+    vi: "Khung chat ở vị trí hiện tại không có: {fields}. Phần đó không đổi gì (cột chỉ có bề rộng, dải dưới chỉ có chiều cao, chỉ khung nổi mới có góc).",
+    en: "Where the chat panel is now, it has no: {fields}. That part changed nothing (a column has only a width, the bottom strip only a height, only a floating panel has a corner).",
+  },
   "push.timing.set": { vi: "Giờ báo: yên lặng {quiet}, cách nhau {gap} phút", en: "Notification timing: quiet {quiet}, {gap} min apart" },
   "task.proposed": { vi: "Đề xuất việc định kỳ: {name} (mỗi {every})", en: "Proposed recurring task: {name} (every {every})" },
   "task.propose.failed": { vi: "Mình chưa tạo được việc định kỳ đó: {error}", en: "I could not set up that recurring task: {error}" },

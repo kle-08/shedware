@@ -50,6 +50,8 @@ export type MasterContext = {
   connectors: ConnectorRef[];
   files: FileRef[];
   layout: Workspace[];
+  /** Where the chat panel is and how large, in words (master/tools/appearance.ts chatPlaceLine). */
+  chatPlace: string;
   trash: AppRef[];
   building: string[];
   awaiting: string[];
@@ -85,6 +87,7 @@ export const withDefaults = (input: Partial<MasterContext>): SectionContext => {
     connectors: [],
     files: [],
     layout: [],
+    chatPlace: "",
     trash: [],
     building: [],
     awaiting: [],

@@ -344,7 +344,13 @@ within 28 px of the left, right or bottom edge of the work area it docks there (
 else it floats where it was dropped. Place and size are settings of the OS, `dock` and `chat` on the shell
 entity (`chat.width` for a column, `chat.height` for the strip, `chat.float` = `{x, y, w, h}` with `x` and
 `y` as shares of the room the panel has), so they follow the owner to another device, and the assistant
-sets them with `set_chat_position` (a place, a size, a corner, or any of them). Put away with its own button
+sets them with `set_chat_position` (a place, a size, a corner, or any of them; its state names the place and
+size the panel has, and a field that means nothing there, a height for a column, is said to the owner instead
+of dropped). A device sends only the side of `chat` it changed and the orchestrator lays it over what is
+stored, so a device with an older copy cannot write the other sides back. Docked on the left the panel
+stands where the stage begins (beside a rail on the left, under one along the top) and the home board starts
+after it; on the right and along the bottom the board keeps its size and the panel lies over its far end.
+Laying the panel out again never moves the conversation. Put away with its own button
 the panel is `dock: "hidden"`, and `dockShown` keeps the place it returns to. A phone shows the chat over the
 whole screen and none of this applies there. A size dragged before this was kept per browser
 (`pai-may-size2`); it is read once as a start when the OS holds none. It has two tabs (the conversation and the activity list), a search box that filters the

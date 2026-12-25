@@ -351,6 +351,41 @@ try {
     "its left edge dragged out makes the panel wider; the right side stays",
     JSON.stringify({ m0, m1 }),
   );
+  // The conversation stays where it was left while the panel is laid out again: a line typed in the message
+  // box, a resize of the window, a drag of the panel's edge. (It came back at its first message.)
+  await page.evaluate(() => {
+    const th = document.querySelector("#may-thread");
+    th.dispatchEvent(new WheelEvent("wheel")); // the owner has scrolled: the boot no longer holds it at the end
+    for (let i = 0; i < 150; i++) {
+      const turn = document.createElement("div");
+      turn.className = "turn os";
+      turn.innerHTML = `<div class="b os-text">line ${i}<br>of a long conversation</div>`;
+      th.append(turn);
+    }
+  });
+  const scrollOf = () => page.evaluate(() => Math.round(document.querySelector("#may-thread").scrollTop));
+  const scrollTo = (top) => page.evaluate((v) => (document.querySelector("#may-thread").scrollTop = v), top);
+  await scrollTo(2400);
+  const read = await scrollOf();
+  ok(read > 2000, "the test conversation is long enough to scroll", String(read));
+  await page.locator("#say-input").fill("one\ntwo\nthree\nfour");
+  await page.waitForTimeout(350);
+  ok(
+    near(await scrollOf(), read, 2),
+    "a line typed in the message box leaves the conversation where it was",
+    `${await scrollOf()} vs ${read}`,
+  );
+  await page.setViewportSize({ width: 1320, height: 760 });
+  await page.waitForTimeout(350);
+  ok(near(await scrollOf(), read, 2), "a resize of the window leaves the conversation where it was", `${await scrollOf()} vs ${read}`);
+  await page.setViewportSize({ width: 1400, height: 820 });
+  await page.waitForTimeout(350);
+  await dragBy(page, mh("w"), -20, 0);
+  await page.waitForTimeout(350);
+  ok(near(await scrollOf(), read, 2), "a drag of the panel's edge leaves the conversation where it was", `${await scrollOf()} vs ${read}`);
+  await dragBy(page, mh("w"), 20, 0);
+  await page.locator("#say-input").fill("");
+  await page.waitForTimeout(250);
   await dragBy(page, mh("w"), 3000, 0);
   ok((await box(page, MAY)).width === 220, "the panel does not get narrower than its least width", JSON.stringify(await box(page, MAY)));
   await dragBy(page, mh("w"), -150, 0);
@@ -434,6 +469,29 @@ try {
   const winLeft = await page.evaluate(() => Math.round(document.querySelector("#windows").getBoundingClientRect().left));
   ok(near(winLeft, m1.left + m1.width, 2), "app windows start where the panel ends", `${winLeft} vs ${m1.left + m1.width}`);
 
+  // …and so does the home board: tiles are laid out from the left, and the panel covered the first of them.
+  const firstTile = await page.evaluate(() =>
+    Math.round(Math.min(...[...document.querySelectorAll("#stage .w-board .w-tile")].map((el) => el.getBoundingClientRect().left))),
+  );
+  ok(
+    firstTile >= m1.left + m1.width - 1,
+    "docked on the left, no tile of the home board is under the panel",
+    `${firstTile} vs ${m1.left + m1.width}`,
+  );
+  const colWidth = m1.width; // the width of the column, on either side
+  // A rail that lies along the top (a narrow window): the panel stands under it, not over it.
+  await page.setViewportSize({ width: 700, height: 820 });
+  await page.waitForTimeout(500);
+  const topRail = await box(page, "#rail");
+  const under = await box(page, MAY);
+  ok(
+    topRail.width > topRail.height && under.top >= topRail.top + topRail.height - 1,
+    "under a rail that lies along the top, the panel docked left starts below it",
+    JSON.stringify({ topRail, under }),
+  );
+  await page.setViewportSize({ width: 1400, height: 820 });
+  await page.waitForTimeout(500);
+
   // Taken by its head, the panel comes off its edge and floats where it is dropped.
   const head = async () => {
     const r = await page.locator(`${MAY} .may-head .ttl`).boundingBox();
@@ -490,12 +548,35 @@ try {
   );
   // A press on the head that does not travel moves nothing, and the head's buttons still work.
   h = await head();
-  await page.mouse.click(h.x, h.y);
+  await page.mouse.move(h.x, h.y);
+  await page.mouse.down();
+  await page.mouse.move(h.x + 3, h.y + 3); // a hand that trembles: under the six pixels a move begins at
+  // Another pointer moving meanwhile (a second finger, a pen) has no part in this press.
+  await page.evaluate(() =>
+    document.dispatchEvent(new PointerEvent("pointermove", { pointerId: 77, clientX: 900, clientY: 500, bubbles: true, cancelable: true })),
+  );
+  const during = await box(page, MAY);
+  await page.mouse.up();
   await page.waitForTimeout(200);
   ok(
-    near((await box(page, MAY)).left, m1.left, 1) && (await settings()).dock === "float",
-    "a press on the head that does not travel moves nothing",
+    near(during.left, m1.left, 1) && near((await box(page, MAY)).left, m1.left, 1) && (await settings()).dock === "float",
+    "a press on the head that travels a few pixels moves nothing, and neither does another pointer",
+    JSON.stringify({ during, m1 }),
   );
+  // A floating panel moves exactly as far as the pointer does: it is held where it was taken.
+  await page.mouse.move(h.x, h.y);
+  await page.mouse.down();
+  await page.mouse.move(h.x + 10, h.y + 6, { steps: 2 });
+  await page.mouse.move(h.x + 50, h.y + 30, { steps: 4 });
+  const held = await box(page, MAY);
+  await page.mouse.up();
+  await page.waitForTimeout(500);
+  ok(
+    near(held.left, m1.left + 50, 1) && near(held.top, m1.top + 30, 1),
+    "a floating panel taken by its head moves exactly as far as the pointer",
+    JSON.stringify({ held, m1 }),
+  );
+  m1 = await box(page, MAY);
 
   // Hidden and shown again, it comes back to where it was.
   await page.locator("#may-hide").click();
@@ -527,7 +608,7 @@ try {
   m1 = await box(page, MAY);
   ok(dockLit, "over the right edge, the place it would dock at lights up");
   ok(
-    (await settings()).dock === "right" && m1.left + m1.width === 1400 && m1.height > 600,
+    (await settings()).dock === "right" && m1.left + m1.width === 1400 && m1.height > 600 && near(m1.width, colWidth),
     "let go there, the panel docks on the right, at the width it had as a column",
     JSON.stringify(m1),
   );
@@ -571,6 +652,28 @@ try {
     JSON.stringify(m1),
   );
   ok((await page.evaluate(() => window.__marker)) === "kept", "…without a reload of the page");
+  // The place changed together with another setting (Settings saves both at once on another device): the
+  // panel is laid out again here too, not only given its class.
+  await page.evaluate(async (orch) => {
+    const st = await (await fetch(orch + "/shell/state")).json();
+    await fetch(orch + "/shell/commit", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ops: [
+          { kind: "patch", id: (await import("/js/state.js")).S._shellId, patch: { dock: "left", theme: st.settings.theme || "dark" } },
+        ],
+      }),
+    });
+  }, ORCH_URL);
+  await page.waitForTimeout(1500);
+  m1 = await box(page, MAY);
+  const railNow = await box(page, "#rail");
+  ok(
+    near(m1.left, railNow.left + railNow.width, 2) && m1.height > 600 && (await edgesAre("e")),
+    "a place changed together with another setting moves the panel on an open shell",
+    JSON.stringify({ m1, railNow }),
+  );
   await setDock("right");
   ok(desk.errors.length === 0, "no page errors (mouse)", desk.errors.join(" | "));
   await desk.ctx.close();

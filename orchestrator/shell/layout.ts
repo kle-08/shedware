@@ -5,6 +5,7 @@ import { writeJsonAtomic } from "../lib/json-file.ts";
 import { log } from "../lib/log.ts";
 import { writeFileSync } from "node:fs";
 import { isWidgetSize } from "../../host-web/js/widget-sizes.mjs";
+import { mergeChat } from "../../host-web/js/chat-place.js";
 import { paths } from "../config/paths.ts";
 import { ALL_GRANTS } from "../storage/entities.mjs";
 import { readJsonOr } from "../lib/json-file.ts";
@@ -28,8 +29,19 @@ export const createShellLayout = ({ db, entities, storedLang, syncLang, LAYOUT_T
       const t = op.type || entities.get({ id: op.id, grants: ALL_GRANTS }).entity?.type;
       if (!LAYOUT_TYPES.has(t)) return { ok: false, error: `shell may only edit layout, not ${t}` };
     }
+    // The chat panel's sizes (`chat` on the shell entity) are laid over what is stored, side by side: a device
+    // sends the side it changed. Written whole, a device that had been away wrote its older copy of the other
+    // sides back over a size set elsewhere.
+    const stored = entities.shellSettings();
+    const ops = !Array.isArray(body.ops)
+      ? body.ops // not a list: refused below, as before
+      : body.ops.map((op: any) =>
+          stored && op.kind === "patch" && op.id === stored.id && op.patch && typeof op.patch.chat === "object" && op.patch.chat
+            ? { ...op, patch: { ...op.patch, chat: mergeChat(stored.data?.chat, op.patch.chat) } }
+            : op,
+        );
     const prevLang = storedLang();
-    const r = entities.commit({ actor: "owner", grants: ALL_GRANTS, ops: body.ops });
+    const r = entities.commit({ actor: "owner", grants: ALL_GRANTS, ops });
     // The Settings dialog saves the language through here: follow it (and the seed workspace names) BEFORE
     // the event below, so the redraw it triggers already sees the renamed workspaces.
     if (r.ok) syncLang(prevLang);
@@ -44,6 +56,9 @@ export const createShellLayout = ({ db, entities, storedLang, syncLang, LAYOUT_T
   const patchShell = (change: any) => {
     const s = entities.shellSettings();
     const patch = typeof change === "function" ? change(s?.data || {}) : change;
+    // A change worked out from the settings as they are can come out as "nothing": then nothing is written
+    // and no device is told (an event with no keys made every one of them redraw its whole stage).
+    if (typeof change === "function" && !Object.keys(patch || {}).length) return;
     const prevLang = storedLang();
     if (s) entities.commit({ actor: "master", grants: ALL_GRANTS, ops: [{ kind: "patch", id: s.id, patch }] });
     // A language change (the master's set_language) reaches every module + renames the seed workspaces.

@@ -20,7 +20,7 @@ import {
 } from "./cards.js";
 import { designWins, isPhone, relayout } from "./design-pane.js";
 import { $, copyText, el, renderMarkdown, toast } from "./dom.js";
-import { CHAT_MIN, chatBox, dockAt, dockOf, dockedSize, floatOf, floatRect } from "./chat-place.js";
+import { CHAT_MIN, chatBox, dockAt, dockOf, dockedSize, floatOf, floatRect, mergeChat } from "./chat-place.js";
 import { edgeResize, resizedBox } from "./edge-resize.js";
 import { clearPending, openFiles, uploadFile } from "./files-ui.js";
 import { IC, lineIcon } from "./settings.js";
@@ -770,9 +770,10 @@ export const applyMaySize = () => {
  * @param {{dock?: string, chat?: Object}} change
  */
 const keepChatPlace = (change) => {
-  const chat = { ...chatBox(S.shell.chat), ...(change.chat || {}) };
-  const patch = { ...(change.dock ? { dock: change.dock } : {}), chat };
-  S.shell = { ...S.shell, ...patch };
+  // Only the sides that changed are sent: the orchestrator lays them over what it holds (shell/layout.ts), so
+  // this device's copy of the other sides, which may be old, is never written back.
+  const patch = { ...(change.dock ? { dock: change.dock } : {}), ...(change.chat ? { chat: change.chat } : {}) };
+  S.shell = { ...S.shell, ...patch, chat: mergeChat(S.shell.chat, change.chat) };
   S.skin?.applyChrome?.();
   afterDockChange();
   if (S._shellId) shellCommit([{ kind: "patch", id: S._shellId, patch }]).catch(() => {});
@@ -789,6 +790,7 @@ export const setupMayResize = () => {
   // Which edges can be dragged depends on the place: the one free edge of a docked panel (the left one docked
   // right, the right one docked left, the top one along the bottom), every edge and corner of a floating one.
   // The handles and the gesture are the ones a window and a tile have (js/edge-resize.js).
+  /** @type {Record<string, import("./edge-resize.js").Edge[]>} */
   const FREE = { right: ["w"], left: ["e"], bottom: ["n"], float: ["n", "e", "s", "w", "ne", "nw", "se", "sw"] };
   let from = null,
     area = null;
@@ -833,7 +835,7 @@ export const setupMayResize = () => {
   for (const h of handles) h.classList.add("may-resize");
   S._placeMayHandle = () => {
     const free = S.shell.dock === "hidden" ? [] : FREE[dockOf(S.shell.dock)];
-    for (const h of handles) h.hidden = !free.includes(h.dataset.edge);
+    for (const h of handles) h.hidden = !free.includes(/** @type {import("./edge-resize.js").Edge} */ (h.dataset.edge));
   };
   S._placeMayHandle();
   setupMayMove(may);
@@ -843,6 +845,7 @@ export const setupMayResize = () => {
 // let go within a few pixels of the left, right or bottom edge of the work area, it docks there (the edge
 // lights up while the pointer is over it); let go anywhere else, it floats where it was dropped. A press that
 // does not travel is not a move, so the head's buttons and a tap on it work as before.
+const MOVE_SLOP_PX = 6;
 const setupMayMove = (may) => {
   const head = may.querySelector(".may-head");
   if (!head) return;
@@ -850,7 +853,8 @@ const setupMayMove = (may) => {
     if (e.button > 0 || onPhone() || S.shell.dock === "hidden") return;
     if (e.target instanceof Element && e.target.closest("button, input, a, .edge-h")) return;
     const x0 = e.clientX,
-      y0 = e.clientY;
+      y0 = e.clientY,
+      pointer = e.pointerId; // a second finger or another pointer has no part in this drag
     let moving = false,
       area = null,
       box = null, // the floating box being dragged, in the work area
@@ -865,13 +869,21 @@ const setupMayMove = (may) => {
       const r = may.getBoundingClientRect();
       const sizes = chatSizes();
       // A docked panel does not float at the size of its column or strip: at the size it last floated at.
-      const size =
-        dockOf(S.shell.dock) === "float"
-          ? { width: r.width, height: r.height }
-          : floatRect(sizes.float, area, chatFixedHeight(may) + MIN_THREAD);
+      const floating = dockOf(S.shell.dock) === "float";
+      const size = floating ? { width: r.width, height: r.height } : floatRect(sizes.float, area, chatFixedHeight(may) + MIN_THREAD);
       const fx = Math.max(0.1, Math.min(0.9, (ev.clientX - r.left) / Math.max(1, r.width)));
-      grab = { x: Math.round(size.width * fx), y: Math.min(24, Math.max(8, ev.clientY - r.top)) };
+      // A floating panel is held exactly where it was taken (from the press, not from where the pointer is
+      // six pixels later: it jumped by that much). One that comes off an edge changes size, so it is held at
+      // the same share of its width, near its top.
+      grab = floating
+        ? { x: Math.round(x0 - r.left), y: Math.round(y0 - r.top) }
+        : { x: Math.round(size.width * fx), y: Math.min(24, Math.max(8, ev.clientY - r.top)) };
       box = { left: 0, top: 0, width: Math.round(size.width), height: Math.round(size.height) };
+      try {
+        head.setPointerCapture(pointer); // the drag keeps its pointer when it leaves the window
+      } catch {
+        /* a pointer that is already gone: the listeners on the document still follow it */
+      }
       shield = el("div", "drag-shield"); // over everything, so an app's frame does not swallow the movement
       shield.style.cursor = "grabbing";
       document.body.append(shield);
@@ -884,8 +896,9 @@ const setupMayMove = (may) => {
       may.classList.add("moving");
     };
     const move = (ev) => {
+      if (ev.pointerId !== pointer) return;
       if (!moving) {
-        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < MOVE_SLOP_PX) return;
         begin(ev);
       }
       ev.preventDefault();
@@ -896,6 +909,7 @@ const setupMayMove = (may) => {
       hint(to === "float" ? "" : to);
     };
     const end = (ev) => {
+      if (ev.pointerId !== pointer) return;
       document.removeEventListener("pointermove", move, true);
       document.removeEventListener("pointerup", end, true);
       document.removeEventListener("pointercancel", end, true);
@@ -960,28 +974,43 @@ export const layoutChat = () => {
   const may = $("#may"),
     wins = $("#windows"),
     body = $("#ws"),
-    wrap = $("#stagewrap");
+    wrap = $("#stagewrap"),
+    stage = $("#stage");
   if (!may || !wins || !body || !wrap) return;
   // While the owner drags the floating panel (by an edge or by its head) the drag places it: laying it out
   // from the stored place here, on every change of its size, took it out from under the pointer.
   if (S.shell.dock === "float" && (may.classList.contains("resizing") || may.classList.contains("moving"))) return;
-  // Clear only what was forced here: the width/height the owner dragged are ordinary inline values and stay.
-  for (const k of CHAT_FLOAT) if (may.style.getPropertyPriority(k) === "important") may.style.removeProperty(k);
+  // Force these on the panel and take away whatever else was forced here before. Only what was forced: the
+  // width/height the owner dragged are ordinary inline values and stay.
+  const place = (props) => {
+    for (const k of CHAT_FLOAT) if (!(k in props) && may.style.getPropertyPriority(k) === "important") may.style.removeProperty(k);
+    force(may, props);
+  };
   for (const side of ["right", "bottom", "left"]) wins.style.removeProperty(side);
-  body.style.removeProperty("position");
+  stage?.style.removeProperty("left");
   if (isPhone() || S.shell.dock === "hidden") {
+    place({});
+    body.style.removeProperty("position");
     relayout();
     return;
   }
   const dock = dockOf(S.shell.dock);
+  // The conversation stays where the owner left it. (Before, the panel was first taken out of every forced
+  // rule and measured: for that moment it was as tall as the whole conversation, nothing in it could scroll,
+  // and the thread came back at its first message: on every line typed, every resize of the window.)
+  const thread = $("#may-thread");
+  const scrolled = thread ? thread.scrollTop : 0;
+  const atEnd = !!thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight < 4;
   force(body, { position: "relative" });
-  // Out of the flow before anything is measured: still in it, the panel pushed the stage aside and the
-  // stage's left edge was read a panel's width too far.
-  force(may, { position: "absolute" });
+  // Out of the flow before anything is measured (still in it, the panel pushed the stage aside and the
+  // stage's left edge was read a panel's width too far), and with a height of its own from the first moment.
+  if (may.style.getPropertyPriority("position") !== "important") force(may, { position: "absolute", top: "0", bottom: "0" });
   const b = body.getBoundingClientRect();
-  const stageLeft = Math.round(wrap.getBoundingClientRect().left - b.left); // past the rail
+  const w = wrap.getBoundingClientRect();
+  const stageLeft = Math.round(w.left - b.left); // past the rail
+  const stageTop = Math.max(0, Math.round(w.top - b.top)); // under a rail that lies along the top
   if (dock === "bottom") {
-    force(may, {
+    place({
       position: "absolute",
       left: stageLeft + "px",
       right: "0",
@@ -997,7 +1026,7 @@ export const layoutChat = () => {
   } else if (dock === "float") {
     // Over the stage and its windows, taking no room from either: nothing is inset.
     const r = floatRect(chatSizes().float, { width: b.width, height: b.height }, chatFixedHeight(may) + MIN_THREAD);
-    force(may, {
+    place({
       position: "absolute",
       left: r.left + "px",
       top: r.top + "px",
@@ -1013,9 +1042,10 @@ export const layoutChat = () => {
     });
   } else {
     const onLeft = dock === "left";
-    force(may, {
+    place({
       position: "absolute",
-      top: "0",
+      // Docked left it stands where the stage begins: beside a rail on the left, under one along the top.
+      top: onLeft ? stageTop + "px" : "0",
       bottom: "0",
       left: onLeft ? stageLeft + "px" : "auto",
       right: onLeft ? "auto" : "0",
@@ -1024,9 +1054,18 @@ export const layoutChat = () => {
       "z-index": "30",
     });
     const m = may.getBoundingClientRect();
-    // The window layer starts at the stage's left edge: docked left, it is moved in by the panel's width.
-    if (onLeft) wins.style.setProperty("left", Math.max(0, Math.round(m.right - wrap.getBoundingClientRect().left)) + "px", "important");
-    else wins.style.setProperty("right", Math.max(0, Math.round(b.right - m.left)) + "px", "important");
+    if (onLeft) {
+      // The window layer and the home board both start at the stage's left edge: docked left, they are moved
+      // in by the panel's width: tiles are laid out from the left, so a panel there covered the first of them.
+      // (On the right the board keeps its width, as before: there the panel covers the far end of a row.)
+      const inset = Math.max(0, Math.round(m.right - w.left)) + "px";
+      wins.style.setProperty("left", inset, "important");
+      stage?.style.setProperty("left", inset, "important");
+    } else wins.style.setProperty("right", Math.max(0, Math.round(b.right - m.left)) + "px", "important");
+  }
+  if (thread) {
+    if (atEnd) thread.scrollTop = thread.scrollHeight;
+    else if (thread.scrollTop !== scrolled) thread.scrollTop = scrolled;
   }
   relayout();
 };
