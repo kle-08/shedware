@@ -351,7 +351,10 @@ of dropped). A device sends only the side of `chat` it changed and the orchestra
 stored, so a device with an older copy cannot write the other sides back. Docked on the left the panel
 stands where the stage begins (beside a rail on the left, under one along the top) and the home board starts
 after it; on the right and along the bottom the board keeps its size and the panel lies over its far end.
-Laying the panel out again never moves the conversation. Put away with its own button
+Laying the panel out again never moves the conversation. A look styles the panel and never places it:
+the OS forces the place and the size on `#may`, a look's own code reaches the panel's style through a guard
+that drops what would place or size it, and the look gate refuses a look under which the panel is not where
+the settings put it (`e2e/look-chat.mjs`). Put away with its own button
 the panel is `dock: "hidden"`, and `dockShown` keeps the place it returns to. A phone shows the chat over the
 whole screen and none of this applies there. A size dragged before this was kept per browser
 (`pai-may-size2`); it is read once as a start when the OS holds none. It has two tabs (the conversation and the activity list), a search box that filters the

@@ -386,6 +386,58 @@ try {
   await dragBy(page, mh("w"), 20, 0);
   await page.locator("#say-input").fill("");
   await page.waitForTimeout(250);
+  // A look that places the panel itself: rules with !important, and code of its own that writes a place and a
+  // size on the panel again whenever its style changes (a real look did both, and nothing could be dragged).
+  // Where the panel is and how large is the OS's to say: the look's writes are dropped, its rules are beaten.
+  await page.evaluate(() => {
+    const css = document.createElement("style");
+    css.id = "pinning-look";
+    css.textContent =
+      "#os#os:not(.dock-bottom) #ws > #may { position: fixed !important; inset: auto 0 0 auto !important; width: 400px !important; height: 300px !important; max-height: 300px !important; }";
+    document.head.append(css);
+    const may = document.querySelector("#may");
+    const pin = () => {
+      const s = may.style;
+      for (const [k, v] of Object.entries({
+        position: "fixed",
+        top: "auto",
+        bottom: "0px",
+        height: "300px",
+        "max-height": "300px",
+        width: "400px",
+      }))
+        s.setProperty(k, v, "important");
+      s.setProperty("border-radius", "14px 0 0 0", "important"); // a look's own business: must still get through
+      s.height = "300px";
+    };
+    window.__pin = new MutationObserver(() => requestAnimationFrame(pin));
+    window.__pin.observe(may, { attributes: true, attributeFilter: ["style"] });
+    pin();
+    window.dispatchEvent(new Event("resize"));
+  });
+  await page.waitForTimeout(500);
+  const pinned0 = await box(page, MAY);
+  const work = await box(page, "#ws");
+  ok(
+    near(pinned0.height, work.height, 2) && near(pinned0.width, m1.width, 2),
+    "a look that pins the panel does not move or size it: it stays the column the OS laid out",
+    JSON.stringify({ pinned0, work, m1 }),
+  );
+  await dragBy(page, mh("w"), -40, 0);
+  await page.waitForTimeout(400);
+  const pinned1 = await box(page, MAY);
+  ok(near(pinned1.width, pinned0.width + 40), "…and its edge still resizes it", JSON.stringify({ pinned0, pinned1 }));
+  ok(
+    (await page.evaluate(() => document.querySelector("#may").style.getPropertyValue("border-radius"))) === "14px 0px 0px",
+    "what a look writes on the panel that is not a place or a size gets through",
+    await page.evaluate(() => document.querySelector("#may").style.getPropertyValue("border-radius")),
+  );
+  await dragBy(page, mh("w"), 40, 0);
+  await page.evaluate(() => {
+    window.__pin.disconnect();
+    document.querySelector("#pinning-look").remove();
+  });
+  await page.waitForTimeout(300);
   await dragBy(page, mh("w"), 3000, 0);
   ok((await box(page, MAY)).width === 220, "the panel does not get narrower than its least width", JSON.stringify(await box(page, MAY)));
   await dragBy(page, mh("w"), -150, 0);
