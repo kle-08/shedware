@@ -29,6 +29,7 @@ import { langOf, regionOf, regionText } from "../i18n/i18n.mjs";
 import { shownPictures } from "../files/shown-pictures.ts";
 import { readAppCode, readerContext } from "./code-reader.ts";
 import { dirname } from "node:path";
+import { chatPlaceLine } from "./tools/appearance.ts";
 import { getBytes, loadR2 } from "../storage/r2.mjs";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
@@ -199,6 +200,7 @@ export const createMasterTurn = ({
       connectors: listConnectors(),
       files,
       layout,
+      chatPlace: chatPlaceLine(entities.shellSettings()?.data),
       trash: listTrash(),
       building: buildsForMaster(),
       awaiting: awaitingForMaster(),

@@ -196,6 +196,9 @@ const refreshShell = async () => {
   applyI18n(); // translate CORE chrome to shell.lang (runs on boot + every shell-change)
   S.skin.applyChrome();
   applyMotion();
+  // The chat's place may be among what changed (saved in Settings together with a theme): the panel is laid
+  // out again here too. Only the class changed before, so on another device the panel stayed where it was.
+  if (S._placeMayHandle) afterDockChange();
   applyBgImage(); // re-assert AFTER the skin sets its wallpaper, so a photo bg wins under any skin
   pushThemeToApps(); // theme may have changed → recolor open app windows live (widgets re-mount below)
   S.skin.renderRail();

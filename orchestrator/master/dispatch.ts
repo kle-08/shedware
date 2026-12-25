@@ -22,7 +22,7 @@ import { stopService } from "../runtime/services.mjs";
 
 import { improveAsk } from "../build/decisions.ts";
 import { langOf } from "../i18n/i18n.mjs";
-import { chatPlacePatch } from "./tools/appearance.ts";
+import { chatPlacePatch, chatPlaceUnused } from "./tools/appearance.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sayDone" | "tx"> & {
@@ -465,8 +465,14 @@ export const createDispatch = ({
     },
     // The chat's place and size are the shell settings "dock" and "chat" (the ones the owner's drag saves).
     set_chat_position: async (action) => {
-      patchShell((current: any) => chatPlacePatch(current, action));
-      return { tool: action.tool, status: "shell" };
+      let unused: string[] = [];
+      patchShell((current: any) => {
+        unused = chatPlaceUnused(current, action);
+        return chatPlacePatch(current, action);
+      });
+      // A size or a corner that means nothing where the panel is: said, instead of a "done" that changed nothing.
+      if (unused.length) broadcast({ type: "reply", text: tx("chat.place.unused", { fields: unused.join(", ") }) });
+      return { tool: action.tool, status: "shell", ...(unused.length ? { unused } : {}) };
     },
     set_notify_timing: async (action) => {
       const r: any = setNotifyTiming({ quiet: action.quiet, gap: action.gap }); // {ok:false,error} or {ok:true,quiet,gap}

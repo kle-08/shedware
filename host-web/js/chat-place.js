@@ -37,6 +37,21 @@ export const chatBox = (chat) => {
 };
 
 /**
+ * The stored sizes with a change laid over them: a side the change does not name keeps what is stored. Used
+ * where the change is made (the shell) and where it is kept (the orchestrator, shell/layout.ts), so a device
+ * sends only the side it changed and cannot write back an older copy of the others.
+ * @param {unknown} stored the `chat` setting as it is
+ * @param {unknown} change the sides that change
+ * @returns {Record<string, any>}
+ */
+export const mergeChat = (stored, change) => {
+  const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? /** @type {Record<string, any>} */ (v) : {});
+  const s = obj(stored),
+    c = obj(change);
+  return { ...s, ...c, float: { ...obj(s.float), ...obj(c.float) } };
+};
+
+/**
  * The floating panel's box inside the work area. `x` and `y` are where it sits as a share of the room it has
  * (0 = against the left / top, 1 = against the right / bottom), so a place chosen on a wide screen is a place
  * on a narrow one too.
