@@ -364,8 +364,10 @@ phone cuts a held request the moment the browser leaves the screen. So each turn
 orchestrator keeps what the turn answered under it for ten minutes, in memory (`http/say-results.ts`); and a
 shell whose request was cut asks `POST /say/result` for it, every second or two while the page is on screen,
 for up to ten minutes, instead of reporting that the assistant could not be reached. The message is never
-sent a second time. Only when the orchestrator does not know the turn (the message never arrived, or the
-orchestrator was restarted since) is the failure shown. Cards in the thread:
+sent a second time. The asking goes on only while the orchestrator says the turn is running. Anything else ends it and the
+failure is shown: an orchestrator that does not know the turn (the message never arrived, or it was
+restarted since) or does not know the question (an older one), and no answer at all for 25 seconds with the
+page on screen (the orchestrator is off, or the phone has left the network). Cards in the thread:
 
 - *Build* (`startBuildCard`): a live timer, the phases as `progress` events arrive, and a cancel button. When
   the build ends, a "ready" card that opens the app replaces it.

@@ -80,6 +80,8 @@ const open = async (script, cutAfter = 300) => {
     seen.asked.push(req.postDataJSON());
     const next = script.length > 1 ? script.shift() : script[0];
     if (next === "down") return r.abort("connectionreset");
+    if (next === "not found")
+      return r.fulfill({ status: 404, headers: CORS, contentType: "application/json", body: JSON.stringify({ error: "not found" }) });
     return r.fulfill({ status: 200, headers: CORS, contentType: "application/json", body: JSON.stringify({ ok: true, ...next }) });
   });
   const page = await ctx.newPage();
@@ -173,6 +175,42 @@ try {
     t.lines.join(" | "),
   );
   await c.ctx.close();
+
+  // ── the orchestrator is not there at all (it is off, the phone left the network) ──
+  const d = await open(["down"]);
+  const t0 = Date.now();
+  await send(d.page, "anybody home");
+  await d.page
+    .waitForFunction(() => /Could not reach the assistant/.test(document.querySelector("#may-thread").textContent), null, {
+      timeout: 50000,
+    })
+    .catch(() => {});
+  const took = Math.round((Date.now() - t0) / 1000);
+  t = await thread(d.page);
+  check(
+    "with nobody answering, the owner is told within half a minute, not after ten",
+    t.lines.some((l) => /Could not reach the assistant/.test(l)) && took <= 40,
+    `${took}s — ${t.lines.join(" | ")}`,
+  );
+  check("…after a handful of questions, not hundreds", d.seen.asked.length >= 2 && d.seen.asked.length <= 15, String(d.seen.asked.length));
+  await d.ctx.close();
+
+  // ── an orchestrator that does not know the question (an older one, not restarted yet) ──
+  const e = await open(["not found"]);
+  const t1 = Date.now();
+  await send(e.page, "old orchestrator");
+  await e.page
+    .waitForFunction(() => /Could not reach the assistant/.test(document.querySelector("#may-thread").textContent), null, {
+      timeout: 20000,
+    })
+    .catch(() => {});
+  t = await thread(e.page);
+  check(
+    'an answer that is neither "pending" nor "done" ends the asking at once',
+    t.lines.some((l) => /Could not reach the assistant/.test(l)) && Date.now() - t1 < 8000 && e.seen.asked.length === 1,
+    `${Date.now() - t1}ms, asked ${e.seen.asked.length} — ${t.lines.join(" | ")}`,
+  );
+  await e.ctx.close();
 
   check("no page errors", errors.length === 0, errors.join(" | "));
 } catch (e) {
