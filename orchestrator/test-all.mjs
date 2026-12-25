@@ -97,6 +97,7 @@ const FAST = [
   "connector-check-test",
   "connector-tools-test",
   "skin-apply-test",
+  "skin-delete-test",
   "notif-settle-test",
   "widget-size-test",
 ];

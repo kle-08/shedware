@@ -32,6 +32,7 @@ const modules = [
   "services/services.ts",
   "approvals/approvals.ts",
   "apps/admin.ts",
+  "skins/skins.ts",
   "integrations/connectors.ts",
   "integrations/bucket-media.ts",
   "http/routes.ts",

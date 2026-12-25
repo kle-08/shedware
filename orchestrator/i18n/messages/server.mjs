@@ -285,6 +285,8 @@ export const MESSAGES = {
   },
   "skin.applied.log": { vi: "Giao diện {id}: đã áp dụng cho mọi thiết bị", en: "Look {id}: applied on every device" },
   "skin.applied.baseline.log": { vi: "Giao diện gốc: đã áp dụng cho mọi thiết bị", en: "The original look: applied on every device" },
+  "skin.deleted.log": { vi: 'Giao diện "{name}": đã xoá khỏi mọi thiết bị', en: 'Look "{name}": deleted from every device' },
+  "skin.delete.inuse": { vi: "giao diện này đang được dùng", en: "this look is in use" },
   "skin.error.log": { vi: 'Giao diện "{label}": lỗi — {error}', en: 'Look "{label}": error — {error}' },
   "skin.build.failed": { vi: 'Dựng giao diện "{label}" không được: {error}', en: 'Couldn\'t build the look "{label}": {error}' },
   "skin.build.error": { vi: "Dựng giao diện lỗi: {error}", en: "Building the look failed: {error}" },

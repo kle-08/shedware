@@ -24,6 +24,7 @@ export const DEVICE_SIGNED = new Set([
   "/approvals",
   "/delete",
   "/purge",
+  "/skin/delete",
   "/connector/register",
   "/connector/tools",
   "/connector/remove",

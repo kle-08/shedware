@@ -114,6 +114,7 @@ const POST = [
   "/delete",
   "/purge",
   "/skin/apply",
+  "/skin/delete",
   "/service/stop",
   "/push/test",
   "/backup/run",

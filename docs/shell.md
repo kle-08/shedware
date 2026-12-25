@@ -77,7 +77,7 @@ the activity list, pending approvals, notifications, the build card and design c
 reloads open app windows whose installed version changed. The events the core handles: `reply`, `progress`,
 `shell-change`, `data-change`, `design-update`, `design-ready`, `activity`, `file-answer`, `file-changed`,
 `notification`, `notifications`, `pair-request`, `devices`, `tasks`, `job-result`, `version`, `escalated`,
-`skin`.
+`skin`, `skin-applied`, `skin-deleted`.
 
 ## 2. The three layers
 
@@ -156,6 +156,21 @@ choice, signs for it with no dialog and it becomes the applied skin (the owner a
 before). In the skin list, a skin in use on this device only shows "Use on every device", which goes through
 the preview and signature. A redesign builds on the applied skin (`redesignBase`), whichever
 device asked for it.
+
+**Deleting a skin.** Every redesign leaves a skin behind. In the skin list, each skin that is not in use has a
+delete button: not the built-in skin, the skin this device runs, or the one the orchestrator holds as in use.
+It calls `OS.confirm` with the message `delete-skin:<id>` and sends the signature to the orchestrator
+(`POST /skin/delete`, `handleSkinDelete` in `skins/skins.ts`), which refuses the skin in use, deletes the
+skin's folder, takes it out of the offers and sends the event `skin-deleted` to every open shell. A shell then
+forgets the skin (`skinDeleted` in `app.js`): its entry in `skin.versions`, its stored source, its offer card
+and an open review of it. A device that was away learns it from `GET /skins`, which returns `stored`, the
+skins whose source the orchestrator still has: a shell leaves every other skin out of its list and its offers
+(`skinIsGone`), except the one it runs, which boots from its own stored copy. It hides them and erases
+nothing, so an orchestrator started once on an empty folder costs a device nothing. `latest` in the same answer
+is the last skin built, deleted or not: only that one is offered as new at boot, so deleting the newest build
+does not bring back the offer of the one before it. The delete button is not shown while the orchestrator
+cannot be asked. The orchestrator keeps no copy of a deleted skin (there is no trash): it cannot be restored,
+only built again. A device that was away keeps what it had stored of it, hidden.
 
 **The chat button and its bubble, as a skin sees them.** The button is `#may-show`: class `idle` when it has
 been left alone for four seconds (the core fades it), `dragging` while it is moved, `data-side` (`left` or

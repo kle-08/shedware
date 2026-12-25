@@ -418,8 +418,9 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   // …and a NEW app's preview gets one inside its build, before the owner approves (pipeline.mjs designPass).
   // PAI_REVIEW_FIX_ROUNDS=0 turns it off.
   if (settings.num("PAI_REVIEW_FIX_ROUNDS") > 0) ctx.designReview = reviewUnderOwnersLook;
-  // Skins: building a new look for the shell, repairing a broken one, and which one is active: skins/skins.ts.
-  const { pendingSkins, readActiveSkin, appliedSkin, applySkin, startRedesign, startRepair } = createSkins({
+  // Skins: building a new look for the shell, repairing a broken one, which one is active, and deleting one:
+  // skins/skins.ts.
+  const { pendingSkins, readActiveSkin, appliedSkin, storedSkins, applySkin, handleSkinDelete, startRedesign, startRepair } = createSkins({
     broadcast,
     logActivity,
     sayDone,
@@ -838,7 +839,9 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     pendingSkins,
     readActiveSkin,
     appliedSkin,
+    storedSkins,
     applySkin,
+    handleSkinDelete,
     startRedesign,
     startRepair,
     handleExportEntity,

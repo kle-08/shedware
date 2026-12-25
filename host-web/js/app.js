@@ -82,7 +82,7 @@ import { clearPending, closeFiles, renderFiles, setPending, toggleFiles, uploadT
 import { appIconEl, closeLauncher, installedApps, nameOf, toggleLauncher } from "./launcher.js";
 import { pushRefresh } from "./push-ui.js";
 import { observeRail } from "./rail.js";
-import { IC, askConfirm, lineIcon, openSettings, pill, setRow, smallBtn } from "./settings.js";
+import { IC, askConfirm, iconBtn, lineIcon, openSettings, pill, setRow, smallBtn } from "./settings.js";
 import { openApp } from "./share-dnd.js";
 import { getShellState, pushThemeToApps, shellCommit, shellQuery } from "./shell-state.js";
 import { browserRegion } from "./region.js";
@@ -247,16 +247,30 @@ const adoptBrowserDefaults = async () => {
 
 // The skin list (Settings → Configurations). Lists the dev baseline + every known/available skin, marks
 // the active one, and previews+applies on tap — so the owner can ALWAYS change the shell or go back to the
-// original, not only when a transient offer card happens to be sitting in the chat.
+// original, not only when a transient offer card happens to be sitting in the chat. A skin that is not in use
+// can be deleted here, for every device (issue #95).
+/** The skin list on screen, if any: drawn again when a skin is deleted (here or on another device). */
+let skinListView = null;
 export const renderSkinList = async (grid, onPick) => {
-  grid.replaceChildren(el("div", "set-empty", t("skins.loading")));
+  skinListView = { grid, onPick };
+  // A list already on screen keeps its rows until the answer is there: emptied first, the pane lost its
+  // scroll position at every deletion.
+  if (!grid.querySelector(".set-row")) grid.replaceChildren(el("div", "set-empty", t("skins.loading")));
   let pend = [];
   // The skin the orchestrator holds as applied: undefined = not known (offline), null = none signed for yet.
   let applied;
+  // The skin the orchestrator names as in use (the applied one, or the one last reported before skins were shared).
+  let inUse = null;
+  // The skins the orchestrator still stores: anything but a list = not known, and then nothing is hidden.
+  let stored;
   try {
     const r = await api("/skins");
     pend = (r && r.pending) || [];
-    if (r && r.ok) applied = r.applied || null;
+    if (r && r.ok) {
+      applied = r.applied || null;
+      inUse = r.active || null;
+      stored = r.stored;
+    }
   } catch {
     /* the orchestrator is unreachable or refused: what is on screen stays as it is */
   }
@@ -266,6 +280,7 @@ export const renderSkinList = async (grid, onPick) => {
   for (const s of [...pend, ...skinVersions()]) {
     if (!s || !s.id || s.id === "baseline" || seen.has(s.id)) continue;
     seen.add(s.id);
+    if (skinIsGone(s.id, stored)) continue; // deleted: only its stale offer is left
     items.push(s);
   }
   grid.replaceChildren();
@@ -273,6 +288,7 @@ export const renderSkinList = async (grid, onPick) => {
     const isActive = s.id === active;
     const rendered = s.id === S._renderedSkinId; // actually showing on screen right now
     const r = setRow(s.label || s.id, s.id === "baseline" ? t("skins.baseline.desc") : "");
+    r.row.dataset.skin = s.id;
     if (isActive) r.title.append(pill(t(rendered ? "skins.active" : "skins.unloaded"), rendered ? "ok" : "warn"));
     // Active AND rendered AND the one every device follows → nothing to do. Active here but not the
     // orchestrator's applied skin (chosen before skins were shared, or after a revert on this device) → offer
@@ -316,7 +332,48 @@ export const renderSkinList = async (grid, onPick) => {
         });
     };
     r.side.append(use);
+    // Delete: never the built-in skin, the skin this device runs or shows, or the one the orchestrator holds
+    // as in use (it refuses those too). Not offered while the orchestrator cannot be asked.
+    // (`stored` missing: an orchestrator from before skins could be deleted.)
+    const kept = isActive || rendered || s.id === inUse || (applied && applied.id === s.id);
+    if (s.id !== "baseline" && !kept && applied !== undefined && Array.isArray(stored)) {
+      const del = iconBtn(IC.trash, t("skins.delete"), "danger skin-del");
+      del.onclick = () => deleteSkin(s.id, s.label || s.id, del);
+      r.side.append(del);
+    }
     grid.append(r.row);
+  }
+};
+/**
+ * The owner deletes a skin: the kernel's dialog asks and signs "delete-skin:<id>", the orchestrator deletes
+ * it for every device, and this device forgets it.
+ * @param {string} id
+ * @param {string} name what the owner knows it as
+ * @param {HTMLButtonElement} btn the button that was pressed
+ */
+const deleteSkin = async (id, name, btn) => {
+  const sig = await OS.confirm(t("skins.del.title"), t("skins.del.body", { name }), `delete-skin:${id}`, true);
+  if (!sig) return;
+  btn.disabled = true;
+  const send = async (signature) => api("/skin/delete", { id, signature });
+  let r;
+  try {
+    r = await send(sig);
+    if (r && !r.ok && /device signature/i.test(r.error || "")) {
+      await rePairDevice(ORCH_URL);
+      r = await send(await OS.sign(`delete-skin:${id}`));
+    }
+  } catch (e) {
+    r = { ok: false, error: String((e && e.message) || e) };
+  }
+  if (r && r.ok) {
+    toast(t("skins.deleted"), name);
+    skinDeleted(id);
+  } else {
+    btn.disabled = false;
+    toast(t("skins.del.fail"), String((r && r.error) || "").slice(0, 160));
+    // What was refused may be news (the skin was applied on another device meanwhile): draw the list again.
+    if (skinListView && skinListView.grid.isConnected) renderSkinList(skinListView.grid, skinListView.onPick);
   }
 };
 // ---------- SSE ----------
@@ -506,6 +563,9 @@ export const subscribe = () => {
     } else if (d.type === "skin-applied") {
       // The owner applied a skin on one of their devices: this one follows.
       await adoptAppliedSkin({ id: d.id, ts: d.ts });
+    } else if (d.type === "skin-deleted") {
+      // The owner deleted a skin on one of their devices: it leaves this one's list too.
+      if (typeof d.id === "string") skinDeleted(d.id);
     }
   });
 };
@@ -710,6 +770,50 @@ const registerSkinVersion = (id, label) => {
   if (list.some((v) => v.id === id)) return;
   list.push({ id, label: label || id, url: skinVersionUrl(id), status: "proposed", origin: "master" });
   skinLsSet("skin.versions", list);
+};
+// A deleted skin (issue #95). The orchestrator deletes it against the owner's signature. A device that is open
+// is told by the event `skin-deleted` and forgets the skin: its place in the list and its stored source. One
+// that was away learns it from `stored` in GET /skins, the skins the orchestrator still has, and leaves the
+// others out of its list and its offers. It only hides them: an orchestrator started once on the wrong folder
+// answers an empty `stored`, and a device that erased on that word would have lost its list for good.
+const forgetSkin = (id) => {
+  const list = skinLs("skin.versions", []);
+  const kept = list.filter((v) => v && v.id !== id);
+  if (kept.length !== list.length) skinLsSet("skin.versions", kept);
+  try {
+    localStorage.removeItem(skinSrcKey(id));
+  } catch {
+    /* storage is unavailable (private mode, quota): go on without it */
+  }
+  const failed = skinLs("skin.failed", null);
+  if (failed && failed.id === id) skinLsSet("skin.failed", null);
+};
+/**
+ * Whether a skin is to be left out of this device's list: the orchestrator no longer stores it. Never the skin
+ * this device runs or shows: it boots from its own stored source, whatever the orchestrator has.
+ * @param {string} id
+ * @param {unknown} stored `stored` of GET /skins; anything but a list (an orchestrator that does not send it,
+ *   a folder it could not read) says nothing, and no skin is gone
+ */
+const skinIsGone = (id, stored) => Array.isArray(stored) && !stored.includes(id) && id !== activeSkinId() && id !== S._renderedSkinId;
+/** A skin was deleted, here or on another device: forget it, and take away what on screen still offers it. */
+const skinDeleted = (id) => {
+  // A device still running a deleted skin (it cannot be the applied one: the orchestrator keeps that) goes
+  // back to the built-in skin; its next boot takes the applied one. The pointer is shared by every page of
+  // this device (a second tab, a review frame), and one of them may have moved it already: a page that DRAWS
+  // the deleted skin reloads whatever the pointer says, and only a pointer that names the skin is moved.
+  const pointed = id !== "baseline" && id === activeSkinId();
+  const shown = id !== "baseline" && !previewSkinId() && id === S._renderedSkinId;
+  if (pointed) skinLsSet("skin.active", "baseline");
+  forgetSkin(id);
+  for (const turn of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("#may-thread .turn.skin-offer")))
+    if (turn.dataset.skin === id) turn.remove();
+  if (S._review && S._review.id === id) closeSkinReview();
+  if (shown || (pointed && !previewSkinId())) {
+    location.reload();
+    return;
+  }
+  if (skinListView && skinListView.grid.isConnected) renderSkinList(skinListView.grid, skinListView.onPick);
 };
 // Persisted decision log (localStorage) so a skin offer stays actionable ACROSS reloads until the
 // user decides, then leaves a read-only record. "Decided" = applied (it's the active skin) or
@@ -1163,7 +1267,8 @@ export const boot = async () => {
   // ready" notice. Restoring/changing/retrying a skin now all live in that list, not scattered cards.
   try {
     const r = await api("/skins");
-    const pending = r.ok ? r.pending || [] : []; // newest-first
+    // newest-first; an offer of a skin the orchestrator no longer stores (deleted) is not one
+    const pending = (r.ok ? r.pending || [] : []).filter((s) => s && s.id && !skinIsGone(s.id, r.stored));
     for (const s of pending) if (s.id) registerSkinVersion(s.id, s.label); // register all so the skin list in Settings lists them
     // The owner applied a skin on another device since this one last looked: take it, with no question.
     if (r.ok && r.applied && (await adoptAppliedSkin(r.applied, (pending.find((s) => s.id === r.applied.id) || {}).label))) return;
@@ -1176,8 +1281,9 @@ export const boot = async () => {
     // Offer ONLY the latest build, and only while it is undecided. Not "the latest undecided one": that
     // walked back through the list, so deciding the newest dug up an older forgotten build on the next
     // reload, and the one after it on the reload after that. Older builds stay in the skin list in Settings.
+    // `latest` is the last build, deleted or not: when it was deleted, the build before it is not "new".
     const newest = pending.find((s) => s.id);
-    if (newest && !skinDecided(newest.id)) skinOfferCard(newest.id, newest.label);
+    if (newest && (r.latest == null || newest.id === r.latest) && !skinDecided(newest.id)) skinOfferCard(newest.id, newest.label);
     // Decisions are tracked in localStorage (to filter resolved offers) but NOT re-printed every boot —
     // that stacked up and ate the chat. The dismiss action still shows a one-off line in the moment.
   } catch {
