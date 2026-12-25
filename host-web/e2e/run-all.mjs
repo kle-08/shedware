@@ -33,6 +33,7 @@ const SET = [
   "view-app-test",
   "graphics-app-test",
   "graphics-physics-test",
+  "graphics-picture-test",
   "graphics-start-test",
   "app-icon-picture-test",
   "picture-model-test",

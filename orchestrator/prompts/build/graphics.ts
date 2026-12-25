@@ -28,19 +28,21 @@ const graphicsPrompt = (spec: any): string =>
     ``,
     spec.isModify
       ? `MODIFY an EXISTING graphics app in THIS directory. src/app.mjs and manifest.toml hold its WORKING code.`
-      : `Build a complete graphics app in THIS directory: a 3D scene or game drawn with three.js. BUILD EXACTLY THIS`,
+      : `Build a complete graphics app in THIS directory: a game or a moving scene, 2D or 3D, drawn with three.js. BUILD EXACTLY THIS`,
     spec.isModify
       ? `READ src/app.mjs FIRST, then make the SMALLEST change that satisfies:`
       : `request (do not reinterpret it or substitute your own idea):`,
     `"${stripMarker(spec.brief) || spec.title}".`,
     ``,
     spec.isModify
-      ? `Change ONLY what the request needs. KEEP everything else: every feature, the look, the controls, the stored keys. A modify is a small diff, never a rewrite. Edit ONLY src/app.mjs and manifest.toml.`
-      : `Edit ONLY src/app.mjs and manifest.toml. (A working starter is in src/app.mjs: replace it.)`,
+      ? `Change ONLY what the request needs. KEEP everything else: every feature, the look, the controls, the stored keys. A modify is a small diff, never a rewrite. Edit ONLY src/app.mjs, manifest.toml and pictures.json.`
+      : `Edit ONLY src/app.mjs, manifest.toml and pictures.json. (A working starter is in src/app.mjs: replace it.)`,
     ``,
     `WHAT IT IS: one ES module, src/app.mjs, exporting start(canvas, env). It runs in a WORKER and draws on the`,
     `canvas with three.js. There is no page: no HTML, no CSS, no network, no files. Text, score and controls are`,
-    `drawn in the scene. Sound is asked for with env.sound.play (the OS plays it). State that must outlive the`,
+    `drawn in the scene. What should be a DRAWING (a character, a tile, a building, a portrait) is listed in`,
+    `pictures.json and drawn by the OS after the build: read it with env.picture(name), which is null until`,
+    `then, so the app shows a stand-in for a missing picture and works either way. Sound is asked for with env.sound.play (the OS plays it). State that must outlive the`,
     `window goes through env.storage.`,
     ``,
     `WHAT THE OWNER MUST GET:`,
@@ -83,7 +85,7 @@ export const graphicsCapsFix = (names: string[]): string =>
 /** What the agent is told when the app was run in a browser and did not start or drew nothing. */
 export const graphicsRunFix = (what: string): string =>
   `The OS ran the app in a browser (in a worker, with three.js) and this is what it saw:\n${what}\n` +
-  `Find the cause in src/app.mjs and fix it. Usual causes: code that needs a page (document, an element, a loader), ` +
+  `Find the cause in src/app.mjs and fix it. (Every picture is missing in this run: env.picture gives null, and the app must draw without them.) Usual causes: code that needs a page (document, an element, a loader), ` +
   `an error thrown in start() or in the first frames, a renderer made without the given canvas, a scene with no ` +
   `light or nothing in front of the camera, a loop that never calls renderer.render, a long loop that blocks. ` +
   `Edit only src/app.mjs and manifest.toml.`;

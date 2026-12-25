@@ -18,6 +18,12 @@
   const WRITES_A_SECOND = 8;
   /** The most keys that may wait to be sent. */
   const WAITING_KEYS_MAX = 2000;
+  /** The most pictures one run of the app may ask for (an app has at most 64; asking again for one is allowed). */
+  const PICTURE_ASKS_MAX = 256;
+  /** This many requests for a picture are out at a time; the rest wait here, in order, and none is dropped. */
+  const PICTURES_AT_ONCE = 4;
+  /** A picture that has not come this long after its request went OUT resolves to null: the app draws its stand-in. */
+  const PICTURE_WAIT_MS = 120000;
 
   // An uncaught error is reported once, from here. Left as it is, the browser fires it again on the Worker
   // object in the page (graphics/host.js), and the same error was reported twice.
@@ -205,6 +211,42 @@
     return link;
   };
 
+  // --- pictures: the app's own, made by the OS, asked for by name ---------------------------------------------
+  // The worker cannot load anything. It asks the shell (through the page) for a picture by name and gets a
+  // bitmap, or null: no such picture, or the app runs where there are none (the build's check, the agent's own
+  // run, a picture not made yet). The app must draw something either way.
+  // Requests wait HERE and go out a few at a time: the page passes on a bounded number of messages a second
+  // (graphics/host.js) and drops the rest, so sixty requests posted at once, as a game does at its start, used
+  // to lose some, each of which came back null only when its time was up. The time a request may take is
+  // counted from when it goes out, not from when the app asked.
+  const pictureWaits = new Map(); // id → { resolve, timer }: requests that are out
+  const pictureQueue = []; // requests not sent yet
+  let pictureAsks = 0;
+  const sendNextPicture = () => {
+    while (pictureWaits.size < PICTURES_AT_ONCE && pictureQueue.length) {
+      const q = pictureQueue.shift();
+      const timer = setTimeout(() => settlePicture(q.id, null), PICTURE_WAIT_MS);
+      pictureWaits.set(q.id, { resolve: q.resolve, timer });
+      tell({ type: "gfx-picture", id: q.id, name: q.name, ...(q.width ? { width: q.width } : {}) });
+    }
+  };
+  const settlePicture = (id, bitmap) => {
+    const w = pictureWaits.get(id);
+    if (!w) return bitmap && bitmap.close && bitmap.close(); // its time was up: nobody waits for it any more
+    clearTimeout(w.timer);
+    pictureWaits.delete(id);
+    w.resolve(bitmap || null);
+    sendNextPicture();
+  };
+  const askPicture = (name, opts) =>
+    new Promise((resolve) => {
+      const n = String(name);
+      if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(n) || pictureAsks >= PICTURE_ASKS_MAX) return resolve(null);
+      const width = Math.max(0, Math.min(4096, Math.round(Number(opts && opts.width) || 0)));
+      pictureQueue.push({ id: ++pictureAsks, name: n, width, resolve });
+      sendNextPicture();
+    });
+
   const start = async (d) => {
     applySize(d.env);
     const canvas = likeElement(d.canvas, true);
@@ -230,6 +272,8 @@
         volume: (v) => tell({ type: "gfx-sound", op: "volume", value: Number(v) }),
         stop: () => tell({ type: "gfx-sound", op: "stop" }),
       },
+      // One of the app's own pictures (pictures.json), as an ImageBitmap, or null when there is none here.
+      picture: askPicture,
       on: (name, fn) => {
         if (!listeners[name]) throw new Error(`env.on: unknown event "${text(name, 40)}" (resize, pause, resume)`);
         if (typeof fn === "function") listeners[name].push(fn);
@@ -271,6 +315,7 @@
       );
       return;
     }
+    if (d.type === "picture") return settlePicture(d.id, d.bitmap || null);
     if (d.type === "input") return deliver(String(d.name), d.init);
     if (d.type === "resize") {
       applySize(d.env);

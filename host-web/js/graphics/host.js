@@ -21,10 +21,16 @@ const WRITES_PER_SEC = 20;
 /** Error reports have the smallest count: each one the shell gets becomes a request to the orchestrator, and
  *  an app whose every frame throws raises sixty a second. */
 const ERRORS_PER_SEC = 2;
+/** Requests for a picture are not counted by the second, so logs and stats cannot crowd them out and a game
+ *  that asks for sixty at its start loses none. They are bounded by how many may be OUT at once (the worker's
+ *  own code sends four at a time, graphics/worker.js; this is the page's count, for an app that posts around
+ *  that code) and by how many one run may ask for. One over either is answered "none" here, never left waiting. */
+const PICTURES_OUT_MAX = 8;
+const PICTURE_ASKS_MAX = 256;
 /** Sound requests are handled here and never reach the shell; this many a second, the rest are dropped. */
 const SOUNDS_PER_SEC = 30;
 /** What a worker may tell the shell. Anything else stays here. */
-const RELAYED = new Set(["launched", "launch-error", "app-error", "log", "storage-write", "gfx-stats"]);
+const RELAYED = new Set(["launched", "launch-error", "app-error", "log", "storage-write", "gfx-stats", "gfx-picture"]);
 
 const POINTER = [
   "clientX",
@@ -85,6 +91,8 @@ export const start = async (d, post) => {
   let relayed = 0;
   let writes = 0;
   let errorsSent = 0;
+  let picturesAsked = 0; // in this run
+  let picturesOut = 0; // asked for and not answered yet
   let dropped = 0;
   const end = (message) => {
     if (ended) return;
@@ -99,14 +107,26 @@ export const start = async (d, post) => {
     if (ended) return;
     const isWrite = m.type === "storage-write";
     const isError = m.type === "app-error";
-    const full = isWrite ? writes >= WRITES_PER_SEC : isError ? errorsSent >= ERRORS_PER_SEC : relayed >= RELAY_PER_SEC;
+    const isPicture = m.type === "gfx-picture";
+    const full = isWrite
+      ? writes >= WRITES_PER_SEC
+      : isError
+        ? errorsSent >= ERRORS_PER_SEC
+        : isPicture
+          ? picturesAsked >= PICTURE_ASKS_MAX || picturesOut >= PICTURES_OUT_MAX
+          : relayed >= RELAY_PER_SEC;
     if (!RELAYED.has(m.type) || full) {
       dropped++;
+      // A request for a picture that is not passed on is answered at once: the app must not wait for it.
+      if (isPicture) worker.postMessage({ type: "picture", id: m.id, bitmap: null });
       return;
     }
     if (isWrite) writes++;
     else if (isError) errorsSent++;
-    else relayed++;
+    else if (isPicture) {
+      picturesAsked++;
+      picturesOut++;
+    } else relayed++;
     post(m);
   };
   worker.onmessage = (e) => {
@@ -220,6 +240,12 @@ export const start = async (d, post) => {
     if (m.type === "gfx-pause" || m.type === "gfx-resume") {
       held = m.type === "gfx-pause";
       sync();
+    }
+    // The shell's answer to a picture the app asked for: the bitmap (or none) goes on to the worker.
+    if (m.type === "gfx-picture-result" && !ended) {
+      picturesOut = Math.max(0, picturesOut - 1);
+      const bitmap = typeof ImageBitmap !== "undefined" && m.bitmap instanceof ImageBitmap ? m.bitmap : null;
+      worker.postMessage({ type: "picture", id: m.id, bitmap }, bitmap ? [bitmap] : []);
     }
   };
 };

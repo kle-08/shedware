@@ -106,7 +106,19 @@ try {
         !existsSync(join(wt, "Cargo.toml")),
     );
     check("…with the tier's own instructions for the agent", /graphics app/.test(readFileSync(join(wt, "CLAUDE.md"), "utf8")));
+    check("an app with no list of pictures gets none in the worktree of a change", !existsSync(join(wt, "pictures.json")));
     rmSync(wt, { recursive: true, force: true });
+    // The list of pictures the OS made for the app comes along with a change: the agent is told to leave its
+    // entries and only add, and without the list it wrote a new one that no longer named the app's pictures.
+    const list = '{"style":"flat","pictures":[{"name":"hero","shows":"a hero","frames":1}]}';
+    writeFileSync(join(built.bundleDir, "pictures.json"), list);
+    const wt2 = createWorktree({ ...mod, seedSrc: seed });
+    check(
+      "the worktree of a change holds the app's list of pictures as it was",
+      existsSync(join(wt2, "pictures.json")) && readFileSync(join(wt2, "pictures.json"), "utf8") === list,
+    );
+    rmSync(wt2, { recursive: true, force: true });
+    rmSync(join(built.bundleDir, "pictures.json"), { force: true });
   }
 
   // --- builds that must be refused. Each stand-in agent writes what a real one might. ---

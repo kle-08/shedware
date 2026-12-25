@@ -15,7 +15,10 @@ const NOT_IN_A_WORKER: [RegExp, string][] = [
     "there is no page to look elements up in: draw on the canvas given to start(canvas, env)",
   ],
   [/\b(innerHTML|insertAdjacentHTML)\b/, "there is no HTML over the scene: draw text and controls on the canvas"],
-  [/\bnew\s+Image\s*\(/, "an Image element does not exist in a worker: paint a texture on document.createElement('canvas') instead"],
+  [
+    /\bnew\s+Image\s*\(/,
+    "an Image element does not exist in a worker: for a drawing, list it in pictures.json and use await env.picture(name); else paint a texture on document.createElement('canvas')",
+  ],
   [
     /\b(new\s+Audio\s*\(|AudioContext\b)/,
     "a worker has no audio of its own: describe the sound and the OS plays it, env.sound.play({ wave, freq, duration })",
@@ -26,7 +29,7 @@ const NOT_IN_A_WORKER: [RegExp, string][] = [
   [/\bOrbitControls\b/, "three.js's OrbitControls needs a page element: use the OS's, import { orbitControls } from \"shedware/orbit\""],
   [
     /\bTextureLoader\b|\bGLTFLoader\b|\bFontLoader\b/,
-    "this needs a file to load: a graphics app has none, everything it shows is made in code",
+    'this needs a file to load, and a graphics app loads none: for a drawing, list it in pictures.json and use await env.picture(name) (CLAUDE.md, "Pictures the OS draws"); everything else is made in code',
   ],
 ];
 

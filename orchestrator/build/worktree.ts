@@ -125,6 +125,17 @@ export const createWorktree = (spec: any) => {
       const m = readFileSync(prevManifest, "utf8").replace(/version\s*=\s*"[^"]*"/, `version = "${spec.version}"`);
       writeFileSync(join(dir, "manifest.toml"), m);
     }
+    // …and the list of pictures the OS made for it. The agent is told to leave the entries that are there and
+    // only add; without the list in front of it, a change that needed one more picture either failed the
+    // build or wrote a new list that no longer named the pictures the app shows.
+    const prevPictures = join(spec.seedSrc, "..", "..", "pictures.json");
+    if (existsSync(prevPictures)) {
+      try {
+        writeFileSync(join(dir, "pictures.json"), readPlainFile(prevPictures, "utf8")); // a link is refused, like any source
+      } catch {
+        /* unreadable: the change starts without it, as before */
+      }
+    }
   }
   // A JS app worktree must NEVER contain a lib.rs or Cargo.toml: their presence makes the agent think it is a
   // Rust app (it cat's lib.rs, runs cargo, hunts git for Rust source → floundering). Remove them so src/app.js

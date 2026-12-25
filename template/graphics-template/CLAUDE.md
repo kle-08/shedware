@@ -1,7 +1,9 @@
 # Building a graphics app
 
-You are writing a **graphics app**: one JavaScript module, `src/app.mjs`, that draws a 3D scene with three.js.
-Use this tier for a game or a scene that needs WebGL. Everything is in that one file and in `manifest.toml`.
+You are writing a **graphics app**: one JavaScript module, `src/app.mjs`, that draws with three.js, in real
+time. It is the tier for a game or a moving scene, in 3D or in 2D (a 2D game is drawn on flat boards under a
+camera with no perspective: see "A 2D game"). Everything is in that one file, in `manifest.toml`, and in
+`pictures.json` when the app needs drawings (see "Pictures the OS draws").
 
 ## How it runs
 
@@ -17,6 +19,8 @@ export const start = (canvas, env) => { … };
 - `env.on("resize", ({ width, height, dpr }) => …)`, `env.on("pause", …)`, `env.on("resume", …)`.
 - `env.sound.play(note)` or `env.sound.play([note, …])`, `env.sound.volume(0..1)`, `env.sound.stop()`: see
   "Sound" below.
+- `await env.picture(name)`: one of the app's own drawings as an `ImageBitmap`, or `null` when it is not
+  there: see "Pictures the OS draws".
 - `env.storage.get(key)` returns a text or `null`; `env.storage.set(key, text)` keeps it (a key up to 1024
   characters, a value up to 64 KB; use `JSON.stringify` for more than one value). This is the only thing that
   outlives the window. Keep the manifest's `storage = "own"` if you use it.
@@ -33,7 +37,9 @@ holds for it.
    mapping. Nothing floats: what stands on something throws a shadow on it. See "Light, materials and shadows".
 2. **A material says what the thing is made of.** Metal, glass, painted plastic, wood, cloth, rubber and
    skin each look different. One `MeshStandardMaterial` with a colour on everything is not acceptable.
-3. **Things have form and detail.** A thing is built from several rounded parts, not one box or one ball:
+3. **Things have form and detail.** In 2D, what is drawn is a drawing: a character, a creature, a building, a
+   tile is a picture the OS draws (`pictures.json`), never squares and circles typed in code. In 3D, a
+   thing is built from several rounded parts, not one box or one ball:
    `RoundedBoxGeometry` for cases and buttons, spheres stretched with `scale`, `CapsuleGeometry` for limbs,
    `LatheGeometry` for anything turned (a cup, a lamp, a wheel), `TubeGeometry` for cables and rails. An
    animal or a figure has a head, ears, eyes, a nose, limbs, and is recognisable as what it is. A machine has
@@ -94,8 +100,9 @@ There is **no page**: no HTML, no CSS, no DOM.
   touch: many owners use a phone, with no keyboard.
 - `window.innerWidth`, `window.innerHeight` and `window.devicePixelRatio` exist. Prefer `env`.
 - **No network and no files.** No `fetch`, no texture or model loaders (`TextureLoader`, `GLTFLoader`), no fonts,
-  no images, no sound files. Everything the app shows is made in code: geometry from primitives, textures painted on a canvas
-  or computed in a shader, colour from materials and lights.
+  no sound files, no image the app brings itself. What the app shows is made in code (geometry from
+  primitives, textures painted on a canvas or computed in a shader, colour from materials and lights), or is
+  a drawing the OS makes for it: `env.picture(name)`, the only way to a picture.
 - **No audio API.** `AudioContext`, `new Audio()` and sound files do not exist here. Describe the sound and the
   OS plays it: see "Sound".
 - **three.js's `OrbitControls` is not available** (it needs a page element). Use the OS's: see "Camera".
@@ -139,6 +146,86 @@ farther. `polar` is the angle down from straight above, in radians; `minPolar` /
 time; `controls.enabled = false` stops it listening (while a menu is open); `controls.dragging` says whether
 the owner is turning it now (so a press that was a drag is not also a tap). Use it when the owner should look
 around a scene; a game that moves the camera itself does not need it.
+
+## Pictures the OS draws (`pictures.json`)
+
+For anything that should be DRAWN rather than modelled (a character, a creature, a portrait, a building seen
+from the side or from above, a tile of ground, an item, a background), do not type it pixel by pixel and do
+not build it from squares and circles: list it in `pictures.json` next to `manifest.toml`. After the build
+passes, the OS has an image model draw each one (a PNG with a transparent background).
+
+```
+{"style":"<one sentence of art style, reused for every picture>",
+ "pictures":[{"name":"farmer","shows":"a farmer seen from above, facing down, full body","frames":1},
+             {"name":"farmer-walk","shows":"the farmer walking, facing down","frames":4,"like":"farmer"},
+             {"name":"grass","shows":"a square tile of grass seen from straight above, edges that repeat","frames":1}]}
+```
+
+- `name`: lower-case letters, digits, dashes. `frames`: 1 (a square picture) or 2/4/8 (a sprite sheet, that
+  many equal frames in one row).
+- `like`: another picture in the list whose drawing it must match (another pose, the SAME style). `of`:
+  another picture whose CHARACTER it shows in ANOTHER style, described in `shows`. One of the two, not both.
+- At most 64, and each costs the owner money: a sheet costs the same as a single picture, so a figure that
+  moves is ONE sheet, not four pictures. A picture that exists is KEPT whatever you change in its entry; to
+  have one drawn again add `"take": 2` (then 3…), only when the request asks for a new drawing. On a modify,
+  leave existing entries as they are and only add.
+- Say in `shows` the view (from above, from the side, facing which way) and what must fill the square:
+  pictures of one game are drawn from the same side, at the same scale.
+
+Use one:
+
+```js
+const bmp = await env.picture("farmer", { width: 256 }); // null when it is not there
+const tex = bmp ? new THREE.CanvasTexture(bmp) : null;
+if (tex) tex.colorSpace = THREE.SRGBColorSpace;
+const farmer = new THREE.Mesh(
+  new THREE.PlaneGeometry(1, 1),
+  tex ? new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.05 }) : new THREE.MeshBasicMaterial({ color: 0xcc8844 }),
+);
+```
+
+- **It may be `null`, and the app must still work.** Pictures are made AFTER the build passes, so in your
+  own check and in the OS's check every picture is `null`. Draw a stand-in of the same size (a flat colour, a
+  letter) wherever a picture is missing, so the scene is laid out and the game plays either way.
+- It arrives the right way up for a texture: leave `flipY` alone. A frame of a sheet: give each thing its own
+  `tex.clone()`, set `repeat.set(1 / frames, 1)` once and `offset.x = frame / frames` to show a frame; step
+  the frame by elapsed time (8 to 12 a second for a walk).
+- `{ width }` is the width in pixels the whole picture is scaled DOWN to (a sheet of 4 frames drawn 96 px
+  wide each: 384); a picture is never made wider than it was drawn. Ask for the size you draw at, times `env.dpr`: a picture at its full size takes 4 MB of memory
+  once loaded, and sixty of them do not fit a phone. Load each picture once and share its texture.
+- One run of the app is handed at most 256 pictures and 512 MB of them in all (a full-size picture is 4 MB):
+  past that `env.picture` gives `null`. Ask for each picture once, at the size you draw it.
+- Do not wait for pictures inside `start` before the first frame: begin the render loop, then
+  `Promise.all([...])` the pictures and build the scene when they are in ("It shows something at once").
+- A drawing lit by the scene's lights looks wrong: use `MeshBasicMaterial` for it. For crisp pixel art set
+  `tex.magFilter = THREE.NearestFilter`; for painted art leave the default.
+- To compose many pictures into one (a map of tiles, a panel with a portrait and text), draw them on a canvas
+  and use that as the texture: `const c = document.createElement("canvas"); c.getContext("2d").drawImage(bmp, x, y, w, h)`
+  takes the bitmap as it is, but a bitmap from `env.picture` is upside down there (it is made for a texture):
+  wrap the draw in `g.save(); g.translate(x, y + h); g.scale(1, -1); g.drawImage(bmp, 0, 0, w, h); g.restore();`.
+
+## A 2D game
+
+A game seen from above or from the side is flat boards with pictures on them, under a camera that has no
+perspective.
+
+- **Camera.** `new THREE.OrthographicCamera(-w / 2, w / 2, h / 2, -h / 2, -100, 100)`, where `w` and `h` are
+  how much of the world is in view, in the game's own units (tiles, or pixels of art). The window can have
+  any shape, a phone held upright or a wide desktop window: decide what must always be in view (so many
+  tiles across the shorter side), compute `w` and `h` from `env.width / env.height`, and do it again on
+  `resize`. Never assume a portrait screen.
+- **Things** are `PlaneGeometry` meshes with a picture texture, `transparent: true`. What is in front is
+  decided by you: set `mesh.renderOrder` (in a view from above: by the thing's y, so a figure walks behind a
+  tree's crown and in front of its trunk) and give the materials `depthTest: false`.
+- **The ground** of a tile map is not one mesh a tile: paint the tiles once onto a canvas (see above) and
+  show it as one board, or use one `InstancedMesh` per kind of tile.
+- **Words, numbers, buttons, a dialogue box** are painted on a canvas and shown on a board in a second scene
+  drawn on top (`renderer.autoClear = false`, render the world, `renderer.clearDepth()`, render the HUD with
+  its own orthographic camera in screen pixels). Test a press against a button's rectangle yourself.
+- **Movement** by the keyboard on a desktop and by touch on a phone: a stick or four arrows drawn in the HUD
+  where a thumb rests, large enough to hold; or tap-to-walk. Both must work.
+- The standard above holds for a 2D game too, read for 2D: drawn pictures instead of materials and light,
+  movement with weight, something on screen at once, smooth on a phone, able to stay open all night.
 
 ## Physics
 
@@ -263,7 +350,7 @@ the sky in a scene of its own and call `pmrem.fromScene(thatScene)`.
 - One render loop: `renderer.setAnimationLoop(now => …)`. Move things by elapsed time, not by frame count: the
   loop stops while the window is hidden and frame rates differ between devices.
 - `start` returns at once: it sets the scene up, begins the render loop and returns. Do not wait in it for a
-  frame, a timer or the owner, and do not run a pile of physics steps there to let things settle (step in the
+  frame, a timer, the owner or the app's pictures, and do not run a pile of physics steps there to let things settle (step in the
   render loop; things settle while the owner watches). The only thing to `await` in `start` is `RAPIER.init()`.
   The OS's check after the build waits only seconds, and on some machines has no graphics card.
 - Do not block: no long synchronous loop at start or in a frame. An app that does not answer for 10 seconds is
@@ -280,7 +367,8 @@ the sky in a scene of its own and call `pmrem.fromScene(thatScene)`.
 ## The manifest
 
 `tier = "graphics"` and, if the app keeps state, `[capabilities] storage = "own"`. A graphics app can hold no
-other capability: no data, files, network, AI, notifications or schedule. If the request needs one of those,
+other capability: no data, files, network, AI, notifications or schedule. Its pictures need none: they are
+listed in `pictures.json`, not in the manifest. If the request needs one of those,
 the app cannot be a graphics app.
 
 ## Checking your work

@@ -10,7 +10,7 @@ import { installFixtureWidgets, FIXTURE_GFX_APP } from "./fixture-widgets.mjs";
 import { spawn } from "node:child_process";
 import { createConnection, createServer } from "node:net";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -416,6 +416,34 @@ try {
   const touchHeard = await audio();
   ok(touchHeard && touchHeard.played >= 2, "…and the sound the app asks for on the next tap is played", JSON.stringify(touchHeard));
   await touchCtx.close();
+  // A picture of the app, through the orchestrator's real route: the shell asks for its address, reads it and
+  // makes the bitmap it hands a graphics app (js/graphics/launch.js). The file is put where the OS keeps an
+  // app's pictures; a 1x1 PNG.
+  const picDir = join(ISO_ENV.PAI_DATA_DIR, "registry", FIXTURE_GFX_APP.id, "pictures");
+  mkdirSync(picDir, { recursive: true });
+  writeFileSync(
+    join(picDir, "dot.png"),
+    Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"),
+  );
+  const pic = await page.evaluate(async (id) => {
+    const { hPictureUrl } = await import("/js/app-host.js");
+    const read = async (name) => {
+      const r = await hPictureUrl({ id }, name);
+      if (!r.url) return { url: false, error: r.error };
+      const res = await fetch(r.url);
+      const type = res.headers.get("content-type");
+      const bmp = res.ok ? await createImageBitmap(await res.blob(), { imageOrientation: "flipY", premultiplyAlpha: "none" }) : null;
+      return { url: true, status: res.status, type, size: bmp ? `${bmp.width}x${bmp.height}` : "" };
+    };
+    return { dot: await read("dot"), none: await read("no-such") };
+  }, FIXTURE_GFX_APP.id);
+  ok(
+    pic.dot.url && pic.dot.status === 200 && /^image\/png/.test(pic.dot.type) && pic.dot.size === "1x1",
+    "the shell can read one of the app's pictures from the orchestrator and make a bitmap of it",
+    JSON.stringify(pic.dot),
+  );
+  ok(pic.none.url === false, "a picture the app does not have has no address", JSON.stringify(pic.none));
+
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
   ok(false, "exception", String(e).split("\n")[0]);

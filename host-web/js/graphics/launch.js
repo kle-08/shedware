@@ -4,12 +4,14 @@
 // connect-src 'none'), with the same boot script. What differs is what the boot script is given to import:
 // not the SDK that runs a WebAssembly component, but graphics/host.js, which runs the app's module in a worker
 // (graphics/worker.js). The shell reads every module the app needs and sends the texts; it answers a short,
-// fixed list of messages (bridge-guard.js graphicsRefusal) and none that reads the owner's data.
+// fixed list of messages (bridge-guard.js graphicsRefusal) and none that reads the owner's data. The one thing
+// it gives the app on request is a picture of the app's own, as a bitmap.
 import { fetched, frameDoc, launchApp, newAppFrame, syncedStorage } from "../sandbox.js";
 import { writeKv } from "../store.js";
 import { getLang } from "../lang.js";
 import { graphicsRefusal } from "../bridge-guard.js";
 import { GRAPHICS_ENTRY, LIB_PREFIX, OS_PREFIX, THREE_VERSION, collectModules, libraryOf } from "./modules.js";
+import { PICTURE_ASKS_MAX, PICTURE_BYTES_BUDGET, PICTURE_DOWN_MS, PICTURE_READ_MS, pictureFit, pngSize } from "./pictures.js";
 
 const HERE = new URL(".", import.meta.url);
 const VENDOR = new URL("../../vendor/three/", import.meta.url);
@@ -22,7 +24,7 @@ export const isGraphicsApp = (manifest) => manifest?.tier === "graphics";
 /**
  * @param {Object} manifest app manifest { id, tier: "graphics", capabilities }
  * @param {string|URL} baseUrl directory URL of the app bundle (ends with /)
- * @param {Object} handlers { mount, onLaunched, onError, onLog, onPointerDown, onStats, loadStorage, writeStorage }
+ * @param {Object} handlers { mount, onLaunched, onError, onLog, onPointerDown, onStats, loadStorage, writeStorage, onPictureUrl }
  * @param {string} [bust] cache-bust key (the app's version)
  * @returns {Promise<{sendEvent:Function, refreshData:Function, setTheme:Function, pause:Function, resume:Function, destroy:Function}>}
  * @throws {Error} when the app imports something a graphics app may not, or a file cannot be read
@@ -49,9 +51,72 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
   const iframe = newAppFrame(frameDoc(), true);
   (handlers.mount || document.body).append(iframe);
   const target = () => iframe.contentWindow;
-  const send = (m) => {
+  const send = (m, transfer = []) => {
     const win = target();
-    if (win) win.postMessage(m, "*");
+    if (win) win.postMessage(m, "*", transfer);
+  };
+  // A picture the app asked for by name: one of its own, made by the OS (docs/graphics.md). The shell reads it
+  // (the frame can load nothing) and hands the app a bitmap, scaled when the app said how wide it draws it.
+  // No picture by that name, or no way to read it here: the app is told there is none.
+  let pictureAsks = 0;
+  let pictureBytes = 0;
+  let pictureTurn = Promise.resolve(); // one picture is read and decoded at a time
+  let picturesDownUntil = 0; // the orchestrator did not answer: until then, no picture is tried
+  /** `work`, or a rejection when it has not settled in the time one picture may take. */
+  const inTime = (work) =>
+    Promise.race([work, new Promise((_res, rej) => setTimeout(() => rej(new Error("the picture was not read in time")), PICTURE_READ_MS))]);
+  const readPicture = async (m) => {
+    if (++pictureAsks > PICTURE_ASKS_MAX || !handlers.onPictureUrl) return null;
+    if (Date.now() < picturesDownUntil) return null;
+    let blob;
+    try {
+      // The address, then the file: together within the time one picture may take. The call for the address
+      // has a limit of minutes of its own and the fetch had none, so a connection that was down held every
+      // picture in the line for as long as it took to fail.
+      blob = await inTime(
+        (async () => {
+          const r = await handlers.onPictureUrl(manifest, m.name);
+          if (!r || !r.url) return null; // answered: there is no such picture
+          const res = await fetch(r.url, { signal: AbortSignal.timeout(PICTURE_READ_MS) });
+          if (!res.ok || !/^image\/png\b/.test(res.headers.get("content-type") || "")) return null;
+          return res.blob();
+        })(),
+      );
+    } catch {
+      picturesDownUntil = Date.now() + PICTURE_DOWN_MS; // not answered: the next ones are not waited for
+      return null;
+    }
+    if (!blob) return null;
+    const fit = pictureFit(pngSize(await blob.slice(0, 24).arrayBuffer()), m.width || 0, PICTURE_BYTES_BUDGET - pictureBytes);
+    if (!fit) {
+      if (!refusedKinds.has("picture budget")) {
+        refusedKinds.add("picture budget");
+        console.warn(`[bridge] ${manifest.id}: a picture was not handed over — too large, or over what one run is given`);
+      }
+      return null;
+    }
+    pictureBytes += fit.bytes;
+    // Made for a WebGL texture: turned over, because WebGL counts rows from the bottom and cannot turn a
+    // bitmap itself (three.js's flipY does nothing for one), and with colour not multiplied by alpha, so a
+    // transparent edge does not come out dark.
+    return createImageBitmap(blob, {
+      imageOrientation: "flipY",
+      premultiplyAlpha: "none",
+      resizeWidth: fit.width,
+      resizeHeight: fit.height,
+      resizeQuality: "high",
+    });
+  };
+  const givePicture = (m) => {
+    pictureTurn = pictureTurn.then(async () => {
+      let bitmap = null;
+      try {
+        bitmap = await readPicture(m);
+      } catch {
+        bitmap = null; // unreadable: the same as not there
+      }
+      send({ type: "gfx-picture-result", id: m.id, bitmap }, bitmap ? [bitmap] : []);
+    });
   };
   const refusedKinds = new Set();
   // Whether the shell wants this app to wait. Kept here because the shell may say so before the frame can
@@ -94,6 +159,9 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
         break;
       case "gfx-stats":
         handlers.onStats && handlers.onStats({ fps: m.fps });
+        break;
+      case "gfx-picture":
+        givePicture(m);
         break;
     }
   };
