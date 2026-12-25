@@ -11,7 +11,8 @@
 html, body { margin: 0; height: 100%; }
 body { background: var(--ground); color: var(--fg); font-family: var(--sans); -webkit-font-smoothing: antialiased; overflow: hidden; }
 
-.os { height: 100vh; display: flex; flex-direction: column; }
+/* --app-h: what can be seen while an on-screen keyboard is open (js/keyboard.js); else the window. */
+.os { height: var(--app-h, 100vh); display: flex; flex-direction: column; }
 /* The light colours go on the ROOT, where the dark ones are (not on #os): text that inherits its colour from
    <body>, the palette handed to apps (read from the root), sheets attached to <body> and the owner's own
    palette (inline on the root, which must still win) all read the root. On #os only, the first three stayed
