@@ -11,7 +11,7 @@ import { $, copyText, el, stateView, toast } from "./dom.js";
 import { inlineHtmlMedia } from "./files-ui.js";
 import { dndEnd, dndMove, dndStart, openApp } from "./share-dnd.js";
 import { themeVars } from "./shell-state.js";
-import { closeWin, focusWin } from "./windows.js";
+import { appWins, closeWin, focusWin } from "./windows.js";
 import { isGraphicsApp } from "./graphics/launch.js";
 
 // Review capture: when the review harness opens an app (window.__openAppById(id,{capture:true})),
@@ -422,6 +422,28 @@ export const hPictureUrl = async (manifest, name) => {
   }
 };
 
+// How many frames a second each open graphics app draws, shown in a small box when the page's address carries
+// "gfxdebug" (…/#gfxdebug). Of the graphics apps that are open only one may draw (graphics/running.js); whether
+// that holds on a device cannot be read from outside a phone's browser, so the shell can say it itself.
+const gfxRates = new Map(); // window id → { name, fps }
+const noteGfxRate = (win, fps) => {
+  if (!/[?#&]gfxdebug\b/.test(location.href)) return;
+  if (win.closed) gfxRates.delete(win.id);
+  else gfxRates.set(win.id, { name: String(win.manifest?.id || win.id), fps });
+  for (const id of [...gfxRates.keys()]) if (!appWins.has(id)) gfxRates.delete(id);
+  let box = document.getElementById("gfx-debug");
+  if (!box) {
+    box = el("div", "");
+    box.id = "gfx-debug";
+    box.setAttribute(
+      "style",
+      "position:fixed;left:6px;top:calc(6px + env(safe-area-inset-top));z-index:99998;pointer-events:none;font:11px/1.35 ui-monospace,monospace;background:rgba(0,0,0,0.72);color:#fff;padding:4px 7px;border-radius:6px;white-space:pre",
+    );
+    document.body.append(box);
+  }
+  box.textContent = [...gfxRates.values()].map((g) => `${g.name}  ${g.fps} fps`).join("\n");
+};
+
 export const appHandlers = (win) => ({
   mount: win.body,
   theme: themeVars(),
@@ -545,6 +567,7 @@ export const appHandlers = (win) => ({
   onConnectorOp: hConnectorOp,
   onBucketUrl: hBucketUrl,
   onPictureUrl: hPictureUrl,
+  onStats: (st) => noteGfxRate(win, st.fps), // a graphics app's frames a second (js/graphics/)
   fetchContext: hFetchContext,
   onCopy: hCopy,
   onLocate: hLocate,
