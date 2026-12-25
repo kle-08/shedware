@@ -236,6 +236,7 @@ Previewing a skin runs it too. See [security-claims.md](security-claims.md), sec
 | `activity.js` | The activity list, the notification box, the tab title and icon badge, presence reports. |
 | `voice.js` | Dictation into the message box, through the OS's speech model or the browser's speech recognition; the microphone button. |
 | `chat-button.js` | The round button that opens the chat when it is not on screen: pressed, dragged to another place, held to speak; the bubble that shows what it heard; Ctrl+Space. |
+| `chat-place.js` | Where the chat panel is and how large: the four places, the stored sizes, the floating box, where a dropped panel docks. No DOM. |
 | `edge-resize.js` | Handles on the edges and corners of a thing that can be resized (an app window, a home tile, the chat panel): thin and lit under a mouse, a held press and a resize mode for a finger. |
 | **Apps and frames** | |
 | `sandbox.js` | `launchApp` and `launchPreview`: the sandboxed frame, its content policy, and the message bridge. |
@@ -333,8 +334,24 @@ other workspaces are hidden, not closed. Dropping a window's title bar on a work
 - *The saved session*: `saveSession` in `js/windows.js` writes the open windows with their workspace, place,
   size and state to `localStorage` (`pai-session`), per browser. `restoreSession` reopens them at boot.
 
-**The chat panel** (`#may`) floats over the stage on the right or at the bottom, can be hidden, and can be
-resized by its free edge (the left one docked right, the top one docked at the bottom) with the same handle and gesture as a window. It has two tabs (the conversation and the activity list), a search box that filters the
+**The chat panel** (`#may`) is docked on the right, on the left or along the bottom, or it floats over the stage and its windows
+(`js/chat-place.js` holds the rules, `js/chat.js` lays it out). The owner resizes it by an edge with the same
+handle and gesture as a window (the one free edge of a docked panel, every edge and corner of a floating
+one) and moves it by its head: taken by the head it comes off its edge and floats under the pointer; let go
+within 28 px of the left, right or bottom edge of the work area it docks there (the edge lights up), anywhere
+else it floats where it was dropped. Place and size are settings of the OS, `dock` and `chat` on the shell
+entity (`chat.width` for a column, `chat.height` for the strip, `chat.float` = `{x, y, w, h}` with `x` and
+`y` as shares of the room the panel has), so they follow the owner to another device, and the assistant
+sets them with `set_chat_position` (a place, a size, a corner, or any of them; its state names the place and
+size the panel has, and a field that means nothing there, a height for a column, is said to the owner instead
+of dropped). A device sends only the side of `chat` it changed and the orchestrator lays it over what is
+stored, so a device with an older copy cannot write the other sides back. Docked on the left the panel
+stands where the stage begins (beside a rail on the left, under one along the top) and the home board starts
+after it; on the right and along the bottom the board keeps its size and the panel lies over its far end.
+Laying the panel out again never moves the conversation. Put away with its own button
+the panel is `dock: "hidden"`, and `dockShown` keeps the place it returns to. A phone shows the chat over the
+whole screen and none of this applies there. A size dragged before this was kept per browser
+(`pai-may-size2`); it is read once as a start when the OS holds none. It has two tabs (the conversation and the activity list), a search box that filters the
 turns on screen, and a button that picks the models. Files are attached with the button, by pasting an image,
 or by a drop on the panel. The microphone button dictates into the message box (`js/voice.js`): the words
 are written where the caret was and nothing is sent; a second press stops it, and sending the message or

@@ -41,6 +41,7 @@ const FAST = [
   "bucket-test",
   "build-agents-test",
   "build-control-test",
+  "chat-place-test",
   "say-results-test",
   "catch-test",
   "cap-contract-test",

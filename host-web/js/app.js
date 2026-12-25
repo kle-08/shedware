@@ -70,6 +70,7 @@ import {
   setMayStatus,
   setupMayResize,
   setupScrollEnd,
+  shownDock,
   showMayTab,
   syncDesignCards,
   sysLine,
@@ -195,6 +196,9 @@ const refreshShell = async () => {
   applyI18n(); // translate CORE chrome to shell.lang (runs on boot + every shell-change)
   S.skin.applyChrome();
   applyMotion();
+  // The chat's place may be among what changed (saved in Settings together with a theme): the panel is laid
+  // out again here too. Only the class changed before, so on another device the panel stayed where it was.
+  if (S._placeMayHandle) afterDockChange();
   applyBgImage(); // re-assert AFTER the skin sets its wallpaper, so a photo bg wins under any skin
   pushThemeToApps(); // theme may have changed → recolor open app windows live (widgets re-mount below)
   S.skin.renderRail();
@@ -460,7 +464,7 @@ export const subscribe = () => {
       const keys = Array.isArray(d.keys) ? d.keys : null;
       // dock + background are chrome-only → re-apply chrome/wallpaper WITHOUT renderStage (which remounts
       // widget iframes and looks like a page reload). Anything else (theme/workspace/panels) → full refresh.
-      if (keys && keys.length && keys.every((k) => k === "dock" || k === "background")) {
+      if (keys && keys.length && keys.every((k) => ["dock", "dockShown", "chat", "background"].includes(k))) {
         try {
           const s = await getShellState();
           S.shell = { ...S.shell, ...s.settings };
@@ -1171,11 +1175,13 @@ export const boot = async () => {
       document.getElementById("os").classList.remove("chat-open");
       return;
     }
-    S.shell.dock = "hidden";
+    // Put away, the panel remembers the place it was in, to come back to it.
+    const dockShown = shownDock();
+    S.shell = { ...S.shell, dock: "hidden", dockShown };
     S.skin.applyChrome();
     applyMotion();
     afterDockChange();
-    if (S._shellId) shellCommit([{ kind: "patch", id: S._shellId, patch: { dock: "hidden" } }]).catch(() => {});
+    if (S._shellId) shellCommit([{ kind: "patch", id: S._shellId, patch: { dock: "hidden", dockShown } }]).catch(() => {});
   });
   $("#may-show").addEventListener("click", () => {
     if (isPhone()) {
@@ -1183,12 +1189,13 @@ export const boot = async () => {
       chatToEnd();
       return;
     }
-    S.shell.dock = "right";
+    const dock = shownDock(); // the place it was in when it was put away
+    S.shell = { ...S.shell, dock };
     S.skin.applyChrome();
     applyMotion();
     afterDockChange();
     chatToEnd();
-    if (S._shellId) shellCommit([{ kind: "patch", id: S._shellId, patch: { dock: "right" } }]).catch(() => {});
+    if (S._shellId) shellCommit([{ kind: "patch", id: S._shellId, patch: { dock } }]).catch(() => {});
   });
   $("#may-settings").addEventListener("click", openChatSettings);
   showModelName();

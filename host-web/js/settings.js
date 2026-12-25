@@ -12,6 +12,7 @@ import { shellCommit } from "./shell-state.js";
 import { renderTasks } from "./tasks-ui.js";
 import { renderDevices } from "./devices-ui.js";
 import { getLang } from "./lang.js";
+import { dockOf } from "./chat-place.js";
 import { lineIcon, IC } from "./icons.js";
 
 // ---------- Settings (CORE-owned; a skin can only theme it) ----------
@@ -549,7 +550,8 @@ const renderConfig = (container, close) => {
   const now = {
     lang: S.shell.lang || getLang(),
     theme: S.shell.theme || "dark",
-    dock: S.shell.dock === "bottom" ? "bottom" : "right",
+    // The place the chat is shown in; while it is hidden, the one it returns to.
+    dock: dockOf(S.shell.dock === "hidden" ? S.shell.dockShown : S.shell.dock),
     motion: S.shell.motion === "on" || S.shell.motion === "reduced" ? S.shell.motion : "system",
     region: S.shell.region && typeof S.shell.region === "object" ? S.shell.region : {},
   };
@@ -584,7 +586,9 @@ const renderConfig = (container, close) => {
   // Where the chat panel sits. Hiding it is the panel's own button, so "hidden" keeps the side it returns to.
   choice("dock", t("set.dock"), t("set.dock.desc"), [
     ["right", t("set.dock.right")],
+    ["left", t("set.dock.left")],
     ["bottom", t("set.dock.bottom")],
+    ["float", t("set.dock.float")],
   ]);
   // Movement in the OS and its apps: follow the system, or decide here (js/motion.js).
   choice("motion", t("set.motion"), t("set.motion.desc"), [

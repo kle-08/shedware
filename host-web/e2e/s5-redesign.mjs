@@ -241,7 +241,7 @@ try {
   await page.locator(".settings-tab").nth(1).click();
   await page.locator(".settings-box .skins-grid .set-btn").nth(1).waitFor({ timeout: 8000 });
   const dockOpts = await page.locator('.seg[data-setting="dock"] .seg-opt').count();
-  check("Settings offers the chat panel position", dockOpts === 2, `options=${dockOpts}`);
+  check("Settings offers the chat panel's four places", dockOpts === 4, `options=${dockOpts}`);
   await page.locator(".settings-box .skins-grid .set-btn:not([disabled])").last().click();
   await page.locator(".skin-preview iframe").waitFor({ timeout: 8000 });
   check(

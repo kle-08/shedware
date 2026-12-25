@@ -75,10 +75,126 @@ const setLanguage: Validate = (a, _ctx) => {
   return actions;
 };
 
-const CHAT_POSITIONS = ["right", "bottom", "hidden"];
+// Where the chat panel is and how large: the shell settings `dock` and `chat` (host-web/js/chat-place.js reads
+// them). The assistant names a place, a size, or both; a size alone keeps the place.
+// "shown" is not a place: it brings a hidden panel back to the place it was put away from.
+const CHAT_POSITIONS = ["right", "left", "bottom", "float", "hidden", "shown"];
+const CHAT_PLACES = ["right", "left", "bottom", "float"];
+/** What the panel measures when no size was chosen (host-web/css/chat.css). */
+const CHAT_DEFAULTS = { width: 300, height: 220, floatWidth: 360, floatHeight: 520 };
+const CHAT_X: Record<string, number> = { left: 0, center: 0.5, centre: 0.5, middle: 0.5, right: 1 };
+const CHAT_Y: Record<string, number> = { top: 0, center: 0.5, centre: 0.5, middle: 0.5, bottom: 1 };
+const px = (v: unknown, least: number, most: number): number | null => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n > 0 ? Math.max(least, Math.min(most, n)) : null;
+};
 const setChatPosition: Validate = (a, _ctx) => {
-  const position = typeof a.position === "string" ? a.position.trim().toLowerCase() : "";
-  return CHAT_POSITIONS.includes(position) ? [{ tool: "set_chat_position", position }] : [];
+  const word = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : "");
+  const position = word(a.position);
+  const out: Action = { tool: "set_chat_position" };
+  if (CHAT_POSITIONS.includes(position)) out.position = position;
+  const width = px(a.width, 220, 1600);
+  const height = px(a.height, 140, 1400);
+  if (width) out.width = width;
+  if (height) out.height = height;
+  // Own keys only: "constructor" and "__proto__" are "in" every object.
+  if (Object.hasOwn(CHAT_X, word(a.x))) out.x = CHAT_X[word(a.x)];
+  if (Object.hasOwn(CHAT_Y, word(a.y))) out.y = CHAT_Y[word(a.y)];
+  // A place, a size or a corner: one of them at least. A request with none says nothing.
+  return Object.keys(out).length > 1 ? [out] : [];
+};
+
+const shownPlace = (d: unknown): string => (CHAT_PLACES.includes(String(d)) ? String(d) : "right");
+
+/**
+ * The place a set_chat_position action leaves the panel in (for a hidden panel: the place it comes back to).
+ * @param current the shell settings now
+ * @param action a validated set_chat_position action
+ */
+const placeAfter = (current: any, action: any): string => {
+  const now = String(current?.dock || "right");
+  if (CHAT_PLACES.includes(action.position)) return action.position;
+  return shownPlace(now === "hidden" ? current?.dockShown : now);
+};
+
+/**
+ * The settings a set_chat_position action changes, given the settings as they are. The stored sizes that the
+ * action does not name are kept: asking for a wider column must not forget the strip's height. A field that
+ * means nothing in the place the panel is in changes nothing (chatPlaceUnused names it).
+ * @param current the shell settings now
+ * @param action a validated set_chat_position action
+ */
+export const chatPlacePatch = (current: any, action: any): Record<string, unknown> => {
+  const now = String(current?.dock || "right");
+  const patch: Record<string, unknown> = {};
+  if (action.position === "hidden") {
+    if (now !== "hidden") {
+      patch.dock = "hidden";
+      patch.dockShown = shownPlace(now); // the place it comes back to
+    }
+  } else if (action.position === "shown") {
+    if (now === "hidden") patch.dock = shownPlace(current?.dockShown);
+  } else if (action.position && action.position !== now) patch.dock = action.position;
+  const place = placeAfter(current, action);
+  const old = current?.chat && typeof current.chat === "object" ? current.chat : {};
+  const chat: any = { ...old, float: { ...(old.float && typeof old.float === "object" ? old.float : {}) } };
+  let sized = false;
+  const set = (box: any, key: string, value: unknown) => {
+    if (value === undefined || value === null || value === 0) return;
+    box[key] = value;
+    sized = true;
+  };
+  if (place === "float") {
+    set(chat.float, "w", action.width);
+    set(chat.float, "h", action.height);
+    if (action.x !== undefined) ((chat.float.x = action.x), (sized = true));
+    if (action.y !== undefined) ((chat.float.y = action.y), (sized = true));
+  } else if (place === "bottom") set(chat, "height", action.height);
+  else set(chat, "width", action.width);
+  if (sized) patch.chat = chat;
+  return patch;
+};
+
+/**
+ * The fields of a set_chat_position action that mean nothing in the place the panel ends up in: a width for
+ * the strip along the bottom, a height for a column, a corner for a panel that does not float. They used to be
+ * dropped without a word, and the assistant then told the owner it had been done.
+ * @returns the names of those fields
+ */
+export const chatPlaceUnused = (current: any, action: any): string[] => {
+  const place = placeAfter(current, action);
+  if (place === "float") return [];
+  const unused: string[] = [];
+  if (action.width && place === "bottom") unused.push("width");
+  if (action.height && place !== "bottom") unused.push("height");
+  if (action.x !== undefined) unused.push("x");
+  if (action.y !== undefined) unused.push("y");
+  return unused;
+};
+
+/**
+ * Where the chat panel is and how large, in words, for the assistant's state: "make it narrower" is a guess
+ * without the width it has.
+ * @param settings the shell settings
+ */
+export const chatPlaceLine = (settings: any): string => {
+  const now = String(settings?.dock || "right");
+  const place = shownPlace(now === "hidden" ? settings?.dockShown : now);
+  const c = settings?.chat && typeof settings.chat === "object" ? settings.chat : {};
+  const f = c.float && typeof c.float === "object" ? c.float : {};
+  const n = (v: unknown, fallback: number) => (Number(v) > 0 ? Math.round(Number(v)) : fallback);
+  const side = (v: unknown, low: string, high: string) =>
+    Number(v) === 0 ? low : Number(v) === 0.5 ? "centre" : Number(v) === 1 ? high : "";
+  const what =
+    place === "bottom"
+      ? `a strip along the bottom, ${n(c.height, CHAT_DEFAULTS.height)} px high (it has no width of its own)`
+      : place === "float"
+        ? `floating, ${n(f.w, CHAT_DEFAULTS.floatWidth)} px wide and ${n(f.h, CHAT_DEFAULTS.floatHeight)} px high` +
+          (side(f.x ?? 1, "left", "right") && side(f.y ?? 1, "top", "bottom")
+            ? `, at the ${side(f.y ?? 1, "top", "bottom")} ${side(f.x ?? 1, "left", "right")}`
+            : ", where the owner dragged it")
+        : `a column on the ${place}, ${n(c.width, CHAT_DEFAULTS.width)} px wide (it has no height of its own)`;
+  return now === "hidden" ? `hidden; shown again it is ${what}` : what;
 };
 
 const redesignShell: Validate = (a, _ctx) => {
@@ -124,7 +240,7 @@ export const appearanceTools: ToolDef[] = [
     name: "set_chat_position",
     group: "appearance",
     doc: () => [
-      `  {"tool":"set_chat_position","position":"right|bottom|hidden"}  // where the CHAT panel sits: a column on the right, a strip along the bottom, or hidden (a button on the top bar shows it again). Instant, the same setting as Settings → Configuration.`,
+      `  {"tool":"set_chat_position","position":"right|left|bottom|float|hidden|shown","width":<px>,"height":<px>,"x":"left|center|right","y":"top|center|bottom"}  // where the CHAT panel is and how large. position: a column on the right or the left, a strip along the bottom, "float" (a panel over the content that the owner can drag anywhere), hidden (a button shows it again), or shown (a hidden panel comes back where it was). width: of the column, or of the floating panel. height: of the bottom strip, or of the floating panel. x, y: the corner or side a FLOATING panel sits at. Every field is optional: a size alone keeps the place. The OS STATE says where the panel is and how large ("The CHAT panel now"): start from those numbers ("narrower" = clearly less than the width it has now), and send only fields that mean something there: a column has no height, the strip no width, only a floating panel has x and y; name the position too when the wish needs another place ("a small chat in the bottom right corner" → {"position":"float","width":340,"height":420,"x":"right","y":"bottom"}). Instant, on every device.`,
     ],
     validate: setChatPosition,
   },

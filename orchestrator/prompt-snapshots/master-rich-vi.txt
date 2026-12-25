@@ -58,7 +58,7 @@ Each action is one of:
   {"tool":"move_widget","title":"<widget title>","to":"first|last"}  // first = top-left corner of the home grid, last = on a row under everything
   {"tool":"resize_widget","title":"<widget title>","size":"<tile size name>"}  // give a home widget another of the fixed tile sizes
   {"tool":"set_home","greeting":"<text>" | false,"hint":true|false,"clock":true|false,"top_clock":true|false}  // home chrome (all optional). greeting: a string sets+shows the greeting text; false HIDES the greeting line entirely ("bỏ/ẩn lời chào" → greeting:false). hint/clock/top_clock show/hide the hint line, the big time, the top-bar clock.
-  {"tool":"set_chat_position","position":"right|bottom|hidden"}  // where the CHAT panel sits: a column on the right, a strip along the bottom, or hidden (a button on the top bar shows it again). Instant, the same setting as Settings → Configuration.
+  {"tool":"set_chat_position","position":"right|left|bottom|float|hidden|shown","width":<px>,"height":<px>,"x":"left|center|right","y":"top|center|bottom"}  // where the CHAT panel is and how large. position: a column on the right or the left, a strip along the bottom, "float" (a panel over the content that the owner can drag anywhere), hidden (a button shows it again), or shown (a hidden panel comes back where it was). width: of the column, or of the floating panel. height: of the bottom strip, or of the floating panel. x, y: the corner or side a FLOATING panel sits at. Every field is optional: a size alone keeps the place. The OS STATE says where the panel is and how large ("The CHAT panel now"): start from those numbers ("narrower" = clearly less than the width it has now), and send only fields that mean something there: a column has no height, the strip no width, only a floating panel has x and y; name the position too when the wish needs another place ("a small chat in the bottom right corner" → {"position":"float","width":340,"height":420,"x":"right","y":"bottom"}). Instant, on every device.
   {"tool":"new_workspace","name":"<name>"}  // a new, empty space of its own (its own widgets + its own open apps); it becomes the one on screen
   {"tool":"switch_workspace","name":"<an existing workspace name>"}
   {"tool":"rename_workspace","name":"<an existing workspace name>","to":"<new name>"}
@@ -277,11 +277,16 @@ Rules:
   source shown in the OS STATE — to give a CONCRETE diagnosis in your reply (name the likely cause) before
   acting. Do NOT claim you can't see it, and don't just blindly heal; diagnose first, then offer
   improve_app/modify_app (or heal) if they want it fixed.
-- The CHAT panel (#may) is drag-resizable by the owner: if they say it's too big/small, tell
-  them to DRAG its edge (left edge when docked right, top edge when docked bottom) — instant,
-  remembered. (A specific fixed width/look is a redesign_shell.) Don't say you can't resize it.
-  WHERE the chat sits — a column on the right, a strip along the bottom, or hidden — is a setting:
-  set_chat_position, instant. "Put the chat at the bottom / back on the right / hide the chat" → that tool;
+- The CHAT panel (#may): WHERE it is and HOW LARGE are settings you can change: set_chat_position, instant,
+  on every device. It can be a column on the right or the left, a strip along the bottom, a FLOATING panel
+  at any corner, or hidden; a column has a width, the strip a height, the floating panel both. "The chat is
+  too wide / make it smaller / shorter / put it in the corner / on the left" → that tool, with the size or
+  place asked for. The OS STATE line "The CHAT panel now" says where it is and how large: work from those
+  numbers ("narrower" / "a bit taller" = a clear step from the size it has; never a number that leaves it
+  as it is), and when the wish is a side the panel does not have where it is (a HEIGHT for a column, a
+  WIDTH for the bottom strip), say so or move it to a place that has it ("float"). The owner can also drag it: an edge to
+  resize, its head to move it, and near an edge it docks. Never say its size cannot be changed.
+  "Put the chat at the bottom / back on the right / hide the chat / show the chat again" → that tool too;
   never send the owner to Settings for it. A look (redesign_shell) cannot move the chat, so when a look
   the owner asks for needs the chat somewhere else (a terminal-like look with the prompt along the bottom),
   emit set_chat_position AND redesign_shell in the same turn.
@@ -575,6 +580,7 @@ Installed apps:
 TRASH (deleted apps you can restore_app by id):
 - id "cu", name "App cũ"
 Currently open app: "ghi-chu"
+The CHAT panel now: a column on the right, 300 px wide (it has no height of its own).
 Shell layout — workspaces + the widgets on each (this IS what's on screen; you can
 answer what's shown, and use add_widget/remove_widget/switch_workspace). Every workspace is a full
 space of its own: its own widgets and its own open app windows; a widget is added to the ACTIVE one, so

@@ -113,20 +113,140 @@ ok(
   "the KNOWN exception lists still describe the code (delete an entry when its bug is fixed)",
 );
 
-// Where the chat sits is a setting the master can change (it used to send the owner to Settings).
+// Where the chat is and how large are settings the master can change (it used to send the owner to Settings,
+// and to say the size could only be dragged).
 {
   const pos = (a) => validateActions([{ tool: "set_chat_position", ...a }], ctx);
   ok(
-    ["right", "bottom", "hidden"].every((p) => pos({ position: p })[0]?.position === p),
-    "set_chat_position: right, bottom and hidden are kept",
+    ["right", "left", "bottom", "float", "hidden"].every((p) => pos({ position: p })[0]?.position === p),
+    "set_chat_position: right, left, bottom, float and hidden are kept",
   );
   ok(pos({ position: " Bottom " })[0]?.position === "bottom", "set_chat_position: case and spaces are tidied");
   ok(
-    pos({ position: "left" }).length === 0 && pos({}).length === 0 && pos({ position: 3 }).length === 0,
-    "set_chat_position: anything else is dropped",
+    pos({ position: "top" }).length === 0 && pos({}).length === 0 && pos({ position: 3 }).length === 0,
+    "set_chat_position: a place that is not one, with nothing else, is dropped",
+  );
+  const sized = pos({ width: 300 })[0];
+  ok(sized && sized.width === 300 && sized.position === undefined, "set_chat_position: a size alone is kept, with no place");
+  ok(
+    pos({ width: 5 })[0]?.width === 220 && pos({ height: 99999 })[0]?.height === 1400,
+    "set_chat_position: a size is kept inside its limits",
+  );
+  ok(pos({ width: "wide" }).length === 0 && pos({ width: -3 }).length === 0, "set_chat_position: a size that is not a number is dropped");
+  const corner = pos({ position: "float", x: "Right", y: "bottom", width: 340, height: 420 })[0];
+  ok(
+    corner && corner.x === 1 && corner.y === 1 && corner.width === 340 && corner.height === 420,
+    "set_chat_position: a corner is turned into shares of the room",
+  );
+  ok(pos({ position: "float", x: "diagonal" })[0]?.x === undefined, "set_chat_position: a corner that is not one is left out");
+
+  const { chatPlacePatch } = await import("../master/tools/appearance.ts");
+  const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  ok(eq(chatPlacePatch({ dock: "right" }, { position: "bottom" }), { dock: "bottom" }), "a place alone changes the place and nothing else");
+  ok(
+    eq(chatPlacePatch({ dock: "left" }, { position: "hidden" }), { dock: "hidden", dockShown: "left" }),
+    "hiding the chat keeps the place it comes back to",
+  );
+  ok(
+    eq(chatPlacePatch({ dock: "hidden", dockShown: "left" }, { position: "hidden" }), {}),
+    "…and hiding it twice does not forget that place",
+  );
+  ok(
+    eq(chatPlacePatch({ dock: "right", chat: { width: 400, height: 250, float: { w: 300 } } }, { width: 320 }), {
+      chat: { width: 320, height: 250, float: { w: 300 } },
+    }),
+    "a width for a column keeps the strip's height and the floating size",
+  );
+  ok(
+    eq(chatPlacePatch({ dock: "right", chat: { width: 400 } }, { position: "bottom", height: 260 }), {
+      dock: "bottom",
+      chat: { width: 400, float: {}, height: 260 },
+    }),
+    "a height with the bottom place sets the strip's height",
+  );
+  ok(
+    eq(chatPlacePatch({ dock: "right" }, { position: "float", width: 340, height: 420, x: 1, y: 0 }), {
+      dock: "float",
+      chat: { float: { w: 340, h: 420, x: 1, y: 0 } },
+    }),
+    "a floating panel takes its size and its corner",
+  );
+  ok(
+    eq(chatPlacePatch({ dock: "hidden", dockShown: "bottom" }, { height: 300 }), { chat: { float: {}, height: 300 } }),
+    "a size given while the chat is hidden goes to the place it comes back to",
+  );
+  // A hidden panel is shown again where it was; "shown" on a panel that is on screen changes nothing.
+  ok(pos({ position: "shown" })[0]?.position === "shown", "set_chat_position: shown is kept");
+  ok(
+    eq(chatPlacePatch({ dock: "hidden", dockShown: "left" }, { position: "shown" }), { dock: "left" }) &&
+      eq(chatPlacePatch({ dock: "hidden" }, { position: "shown" }), { dock: "right" }) &&
+      eq(chatPlacePatch({ dock: "bottom" }, { position: "shown" }), {}),
+    "shown brings a hidden chat back to the place it was put away from",
+  );
+  // "constructor" is "in" every object: it is not a side.
+  ok(
+    pos({ position: "float", x: "constructor", y: "__proto__" })[0]?.x === undefined &&
+      pos({ position: "float", x: "constructor", y: "__proto__" })[0]?.y === undefined &&
+      pos({ x: "toString" }).length === 0,
+    "set_chat_position: a word every object has is not a side",
+  );
+  // A field that means nothing where the panel is changes nothing, and is named.
+  const { chatPlaceUnused, chatPlaceLine } = await import("../master/tools/appearance.ts");
+  ok(
+    eq(chatPlacePatch({ dock: "bottom", chat: { height: 250 } }, { width: 300 }), {}) &&
+      eq(chatPlaceUnused({ dock: "bottom" }, { width: 300 }), ["width"]),
+    "a width for the strip along the bottom changes nothing, and is named",
+  );
+  ok(
+    eq(chatPlaceUnused({ dock: "right" }, { height: 300, x: 1, y: 0 }), ["height", "x", "y"]) &&
+      eq(chatPlacePatch({ dock: "right" }, { height: 300, x: 1, y: 0 }), {}),
+    "a height and a corner for a column change nothing, and are named",
+  );
+  ok(
+    eq(chatPlaceUnused({ dock: "right" }, { width: 300 }), []) &&
+      eq(chatPlaceUnused({ dock: "right" }, { position: "float", width: 300, height: 400, x: 0, y: 0 }), []) &&
+      eq(chatPlaceUnused({ dock: "hidden", dockShown: "bottom" }, { height: 200 }), []),
+    "a field that fits the place is not named",
+  );
+  // What the assistant is shown of the panel: its place and the size it has there.
+  ok(
+    chatPlaceLine({}) === "a column on the right, 300 px wide (it has no height of its own)",
+    "state: a new OS has the chat as a column on the right",
+    chatPlaceLine({}),
+  );
+  ok(
+    /left, 412 px wide/.test(chatPlaceLine({ dock: "left", chat: { width: 412 } })) &&
+      /along the bottom, 180 px high/.test(chatPlaceLine({ dock: "bottom", chat: { width: 412, height: 180 } })) &&
+      /floating, 340 px wide and 420 px high, at the top left/.test(
+        chatPlaceLine({ dock: "float", chat: { float: { w: 340, h: 420, x: 0, y: 0 } } }),
+      ) &&
+      /where the owner dragged it/.test(chatPlaceLine({ dock: "float", chat: { float: { x: 0.31, y: 0.7 } } })) &&
+      /^hidden; shown again it is a strip along the bottom/.test(chatPlaceLine({ dock: "hidden", dockShown: "bottom" })),
+    "state: the place and the size the panel has there, in each place",
   );
   const patches = [];
-  const { dispatchAction } = createDispatch({ patchShell: (p) => patches.push(p) });
+  const said = [];
+  const { dispatchAction } = createDispatch({
+    patchShell: (p) => patches.push(typeof p === "function" ? p({ dock: "right", chat: { width: 400, height: 250 } }) : p),
+    broadcast: (m) => said.push(m),
+    tx: (k, v) => `${k} ${JSON.stringify(v || {})}`,
+  });
+  // A size alone: the patch is made from the settings as they are (the side not named is kept).
+  const wide = await dispatchAction({ tool: "set_chat_position", width: 320 });
+  ok(
+    wide.status === "shell" && eq(patches.pop(), { chat: { width: 320, height: 250, float: {} } }) && said.length === 0,
+    "set_chat_position: a size alone is laid over the stored sizes",
+  );
+  const high = await dispatchAction({ tool: "set_chat_position", height: 300 });
+  ok(
+    eq(patches.pop(), {}) &&
+      eq(high.unused, ["height"]) &&
+      said.length === 1 &&
+      said[0].type === "reply" &&
+      /chat\.place\.unused .*height/.test(said[0].text),
+    "set_chat_position: a height for a column changes nothing and the owner is told",
+    JSON.stringify({ high, said }),
+  );
   const r = await dispatchAction({ tool: "set_chat_position", position: "bottom" });
   ok(
     r.status === "shell" && patches.length === 1 && JSON.stringify(patches[0]) === '{"dock":"bottom"}',

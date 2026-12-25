@@ -20,10 +20,12 @@ import {
 } from "./cards.js";
 import { designWins, isPhone, relayout } from "./design-pane.js";
 import { $, copyText, el, renderMarkdown, toast } from "./dom.js";
-import { edgeResize } from "./edge-resize.js";
+import { CHAT_MIN, chatBox, dockAt, dockOf, dockedSize, floatOf, floatRect, mergeChat } from "./chat-place.js";
+import { edgeResize, resizedBox } from "./edge-resize.js";
 import { clearPending, openFiles, uploadFile } from "./files-ui.js";
 import { IC, lineIcon } from "./settings.js";
 import { openApp } from "./share-dnd.js";
+import { shellCommit } from "./shell-state.js";
 import { contextCard, deleteCard, taskCard } from "./tasks-ui.js";
 import { force } from "./widgets.js";
 import { appWins, ctxAppId } from "./windows.js";
@@ -715,82 +717,214 @@ export const toggleMaySearch = () => {
 };
 
 // ---------- boot ----------
-// ---------- chat panel: drag to resize (CORE feature; the skin can only set a fixed width) ----------
-// #may is a fixed-width docked panel in CSS; this lets the owner drag its edge to resize it and
-// remembers the size (device-local). Right-dock → drag the LEFT edge (width); bottom-dock → the
-// TOP edge (height). Inline-styled handle so it works whatever the skin does.
-// "pai-may-size" (the older record) is ignored: one drag stored BOTH sides, so it held the side panel's full
-// height as "height" and the bottom panel's full width as "width" — switching dock then covered the screen.
+// ---------- chat panel: where it is and how large (CORE feature; a skin draws its look, not its place) ----------
+// The panel is docked on the right, on the left or along the bottom, or it floats (js/chat-place.js). The owner
+// drags an edge to resize it and its head to move it; let go near an edge of the work area, it docks there.
+// Place and size are settings of the OS (`dock`, `chat` on the shell entity), so they follow the owner to
+// another device and the assistant can set them (set_chat_position). They used to be three fixed places and a
+// size kept in one browser.
+// "pai-may-size2" is that older, per-browser record: read once, as a start, when the OS holds no size yet.
 const MAY_SIZE_KEY = "pai-may-size2";
 
-// The panel never takes more than this share of the window, whatever was remembered or dragged.
-const mayMaxW = () => Math.max(220, Math.round(window.innerWidth * 0.7));
+const legacySize = () => {
+  try {
+    const v = JSON.parse(localStorage.getItem(MAY_SIZE_KEY) || "null");
+    return v && typeof v === "object" ? { w: Number(v.w) || 0, h: Number(v.h) || 0 } : { w: 0, h: 0 };
+  } catch {
+    return { w: 0, h: 0 }; // storage is unavailable (private mode, quota): go on without it
+  }
+};
 
-const mayMaxH = () => Math.max(140, Math.round(window.innerHeight * 0.7));
+// A docked panel never takes more than this share of the window, whatever was stored or dragged.
+const mayMaxW = () => dockedSize(Infinity, CHAT_MIN.width, window.innerWidth);
+const mayMaxH = () => dockedSize(Infinity, CHAT_MIN.height, window.innerHeight);
+
+/** The stored sizes of the panel (js/chat-place.js chatBox), with the older per-browser record as a start. */
+const chatSizes = () => {
+  const box = chatBox(S.shell.chat);
+  const old = legacySize();
+  return { ...box, width: box.width || old.w, height: box.height || old.h };
+};
+
+/** The place the panel is shown in (never "hidden": that is the panel put away). */
+export const shownDock = () => dockOf(S.shell.dock === "hidden" ? S.shell.dockShown : S.shell.dock);
 
 export const applyMaySize = () => {
   const may = $("#may");
   if (!may) return;
   may.style.width = "";
   may.style.height = "";
-  const s = maySize();
-  // Clamped to the window as it is NOW, so a size remembered on a bigger window never pushes the stage out.
-  if (S.shell.dock === "bottom") {
-    if (s.h) may.style.height = Math.max(140, Math.min(mayMaxH(), s.h)) + "px";
-  } else if (S.shell.dock === "right") {
-    if (s.w) may.style.width = Math.max(220, Math.min(mayMaxW(), s.w)) + "px";
+  const s = chatSizes();
+  // Clamped to the window as it is NOW, so a size chosen on a bigger window never pushes the stage out.
+  const dock = dockOf(S.shell.dock);
+  if (dock === "bottom") {
+    if (s.height) may.style.height = dockedSize(s.height, CHAT_MIN.height, window.innerHeight) + "px";
+  } else if (dock === "right" || dock === "left") {
+    if (s.width) may.style.width = dockedSize(s.width, CHAT_MIN.width, window.innerWidth) + "px";
   }
 };
 
-// Width (docked right) and height (docked bottom) are remembered SEPARATELY: a drag only records its own side.
-const maySize = () => {
-  let s = null;
-  try {
-    s = JSON.parse(localStorage.getItem(MAY_SIZE_KEY) || "null");
-  } catch {
-    /* storage is unavailable (private mode, quota): go on without it */
-  }
-  return s && typeof s === "object" ? { w: Number(s.w) || 0, h: Number(s.h) || 0 } : { w: 0, h: 0 };
+/**
+ * Keep a new place or size of the panel: on screen at once, and in the OS (every device, and the assistant,
+ * see it there).
+ * @param {{dock?: string, chat?: Object}} change
+ */
+const keepChatPlace = (change) => {
+  // Only the sides that changed are sent: the orchestrator lays them over what it holds (shell/layout.ts), so
+  // this device's copy of the other sides, which may be old, is never written back.
+  const patch = { ...(change.dock ? { dock: change.dock } : {}), ...(change.chat ? { chat: change.chat } : {}) };
+  S.shell = { ...S.shell, ...patch, chat: mergeChat(S.shell.chat, change.chat) };
+  S.skin?.applyChrome?.();
+  afterDockChange();
+  if (S._shellId) shellCommit([{ kind: "patch", id: S._shellId, patch }]).catch(() => {});
 };
+
+/** The work area the panel lives in (the body under the top bar), as a box on screen. */
+const workArea = () => /** @type {HTMLElement} */ ($("#ws")).getBoundingClientRect();
+const onPhone = () => !!$("#os")?.classList.contains("phone");
 
 export const setupMayResize = () => {
   const may = $("#may");
   if (!may || may.querySelector(".may-resize")) return;
   may.style.position = "relative";
-  // The panel's one free edge: the left one when it is docked on the right, the top one when it is docked at
-  // the bottom. The handles and the gesture are the ones a window and a tile have (js/edge-resize.js): lit
-  // under a mouse, a held press and a resize mode for a finger.
-  const bottom = () => S.shell.dock === "bottom";
-  let from = null;
+  // Which edges can be dragged depends on the place: the one free edge of a docked panel (the left one docked
+  // right, the right one docked left, the top one along the bottom), every edge and corner of a floating one.
+  // The handles and the gesture are the ones a window and a tile have (js/edge-resize.js).
+  /** @type {Record<string, import("./edge-resize.js").Edge[]>} */
+  const FREE = { right: ["w"], left: ["e"], bottom: ["n"], float: ["n", "e", "s", "w", "ne", "nw", "se", "sw"] };
+  let from = null,
+    area = null;
   const { handles } = edgeResize(may, {
-    edges: ["w", "n"],
+    edges: FREE.float,
     // A phone shows the chat over the whole screen: nothing to resize there.
-    enabled: () => S.shell.dock !== "hidden" && !$("#os")?.classList.contains("phone"),
+    enabled: () => S.shell.dock !== "hidden" && !onPhone(),
     onStart: (edge) => {
-      if ((edge === "n") !== bottom()) return false;
+      if (!FREE[dockOf(S.shell.dock)].includes(edge)) return false;
       const r = may.getBoundingClientRect();
-      from = { w: r.width, h: r.height };
+      area = workArea();
+      from = { left: r.left - area.left, top: r.top - area.top, width: r.width, height: r.height };
     },
-    onMove: (_edge, dx, dy) => {
-      if (bottom()) may.style.height = Math.max(140, Math.min(mayMaxH(), from.h - dy)) + "px";
-      else may.style.width = Math.max(220, Math.min(mayMaxW(), from.w - dx)) + "px";
+    onMove: (edge, dx, dy) => {
+      const dock = dockOf(S.shell.dock);
+      if (dock === "bottom") may.style.height = dockedSize(from.height - dy, CHAT_MIN.height, window.innerHeight) + "px";
+      else if (dock === "right") may.style.width = dockedSize(from.width - dx, CHAT_MIN.width, window.innerWidth) + "px";
+      else if (dock === "left") may.style.width = dockedSize(from.width + dx, CHAT_MIN.width, window.innerWidth) + "px";
+      else {
+        const box = resizedBox(from, edge, dx, dy, {
+          width: area.width,
+          height: area.height,
+          minWidth: CHAT_MIN.floatWidth,
+          minHeight: Math.max(CHAT_MIN.floatHeight, chatFixedHeight(may) + MIN_THREAD),
+        });
+        force(may, { left: box.left + "px", top: box.top + "px", width: box.width + "px", height: box.height + "px" });
+      }
     },
     onEnd: () => {
-      const rr = may.getBoundingClientRect();
-      const prev = maySize();
-      const next = bottom() ? { w: prev.w, h: Math.round(rr.height) } : { w: Math.round(rr.width), h: prev.h };
-      try {
-        localStorage.setItem(MAY_SIZE_KEY, JSON.stringify(next));
-      } catch {
-        /* storage is unavailable (private mode, quota): go on without it */
-      }
+      const dock = dockOf(S.shell.dock);
+      const r = may.getBoundingClientRect();
+      if (dock === "bottom") keepChatPlace({ chat: { height: Math.round(r.height) } });
+      else if (dock === "float")
+        keepChatPlace({
+          chat: {
+            float: floatOf({ left: r.left - area.left, top: r.top - area.top, width: r.width, height: r.height }, area),
+          },
+        });
+      else keepChatPlace({ chat: { width: Math.round(r.width) } });
     },
   });
   for (const h of handles) h.classList.add("may-resize");
   S._placeMayHandle = () => {
-    for (const h of handles) h.hidden = (h.dataset.edge === "n") !== bottom();
+    const free = S.shell.dock === "hidden" ? [] : FREE[dockOf(S.shell.dock)];
+    for (const h of handles) h.hidden = !free.includes(/** @type {import("./edge-resize.js").Edge} */ (h.dataset.edge));
   };
   S._placeMayHandle();
+  setupMayMove(may);
+};
+
+// Move the panel by its head. A docked panel taken by the head comes off its edge and floats under the pointer;
+// let go within a few pixels of the left, right or bottom edge of the work area, it docks there (the edge
+// lights up while the pointer is over it); let go anywhere else, it floats where it was dropped. A press that
+// does not travel is not a move, so the head's buttons and a tap on it work as before.
+const MOVE_SLOP_PX = 6;
+const setupMayMove = (may) => {
+  const head = may.querySelector(".may-head");
+  if (!head) return;
+  head.addEventListener("pointerdown", (e) => {
+    if (e.button > 0 || onPhone() || S.shell.dock === "hidden") return;
+    if (e.target instanceof Element && e.target.closest("button, input, a, .edge-h")) return;
+    const x0 = e.clientX,
+      y0 = e.clientY,
+      pointer = e.pointerId; // a second finger or another pointer has no part in this drag
+    let moving = false,
+      area = null,
+      box = null, // the floating box being dragged, in the work area
+      grab = null, // where in the box the pointer holds it
+      shield = null;
+    const hint = (dock) => {
+      const os = $("#os");
+      for (const d of ["left", "right", "bottom"]) os?.classList.toggle("chat-dock-" + d, dock === d);
+    };
+    const begin = (ev) => {
+      area = workArea();
+      const r = may.getBoundingClientRect();
+      const sizes = chatSizes();
+      // A docked panel does not float at the size of its column or strip: at the size it last floated at.
+      const floating = dockOf(S.shell.dock) === "float";
+      const size = floating ? { width: r.width, height: r.height } : floatRect(sizes.float, area, chatFixedHeight(may) + MIN_THREAD);
+      const fx = Math.max(0.1, Math.min(0.9, (ev.clientX - r.left) / Math.max(1, r.width)));
+      // A floating panel is held exactly where it was taken (from the press, not from where the pointer is
+      // six pixels later: it jumped by that much). One that comes off an edge changes size, so it is held at
+      // the same share of its width, near its top.
+      grab = floating
+        ? { x: Math.round(x0 - r.left), y: Math.round(y0 - r.top) }
+        : { x: Math.round(size.width * fx), y: Math.min(24, Math.max(8, ev.clientY - r.top)) };
+      box = { left: 0, top: 0, width: Math.round(size.width), height: Math.round(size.height) };
+      try {
+        head.setPointerCapture(pointer); // the drag keeps its pointer when it leaves the window
+      } catch {
+        /* a pointer that is already gone: the listeners on the document still follow it */
+      }
+      shield = el("div", "drag-shield"); // over everything, so an app's frame does not swallow the movement
+      shield.style.cursor = "grabbing";
+      document.body.append(shield);
+      moving = true;
+      if (dockOf(S.shell.dock) !== "float") {
+        S.shell = { ...S.shell, dock: "float" };
+        S.skin?.applyChrome?.();
+        afterDockChange();
+      }
+      may.classList.add("moving");
+    };
+    const move = (ev) => {
+      if (ev.pointerId !== pointer) return;
+      if (!moving) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < MOVE_SLOP_PX) return;
+        begin(ev);
+      }
+      ev.preventDefault();
+      box.left = Math.max(0, Math.min(area.width - box.width, ev.clientX - area.left - grab.x));
+      box.top = Math.max(0, Math.min(area.height - box.height, ev.clientY - area.top - grab.y));
+      force(may, { left: box.left + "px", top: box.top + "px", width: box.width + "px", height: box.height + "px" });
+      const to = dockAt(ev.clientX - area.left, ev.clientY - area.top, area);
+      hint(to === "float" ? "" : to);
+    };
+    const end = (ev) => {
+      if (ev.pointerId !== pointer) return;
+      document.removeEventListener("pointermove", move, true);
+      document.removeEventListener("pointerup", end, true);
+      document.removeEventListener("pointercancel", end, true);
+      if (!moving) return;
+      shield?.remove();
+      may.classList.remove("moving");
+      hint("");
+      const to = ev.type === "pointercancel" ? "float" : dockAt(ev.clientX - area.left, ev.clientY - area.top, area);
+      if (to === "float") keepChatPlace({ dock: "float", chat: { float: floatOf(box, area) } });
+      else keepChatPlace({ dock: to });
+    };
+    document.addEventListener("pointermove", move, true);
+    document.addEventListener("pointerup", end, true);
+    document.addEventListener("pointercancel", end, true);
+  });
 };
 
 // The chat panel FLOATS over the stage instead of taking a column/row of the layout. The stage (and its widget
@@ -840,24 +974,45 @@ export const layoutChat = () => {
   const may = $("#may"),
     wins = $("#windows"),
     body = $("#ws"),
-    wrap = $("#stagewrap");
+    wrap = $("#stagewrap"),
+    stage = $("#stage");
   if (!may || !wins || !body || !wrap) return;
-  // Clear only what was forced here: the width/height the owner dragged are ordinary inline values and stay.
-  for (const k of CHAT_FLOAT) if (may.style.getPropertyPriority(k) === "important") may.style.removeProperty(k);
-  wins.style.removeProperty("right");
-  wins.style.removeProperty("bottom");
-  body.style.removeProperty("position");
-  const dock = S.shell.dock || "right";
-  if (isPhone() || dock === "hidden") {
+  // While the owner drags the floating panel (by an edge or by its head) the drag places it: laying it out
+  // from the stored place here, on every change of its size, took it out from under the pointer.
+  if (S.shell.dock === "float" && (may.classList.contains("resizing") || may.classList.contains("moving"))) return;
+  // Force these on the panel and take away whatever else was forced here before. Only what was forced: the
+  // width/height the owner dragged are ordinary inline values and stay.
+  const place = (props) => {
+    for (const k of CHAT_FLOAT) if (!(k in props) && may.style.getPropertyPriority(k) === "important") may.style.removeProperty(k);
+    force(may, props);
+  };
+  for (const side of ["right", "bottom", "left"]) wins.style.removeProperty(side);
+  stage?.style.removeProperty("left");
+  if (isPhone() || S.shell.dock === "hidden") {
+    place({});
+    body.style.removeProperty("position");
     relayout();
     return;
   }
+  const dock = dockOf(S.shell.dock);
+  // The conversation stays where the owner left it. (Before, the panel was first taken out of every forced
+  // rule and measured: for that moment it was as tall as the whole conversation, nothing in it could scroll,
+  // and the thread came back at its first message: on every line typed, every resize of the window.)
+  const thread = $("#may-thread");
+  const scrolled = thread ? thread.scrollTop : 0;
+  const atEnd = !!thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight < 4;
   force(body, { position: "relative" });
+  // Out of the flow before anything is measured (still in it, the panel pushed the stage aside and the
+  // stage's left edge was read a panel's width too far), and with a height of its own from the first moment.
+  if (may.style.getPropertyPriority("position") !== "important") force(may, { position: "absolute", top: "0", bottom: "0" });
   const b = body.getBoundingClientRect();
+  const w = wrap.getBoundingClientRect();
+  const stageLeft = Math.round(w.left - b.left); // past the rail
+  const stageTop = Math.max(0, Math.round(w.top - b.top)); // under a rail that lies along the top
   if (dock === "bottom") {
-    force(may, {
+    place({
       position: "absolute",
-      left: Math.round(wrap.getBoundingClientRect().left - b.left) + "px",
+      left: stageLeft + "px",
       right: "0",
       bottom: "0",
       top: "auto",
@@ -868,18 +1023,49 @@ export const layoutChat = () => {
       "z-index": "30",
     });
     wins.style.setProperty("bottom", Math.max(0, Math.round(b.bottom - may.getBoundingClientRect().top)) + "px", "important");
-  } else {
-    force(may, {
+  } else if (dock === "float") {
+    // Over the stage and its windows, taking no room from either: nothing is inset.
+    const r = floatRect(chatSizes().float, { width: b.width, height: b.height }, chatFixedHeight(may) + MIN_THREAD);
+    place({
       position: "absolute",
-      top: "0",
-      right: "0",
+      left: r.left + "px",
+      top: r.top + "px",
+      right: "auto",
+      bottom: "auto",
+      width: r.width + "px",
+      height: r.height + "px",
+      "max-width": "none",
+      "max-height": "none",
+      "min-height": "0",
+      "box-sizing": "border-box",
+      "z-index": "45",
+    });
+  } else {
+    const onLeft = dock === "left";
+    place({
+      position: "absolute",
+      // Docked left it stands where the stage begins: beside a rail on the left, under one along the top.
+      top: onLeft ? stageTop + "px" : "0",
       bottom: "0",
-      left: "auto",
+      left: onLeft ? stageLeft + "px" : "auto",
+      right: onLeft ? "auto" : "0",
       height: "auto",
       "max-width": mayMaxW() + "px",
       "z-index": "30",
     });
-    wins.style.setProperty("right", Math.max(0, Math.round(b.right - may.getBoundingClientRect().left)) + "px", "important");
+    const m = may.getBoundingClientRect();
+    if (onLeft) {
+      // The window layer and the home board both start at the stage's left edge: docked left, they are moved
+      // in by the panel's width: tiles are laid out from the left, so a panel there covered the first of them.
+      // (On the right the board keeps its width, as before: there the panel covers the far end of a row.)
+      const inset = Math.max(0, Math.round(m.right - w.left)) + "px";
+      wins.style.setProperty("left", inset, "important");
+      stage?.style.setProperty("left", inset, "important");
+    } else wins.style.setProperty("right", Math.max(0, Math.round(b.right - m.left)) + "px", "important");
+  }
+  if (thread) {
+    if (atEnd) thread.scrollTop = thread.scrollHeight;
+    else if (thread.scrollTop !== scrolled) thread.scrollTop = scrolled;
   }
   relayout();
 };
@@ -930,8 +1116,8 @@ export const afterDockChange = () => {
   // it wins.
   const os = $("#os");
   if (os) {
-    os.classList.remove("dock-right", "dock-bottom", "dock-hidden");
-    os.classList.add("dock-" + (S.shell.dock || "right"));
+    os.classList.remove("dock-right", "dock-left", "dock-bottom", "dock-float", "dock-hidden");
+    os.classList.add("dock-" + (S.shell.dock === "hidden" ? "hidden" : dockOf(S.shell.dock)));
   }
   const showBtn = $("#may-show");
   if (showBtn) showBtn.hidden = S.shell.dock !== "hidden";
