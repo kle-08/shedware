@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { REPO } from "./pipeline.mjs";
+import { log } from "../lib/log.ts";
 import { runAgentPrompt } from "./builder.mjs";
 import { runClaudeOnce } from "../llm/claude-once.ts";
 import { makeT } from "../i18n/i18n.mjs";
@@ -192,6 +193,12 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
       return "";
     }
   };
+  /** Store a skin that passed the checks and report it, with what the critic said of its look. */
+  const offer = (content, vis) => {
+    const id = "skin-" + createHash("sha256").update(content).digest("hex").slice(0, 8);
+    store(id, { "skin.js": content });
+    return { ok: true, id, issues: vis.good ? [] : vis.issues, note: vis.good ? "" : vis.note, unchecked: !!vis.unchecked };
+  };
   try {
     copyFileSync(BASELINE_SKIN, join(dir, "reference-skin.js"));
     copyFileSync(BASELINE_INDEX, join(dir, "reference-index.html")); // the real chrome DOM + classes to style
@@ -199,6 +206,13 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
       writeFileSync(file, base); // modify mode: start from the CURRENT applied skin
     else if (seed) writeFileSync(file, seed); // repair mode: start from the broken skin
     let lastErr = reason || t("skin.noFile");
+    // A skin that runs and follows every rule the checks hold, but whose look the critic still faulted. A later
+    // round is asked to mend the look; when that round breaks the skin instead, this one is offered (the owner's
+    // preview is the last word on a look). Before, it was thrown away and the build ended on the later round's
+    // failure: a request that had produced a working skin in its first round was reported as impossible.
+    let bootable = null;
+    /** One line per round in the log: what was checked and why the round did not end the build. */
+    const said = (round, what) => log.info("skin", `round ${round + 1}/${Math.max(1, rounds)}: ${String(what).slice(0, 600)}`);
     for (let round = 0; round < Math.max(1, rounds); round++) {
       const modifying = !!base && round === 0; // round 0 edits the current skin; later rounds repair
       const repairing = !modifying && (round > 0 || !!seed);
@@ -209,10 +223,12 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
       let content = agentSkin();
       if (content === null) {
         lastErr = "skin.js must be a plain file you write in this directory: a link or a folder in its place is not read";
+        said(round, "no skin: " + lastErr);
         continue;
       }
       if (!content) {
         lastErr = t("skin.noFile");
+        said(round, "no skin file was written");
         continue;
       }
       if (!content.includes("__PAI_SKIN")) content += "\nglobalThis.__PAI_SKIN = initSkin;\n";
@@ -221,12 +237,14 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
       const gate = await gateOf(checked);
       if (!gate.ok) {
         lastErr = gate.reason || "fail";
+        said(round, "the gate refused it: " + lastErr);
         continue;
       }
       if (onProgress) onProgress({ phase: t("skin.phase.board") });
       const board = await boardOf(checked);
       if (!board.ok) {
         lastErr = `the home WIDGET BOARD does not work under this skin: ${board.reason}. Keep ALL home widget tiles as direct children of ONE ".soft-row" element (each with data-pid), give that row real width, never hide it, and do not size, position or re-flow the tiles yourself — the core lays them out on its grid.`;
+        said(round, "the widget board does not work under it: " + board.reason);
         continue;
       }
       // Structural pass → judge the LOOK (overlap/cutoff/overflow) the gate can't see, and
@@ -236,11 +254,16 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
       const vis = await critique(gate.shot, text);
       const lastRound = round === Math.max(1, rounds) - 1;
       if (vis.good || lastRound) {
-        const id = "skin-" + createHash("sha256").update(content).digest("hex").slice(0, 8);
-        store(id, { "skin.js": content });
-        return { ok: true, id, issues: vis.good ? [] : vis.issues, note: vis.good ? "" : vis.note, unchecked: !!vis.unchecked };
+        said(round, vis.good ? "passed every check" : "passed the checks; the critic's remarks go to the owner with the preview");
+        return offer(content, vis);
       }
+      bootable = { content, vis };
       lastErr = t("skin.layoutIssues", { issues: vis.issues.join("; ") });
+      said(round, "it runs, but the critic faulted the look: " + vis.issues.join("; "));
+    }
+    if (bootable) {
+      log.info("skin", "a later round broke the skin: offering the earlier one that passed the checks");
+      return offer(bootable.content, bootable.vis);
     }
     return { ok: false, error: t("skin.gateFailed", { rounds: Math.max(1, rounds), error: lastErr }) };
   } catch (e) {
