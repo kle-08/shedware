@@ -66,6 +66,12 @@
 #os .w-board.reordering { user-select: none; cursor: grabbing; }
 #os .w-board.reordering .app-frame, #os .w-board.reordering .w-tap { pointer-events: none !important; }
 #os .w-board > .w-tile.dragging { z-index: 80 !important; opacity: 0.88 !important; pointer-events: none !important; transition: none !important; box-shadow: 0 18px 44px rgba(0,0,0,0.55), 0 0 0 2px var(--accent) !important; }
+/* A tile's resize handles (js/edge-resize.js): they light up under the pointer, like a window's; a small mark
+   in the corner says the tile can be resized. */
+#os .w-board > .w-tile > .edge-h { z-index: 4; }
+#os .w-board > .w-tile > .edge-h[data-edge="se"]::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 6px; height: 6px; border-right: 2px solid var(--fg); border-bottom: 2px solid var(--fg); opacity: 0.45; }
+#os .w-board > .w-tile.w-expanded > .edge-h { display: none; }
+#os .w-board > .w-tile.resize-mode, #os .w-board > .w-tile.resizing { z-index: 60 !important; }
 #os .w-board > .w-cells { position: absolute; z-index: 70; pointer-events: none; width: 0; height: 0; }
 #os .w-board > .w-cells > .w-cell { position: absolute; box-sizing: border-box; border-radius: 12px; border: 1.5px dashed color-mix(in srgb, var(--fg, #fff) 38%, transparent); background: color-mix(in srgb, var(--fg, #fff) 5%, transparent); }
 #os .w-board > .w-cells > .w-cell.taken { border-color: transparent; background: transparent; }

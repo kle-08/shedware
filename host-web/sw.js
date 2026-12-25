@@ -7,7 +7,7 @@
 //   APPS  — installed app bundles. Kept across shell releases; each request carries the app's version (?b=),
 //           so a new build is a new entry. Oldest entries are dropped past APPS_MAX.
 //   BLOBS — wallpapers and media fetched from the orchestrator. Kept, capped at BLOBS_MAX (it had no limit).
-const SHELL_VERSION = "v340";
+const SHELL_VERSION = "v341";
 const SHELL = "pai-shell-" + SHELL_VERSION;
 const APPS = "pai-apps";
 const BLOBS = "pai-blobs";
@@ -55,6 +55,7 @@ const PRECACHE = [
   "js/device.js",
   "js/devices-ui.js",
   "js/dom.js",
+  "js/edge-resize.js",
   "js/files-ui.js",
   "js/frame-boot.js",
   "js/i18n.js",

@@ -221,6 +221,7 @@ Previewing a skin runs it too. See [security-claims.md](security-claims.md), sec
 | `activity.js` | The activity list, the notification box, the tab title and icon badge, presence reports. |
 | `voice.js` | Dictation into the message box, through the OS's speech model or the browser's speech recognition; the microphone button. |
 | `chat-button.js` | The round button that opens the chat when it is not on screen: pressed, dragged to another place, held to speak; the bubble that shows what it heard; Ctrl+Space. |
+| `edge-resize.js` | Handles on the edges and corners of a thing that can be resized (an app window, a home tile, the chat panel): thin and lit under a mouse, a held press and a resize mode for a finger. |
 | **Apps and frames** | |
 | `sandbox.js` | `launchApp` and `launchPreview`: the sandboxed frame, its content policy, and the message bridge. |
 | `frame-boot.js` | `FRAME_BOOT`, the one inline script of an app frame. |
@@ -285,15 +286,30 @@ changed, all kept stages are dropped and the active one is drawn again (`renderS
   (`pinBoard`); no other tile moves. A drop on a taken place changes nothing.
 - **Moves asked for in chat** arrive as `want` on a panel (`above`, `below`, `left_of`, `right_of`, `first`,
   `last`). `resolveWants` turns each into a cell on the real board and saves it.
+- **Resizing a tile.** A tile has a handle on its right edge, its bottom edge and the corner between them
+  (`js/edge-resize.js`). While one is dragged the board shows the footprint of the nearest fixed size that has
+  room where the tile is (`nearestSize`); letting go gives the tile that size (`panel.size`). Its place does
+  not change, no other tile moves, and a tile cannot grow over another. The stage is drawn again so the app
+  in the tile is told its new box; the app is not built again, so one made for a small box may look sparse in
+  a large one.
 - **Tap to expand.** Only for an app whose manifest declares `expand` (a height). A tap turns the tile into a
   panel 340 px wide at that height; a tap outside closes it (`placeExpandedWidget` in `js/stage.js`).
 - **Tick.** Every second the shell sends each tile app a `timer` `tick` event with the time (`widgetTick`).
+
+**Resizing by an edge** (`js/edge-resize.js`), the same for a window, a tile and the chat panel. With a mouse
+the handles are thin strips on the edges and squares on the corners; under the pointer they light up, the
+cursor says which way they go, and a press drags at once. With a finger a press held in place on a handle for
+0.35 seconds enters *resize mode*: the border lights up and the handles grow to 44 px; the same touch then
+drags, and so does a later one; a tap anywhere else leaves the mode. A touch that moves before the hold is
+up is not a resize, so a swipe that starts on an edge resizes nothing. A skin finds the handles as
+`.edge-h[data-edge]`, and the classes `resize-mode` and `resizing` on the thing itself.
 
 **App windows.** An app has one window in the whole OS. `openApp` in `js/share-dnd.js` verifies the bundle's
 signature, then launches the app in a frame. A window belongs to the workspace it was opened in; windows of
 other workspaces are hidden, not closed. Dropping a window's title bar on a workspace in the rail moves it.
 
-- *Free windows*: drag by the title bar, resize by the corner handle (`setupAppWindow`). *Tile mode* (the
+- *Free windows*: drag by the title bar, resize by any edge or corner (`setupAppWindow`, with the handles of
+  `js/edge-resize.js`): the opposite side stays where it is, the size is free, never under 300 by 220. *Tile mode* (the
   tile button): the workspace's windows fill the window area as a grid (`relayout`), with no drag or resize.
 - *Focus*: a press on a window, or inside its app, brings it to the front (`focusWin`). The focused app is the
   one the next chat message is about; a chip above the message box shows it and lets the owner change it.
@@ -424,7 +440,7 @@ an open shell window, or opens the shell; for an app's notification it then open
 ## 8. How the shell is tested
 
 `host-web/e2e` holds browser scripts that use Playwright with the system's Chrome (`browser.mjs`).
-`node host-web/e2e/run-all.mjs` (or `make shell-test`) runs the 38 scripts that assert, one at a time, each
+`node host-web/e2e/run-all.mjs` (or `make shell-test`) runs the 39 scripts that assert, one at a time, each
 with a three-minute limit. The other files in the folder are screenshot tools and probes. Each script starts
 its own orchestrator and web server. `iso.mjs` gives that orchestrator a temporary folder for its data, keys
 and web files, turns services off, sets the language to English and turns the session check off
