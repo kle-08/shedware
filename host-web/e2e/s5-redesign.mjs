@@ -60,6 +60,17 @@ await ctx.addInitScript((u) => {
     localStorage.setItem("orchUrl", u);
   } catch {}
 }, `http://localhost:${ORCH_PORT}`);
+// Every event stream the page opens is kept, so a check can cut one (issue #105).
+await ctx.addInitScript(() => {
+  const Real = window.EventSource;
+  window.__streams = [];
+  window.EventSource = class extends Real {
+    constructor(...args) {
+      super(...args);
+      window.__streams.push(this);
+    }
+  };
+});
 const page = await ctx.newPage();
 const logs = [];
 page.on("console", (m) => m.type() === "error" && logs.push("console: " + m.text()));
@@ -455,6 +466,45 @@ try {
   );
   clearInterval(watchConfirm);
   await ctx2.close();
+  // ---- a skin built while the device was away (issue #105) ----
+  // The live event is lost with the connection; the card must come when the connection is back, with no reload.
+  {
+    const waiting = async () => (await (await fetch(`http://localhost:${ORCH_PORT}/skins`)).json()).pending || [];
+    const before = (await waiting())[0]?.id || null;
+    await page.evaluate(() => (window.__noReload = true));
+    // The stream is cut the way a phone's is when it leaves the browser: closed, with nothing said.
+    await page.evaluate(() => window.__streams.at(-1).close());
+    await redesign("built while away");
+    let built = null;
+    for (let i = 0; i < 60 && !built; i++) {
+      await new Promise((res) => setTimeout(res, 500));
+      const now = (await waiting())[0]?.id || null;
+      if (now && now !== before) built = now;
+    }
+    await page.waitForTimeout(500);
+    const missed = await page.locator(`#may-thread .turn.skin-offer[data-skin="${built}"]`).count();
+    // …and found cut when the device is back: the kernel opens it again.
+    await page.evaluate(() => window.__streams.at(-1).onerror());
+    let offered = 0;
+    for (let i = 0; i < 40 && !offered; i++) {
+      await page.waitForTimeout(500);
+      offered = await page.locator(`#may-thread .turn.skin-offer[data-skin="${built}"]`).count();
+    }
+    check(
+      "a skin was built while the device was away, and its event did not arrive",
+      !!built && missed === 0,
+      `built=${built} missed=${missed}`,
+    );
+    check(
+      "back in reach, the device offers that skin with no reload",
+      offered === 1 && (await page.evaluate(() => window.__noReload === true)),
+      `cards=${offered}`,
+    );
+    // Asked again (the page comes back on screen), the card is not drawn a second time.
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForTimeout(800);
+    check("…and only once", (await page.locator(`#may-thread .turn.skin-offer[data-skin="${built}"]`).count()) === 1);
+  }
   check("no page errors", logs.filter((l) => l.startsWith("pageerror")).length === 0, logs.slice(-3).join(" | "));
 } catch (e) {
   check("exception", false, String(e).split("\n")[0]);

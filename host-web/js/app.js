@@ -417,6 +417,11 @@ export const subscribe = () => {
           /* best effort: a failure here must not stop what follows */
         } // a design that finished during the gap: show its card now, not after a reload
         try {
+          await offerWaitingSkin();
+        } catch {
+          /* best effort: a failure here must not stop what follows */
+        } // a look that was built during the gap: its card to preview and approve
+        try {
           renderStageFresh();
         } catch {
           /* best effort: a failure here must not stop what follows */
@@ -881,6 +886,30 @@ const adoptAppliedSkin = async (applied, label) => {
   location.reload();
   return true;
 };
+/**
+ * Offer the newest skin build, while the owner has not decided on it. The live event `skin` draws this card
+ * when a build ends, but an event sent while the device was away is lost (a skin takes minutes to build, and a
+ * phone that left the browser has its stream cut): the list of waiting skins is asked for at boot, when the
+ * stream reconnects and when the page comes back on screen (issue #105).
+ *
+ * ONLY the latest build, and only while it is undecided. Not "the latest undecided one": that walked back
+ * through the list, so deciding the newest dug up an older forgotten build on the next reload. Older builds
+ * stay in the skin list in Settings. `latest` is the last build, deleted or not: when it was deleted, the
+ * build before it is not "new".
+ * @param {any} [answer] what GET /skins answered, when the caller already has it
+ */
+const offerWaitingSkin = async (answer) => {
+  const r = answer || (await api("/skins"));
+  if (!r || !r.ok) return;
+  // newest-first; an offer of a skin the orchestrator no longer stores (deleted) is not one
+  const pending = (r.pending || []).filter((s) => s && s.id && !skinIsGone(s.id, r.stored));
+  for (const s of pending) registerSkinVersion(s.id, s.label); // so the skin list in Settings lists them
+  const newest = pending[0];
+  if (!newest || !(r.latest == null || newest.id === r.latest) || skinDecided(newest.id)) return;
+  const shown = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("#may-thread .turn.skin-offer"))];
+  if (shown.some((turn) => turn.dataset.skin === newest.id)) return; // its card is already in the chat
+  skinOfferCard(newest.id, newest.label);
+};
 const skinOfferCard = (id, label) => {
   for (const t of document.querySelectorAll("#may-thread .turn.skin-offer")) t.remove(); // only ONE offer at a time — a newer build supersedes the previous card (no pile-up)
   const card = actionCard(t("skin.offer.title"), t("skin.offer.body", { name: label || id }));
@@ -1150,6 +1179,8 @@ export const boot = async () => {
     if (!document.hidden) {
       S.chatUnseen = 0;
       renderAttention();
+      // Back on screen: a look built meanwhile gets its card even where the event stream never noticed it was cut.
+      if (S.sseOpened) offerWaitingSkin().catch(() => {});
     }
     sayPresence();
   });
@@ -1287,12 +1318,7 @@ export const boot = async () => {
     const mine = activeSkinId();
     if (r.ok && !r.applied && !previewSkinId() && mine !== "baseline" && S._renderedSkinId === mine)
       applySkinOnServer(mine, undefined, true).catch(() => {});
-    // Offer ONLY the latest build, and only while it is undecided. Not "the latest undecided one": that
-    // walked back through the list, so deciding the newest dug up an older forgotten build on the next
-    // reload, and the one after it on the reload after that. Older builds stay in the skin list in Settings.
-    // `latest` is the last build, deleted or not: when it was deleted, the build before it is not "new".
-    const newest = pending.find((s) => s.id);
-    if (newest && (r.latest == null || newest.id === r.latest) && !skinDecided(newest.id)) skinOfferCard(newest.id, newest.label);
+    await offerWaitingSkin(r); // the latest build, while it is undecided
     // Decisions are tracked in localStorage (to filter resolved offers) but NOT re-printed every boot —
     // that stacked up and ate the chat. The dismiss action still shows a one-off line in the moment.
   } catch {
