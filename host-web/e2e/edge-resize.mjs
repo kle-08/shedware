@@ -2,7 +2,7 @@
 // from every edge and corner, and a home tile from its right edge, its bottom edge and the corner between
 // them. With a mouse the handles light up under the pointer and a press drags at once. With a finger (real
 // touch events, sent through the browser's debugging interface) only a press held in place enters resize
-// mode; a swipe that starts on an edge resizes nothing; a tap elsewhere leaves the mode. A tile takes the
+// mode; a swipe that starts on an edge resizes nothing; the mode ends when the finger lifts. A tile takes the
 // nearest fixed size that has room and keeps its place; what a window or a tile was given is there again
 // after a reload. Throwaway orchestrator + temp DB, this box's own fixture apps.
 //   node host-web/e2e/edge-resize.mjs
@@ -140,8 +140,26 @@ try {
   await page.mouse.move(onEdge.x - 30, onEdge.y);
   await page.mouse.move(onEdge.x, onEdge.y, { steps: 3 });
   await page.waitForTimeout(250);
-  const shown = await page.evaluate((h) => getComputedStyle(document.querySelector(h)).backgroundColor, handle("r-app", "e"));
-  ok(!/rgba\(0, 0, 0, 0\)|transparent/.test(shown), "a tile's edge lights up under the pointer", shown);
+  // What lights up is a thin line on the edge (the handle's ::before), not the strip that takes the press.
+  const line = (sel) =>
+    page.evaluate((h) => {
+      const el = document.querySelector(h);
+      const before = getComputedStyle(el, "::before");
+      return {
+        fill: getComputedStyle(el).backgroundColor,
+        line: before.backgroundColor,
+        thick: Math.round(parseFloat(before.width)),
+        strip: Math.round(el.getBoundingClientRect().width),
+      };
+    }, sel);
+  const dark = (c) => /rgba\(0, 0, 0, 0\)|transparent/.test(c);
+  const shown = await line(handle("r-app", "e"));
+  ok(!dark(shown.line), "a tile's edge lights up under the pointer", JSON.stringify(shown));
+  ok(
+    shown.thick === 2 && dark(shown.fill) && shown.strip >= 7,
+    "…as a line two pixels thin, not the whole strip that takes the press",
+    JSON.stringify(shown),
+  );
 
   // Right edge, two cells: small (2x2) becomes wide (4x2).
   let seen = await dragBy(page, handle("r-app", "e"), 184, 0, () =>
@@ -229,14 +247,33 @@ try {
   );
   await page.mouse.move(...Object.values(await centreOf(page, wh("e"))));
   await page.waitForTimeout(250);
-  const lit = await page.evaluate((sel) => {
-    const cs = getComputedStyle(document.querySelector(sel));
-    return { bg: cs.backgroundColor, cursor: cs.cursor };
-  }, wh("e"));
+  const lit = {
+    ...(await line(wh("e"))),
+    cursor: await page.evaluate((sel) => getComputedStyle(document.querySelector(sel)).cursor, wh("e")),
+  };
   ok(
-    lit.cursor === "ew-resize" && !/rgba\(0, 0, 0, 0\)|transparent/.test(lit.bg),
-    "under the pointer an edge lights up and the cursor says which way it goes",
+    lit.cursor === "ew-resize" && !dark(lit.line) && lit.thick === 2 && dark(lit.fill),
+    "under the pointer a thin line lights up on the edge and the cursor says which way it goes",
     JSON.stringify(lit),
+  );
+  // Once the pointer has left and the drag is over, nothing of it stays lit (issue #97).
+  await dragBy(page, wh("e"), 20, 0);
+  await page.mouse.move(40, 400);
+  await page.waitForTimeout(250);
+  const after = await page.evaluate((sel) => {
+    const win = document.querySelector(sel);
+    return {
+      classes: win.className,
+      lit: [...win.querySelectorAll(":scope > .edge-h")].filter(
+        (h) => !/rgba\(0, 0, 0, 0\)|transparent/.test(getComputedStyle(h, "::before").backgroundColor) && h.dataset.edge.length === 1,
+      ).length,
+      outline: getComputedStyle(win).outlineStyle,
+    };
+  }, WIN);
+  ok(
+    !/resizing|resize-mode/.test(after.classes) && after.lit === 0 && after.outline === "none",
+    "after a drag with the mouse nothing stays lit and no outline is left",
+    JSON.stringify(after),
   );
   let b0 = await box(page, WIN);
   await dragBy(page, wh("e"), -120, 0);
@@ -580,22 +617,25 @@ try {
   await tp.waitForTimeout(300);
   w1 = await box(tp, WIN);
   ok(near(w1.width, w0.width - 100, 6), "the same touch then drags the edge", JSON.stringify({ w0, w1 }));
-  ok(await cls(WIN, "resize-mode"), "the mode stays on after the finger lifts");
-  // In the mode a handle drags at once.
-  w0 = w1;
+  // The drag is over when the finger lifts, and so is the mode: no outline stays until a tap elsewhere (issue #97).
+  const left = await tp.evaluate(
+    (sel) => ({ classes: document.querySelector(sel).className, outline: getComputedStyle(document.querySelector(sel)).outlineStyle }),
+    WIN,
+  );
+  ok(
+    !/resize-mode|resizing/.test(left.classes) && left.outline === "none",
+    "when the finger lifts the mode ends and no outline is left",
+    JSON.stringify(left),
+  );
+  // A hold that is let go without moving ends it too.
   c = await centreOf(tp, `${WIN} > .edge-h[data-edge="s"]`);
   await touch("touchStart", [[c.x, c.y]]);
-  await touch("touchMove", [[c.x, c.y - 30]]);
-  await touch("touchMove", [[c.x, c.y - 60]]);
+  await tp.waitForTimeout(550);
+  const thin = await tp.evaluate((sel) => getComputedStyle(document.querySelector(sel)).outlineWidth, WIN);
+  ok((await cls(WIN, "resize-mode")) && thin === "1px", "while it is held, the outline is one pixel thin", thin);
   await touch("touchEnd", []);
   await tp.waitForTimeout(300);
-  w1 = await box(tp, WIN);
-  ok(near(w1.height, w0.height - 60, 6), "in resize mode a handle drags without a hold", JSON.stringify({ w0, w1 }));
-  // A tap elsewhere leaves it.
-  await touch("touchStart", [[20, 400]]);
-  await touch("touchEnd", []);
-  await tp.waitForTimeout(300);
-  ok(!(await cls(WIN, "resize-mode")), "a tap elsewhere leaves resize mode");
+  ok(!(await cls(WIN, "resize-mode")), "a hold let go without moving ends the mode too");
   // The chat panel, by a finger.
   let p0 = await box(tp, "#may");
   c = await centreOf(tp, '#may > .edge-h[data-edge="w"]');
@@ -608,10 +648,7 @@ try {
   await tp.waitForTimeout(300);
   let p1 = await box(tp, "#may");
   ok(near(p1.width, p0.width + 90, 6), "…and the drag makes the panel wider", JSON.stringify({ p0, p1 }));
-  await touch("touchStart", [[20, 400]]);
-  await touch("touchEnd", []);
-  await tp.waitForTimeout(300);
-  ok(!(await cls("#may", "resize-mode")), "a tap elsewhere leaves the panel's resize mode");
+  ok(!(await cls("#may", "resize-mode")), "…and the panel's resize mode ends when the finger lifts");
   // A tile, by a finger: minimise the window first so the board is reachable.
   await tp.evaluate(() => document.querySelector(".pane.app-pane .icon-btn[title]")?.blur());
   await tp.evaluate(async () => {

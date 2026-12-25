@@ -42,9 +42,9 @@
 .pane.app-pane.maximized .pane-resize { display: none; }
 .drag-shield { position: fixed; inset: 0; z-index: 9999; }
 /* Handles on the edges and corners of a thing that can be resized (js/edge-resize.js): a window, a home tile,
-   the chat panel. Thin for a mouse; in "resize mode" (a finger held on one) the border lights up and they grow. */
+   the chat panel. Thin for a mouse; in "resize mode" (a finger held on one, until it lifts) they grow. */
 .pane-resize { pointer-events: none; }
-.edge-h { position: absolute; z-index: 6; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; background: transparent; transition: background 0.12s ease; }
+.edge-h { position: absolute; z-index: 6; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; background: transparent; --edge-line: transparent; }
 .edge-h[data-edge="n"], .edge-h[data-edge="s"] { left: 14px; right: 14px; height: 7px; cursor: ns-resize; }
 .edge-h[data-edge="e"], .edge-h[data-edge="w"] { top: 14px; bottom: 14px; width: 7px; cursor: ew-resize; }
 .edge-h[data-edge="n"] { top: 0; } .edge-h[data-edge="s"] { bottom: 0; }
@@ -54,9 +54,21 @@
 .edge-h[data-edge="nw"] { top: 0; left: 0; cursor: nwse-resize; border-top-left-radius: inherit; }
 .edge-h[data-edge="se"] { bottom: 0; right: 0; cursor: nwse-resize; border-bottom-right-radius: inherit; }
 .edge-h[data-edge="sw"] { bottom: 0; left: 0; cursor: nesw-resize; border-bottom-left-radius: inherit; }
-@media (hover: hover) { .edge-h:hover { background: color-mix(in srgb, var(--accent) 55%, transparent); } }
+/* What lights up is a line two pixels thin on the edge itself, not the whole strip that takes the press
+   (a filled strip seven pixels wide read as a heavy bar: issue #97). */
+.edge-h::before { content: ""; position: absolute; pointer-events: none; transition: background 0.12s ease, border-color 0.12s ease; }
+.edge-h[data-edge="n"]::before { left: 0; right: 0; top: 0; height: 2px; background: var(--edge-line); }
+.edge-h[data-edge="s"]::before { left: 0; right: 0; bottom: 0; height: 2px; background: var(--edge-line); }
+.edge-h[data-edge="e"]::before { top: 0; bottom: 0; right: 0; width: 2px; background: var(--edge-line); }
+.edge-h[data-edge="w"]::before { top: 0; bottom: 0; left: 0; width: 2px; background: var(--edge-line); }
+.edge-h[data-edge="ne"]::before, .edge-h[data-edge="nw"]::before, .edge-h[data-edge="se"]::before, .edge-h[data-edge="sw"]::before { inset: 0; border: 0 solid var(--edge-line); border-radius: inherit; }
+.edge-h[data-edge="ne"]::before { border-top-width: 2px; border-right-width: 2px; }
+.edge-h[data-edge="nw"]::before { border-top-width: 2px; border-left-width: 2px; }
+.edge-h[data-edge="se"]::before { border-bottom-width: 2px; border-right-width: 2px; }
+.edge-h[data-edge="sw"]::before { border-bottom-width: 2px; border-left-width: 2px; }
+@media (hover: hover) { .edge-h:hover { --edge-line: color-mix(in srgb, var(--accent) 60%, transparent); } }
 .edge-h[hidden] { display: none; }
-.edge-h.active { background: color-mix(in srgb, var(--accent) 75%, transparent); }
+.edge-h.active { --edge-line: var(--accent); }
 /* A finger needs more to land on: wider strips, though still thin enough to leave the content alone. */
 @media (pointer: coarse) {
   .edge-h[data-edge="n"], .edge-h[data-edge="s"] { height: 14px; }
@@ -64,13 +76,14 @@
   .edge-h[data-edge="se"], .edge-h[data-edge="sw"] { width: 26px; height: 26px; }
   .edge-h[data-edge="ne"], .edge-h[data-edge="nw"] { width: 16px; height: 16px; } /* the window's buttons are in these corners */
 }
-/* Resize mode: the border lights up, and the handles are 44px to hold. */
-.resize-mode { outline: 2px solid var(--accent); outline-offset: -2px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent), 0 18px 44px rgba(0,0,0,0.5); }
-.resize-mode > .edge-h { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+/* Resize mode (a finger held on a handle, until it lifts): a thin outline, and handles 44px to hold. They are
+   larger to press, not to look at: the same thin line, no fill. */
+.resize-mode { outline: 1px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: -1px; }
+.resize-mode > .edge-h { --edge-line: color-mix(in srgb, var(--accent) 45%, transparent); }
 .resize-mode > .edge-h[data-edge="n"], .resize-mode > .edge-h[data-edge="s"] { height: 44px; left: 44px; right: 44px; }
 .resize-mode > .edge-h[data-edge="e"], .resize-mode > .edge-h[data-edge="w"] { width: 44px; top: 44px; bottom: 44px; }
-.resize-mode > .edge-h[data-edge="ne"], .resize-mode > .edge-h[data-edge="nw"], .resize-mode > .edge-h[data-edge="se"], .resize-mode > .edge-h[data-edge="sw"] { width: 44px; height: 44px; background: color-mix(in srgb, var(--accent) 55%, transparent); }
-.resize-mode > .edge-h.active { background: color-mix(in srgb, var(--accent) 75%, transparent); }
+.resize-mode > .edge-h[data-edge="ne"], .resize-mode > .edge-h[data-edge="nw"], .resize-mode > .edge-h[data-edge="se"], .resize-mode > .edge-h[data-edge="sw"] { width: 44px; height: 44px; }
+.resize-mode > .edge-h.active { --edge-line: var(--accent); }
 .windows.tiled .edge-h, .pane.app-pane.maximized > .edge-h, #os.phone .pane.app-pane > .edge-h, #os.phone #may > .edge-h, #os.dock-hidden #may > .edge-h { display: none; }
 .pane-head { display: flex; align-items: center; gap: 7px; padding: 8px 11px; border-bottom: 1px solid var(--line); touch-action: none; } /* touch-action:none so touch-drag fires pointermove instead of the browser scrolling */
 .pane-head .grip { color: var(--faint); cursor: grab; } .pane-head .ttl { font-size: 0.83rem; font-weight: 600; }
