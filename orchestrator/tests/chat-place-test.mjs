@@ -170,5 +170,35 @@ ok(
   ok(shell.data.dock === "right" && events.length === 1, "a plain patch is written as before");
 }
 
+// The look gate's check that a look leaves the panel where the settings put it (host-web/e2e/look-chat.mjs).
+{
+  const { CHAT_ASKS, chatProblems } = await import("../../host-web/e2e/look-chat.mjs");
+  const work = { left: 0, top: 87, width: 1440, height: 813 };
+  const [floating, column, strip] = CHAT_ASKS;
+  ok(
+    chatProblems(floating, { left: 8, top: 95, width: 320, height: 300, area: work }).length === 0 &&
+      chatProblems(column, { left: 1090, top: 87, width: 350, height: 813, area: work }).length === 0 &&
+      chatProblems(strip, { left: 0, top: 540, width: 1440, height: 360, area: work }).length === 0,
+    "look check: a panel where the settings put it, in each place, is no problem",
+  );
+  // What a real look did: the lower right corner at one size, whatever was asked.
+  const pinned = { left: 1040, top: 288, width: 400, height: 612, area: work };
+  const said = chatProblems(floating, pinned);
+  ok(
+    said.length === 1 && /400px wide where 320px/.test(said[0]) && /612px high where 300px/.test(said[0]) && /does not float/.test(said[0]),
+    "look check: a panel pinned to a corner at one size is named, with what was measured",
+    said[0]?.slice(0, 200),
+  );
+  ok(
+    /Remove every rule and every line of code/.test(said[0] || "") && /#may/.test(said[0] || ""),
+    "…and the look is told what to take out",
+  );
+  ok(
+    /takes the height of the work area/.test(chatProblems(column, { ...pinned, width: 350 })[0] || ""),
+    "look check: a column that is not as tall as the work area is named",
+  );
+  ok(chatProblems(column, null).length === 1, "look check: a page with no chat panel is a problem");
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);

@@ -13,6 +13,7 @@ import { launchBrowser } from "./browser.mjs";
 import { installFixtureWidgets } from "./fixture-widgets.mjs";
 import { measureLook, modeProblems } from "./look-modes.mjs";
 import { measureWallpaper, wallpaperProblems } from "./look-wallpaper.mjs";
+import { CHAT_ASKS, chatProblems, measureChat } from "./look-chat.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { cpSync, lstatSync, rmSync, mkdirSync } from "node:fs";
@@ -177,6 +178,7 @@ try {
   // Both modes, as the owner would switch them in Settings: a patch on the shell entity, then a reload.
   let modes = null;
   let wallpaper = null;
+  const chat = {};
   if (reasons.length === 0) {
     const post = async (path, body) =>
       (
@@ -209,8 +211,22 @@ try {
     wallpaper = await measureWallpaper(page, lab);
     if (process.env.PAI_GATE_MODE_SHOTS) await page.screenshot({ path: join(process.env.PAI_GATE_MODE_SHOTS, "wallpaper.png") });
     reasons.push(...wallpaperProblems(wallpaper));
+    // The chat panel, put where the owner or the assistant may put it: the look must leave it there (look-chat.mjs).
+    // The first place that fails is enough to say: the others would repeat it.
+    await post("/shell/commit", { ops: [{ kind: "patch", id: sid, patch: { background: "none" } }] });
+    for (const ask of CHAT_ASKS) {
+      await post("/shell/commit", { ops: [{ kind: "patch", id: sid, patch: ask.patch }] });
+      await page.waitForTimeout(1200);
+      const seen = await measureChat(page);
+      chat[ask.name] = seen;
+      const wrong = chatProblems(ask, seen);
+      if (wrong.length) {
+        reasons.push(...wrong);
+        break;
+      }
+    }
   }
-  out({ ok: reasons.length === 0, reason: reasons.join("; ") || "ok", active, stageRendered, cmdBar, shot, modes, wallpaper });
+  out({ ok: reasons.length === 0, reason: reasons.join("; ") || "ok", active, stageRendered, cmdBar, shot, modes, wallpaper, chat });
   cleanup();
   process.exit(reasons.length === 0 ? 0 : 2);
 } catch (e) {
