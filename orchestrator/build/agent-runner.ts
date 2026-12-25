@@ -21,6 +21,7 @@ import {
   agentPrompt,
   continuePrompt,
   resumePrompt,
+  takeoverNote,
   iconPart,
   jsAuthoringPrompt,
 } from "../prompts/build/prompts.ts";
@@ -414,7 +415,15 @@ export const runAgentPrompt = (
         // slice a blind slice(-N) grabs), else sanitized stderr tail, else a generic exit note.
         const excLine = (err.match(/^[\w.]*(?:Error|Exception|panic[^\n]*):.*$/gim) || []).pop();
         const stderr = (excLine || err).replace(/\s+/g, " ").trim().slice(-240);
-        reject(new Error(tr("agent.incomplete", { reason: resultReason || stderr || tr("agent.abnormalExit", { code }) })));
+        const reason = resultReason || stderr || tr("agent.abnormalExit", { code });
+        // A run that ended by itself without finishing leaves a line too, with what the CLI gave as the reason.
+        // Its callers often go on without it (a repair round, a continued session), and the log then held
+        // nothing: a session that had worked for eighteen minutes was replaced with no word on why.
+        log.warn(
+          "build",
+          `${build ? build.id : "agent"}: the build agent ended without finishing after ${Math.round((Date.now() - startedAt) / 1000)} s — ${reason}`,
+        );
+        reject(new Error(tr("agent.incomplete", { reason })));
       }
     });
   });
@@ -471,22 +480,41 @@ export const agentBuilder = async (spec: any, worktree: any, repoRoot: any, onPr
     const claudeMd = join(repoRoot, "template", "CLAUDE.md");
     if (existsSync(claudeMd)) copyFileSync(claudeMd, join(worktree, "CLAUDE.md"));
   }
+  // What a new agent is told when it takes over from a run that worked on this request and did not finish.
+  let takeover = "";
   if (spec.isModify && spec.resume) {
+    const began = Date.now();
+    let steps = 0; // edits and commands the continued run got to
     try {
       onProgress({ phase: tr("phase.resume") });
       return await runAgentPrompt(
         worktree,
         resumePrompt(spec, worktree) + iconPart(spec) + selfTestFor(spec) + DEVLOG_INSTRUCTION,
-        onProgress,
+        (p: any) => {
+          steps++;
+          onProgress(p);
+        },
         undefined,
         spec.runtime === "js" || spec.runtime === "graphics" ? jsTools : undefined,
         false,
         targetDir,
         { ...session, resume: spec.resume },
       );
-    } catch (e) {
+    } catch (e: any) {
       if (isCancelled(e)) throw e;
-      // The resumed conversation could not run (transcript rejected, session error…): build the normal way.
+      if (e && e.resume) rmSync(join(e.resume.file, ".."), { recursive: true, force: true }); // a stopped run's copy: not used here
+      // The resumed conversation did not finish. Either it could not run at all (transcript rejected, session
+      // error), and a new agent builds the normal way; or it WORKED and then ended (a limit of the model, an
+      // error mid-run, a stop), and its edits are in the worktree. A new agent that is not told so reads the
+      // files, finds the change half there, and has no way to know what was still to come.
+      const seconds = Math.round((Date.now() - began) / 1000);
+      const reason = String((e && e.message) || e).slice(0, 240);
+      const worked = steps > 1; // the first step is the "continuing" line above
+      log.warn(
+        "build",
+        `${spec.id}: the continued session did not finish (${seconds} s, ${Math.max(0, steps - 1)} steps) — ${reason}; a new agent ${worked ? "takes over its work" : "starts"}`,
+      );
+      if (worked) takeover = takeoverNote(Math.max(1, Math.round(seconds / 60)), reason);
       onProgress({ phase: tr("phase.resumeFailed") });
     }
   }
@@ -525,15 +553,15 @@ export const agentBuilder = async (spec: any, worktree: any, repoRoot: any, onPr
     // a different UI" rewrite (a prompt alone didn't stop opus; removing Write does). A CREATE keeps Write to
     // author app.js from the stub.
     return continued(jsTools, () =>
-      runAgentPrompt(worktree, jsAuthoringPrompt(spec), onProgress, undefined, jsTools, false, targetDir, session),
+      runAgentPrompt(worktree, jsAuthoringPrompt(spec) + takeover, onProgress, undefined, jsTools, false, targetDir, session),
     );
   }
   // A graphics app is one JavaScript module too: the same tools, and a modify patches it in place.
   if (spec.runtime === "graphics")
     return continued(jsTools, () =>
-      runAgentPrompt(worktree, graphicsAuthoringPrompt(spec), onProgress, undefined, jsTools, false, targetDir, session),
+      runAgentPrompt(worktree, graphicsAuthoringPrompt(spec) + takeover, onProgress, undefined, jsTools, false, targetDir, session),
     );
   return continued(undefined, () =>
-    runAgentPrompt(worktree, agentPrompt(spec), onProgress, undefined, undefined, false, targetDir, session),
+    runAgentPrompt(worktree, agentPrompt(spec) + takeover, onProgress, undefined, undefined, false, targetDir, session),
   );
 };

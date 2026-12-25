@@ -62,6 +62,28 @@ export const continuePrompt = (spec: any, why: string) => {
   ].join("\n");
 };
 
+/**
+ * Added to the prompt of a new agent that takes over from a run which worked on the same request in the same
+ * directory and ended before it was done. Without it the agent finds the change half made and cannot tell.
+ * @param minutes how long the other run worked, about
+ * @param reason what ended it, as the CLI gave it
+ */
+export const takeoverNote = (minutes: number, reason: string) =>
+  [
+    ``,
+    ``,
+    `IMPORTANT — YOU ARE TAKING OVER. Another run already worked on THIS request in this directory for about`,
+    `${minutes} minute(s) and ended before it said it was done (${reason.replace(/\s+/g, " ").slice(0, 200)}).`,
+    `Its edits are in the files, and the last one may be half-written.`,
+    `- Do not start over and do not undo its work.`,
+    `- Read what is there and check it against the request point by point: what is done, what is half done,`,
+    `  what is not started.`,
+    `- Finish what is half done and add what is missing, so the whole request is met, not only what happens`,
+    `  to be there.`,
+    `- In DEV_LOG.md say that you took over, what you found done, what you completed, and under "Not done"`,
+    `  anything of the request that is still missing.`,
+  ].join("\n");
+
 export const resumePrompt = (spec: any, worktree: any) => {
   const src = spec.runtime === "js" ? "src/app.js" : spec.runtime === "graphics" ? "src/app.mjs" : "src/lib.rs";
   return (

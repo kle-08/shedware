@@ -80,7 +80,12 @@ API's documentation (`lookupApiDocs` in `build/fix-prompts.ts`); `PAI_API_DOCS=o
    A first pass that is stopped is **continued once**: the conversation so far is copied out of the
    agent's home before it is deleted, and a second run resumes it with the files as they were left, told to
    finish what is half-written and to list in `DEV_LOG.md` what it leaves out (`continuePrompt`). Stopped a
-   second time, or impossible to resume, the build ends as `failed`. A first pass that fails for another
+   second time, or impossible to resume, the build ends as `failed`. A change made soon after a build
+   continues the conversation that built the app; when THAT run does not finish, a new agent follows. If the
+   continued run had worked (it made edits, ran commands) before it ended, the new agent is told it is taking
+   over (`takeoverNote`): how long the other run worked, why it ended, that its edits are in the files, and
+   to check them against the request and finish what is missing. If it could not start at all, the new agent
+   builds the normal way. Why any run ended without finishing is written to the log. A first pass that fails for another
    reason throws, and the build ends as `failed`. The prompt tells the
    agent to run its app with `agent-try.mjs` before it finishes; the pipeline does not check that it did.
 
