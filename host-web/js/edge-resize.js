@@ -2,12 +2,13 @@
 // chat panel. What the thing does with a drag is its own (`onMove`); this module owns the handles and the
 // gesture.
 //
-//   a mouse   the handles are thin strips along the edges and squares at the corners. Under the pointer they
-//             light up and the cursor says which way they go; a press drags at once.
-//   a finger  a press held in place on a handle (0.35 s) enters "resize mode": the thing's border lights up
-//             and its handles grow to a size a finger can hold. The same touch then drags; so does a later
-//             one. A tap anywhere else leaves the mode. A touch that moves before the hold is up is not a
-//             resize, so a swipe that starts on an edge never resizes anything.
+//   a mouse   the handles are thin strips along the edges and squares at the corners. Under the pointer a
+//             thin line lights up on the edge and the cursor says which way it goes; a press drags at once.
+//   a finger  a press held in place on a handle (0.35 s) enters "resize mode": the thing gets a thin outline
+//             and its handles grow to a size a finger can hold. The same touch then drags, and lifting the
+//             finger ends the mode: nothing stays lit once the drag is over (it used to stay until a tap
+//             elsewhere: issue #97). A touch that moves before the hold is up is not a resize, so a swipe
+//             that starts on an edge never resizes anything.
 //
 // For a skin: handles are `.edge-h[data-edge]` (n, e, s, w, ne, nw, se, sw) inside the thing; the thing has
 // the class `resize-mode` while the mode is on and `resizing` while a drag runs; the handle being dragged has
@@ -49,17 +50,12 @@ let leaveMode = null;
 export const edgeResize = (host, { edges, enabled = () => true, onStart, onMove, onEnd }) => {
   const leave = () => {
     host.classList.remove("resize-mode");
-    document.removeEventListener("pointerdown", outside, true);
     if (leaveMode === leave) leaveMode = null;
-  };
-  const outside = (e) => {
-    if (!(e.target instanceof Element) || !handles.includes(/** @type {any} */ (e.target.closest(".edge-h")))) leave();
   };
   const enter = () => {
     if (leaveMode && leaveMode !== leave) leaveMode(); // one thing at a time
     leaveMode = leave;
     host.classList.add("resize-mode");
-    document.addEventListener("pointerdown", outside, true);
   };
 
   const drag = (handle, edge, x0, y0, pointerId) => {
@@ -83,6 +79,7 @@ export const edgeResize = (host, { edges, enabled = () => true, onStart, onMove,
       shield.remove();
       handle.classList.remove("active");
       host.classList.remove("resizing");
+      leave(); // the drag is over: nothing stays lit, and no tap elsewhere is needed to end it
       onEnd?.(edge);
     };
     document.addEventListener("pointermove", move, true);

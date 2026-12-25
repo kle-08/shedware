@@ -313,12 +313,14 @@ changed, all kept stages are dropped and the active one is drawn again (`renderS
 - **Tick.** Every second the shell sends each tile app a `timer` `tick` event with the time (`widgetTick`).
 
 **Resizing by an edge** (`js/edge-resize.js`), the same for a window, a tile and the chat panel. With a mouse
-the handles are thin strips on the edges and squares on the corners; under the pointer they light up, the
-cursor says which way they go, and a press drags at once. With a finger a press held in place on a handle for
-0.35 seconds enters *resize mode*: the border lights up and the handles grow to 44 px; the same touch then
-drags, and so does a later one; a tap anywhere else leaves the mode. A touch that moves before the hold is
-up is not a resize, so a swipe that starts on an edge resizes nothing. A skin finds the handles as
-`.edge-h[data-edge]`, and the classes `resize-mode` and `resizing` on the thing itself.
+the handles are thin strips on the edges and squares on the corners; under the pointer a line two pixels thin
+lights up on the edge itself, the cursor says which way it goes, and a press drags at once. With a finger a
+press held in place on a handle for 0.35 seconds enters *resize mode*: the thing gets an outline one pixel
+thin and its handles grow to 44 px to hold; the same touch then drags, and the mode ends when the finger
+lifts. Nothing stays lit once a drag is over. A touch that moves before the hold is up is not a resize, so a
+swipe that starts on an edge resizes nothing. A skin finds the handles as `.edge-h[data-edge]` (the line is
+their `::before`, coloured by `--edge-line`), and the classes `resize-mode` and `resizing` on the thing
+itself.
 
 **App windows.** An app has one window in the whole OS. `openApp` in `js/share-dnd.js` verifies the bundle's
 signature, then launches the app in a frame. A window belongs to the workspace it was opened in; windows of
