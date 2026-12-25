@@ -3,6 +3,7 @@
 // has text under 16px, in the shell or in an app, because iOS Safari zooms the page on focus when one does.
 // Throwaway orchestrator + temp DB.
 import { ISO_ENV } from "./iso.mjs";
+import { installFixtureWidgets, FIXTURE_APP } from "./fixture-widgets.mjs";
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -91,6 +92,60 @@ try {
   await phone.page.locator(".settings-box .settings-close").click();
   check("and it closes", (await phone.page.locator(".settings-box").count()) === 0);
   await phone.ctx.close();
+  // ── a full-screen app under a skin that lifts its top bar (issue #109) ──
+  // The rules are the ones a real skin had: a top bar with a z-index of its own and a decoration hanging from
+  // it, the work area held under it, the chat button and the messages given a low level. The app's bar, with
+  // the only button that closes it, must still be on top.
+  await installFixtureWidgets();
+  const sk = await open(390, 780, true);
+  await sk.page.addStyleTag({
+    content: `#os { isolation: isolate; }
+      .os-top { position: relative; z-index: 20; }
+      .os-top::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 60px; background: #fff; z-index: 1; }
+      #os #ws { z-index: 1 !important; position: relative; }
+      #launcher, #files, #may-show, .toasts { z-index: 40; }`,
+  });
+  check(
+    "with no app open the work area stays where the skin put it",
+    (await sk.page.evaluate(() => getComputedStyle(document.querySelector("#ws")).zIndex)) === "1",
+  );
+  await sk.page.evaluate(async (appId) => {
+    const { openApp } = await import("/js/share-dnd.js");
+    await openApp(await (await fetch(`/apps/${appId}/manifest.json`)).json());
+  }, FIXTURE_APP.id);
+  await sk.page.locator(".pane.app-pane").first().waitFor({ timeout: 10000 });
+  await sk.page.waitForTimeout(800);
+  const onTop = (sel) =>
+    sk.page.evaluate((q) => {
+      const n = document.querySelector(q);
+      if (!n) return "missing";
+      const r = n.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return hit && (hit === n || n.contains(hit)) ? "itself" : (hit && (hit.className || hit.id || hit.tagName)) || "nothing";
+    }, sel);
+  const closeBtn = ".pane.app-pane .pane-ctrl > .icon-btn:last-child";
+  check(
+    "under a skin with a lifted top bar, the app's close button is on top",
+    (await onTop(closeBtn)) === "itself",
+    await onTop(closeBtn),
+  );
+  check("…and so is the whole bar of the app, at the top of the screen", (await onTop(".pane.app-pane .pane-head .ttl")) === "itself");
+  check("the chat button is above the app", (await onTop("#may-show")) === "itself", await onTop("#may-show"));
+  await sk.page.locator("#may-show").click();
+  await sk.page.waitForTimeout(400);
+  check("the chat opens over the app", (await onTop("#say-input")) === "itself", await onTop("#say-input"));
+  await sk.page.locator("#may-hide").click();
+  await sk.page.waitForTimeout(300);
+  await sk.page.evaluate(async () => (await import("/js/dom.js")).toast("Saved", "a message"));
+  // A message takes no touch, so it cannot be found by asking what is under a point: for the question it is made to.
+  await sk.page.addStyleTag({ content: ".toasts, .toasts > * { pointer-events: auto !important; }" });
+  await sk.page.waitForTimeout(300);
+  check("a message of the OS shows over the app", (await onTop(".toasts > *")) === "itself", await onTop(".toasts > *"));
+  await sk.page.locator(closeBtn).click();
+  await sk.page.waitForTimeout(500);
+  check("the close button closes the app", (await sk.page.locator(".pane.app-pane").count()) === 0);
+  await sk.ctx.close();
+
   // ── the on-screen keyboard (issue #102) ──
   // A real keyboard cannot be opened here: the shell is told what a phone's browser says when one is open
   // (a visible height smaller than the window), and a page scrolled the way iOS Safari scrolls it.

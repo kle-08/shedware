@@ -79,7 +79,7 @@ html[data-motion="on"] .may-show[data-voice="listening"] { animation: chat-hear 
 .voice-bubble-btn.primary { background: var(--accent); border-color: var(--accent); color: #06131f; font-weight: 600; }
 .voice-bubble-btn:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 
-.toasts { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 12px); display: grid; gap: 8px; justify-items: center; pointer-events: none; z-index: 5; }
+.toasts { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 12px); display: grid; gap: 8px; justify-items: center; pointer-events: none; z-index: 9600 !important; /* over a full-screen app and the chat, under a dialog; a skin does not lower it */ }
 .toast { background: var(--surface-2); color: var(--fg); border: 1px solid var(--accent); padding: 10px 16px; border-radius: 999px; font-size: 0.9rem; box-shadow: 0 6px 20px rgba(0,0,0,0.4); }
 
 /* responsive: Flip / narrow — rail becomes a top strip, Máy a bottom sheet, stage single column.
