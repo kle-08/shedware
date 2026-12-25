@@ -22,6 +22,7 @@ import { stopService } from "../runtime/services.mjs";
 
 import { improveAsk } from "../build/decisions.ts";
 import { langOf } from "../i18n/i18n.mjs";
+import { chatPlacePatch } from "./tools/appearance.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sayDone" | "tx"> & {
@@ -462,9 +463,9 @@ export const createDispatch = ({
       patchShell({ lang: action.lang });
       return { tool: action.tool, status: "shell" };
     },
-    // The chat's side is the shell setting "dock" (the same one Settings → Configuration saves).
+    // The chat's place and size are the shell settings "dock" and "chat" (the ones the owner's drag saves).
     set_chat_position: async (action) => {
-      patchShell({ dock: action.position });
+      patchShell((current: any) => chatPlacePatch(current, action));
       return { tool: action.tool, status: "shell" };
     },
     set_notify_timing: async (action) => {

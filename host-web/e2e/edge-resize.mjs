@@ -326,36 +326,215 @@ try {
     "after a reload the panel has the width it was given",
     `${(await box(page, MAY)).width} vs ${m1.width}`,
   );
-  // Docked at the bottom the free edge is the top one.
-  await page.evaluate(async () => {
-    const { S } = await import("/js/state.js");
-    const { afterDockChange } = await import("/js/chat.js");
-    S.shell.dock = "bottom";
-    S.skin.applyChrome();
-    afterDockChange();
-  });
-  await page.waitForTimeout(400);
+  // The place is a setting of the OS: set here the way the shell itself sets it, so the orchestrator holds it.
+  const setDock = async (dock) => {
+    await page.evaluate(async (d) => {
+      const { S } = await import("/js/state.js");
+      const { afterDockChange } = await import("/js/chat.js");
+      const { shellCommit } = await import("/js/shell-state.js");
+      S.shell = { ...S.shell, dock: d };
+      S.skin.applyChrome();
+      afterDockChange();
+      await shellCommit([{ kind: "patch", id: S._shellId, patch: { dock: d } }]);
+    }, dock);
+    await page.waitForTimeout(500);
+  };
+  const settings = async () => (await (await fetch(ORCH_URL + "/shell/state")).json()).settings || {};
+  const edgesAre = (edges) =>
+    page
+      .evaluate(
+        (sel) =>
+          [...document.querySelectorAll(sel)]
+            .filter((h) => !h.hidden)
+            .map((h) => h.dataset.edge)
+            .join(","),
+        `${MAY} > .edge-h`,
+      )
+      .then((v) => v === edges);
   ok(
-    (await page.locator(mh("n")).isVisible()) && !(await page.locator(mh("w")).isVisible()),
-    "docked at the bottom, the free edge is the top one",
+    (await settings()).chat?.width === m1.width,
+    "the width is kept by the OS, not by one browser",
+    JSON.stringify((await settings()).chat),
   );
+
+  // Docked at the bottom the free edge is the top one.
+  await setDock("bottom");
+  ok(await edgesAre("n"), "docked at the bottom, the free edge is the top one");
   m0 = await box(page, MAY);
   await dragBy(page, mh("n"), 0, -80);
+  await page.waitForTimeout(400);
   m1 = await box(page, MAY);
   ok(
     near(m1.height, m0.height + 80) && near(m1.width, m0.width),
     "the top edge dragged up makes the panel taller",
     JSON.stringify({ m0, m1 }),
   );
-  await page.evaluate(async () => {
-    const { S } = await import("/js/state.js");
-    const { afterDockChange } = await import("/js/chat.js");
-    S.shell.dock = "hidden";
-    S.skin.applyChrome();
-    afterDockChange();
-  });
-  await page.waitForTimeout(300);
-  ok(!(await page.locator(mh("n")).isVisible()) && !(await page.locator(mh("w")).isVisible()), "hidden, the panel has no handle");
+  ok(
+    (await settings()).chat?.height === m1.height && (await settings()).chat?.width > 0,
+    "…kept by the OS beside the column's width",
+    JSON.stringify((await settings()).chat),
+  );
+
+  // Docked on the left: the mirror of the right.
+  await setDock("left");
+  const rail = await box(page, "#rail");
+  m0 = await box(page, MAY);
+  ok(await edgesAre("e"), "docked on the left, the free edge is the right one");
+  ok(
+    near(m0.left, rail.left + rail.width, 2) && m0.height > 600,
+    "the panel stands against the left side, beside the rail",
+    JSON.stringify({ m0, rail }),
+  );
+  await dragBy(page, mh("e"), 90, 0);
+  await page.waitForTimeout(400);
+  m1 = await box(page, MAY);
+  ok(
+    near(m1.width, m0.width + 90) && m1.left === m0.left,
+    "its right edge dragged out makes it wider; the left side stays",
+    JSON.stringify({ m0, m1 }),
+  );
+  // App windows keep clear of it: the window layer starts where the panel ends.
+  const winLeft = await page.evaluate(() => Math.round(document.querySelector("#windows").getBoundingClientRect().left));
+  ok(near(winLeft, m1.left + m1.width, 2), "app windows start where the panel ends", `${winLeft} vs ${m1.left + m1.width}`);
+
+  // Taken by its head, the panel comes off its edge and floats where it is dropped.
+  const head = async () => {
+    const r = await page.locator(`${MAY} .may-head .ttl`).boundingBox();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  };
+  let h = await head();
+  await page.mouse.move(h.x, h.y);
+  await page.mouse.down();
+  await page.mouse.move(h.x + 40, h.y + 30, { steps: 3 });
+  await page.mouse.move(700, 300, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(600);
+  m1 = await box(page, MAY);
+  ok(
+    (await settings()).dock === "float",
+    "dragged by its head and dropped in the middle, the panel floats",
+    JSON.stringify(await settings()),
+  );
+  ok(
+    near(m1.width, 360) && near(m1.height, 520) && m1.left > 300 && m1.left < 800 && m1.top > 100,
+    "…at its floating size, where it was dropped",
+    JSON.stringify(m1),
+  );
+  ok(await edgesAre("n,e,s,w,ne,nw,se,sw"), "a floating panel can be resized from every edge and corner");
+  ok(
+    (await page.evaluate(() => document.querySelector("#windows").style.left + document.querySelector("#windows").style.right)) === "",
+    "a floating panel takes no room from the app windows",
+  );
+  m0 = m1;
+  await dragBy(page, mh("se"), 60, -40);
+  await page.waitForTimeout(400);
+  m1 = await box(page, MAY);
+  ok(
+    near(m1.width, m0.width + 60) && near(m1.height, m0.height - 40) && m1.left === m0.left && m1.top === m0.top,
+    "its corner changes both sides at once",
+    JSON.stringify({ m0, m1 }),
+  );
+  await dragBy(page, mh("nw"), -30, -20);
+  await page.waitForTimeout(400);
+  const floated = await box(page, MAY);
+  ok(
+    near(floated.left, m1.left - 30) && near(floated.top, m1.top - 20),
+    "…and the opposite corner moves the other two",
+    JSON.stringify(floated),
+  );
+  await page.reload({ waitUntil: "load" });
+  await page.locator(".w-board .w-tile").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(1200);
+  m1 = await box(page, MAY);
+  ok(
+    near(m1.left, floated.left, 4) && near(m1.top, floated.top, 4) && near(m1.width, floated.width) && near(m1.height, floated.height),
+    "after a reload it floats at the same place and size",
+    JSON.stringify({ floated, m1 }),
+  );
+  // A press on the head that does not travel moves nothing, and the head's buttons still work.
+  h = await head();
+  await page.mouse.click(h.x, h.y);
+  await page.waitForTimeout(200);
+  ok(
+    near((await box(page, MAY)).left, m1.left, 1) && (await settings()).dock === "float",
+    "a press on the head that does not travel moves nothing",
+  );
+
+  // Hidden and shown again, it comes back to where it was.
+  await page.locator("#may-hide").click();
+  await page.waitForTimeout(500);
+  ok(
+    (await settings()).dock === "hidden" && (await settings()).dockShown === "float" && !(await page.locator(MAY).isVisible()),
+    "hidden, the OS keeps the place it was in",
+    JSON.stringify(await settings()),
+  );
+  ok(!(await page.locator(`${MAY} > .edge-h`).first().isVisible()), "hidden, the panel has no handle");
+  await page.locator("#may-show").click();
+  await page.waitForTimeout(600);
+  const back = await box(page, MAY);
+  ok(
+    (await settings()).dock === "float" && near(back.left, m1.left, 4) && near(back.width, m1.width),
+    "shown again, it is back where it floated",
+    JSON.stringify(back),
+  );
+
+  // Dropped near an edge, it docks there; the edge lights up while the pointer is over it.
+  h = await head();
+  await page.mouse.move(h.x, h.y);
+  await page.mouse.down();
+  await page.mouse.move(h.x + 60, h.y, { steps: 3 });
+  await page.mouse.move(1392, 400, { steps: 8 });
+  const dockLit = await page.evaluate(() => document.querySelector("#os").classList.contains("chat-dock-right"));
+  await page.mouse.up();
+  await page.waitForTimeout(600);
+  m1 = await box(page, MAY);
+  ok(dockLit, "over the right edge, the place it would dock at lights up");
+  ok(
+    (await settings()).dock === "right" && m1.left + m1.width === 1400 && m1.height > 600,
+    "let go there, the panel docks on the right, at the width it had as a column",
+    JSON.stringify(m1),
+  );
+  ok(!(await page.evaluate(() => document.querySelector("#os").className.includes("chat-dock-"))), "…and the light goes out");
+  h = await head();
+  await page.mouse.move(h.x, h.y);
+  await page.mouse.down();
+  await page.mouse.move(h.x - 80, h.y + 40, { steps: 3 });
+  await page.mouse.move(700, 812, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(600);
+  ok(
+    (await settings()).dock === "bottom",
+    "dropped at the bottom edge, it becomes the strip along the bottom",
+    JSON.stringify(await settings()),
+  );
+
+  // What the assistant sets arrives the same way: a change of the OS's settings, applied without a reload.
+  await page.evaluate(async (orch) => {
+    const st = await (await fetch(orch + "/shell/state")).json();
+    window.__marker = "kept";
+    await fetch(orch + "/shell/commit", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ops: [
+          {
+            kind: "patch",
+            id: (await import("/js/state.js")).S._shellId,
+            patch: { dock: "float", chat: { ...st.settings.chat, float: { x: 0, y: 0, w: 300, h: 380 } } },
+          },
+        ],
+      }),
+    });
+  }, ORCH_URL);
+  await page.waitForTimeout(900);
+  m1 = await box(page, MAY);
+  ok(
+    near(m1.width, 300) && near(m1.height, 380) && m1.left < 220 && m1.top < 80,
+    "a place and size set in the OS's settings are applied on an open shell",
+    JSON.stringify(m1),
+  );
+  ok((await page.evaluate(() => window.__marker)) === "kept", "…without a reload of the page");
+  await setDock("right");
   ok(desk.errors.length === 0, "no page errors (mouse)", desk.errors.join(" | "));
   await desk.ctx.close();
 

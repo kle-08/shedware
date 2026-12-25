@@ -39,8 +39,11 @@ export const createShellLayout = ({ db, entities, storedLang, syncLang, LAYOUT_T
     return r;
   };
   // Master shell helpers (edit the shell/workspace entities, then nudge the device).
-  const patchShell = (patch: any) => {
+  // `patch`: the settings to change, or a function that makes them from the settings as they are now (a
+  // change that depends on what is stored: the chat panel's size keeps the sides that were not named).
+  const patchShell = (change: any) => {
     const s = entities.shellSettings();
+    const patch = typeof change === "function" ? change(s?.data || {}) : change;
     const prevLang = storedLang();
     if (s) entities.commit({ actor: "master", grants: ALL_GRANTS, ops: [{ kind: "patch", id: s.id, patch }] });
     // A language change (the master's set_language) reaches every module + renames the seed workspaces.

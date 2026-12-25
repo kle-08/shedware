@@ -50,8 +50,8 @@ export const initSkin = (core) => {
     const shell = getShell();
     const os = $("#os");
     os.classList.toggle("light", shell.theme === "light");
-    os.classList.remove("dock-right", "dock-bottom", "dock-hidden");
-    os.classList.add("dock-" + (shell.dock || "right"));
+    os.classList.remove("dock-right", "dock-left", "dock-bottom", "dock-float", "dock-hidden");
+    os.classList.add("dock-" + (["left", "bottom", "float", "hidden"].includes(shell.dock) ? shell.dock : "right"));
     $("#may-show").hidden = shell.dock !== "hidden";
     const clk = $("#clock"); // top-bar clock — hideable (redundant once a clock widget exists)
     if (clk) clk.style.display = shell.topClock === false ? "none" : "";

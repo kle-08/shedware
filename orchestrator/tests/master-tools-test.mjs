@@ -113,20 +113,70 @@ ok(
   "the KNOWN exception lists still describe the code (delete an entry when its bug is fixed)",
 );
 
-// Where the chat sits is a setting the master can change (it used to send the owner to Settings).
+// Where the chat is and how large are settings the master can change (it used to send the owner to Settings,
+// and to say the size could only be dragged).
 {
   const pos = (a) => validateActions([{ tool: "set_chat_position", ...a }], ctx);
   ok(
-    ["right", "bottom", "hidden"].every((p) => pos({ position: p })[0]?.position === p),
-    "set_chat_position: right, bottom and hidden are kept",
+    ["right", "left", "bottom", "float", "hidden"].every((p) => pos({ position: p })[0]?.position === p),
+    "set_chat_position: right, left, bottom, float and hidden are kept",
   );
   ok(pos({ position: " Bottom " })[0]?.position === "bottom", "set_chat_position: case and spaces are tidied");
   ok(
-    pos({ position: "left" }).length === 0 && pos({}).length === 0 && pos({ position: 3 }).length === 0,
-    "set_chat_position: anything else is dropped",
+    pos({ position: "top" }).length === 0 && pos({}).length === 0 && pos({ position: 3 }).length === 0,
+    "set_chat_position: a place that is not one, with nothing else, is dropped",
+  );
+  const sized = pos({ width: 300 })[0];
+  ok(sized && sized.width === 300 && sized.position === undefined, "set_chat_position: a size alone is kept, with no place");
+  ok(
+    pos({ width: 5 })[0]?.width === 220 && pos({ height: 99999 })[0]?.height === 1400,
+    "set_chat_position: a size is kept inside its limits",
+  );
+  ok(pos({ width: "wide" }).length === 0 && pos({ width: -3 }).length === 0, "set_chat_position: a size that is not a number is dropped");
+  const corner = pos({ position: "float", x: "Right", y: "bottom", width: 340, height: 420 })[0];
+  ok(
+    corner && corner.x === 1 && corner.y === 1 && corner.width === 340 && corner.height === 420,
+    "set_chat_position: a corner is turned into shares of the room",
+  );
+  ok(pos({ position: "float", x: "diagonal" })[0]?.x === undefined, "set_chat_position: a corner that is not one is left out");
+
+  const { chatPlacePatch } = await import("../master/tools/appearance.ts");
+  const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  ok(eq(chatPlacePatch({ dock: "right" }, { position: "bottom" }), { dock: "bottom" }), "a place alone changes the place and nothing else");
+  ok(
+    eq(chatPlacePatch({ dock: "left" }, { position: "hidden" }), { dock: "hidden", dockShown: "left" }),
+    "hiding the chat keeps the place it comes back to",
+  );
+  ok(
+    eq(chatPlacePatch({ dock: "hidden", dockShown: "left" }, { position: "hidden" }), { dock: "hidden" }),
+    "…and hiding it twice does not forget that place",
+  );
+  ok(
+    eq(chatPlacePatch({ dock: "right", chat: { width: 400, height: 250, float: { w: 300 } } }, { width: 320 }), {
+      chat: { width: 320, height: 250, float: { w: 300 } },
+    }),
+    "a width for a column keeps the strip's height and the floating size",
+  );
+  ok(
+    eq(chatPlacePatch({ dock: "right", chat: { width: 400 } }, { position: "bottom", height: 260 }), {
+      dock: "bottom",
+      chat: { width: 400, float: {}, height: 260 },
+    }),
+    "a height with the bottom place sets the strip's height",
+  );
+  ok(
+    eq(chatPlacePatch({ dock: "right" }, { position: "float", width: 340, height: 420, x: 1, y: 0 }), {
+      dock: "float",
+      chat: { float: { w: 340, h: 420, x: 1, y: 0 } },
+    }),
+    "a floating panel takes its size and its corner",
+  );
+  ok(
+    eq(chatPlacePatch({ dock: "hidden", dockShown: "bottom" }, { height: 300 }), { chat: { float: {}, height: 300 } }),
+    "a size given while the chat is hidden goes to the place it comes back to",
   );
   const patches = [];
-  const { dispatchAction } = createDispatch({ patchShell: (p) => patches.push(p) });
+  const { dispatchAction } = createDispatch({ patchShell: (p) => patches.push(typeof p === "function" ? p({ dock: "right" }) : p) });
   const r = await dispatchAction({ tool: "set_chat_position", position: "bottom" });
   ok(
     r.status === "shell" && patches.length === 1 && JSON.stringify(patches[0]) === '{"dock":"bottom"}',

@@ -75,10 +75,61 @@ const setLanguage: Validate = (a, _ctx) => {
   return actions;
 };
 
-const CHAT_POSITIONS = ["right", "bottom", "hidden"];
+// Where the chat panel is and how large: the shell settings `dock` and `chat` (host-web/js/chat-place.js reads
+// them). The assistant names a place, a size, or both; a size alone keeps the place.
+const CHAT_POSITIONS = ["right", "left", "bottom", "float", "hidden"];
+const CHAT_X: Record<string, number> = { left: 0, center: 0.5, centre: 0.5, middle: 0.5, right: 1 };
+const CHAT_Y: Record<string, number> = { top: 0, center: 0.5, centre: 0.5, middle: 0.5, bottom: 1 };
+const px = (v: unknown, least: number, most: number): number | null => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n > 0 ? Math.max(least, Math.min(most, n)) : null;
+};
 const setChatPosition: Validate = (a, _ctx) => {
-  const position = typeof a.position === "string" ? a.position.trim().toLowerCase() : "";
-  return CHAT_POSITIONS.includes(position) ? [{ tool: "set_chat_position", position }] : [];
+  const word = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : "");
+  const position = word(a.position);
+  const out: Action = { tool: "set_chat_position" };
+  if (CHAT_POSITIONS.includes(position)) out.position = position;
+  const width = px(a.width, 220, 1600);
+  const height = px(a.height, 140, 1400);
+  if (width) out.width = width;
+  if (height) out.height = height;
+  if (word(a.x) in CHAT_X) out.x = CHAT_X[word(a.x)];
+  if (word(a.y) in CHAT_Y) out.y = CHAT_Y[word(a.y)];
+  // A place, a size or a corner: one of them at least. A request with none says nothing.
+  return Object.keys(out).length > 1 ? [out] : [];
+};
+
+/**
+ * The settings a set_chat_position action changes, given the settings as they are. The stored sizes that the
+ * action does not name are kept: asking for a wider column must not forget the strip's height.
+ * @param current the shell settings now
+ * @param action a validated set_chat_position action
+ */
+export const chatPlacePatch = (current: any, action: any): Record<string, unknown> => {
+  const now = String(current?.dock || "right");
+  const shown = (d: string) => (["right", "left", "bottom", "float"].includes(d) ? d : "right");
+  const patch: Record<string, unknown> = {};
+  if (action.position === "hidden") {
+    patch.dock = "hidden";
+    if (now !== "hidden") patch.dockShown = shown(now); // the place it comes back to
+  } else if (action.position) patch.dock = action.position;
+  const place =
+    action.position && action.position !== "hidden" ? action.position : shown(now === "hidden" ? String(current?.dockShown || "") : now);
+  const sized = action.width || action.height || action.x !== undefined || action.y !== undefined;
+  if (sized) {
+    const old = current?.chat && typeof current.chat === "object" ? current.chat : {};
+    const chat: any = { ...old, float: { ...(old.float && typeof old.float === "object" ? old.float : {}) } };
+    if (place === "float") {
+      if (action.width) chat.float.w = action.width;
+      if (action.height) chat.float.h = action.height;
+      if (action.x !== undefined) chat.float.x = action.x;
+      if (action.y !== undefined) chat.float.y = action.y;
+    } else if (place === "bottom") {
+      if (action.height) chat.height = action.height;
+    } else if (action.width) chat.width = action.width;
+    patch.chat = chat;
+  }
+  return patch;
 };
 
 const redesignShell: Validate = (a, _ctx) => {
@@ -124,7 +175,7 @@ export const appearanceTools: ToolDef[] = [
     name: "set_chat_position",
     group: "appearance",
     doc: () => [
-      `  {"tool":"set_chat_position","position":"right|bottom|hidden"}  // where the CHAT panel sits: a column on the right, a strip along the bottom, or hidden (a button on the top bar shows it again). Instant, the same setting as Settings → Configuration.`,
+      `  {"tool":"set_chat_position","position":"right|left|bottom|float|hidden","width":<px>,"height":<px>,"x":"left|center|right","y":"top|center|bottom"}  // where the CHAT panel is and how large. position: a column on the right or the left, a strip along the bottom, "float" (a panel over the content that the owner can drag anywhere), or hidden (a button shows it again). width: of the column, or of the floating panel. height: of the bottom strip, or of the floating panel. x, y: the corner or side a FLOATING panel sits at. Every field is optional: a size alone keeps the place ("make the chat narrower" → {"width":300}); "a small chat in the bottom right corner" → {"position":"float","width":340,"height":420,"x":"right","y":"bottom"}. Instant, on every device.`,
     ],
     validate: setChatPosition,
   },
