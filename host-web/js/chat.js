@@ -444,6 +444,75 @@ export const appReadyCard = (appId, name) => {
   $("#may-thread").scrollTop = $("#may-thread").scrollHeight;
 };
 
+// How long, after a turn's request was cut, the shell goes on asking for its answer.
+const ANSWER_WAIT_MS = 10 * 60 * 1000;
+// …and how long it does so, with the page on screen, without ONE of its questions being answered. Then the
+// orchestrator is not there (it is off, or the phone has left the network) and the owner is told at once:
+// before this limit the shell said "asking for the answer again" for ten minutes to an orchestrator that was
+// down, where it used to say so in a second.
+const ANSWER_SILENCE_MS = 25 * 1000;
+
+/** An id for one turn: what its answer is kept under on the orchestrator (http/say-results.ts). */
+const turnId = () => {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join(""); // a page that is not https
+  }
+};
+
+/**
+ * The request of a turn was cut while it waited (a phone that left the browser cuts it at once; so does a
+ * dropped connection). The message may well have arrived and the assistant may be at work: ask for the answer
+ * by the turn's id, instead of telling the owner the assistant could not be reached (which used to be said
+ * while their build was starting).
+ *
+ * It goes on only while the orchestrator says the turn is running. Anything else ends it: the answer; an
+ * orchestrator that does not know the turn, or does not know the question (an older one, not restarted yet,
+ * answers "not found"); and no answer at all for ANSWER_SILENCE_MS with the page on screen.
+ * @param {string} rid
+ * @param {HTMLElement} line the "thinking" line, which says what is going on meanwhile
+ * @param {{silenceMs?: number, waitMs?: number}} [limits] for a test
+ * @returns {Promise<any|null>} the answer, or null: the message never arrived, or nothing came in time
+ */
+export const answerAfterCut = async (rid, line, { silenceMs = ANSWER_SILENCE_MS, waitMs = ANSWER_WAIT_MS } = {}) => {
+  const until = Date.now() + waitMs;
+  let reached = false;
+  let silent = 0; // time on screen since the last question that was answered
+  while (Date.now() < until) {
+    // Nothing is asked while the page is not on screen: the browser would cut that request too.
+    if (document.hidden) await new Promise((res) => document.addEventListener("visibilitychange", res, { once: true }));
+    const asked = Date.now();
+    let r = null;
+    try {
+      // A question that is not answered in a few seconds counts as not answered: a connection that fails
+      // slowly must not hold the owner for the minutes a call is otherwise given.
+      r = await Promise.race([
+        api("/say/result", { rid }),
+        new Promise((_res, rej) => setTimeout(() => rej(new Error("no answer")), 8000)),
+      ]);
+    } catch {
+      /* no connection: counted as silence below */
+    }
+    if (r && r.status === "done") return r.result;
+    if (r && r.status !== "pending") return null; // the turn is not known, or the question is not: nothing to wait for
+    if (r) {
+      silent = 0;
+      if (!reached) {
+        reached = true;
+        line.textContent = t("chat.waiting"); // it did arrive: the assistant is at work
+      }
+    }
+    const pause = reached ? 1500 : 2500;
+    await new Promise((res) => setTimeout(res, pause));
+    if (!r && !document.hidden) {
+      silent += Date.now() - asked;
+      if (silent >= silenceMs) return null; // nobody is answering
+    }
+  }
+  return null;
+};
+
 /**
  * Send a message to the assistant.
  * @param {string} text
@@ -481,6 +550,7 @@ export const onSay = async (text, { files: withFiles = true } = {}) => {
     bubble("user", text);
   }
   const thinking = sysLine(t("chat.thinking"), "muted");
+  const rid = turnId();
   let res;
   try {
     // If a design preview pane is focused/open, tell the master its draft id so feedback refines THAT
@@ -489,6 +559,7 @@ export const onSay = async (text, { files: withFiles = true } = {}) => {
     const designFocused = typeof S.focusedId === "string" && S.focusedId.startsWith(DP);
     const designOpen = designFocused ? S.focusedId.slice(DP.length) : designWins.size ? [...designWins.keys()][designWins.size - 1] : null;
     res = await api("/say", {
+      rid,
       text,
       open_app: designFocused ? null : ctxAppId(),
       design_open: designOpen,
@@ -497,9 +568,14 @@ export const onSay = async (text, { files: withFiles = true } = {}) => {
       skin: activeSkinId(),
     });
   } catch (e) {
-    thinking.remove();
-    sysLine(t("chat.unreachable", { err: e }), "error");
-    return;
+    const line = /** @type {HTMLElement} */ (thinking.querySelector(".b") || thinking);
+    line.textContent = t("chat.reconnecting");
+    res = await answerAfterCut(rid, line);
+    if (!res) {
+      thinking.remove();
+      sysLine(t("chat.unreachable", { err: e }), "error");
+      return;
+    }
   }
   thinking.remove();
   // The master's reply as an OS bubble (matches reload). Set lastReply so a late SSE "reply"

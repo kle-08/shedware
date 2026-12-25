@@ -39,6 +39,7 @@ import { issueLocalToken, localTokenValid } from "../security/local-token.ts";
 import { announceOnRequest, pairingCode } from "../security/pairing.ts";
 import { deviceId, isPaired, pairDevice, pairedDevices, removeDevice, verifyDevice } from "../security/devices.ts";
 import { settings } from "../config/settings.ts";
+import { createSayResults, keepingAnswer } from "./say-results.ts";
 import { fromOwnPage, hostAllowed, originAllowed, parseAllowed } from "./origin.ts";
 import { log } from "../lib/log.ts";
 import { appendFileSync, readFileSync } from "node:fs";
@@ -328,6 +329,8 @@ export const createHttpServer = ({
   tx,
 }: Deps) => {
   issueLocalToken(); // a new one at every start: what a script on this machine shows to POST /import
+  const sayResults = createSayResults(); // the answers of the last chat turns, for a shell whose request was cut
+  const sayTurn = keepingAnswer(sayResults, handleSay);
   // Reverse-proxy /svc/<id>/* to the service's rootless container (127.0.0.1:hostPort only).
   // The container is NOT publicly bound, so the orchestrator is the single door — and it is behind the same
   // origin check and session as every other route (it used to be reached before both). What proves the owner
@@ -505,7 +508,11 @@ export const createHttpServer = ({
       if (r.ok) for (const sid of r.services || []) restartService(sid).catch(() => {}); // pick the new value up + report
       return send(200, r);
     },
-    "POST /say": async ({ body, send }) => send(200, await handleSay(await body())),
+    // A turn is held open until the assistant has answered. Its answer is also kept for a few minutes under
+    // the id the shell gave it (`rid`), so a shell whose request was cut while it waited (a phone that left
+    // the browser) can ask for it at /say/result instead of sending the message again (say-results.ts).
+    "POST /say": async ({ body, send }) => send(200, await sayTurn(await body())),
+    "POST /say/result": async ({ body, send }) => send(200, { ok: true, ...sayResults.get((await body())?.rid) }),
     "POST /requests": async ({ body, send }) => send(200, await trackedRequest(await body())),
     // Import an app from a folder on this machine (build/import.ts). Not for a paired device: the folder is a
     // path on the orchestrator's disk, so the caller must be a script here, which shows the local token

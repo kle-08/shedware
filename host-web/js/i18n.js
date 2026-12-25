@@ -516,6 +516,11 @@ export const I18N = {
   "chat.redo": { vi: "Hỏi lại", en: "Ask again" },
   "chat.toend": { vi: "Xuống cuối", en: "Jump to latest" },
   "chat.thinking": { vi: "đang nghĩ…", en: "thinking…" },
+  "chat.reconnecting": {
+    vi: "mất kết nối trong lúc chờ — đang hỏi lại câu trả lời…",
+    en: "the connection dropped while waiting — asking for the answer again…",
+  },
+  "chat.waiting": { vi: "tin đã tới nơi — đang chờ trả lời…", en: "the message arrived — waiting for the answer…" },
   "chat.unreachable": { vi: "Không gọi được máy: {err}", en: "Could not reach the assistant: {err}" },
   "may.search": { vi: "Tìm trong hội thoại", en: "Search the conversation" },
   "may.search.ph": { vi: "Tìm trong hội thoại…", en: "Search the conversation…" },
