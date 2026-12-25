@@ -241,6 +241,43 @@ check(
   specFromRequest({ kind: "modify_app", text: "x", app_id: "n1", prevWidget: false, prevWidgetSize: "large" }, prev).widgetSize === "large",
 );
 
+// A tile resized by its edge takes the nearest fixed size that has room (host-web/js/widgets.js).
+{
+  const { nearestSize } = await import("../../host-web/js/widget-sizes.mjs");
+  const { resizedBox } = await import("../../host-web/js/edge-resize.js").catch(() => ({ resizedBox: null }));
+  const any = () => true;
+  check("an edge dragged two cells right: small becomes wide", nearestSize(4, 2, any, "small") === "wide");
+  check("…and two cells down as well: large", nearestSize(4, 4, any, "small") === "large");
+  check("a drag that reaches no other size keeps the size", nearestSize(2.4, 2, any, "small") === "small");
+  check(
+    "on a tie the tile keeps the size it has",
+    nearestSize(3, 2, any, "small") === "small" && nearestSize(3, 2, any, "wide") === "wide",
+  );
+  check(
+    "a size with no room is not taken: the tile stays, or takes the nearest that fits",
+    nearestSize(6, 2, (n) => n !== "banner", "wide") === "wide" &&
+      nearestSize(6, 4, (n) => n !== "panel" && n !== "banner", "small") === "large",
+  );
+  check("with nothing else fitting, the size it has", nearestSize(6, 6, () => false, "chip") === "chip");
+  if (resizedBox) {
+    const start = { left: 100, top: 80, width: 400, height: 300 };
+    const room = { width: 1000, height: 700, minWidth: 300, minHeight: 220 };
+    const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    check("a window's right edge: the width only", eq(resizedBox(start, "e", 50, 99, room), { ...start, width: 450 }));
+    check("its left edge: the right side stays", eq(resizedBox(start, "w", 60, 0, room), { left: 160, top: 80, width: 340, height: 300 }));
+    check("its top-left corner: both", eq(resizedBox(start, "nw", -40, -30, room), { left: 60, top: 50, width: 440, height: 330 }));
+    check("never smaller than the least size", eq(resizedBox(start, "w", 900, 0, room), { left: 200, top: 80, width: 300, height: 300 }));
+    check(
+      "never past the room it has",
+      resizedBox(start, "se", 5000, 5000, room).width === 900 && resizedBox(start, "se", 5000, 5000, room).height === 620,
+    );
+    check(
+      "never out of the top or the left",
+      resizedBox(start, "nw", -5000, -5000, room).left === 0 && resizedBox(start, "nw", -5000, -5000, room).top === 0,
+    );
+  } else check("the box functions can be loaded outside a browser", false);
+}
+
 const failed = results.filter((r) => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
 process.exit(failed ? 1 : 0);

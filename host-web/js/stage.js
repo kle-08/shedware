@@ -131,7 +131,7 @@ export const mountWidgetApp = async (container, appId) => {
   tile.classList.add("w-loading");
   const cannot = () => {
     tile.classList.remove("w-loading");
-    for (const c of [...container.children]) if (!c.classList?.contains("wgrip")) c.remove();
+    for (const c of [...container.children]) if (!c.classList?.contains("wgrip") && !c.classList?.contains("edge-h")) c.remove();
     const s = el("div", "w-state");
     const again = el("button", "", t("common.retry"));
     again.type = "button";
@@ -154,7 +154,7 @@ export const mountWidgetApp = async (container, appId) => {
         onLaunched: () => {
           tile.classList.remove("w-loading");
           for (const c of [...container.children])
-            if (!c.classList?.contains("app-frame") && !c.classList?.contains("w-tap") && !c.classList?.contains("wgrip")) c.remove();
+            if (!["app-frame", "w-tap", "wgrip", "edge-h"].some((k) => c.classList?.contains(k))) c.remove();
           widgetTick();
         },
         // A widget app that traps/errors must NOT fail silently — report it so the OS can

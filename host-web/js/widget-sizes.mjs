@@ -68,6 +68,26 @@ export const narrowBox = (name) => {
   return { ...b, cols, w: Math.round(cols * cell + (cols - 1) * GAP) };
 };
 
+/**
+ * The size a tile takes when its edge is dragged to about `wantCols` by `wantRows` cells: the nearest of the
+ * fixed sizes that fits there. A tile has no size of its own between them: the app in it was made for one.
+ * @param {number} wantCols
+ * @param {number} wantRows
+ * @param {(name: string, cols: number, rows: number) => boolean} fits whether a size has room where the tile is
+ * @param {string} current the size it has now, kept when nothing else fits and on a tie
+ * @returns {string} a size name
+ */
+export const nearestSize = (wantCols, wantRows, fits, current) => {
+  let best = null;
+  for (const name of Object.keys(WIDGET_SIZES)) {
+    const { cols, rows } = WIDGET_SIZES[name];
+    if (name !== current && !fits(name, cols, rows)) continue;
+    const d = Math.abs(cols - wantCols) + Math.abs(rows - wantRows);
+    if (!best || d < best.d || (d === best.d && name === current)) best = { name, d };
+  }
+  return best ? best.name : current;
+};
+
 /** One line per size for a model prompt: `name WxH px — use`. */
 export const sizeCatalogText = () =>
   Object.keys(WIDGET_SIZES)

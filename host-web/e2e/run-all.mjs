@@ -47,6 +47,7 @@ const SET = [
   "phone-settings",
   "voice-input",
   "chat-button",
+  "edge-resize",
 ];
 /** Asserting scripts that do not pass today and were not written off yet (AUDIT.md B39). */
 // shell-smoke drives the mock master with Vietnamese requests and opens an app installed on the machine it runs

@@ -8,6 +8,7 @@ import {
   isWidgetSize,
   layoutPanels,
   isFree,
+  nearestSize,
   resolveWant,
   CELL,
   GAP,
@@ -16,6 +17,7 @@ import {
 } from "./widget-sizes.mjs";
 import { activeWs } from "./app.js";
 import { $, el } from "./dom.js";
+import { edgeResize } from "./edge-resize.js";
 import { move as play, pressed, towards } from "./motion.js";
 import { shellCommit } from "./shell-state.js";
 import { appWins } from "./windows.js";
@@ -223,8 +225,11 @@ const boardObserver =
       })
     : null;
 
-/** Save where every tile on the board is now (so nothing shifts later), with `moves` applied on top. */
-const pinBoard = async (row, moves = {}) => {
+/**
+ * Save where every tile on the board is now (so nothing shifts later), with `moves` applied on top, and
+ * `sizes`: a new size name for a tile the owner resized.
+ */
+const pinBoard = async (row, moves = {}, sizes = {}) => {
   const ws = activeWs();
   const placed = row._wPlaced || layoutBoard(row);
   if (!ws || !placed) return;
@@ -232,7 +237,8 @@ const pinBoard = async (row, moves = {}) => {
   for (const [id, cell] of Object.entries(moves)) at.set(id, cell);
   const next = (ws.panels || []).map((p) => {
     const { want: _w, br: _b, ...rest } = p;
-    return at.has(p.id) ? { ...rest, at: at.get(p.id) } : rest;
+    const sized = sizes[p.id] ? { ...rest, size: sizes[p.id] } : rest;
+    return at.has(p.id) ? { ...sized, at: at.get(p.id) } : sized;
   });
   ws.panels = next; // so a re-render before the commit echoes back shows the new places
   layoutBoard(row);
@@ -386,6 +392,61 @@ const enableBoardDrag = (row) => {
   });
 };
 
+// Resize a tile by its right edge, its bottom edge or the corner between them (js/edge-resize.js). A tile is
+// one of the fixed sizes and stays one: while the edge is dragged the board shows the footprint of the nearest
+// size that has room where the tile is, and letting go gives the tile that size. Its place does not change
+// and no other tile moves. The app in the tile is told its new box by being started again.
+const enableTileResize = (row, tile) => {
+  if (tile._wEdge) return;
+  let placed = null,
+    g = null,
+    me = null,
+    grid = null,
+    foot = null,
+    pick = "";
+  tile._wEdge = edgeResize(tile, {
+    edges: ["e", "s", "se"],
+    enabled: () => tile.parentElement === row && !tile.classList.contains("w-expanded"),
+    onStart: () => {
+      placed = layoutBoard(row);
+      g = row._wGeom;
+      me = placed?.find((p) => p.id === tile.dataset.pid);
+      if (!g || !me) return false;
+      pick = tile.dataset.wsize;
+      grid = el("div", "w-cells");
+      foot = el("div", "w-foot ok");
+      grid.append(foot);
+      const br = row.getBoundingClientRect();
+      Object.assign(grid.style, { left: g.left - br.left - row.clientLeft + "px", top: g.top - br.top - row.clientTop + "px" });
+      row.append(grid);
+    },
+    onMove: (edge, dx, dy) => {
+      const wantCols = me.cols + (edge.includes("e") ? dx / (g.colW + GAP) : 0);
+      const wantRows = me.rows + (edge.includes("s") ? dy / (CELL + GAP) : 0);
+      const fits = (_name, cols, rows) => isFree(placed, { c: me.c, r: me.r, cols, rows }, g.cols, me.id);
+      pick = nearestSize(wantCols, wantRows, fits, tile.dataset.wsize);
+      const b = sizeBox(pick);
+      Object.assign(foot.style, {
+        left: me.c * (g.colW + GAP) + "px",
+        top: me.r * (CELL + GAP) + "px",
+        width: b.cols * g.colW + (b.cols - 1) * GAP + "px",
+        height: b.rows * CELL + (b.rows - 1) * GAP + "px",
+        display: "block",
+      });
+      tile.dataset.wpick = pick;
+    },
+    onEnd: async () => {
+      grid?.remove();
+      delete tile.dataset.wpick;
+      if (!me || !pick || pick === tile.dataset.wsize) return;
+      tile.dataset.wsize = pick;
+      await pinBoard(row, {}, { [me.id]: pick });
+      // What is in the tile was drawn for the old box: draw the stage again, as after any change to a panel.
+      await S.skin?.renderStage?.();
+    },
+  });
+};
+
 export const adoptWidgetBoards = () => {
   const stage = $("#stage");
   if (!stage) return;
@@ -410,6 +471,7 @@ export const adoptWidgetBoards = () => {
         t.style.height = "";
       }
       if (!t.querySelector(":scope > .wgrip")) t.prepend(el("div", "wgrip", "⠿"));
+      enableTileResize(row, t);
     }
     layoutBoard(row);
     enableBoardDrag(row);

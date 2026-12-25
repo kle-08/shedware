@@ -1,0 +1,398 @@
+// Resizing by an edge or a corner (js/edge-resize.js, issues #62 and #63), in a real browser: an app window
+// from every edge and corner, and a home tile from its right edge, its bottom edge and the corner between
+// them. With a mouse the handles light up under the pointer and a press drags at once. With a finger (real
+// touch events, sent through the browser's debugging interface) only a press held in place enters resize
+// mode; a swipe that starts on an edge resizes nothing; a tap elsewhere leaves the mode. A tile takes the
+// nearest fixed size that has room and keeps its place; what a window or a tile was given is there again
+// after a reload. Throwaway orchestrator + temp DB, this box's own fixture apps.
+//   node host-web/e2e/edge-resize.mjs
+import { ISO_ENV } from "./iso.mjs";
+import { launchBrowser } from "./browser.mjs";
+import { installFixtureWidgets, FIXTURE_APP } from "./fixture-widgets.mjs";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const HOST_WEB = fileURLToPath(new URL("..", import.meta.url));
+const ORCH = fileURLToPath(new URL("../../orchestrator", import.meta.url));
+const NODE_PREFIX = process.execPath.replace(/\/bin\/node$/, "");
+const WEB_PORT = 8883,
+  ORCH_PORT = 8884;
+const ORCH_URL = `http://localhost:${ORCH_PORT}`;
+const DIR = mkdtempSync(join(tmpdir(), "pai-edge-resize-"));
+
+let pass = 0,
+  fail = 0;
+const ok = (c, m, extra = "") => {
+  console.log(`${c ? "ok  " : "FAIL"}  ${m}${c || !extra ? "" : "  — " + extra}`);
+  c ? pass++ : fail++;
+};
+const post = async (path, body) =>
+  (await fetch(ORCH_URL + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+const homeWs = async () => ((await (await fetch(ORCH_URL + "/shell/state")).json()).workspaces || []).find((w) => w.kind === "home");
+const near = (a, b, by = 3) => Math.abs(a - b) <= by;
+
+let orch, web, browser;
+try {
+  orch = spawn(`${NODE_PREFIX}/bin/node`, ["run.mjs"], {
+    cwd: ORCH,
+    env: {
+      ...process.env,
+      ...ISO_ENV,
+      PORT: String(ORCH_PORT),
+      PAI_DB: join(DIR, "t.db"),
+      PAI_NO_SERVICES: "1",
+      PAI_DEVICE_PUB: join(DIR, "device.pub"),
+      PATH: `${NODE_PREFIX}/bin:${process.env.PATH}`,
+    },
+  });
+  orch.stderr.on("data", () => {});
+  await new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error("orch timeout")), 8000);
+    orch.stdout.on("data", (d) => d.toString().includes("orchestrator on") && (clearTimeout(t), res()));
+  });
+  const widgets = (await installFixtureWidgets()).map((w) => w.id);
+  web = spawn("node", ["serve.mjs", String(WEB_PORT)], { cwd: HOST_WEB, env: { ...process.env, PAI_WEB_DIR: ISO_ENV.PAI_WEB_DIR } });
+  await new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error("web timeout")), 5000);
+    web.stdout.on("data", (d) => d.toString().includes("serving at") && (clearTimeout(t), res()));
+  });
+
+  // The board: a lens tile, an app tile with room to its right and below, and a tile that stands in the way
+  // of the app tile growing past four columns.
+  const panels = [
+    { id: "r-clock", source: { widget: "clock" }, title: "Clock", span: 1, size: "chip", at: { c: 0, r: 0 } },
+    { id: "r-app", source: { app: widgets[0] }, title: "App", span: 1, size: "small", at: { c: 0, r: 2 } },
+    { id: "r-wall", source: { widget: "count", type: "note" }, title: "Wall", span: 1, size: "small", at: { c: 4, r: 2 } },
+  ];
+  const home = await homeWs();
+  if (!home) throw new Error("no home workspace");
+  await post("/shell/commit", { ops: [{ kind: "patch", id: home.id, patch: { panels } }] });
+  const sizeOf = async (id) => ((await homeWs()).panels || []).find((p) => p.id === id)?.size;
+  const atOf = async (id) => JSON.stringify(((await homeWs()).panels || []).find((p) => p.id === id)?.at);
+
+  browser = await launchBrowser();
+  const open = async (viewport, touch = false) => {
+    const ctx = await browser.newContext({ viewport, hasTouch: touch });
+    await ctx.addInitScript((u) => {
+      try {
+        localStorage.setItem("orchUrl", u);
+      } catch {}
+    }, ORCH_URL);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(`http://localhost:${WEB_PORT}`, { waitUntil: "load" });
+    await page.locator(".w-board .w-tile").first().waitFor({ timeout: 15000 });
+    await page.waitForTimeout(2000); // app tiles mount, the board settles
+    return { ctx, page, errors };
+  };
+  const box = async (page, sel) => {
+    const r = await page.locator(sel).boundingBox();
+    return { left: Math.round(r.x), top: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+  };
+  const centreOf = async (page, sel) => {
+    const r = await page.locator(sel).boundingBox();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  };
+  /** Drag a handle with the mouse by (dx, dy); `during` runs before the release. */
+  const dragBy = async (page, sel, dx, dy, during) => {
+    const c = await centreOf(page, sel);
+    await page.mouse.move(c.x, c.y);
+    await page.mouse.down();
+    await page.mouse.move(c.x + dx / 2, c.y + dy / 2, { steps: 3 });
+    await page.mouse.move(c.x + dx, c.y + dy, { steps: 3 });
+    const seen = during ? await during() : null;
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    return seen;
+  };
+
+  // ── home tiles, with a mouse ──
+  const desk = await open({ width: 1400, height: 820 });
+  const page = desk.page;
+  const tile = (id) => `.w-tile[data-pid="${id}"]`;
+  const handle = (id, edge) => `${tile(id)} > .edge-h[data-edge="${edge}"]`;
+  const tileState = (id) =>
+    page.evaluate((sel) => {
+      const t = document.querySelector(sel);
+      const r = t.getBoundingClientRect();
+      return {
+        size: t.dataset.wsize,
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+        left: Math.round(r.left),
+        top: Math.round(r.top),
+        edges: [...t.querySelectorAll(":scope > .edge-h")].map((h) => h.dataset.edge).join(","),
+        frames: t.querySelectorAll(".app-frame").length,
+      };
+    }, tile(id));
+  let s = await tileState("r-app");
+  const appAt = { left: s.left, top: s.top };
+  ok(
+    s.size === "small" && s.edges === "e,s,se",
+    "a tile has a handle on its right edge, its bottom edge and the corner",
+    JSON.stringify(s),
+  );
+  const onEdge = await centreOf(page, handle("r-app", "e"));
+  await page.mouse.move(onEdge.x - 30, onEdge.y);
+  await page.mouse.move(onEdge.x, onEdge.y, { steps: 3 });
+  await page.waitForTimeout(250);
+  const shown = await page.evaluate((h) => getComputedStyle(document.querySelector(h)).backgroundColor, handle("r-app", "e"));
+  ok(!/rgba\(0, 0, 0, 0\)|transparent/.test(shown), "a tile's edge lights up under the pointer", shown);
+
+  // Right edge, two cells: small (2x2) becomes wide (4x2).
+  let seen = await dragBy(page, handle("r-app", "e"), 184, 0, () =>
+    page.evaluate(() => {
+      const f = document.querySelector(".w-board > .w-cells > .w-foot");
+      return f ? { w: Math.round(f.getBoundingClientRect().width), h: Math.round(f.getBoundingClientRect().height) } : null;
+    }),
+  );
+  ok(
+    seen && near(seen.w, 356) && near(seen.h, 172),
+    "while the edge is dragged the board shows the size the tile would take",
+    JSON.stringify(seen),
+  );
+  await page.waitForTimeout(1500);
+  s = await tileState("r-app");
+  ok(s.size === "wide" && near(s.w, 356) && near(s.h, 172), "the right edge dragged two cells makes a small tile wide", JSON.stringify(s));
+  ok(s.left === appAt.left && s.top === appAt.top, "the tile keeps its place", JSON.stringify(s));
+  ok(
+    (await sizeOf("r-app")) === "wide" && (await atOf("r-app")) === '{"c":0,"r":2}',
+    "the size is saved with the panel, the place untouched",
+    `${await sizeOf("r-app")} ${await atOf("r-app")}`,
+  );
+  ok(
+    s.frames === 1 && s.edges === "e,s,se",
+    "the app in the tile runs again in its new box, and the handles are still there",
+    JSON.stringify(s),
+  );
+
+  // Another tile stands two cells to the right: the tile cannot grow over it.
+  await dragBy(page, handle("r-app", "e"), 200, 0);
+  await page.waitForTimeout(600);
+  s = await tileState("r-app");
+  ok(s.size === "wide" && (await sizeOf("r-app")) === "wide", "a tile does not grow over another tile", JSON.stringify(s));
+  const wall = await tileState("r-wall");
+
+  // Bottom edge, two cells: wide (4x2) becomes large (4x4).
+  await dragBy(page, handle("r-app", "s"), 0, 184);
+  await page.waitForTimeout(1500);
+  s = await tileState("r-app");
+  ok(s.size === "large" && near(s.h, 356), "the bottom edge dragged two cells makes it large", JSON.stringify(s));
+  // The corner, back in by two cells each way: large (4x4) becomes small (2x2).
+  await dragBy(page, handle("r-app", "se"), -184, -184);
+  await page.waitForTimeout(1500);
+  s = await tileState("r-app");
+  ok(
+    s.size === "small" && near(s.w, 172) && near(s.h, 172) && s.left === appAt.left && s.top === appAt.top,
+    "the corner dragged in makes it small again, in place",
+    JSON.stringify(s),
+  );
+  // A drag too short to reach another size changes nothing.
+  await dragBy(page, handle("r-app", "e"), 30, 0);
+  await page.waitForTimeout(400);
+  ok((await tileState("r-app")).size === "small", "a drag that reaches no other size leaves the tile as it is");
+  // A tile the shell draws itself (no app in it).
+  await dragBy(page, handle("r-clock", "e"), 184, 0);
+  await page.waitForTimeout(1200);
+  ok(
+    (await tileState("r-clock")).size === "strip" && (await sizeOf("r-clock")) === "strip",
+    "a tile the shell draws is resized the same way",
+    JSON.stringify(await tileState("r-clock")),
+  );
+  const wall2 = await tileState("r-wall");
+  ok(wall2.left === wall.left && wall2.top === wall.top && wall2.size === "small", "no other tile moved or changed", JSON.stringify(wall2));
+  await page.reload({ waitUntil: "load" });
+  await page.locator(".w-board .w-tile").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(1500);
+  ok(
+    (await tileState("r-clock")).size === "strip" && (await tileState("r-app")).size === "small",
+    "after a reload the tiles have the sizes they were given",
+  );
+
+  // ── an app window, with a mouse ──
+  await page.evaluate(async (appId) => {
+    const { openApp } = await import("/js/share-dnd.js");
+    await openApp(await (await fetch(`/apps/${appId}/manifest.json`)).json());
+  }, FIXTURE_APP.id);
+  await page.locator(".pane.app-pane").first().waitFor({ timeout: 10000 });
+  await page.waitForTimeout(800);
+  const WIN = ".pane.app-pane";
+  const wh = (edge) => `${WIN} > .edge-h[data-edge="${edge}"]`;
+  ok(
+    (await page.evaluate((sel) => [...document.querySelectorAll(sel + " > .edge-h")].map((h) => h.dataset.edge).join(","), WIN)) ===
+      "n,e,s,w,ne,nw,se,sw",
+    "a window has a handle on every edge and corner",
+  );
+  await page.mouse.move(...Object.values(await centreOf(page, wh("e"))));
+  await page.waitForTimeout(250);
+  const lit = await page.evaluate((sel) => {
+    const cs = getComputedStyle(document.querySelector(sel));
+    return { bg: cs.backgroundColor, cursor: cs.cursor };
+  }, wh("e"));
+  ok(
+    lit.cursor === "ew-resize" && !/rgba\(0, 0, 0, 0\)|transparent/.test(lit.bg),
+    "under the pointer an edge lights up and the cursor says which way it goes",
+    JSON.stringify(lit),
+  );
+  let b0 = await box(page, WIN);
+  await dragBy(page, wh("e"), -120, 0);
+  let b = await box(page, WIN);
+  ok(
+    near(b.width, b0.width - 120) && b.left === b0.left && b.height === b0.height,
+    "the right edge changes the width only, the left edge stays",
+    JSON.stringify({ b0, b }),
+  );
+  b0 = b;
+  await dragBy(page, wh("s"), 0, -100);
+  b = await box(page, WIN);
+  ok(
+    near(b.height, b0.height - 100) && b.top === b0.top && b.width === b0.width,
+    "the bottom edge changes the height only",
+    JSON.stringify({ b0, b }),
+  );
+  b0 = b;
+  await dragBy(page, wh("w"), 60, 0);
+  b = await box(page, WIN);
+  ok(
+    near(b.left, b0.left + 60) && near(b.width, b0.width - 60) && near(b.left + b.width, b0.left + b0.width),
+    "the left edge moves the left side; the right side stays",
+    JSON.stringify({ b0, b }),
+  );
+  b0 = b;
+  await dragBy(page, wh("n"), 0, 40);
+  b = await box(page, WIN);
+  ok(
+    near(b.top, b0.top + 40) && near(b.height, b0.height - 40) && near(b.top + b.height, b0.top + b0.height),
+    "the top edge moves the top; the bottom stays",
+    JSON.stringify({ b0, b }),
+  );
+  b0 = b;
+  await dragBy(page, wh("nw"), -50, -30);
+  b = await box(page, WIN);
+  ok(
+    near(b.left, b0.left - 50) && near(b.top, b0.top - 30) && near(b.width, b0.width + 50) && near(b.height, b0.height + 30),
+    "a corner changes both at once",
+    JSON.stringify({ b0, b }),
+  );
+  b0 = b;
+  await dragBy(page, wh("e"), -2000, 0);
+  b = await box(page, WIN);
+  ok(b.width === 300 && b.left === b0.left, "a window does not get narrower than its least width", JSON.stringify(b));
+  await dragBy(page, wh("se"), 200, 120);
+  b = await box(page, WIN);
+  const kept = { ...b };
+  await page.locator(`${WIN} .max-btn`).click();
+  await page.waitForTimeout(400);
+  ok(!(await page.locator(wh("e")).isVisible()), "a maximised window has no handles");
+  await page.locator(`${WIN} .max-btn`).click();
+  await page.waitForTimeout(400);
+  await page.reload({ waitUntil: "load" });
+  await page.locator(".pane.app-pane").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(1000);
+  b = await box(page, WIN);
+  ok(
+    near(b.width, kept.width) && near(b.height, kept.height) && near(b.left, kept.left) && near(b.top, kept.top),
+    "after a reload the window has the size and place it was given",
+    JSON.stringify({ kept, b }),
+  );
+  ok(desk.errors.length === 0, "no page errors (mouse)", desk.errors.join(" | "));
+  await desk.ctx.close();
+
+  // ── a finger ──
+  const tab = await open({ width: 1100, height: 800 }, true);
+  const tp = tab.page;
+  const cdp = await tab.ctx.newCDPSession(tp);
+  const touch = (type, pts) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y]) => ({ x, y, id: 1 })) });
+  const cls = (sel, c) => tp.evaluate(([q, k]) => document.querySelector(q).classList.contains(k), [sel, c]);
+  await tp.evaluate(async (appId) => {
+    const { openApp } = await import("/js/share-dnd.js");
+    await openApp(await (await fetch(`/apps/${appId}/manifest.json`)).json());
+  }, FIXTURE_APP.id);
+  await tp.locator(WIN).first().waitFor({ timeout: 10000 });
+  await tp.waitForTimeout(800);
+  // The window may have been restored with the last session's place: measure from where it is.
+  let w0 = await box(tp, WIN);
+  let c = await centreOf(tp, `${WIN} > .edge-h[data-edge="e"]`);
+  // A swipe that starts on the edge: not a resize.
+  await touch("touchStart", [[c.x, c.y]]);
+  await touch("touchMove", [[c.x - 40, c.y]]);
+  await touch("touchMove", [[c.x - 80, c.y]]);
+  await touch("touchEnd", []);
+  await tp.waitForTimeout(500);
+  let w1 = await box(tp, WIN);
+  ok(
+    w1.width === w0.width && !(await cls(WIN, "resize-mode")),
+    "a swipe that starts on an edge resizes nothing",
+    JSON.stringify({ w0, w1 }),
+  );
+  // A press held in place: resize mode, then the same touch drags.
+  await touch("touchStart", [[c.x, c.y]]);
+  await tp.waitForTimeout(550);
+  ok(await cls(WIN, "resize-mode"), "a finger held on an edge enters resize mode");
+  const big = await tp.evaluate(
+    (sel) => Math.round(document.querySelector(sel).getBoundingClientRect().width),
+    `${WIN} > .edge-h[data-edge="e"]`,
+  );
+  ok(big >= 44, "in resize mode a handle is wide enough for a finger", String(big));
+  await touch("touchMove", [[c.x - 50, c.y]]);
+  await touch("touchMove", [[c.x - 100, c.y]]);
+  await touch("touchEnd", []);
+  await tp.waitForTimeout(300);
+  w1 = await box(tp, WIN);
+  ok(near(w1.width, w0.width - 100, 6), "the same touch then drags the edge", JSON.stringify({ w0, w1 }));
+  ok(await cls(WIN, "resize-mode"), "the mode stays on after the finger lifts");
+  // In the mode a handle drags at once.
+  w0 = w1;
+  c = await centreOf(tp, `${WIN} > .edge-h[data-edge="s"]`);
+  await touch("touchStart", [[c.x, c.y]]);
+  await touch("touchMove", [[c.x, c.y - 30]]);
+  await touch("touchMove", [[c.x, c.y - 60]]);
+  await touch("touchEnd", []);
+  await tp.waitForTimeout(300);
+  w1 = await box(tp, WIN);
+  ok(near(w1.height, w0.height - 60, 6), "in resize mode a handle drags without a hold", JSON.stringify({ w0, w1 }));
+  // A tap elsewhere leaves it.
+  await touch("touchStart", [[20, 400]]);
+  await touch("touchEnd", []);
+  await tp.waitForTimeout(300);
+  ok(!(await cls(WIN, "resize-mode")), "a tap elsewhere leaves resize mode");
+  // A tile, by a finger: minimise the window first so the board is reachable.
+  await tp.evaluate(() => document.querySelector(".pane.app-pane .icon-btn[title]")?.blur());
+  await tp.evaluate(async () => {
+    const { appWins, closeWin } = await import("/js/windows.js");
+    for (const w of [...appWins.values()]) closeWin(w);
+  });
+  await tp.waitForTimeout(400);
+  const tapp = '.w-tile[data-pid="r-app"]';
+  c = await centreOf(tp, `${tapp} > .edge-h[data-edge="e"]`);
+  await touch("touchStart", [[c.x, c.y]]);
+  await tp.waitForTimeout(550);
+  ok(await cls(tapp, "resize-mode"), "a finger held on a tile's edge enters resize mode for the tile");
+  await touch("touchMove", [[c.x + 90, c.y]]);
+  await touch("touchMove", [[c.x + 184, c.y]]);
+  await touch("touchEnd", []);
+  await tp.waitForTimeout(1800);
+  ok((await sizeOf("r-app")) === "wide", "…and the drag gives the tile its new size", String(await sizeOf("r-app")));
+  ok(tab.errors.length === 0, "no page errors (touch)", tab.errors.join(" | "));
+  await tab.ctx.close();
+} catch (e) {
+  ok(
+    false,
+    "exception",
+    String((e && e.stack) || e)
+      .split("\n")
+      .slice(0, 4)
+      .join(" / "),
+  );
+} finally {
+  await browser?.close().catch(() => {});
+  web?.kill();
+  orch?.kill();
+  rmSync(DIR, { recursive: true, force: true });
+}
+console.log(`\n${pass}/${pass + fail} checks passed`);
+process.exit(fail ? 1 : 0);

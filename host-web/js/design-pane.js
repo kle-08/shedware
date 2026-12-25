@@ -8,6 +8,7 @@ import { MEDIA_ORIGIN, hMediaUrl } from "./app-host.js";
 import { activeWs } from "./app.js";
 import { layoutChat } from "./chat.js";
 import { $, el, toast } from "./dom.js";
+import { edgeResize, resizedBox } from "./edge-resize.js";
 import { move, towards } from "./motion.js";
 import { IC, lineIcon, pill, smallBtn } from "./settings.js";
 import { themeVars } from "./shell-state.js";
@@ -239,14 +240,23 @@ export const setupAppWindow = (panel, head, index = 0, hooks = {}) => {
       true,
     );
   });
-  const handle = el("div", "pane-resize");
-  panel.append(handle);
-  handle.addEventListener("pointerdown", (e) => {
-    e.stopPropagation();
-    drag(e, "nwse-resize", (dx, dy, s, rect) => {
-      geom.width = Math.max(300, Math.min(rect.width - geom.left, s.width + dx));
-      geom.height = Math.max(220, Math.min(rect.height - geom.top, s.height + dy));
-    });
+  // The mark in the lower right corner says the window can be resized; the handles that do it are on every
+  // edge and corner (js/edge-resize.js).
+  panel.append(el("div", "pane-resize"));
+  let from = null,
+    room = null;
+  edgeResize(panel, {
+    edges: ["n", "e", "s", "w", "ne", "nw", "se", "sw"],
+    enabled: () => !S.tileMode && !panel.classList.contains("maximized") && !isPhone(), // as for moving it
+    onStart: () => {
+      from = { ...geom };
+      room = stage.getBoundingClientRect();
+    },
+    onMove: (edge, dx, dy) => {
+      Object.assign(geom, resizedBox(from, edge, dx, dy, { width: room.width, height: room.height, minWidth: 300, minHeight: 220 }));
+      apply();
+    },
+    onEnd: () => saveSession(),
   });
   return {
     toggleMax: () => {
