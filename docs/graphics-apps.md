@@ -134,7 +134,12 @@ answer to it counts, not a log line). The page passes on at most 60 messages a s
 storage writes; what is over is dropped and counted, except storage writes: the worker holds those back, one
 per key with its latest value, and sends eight a second, so none is lost. A graphics app opens as a window only, never
 as a home tile. Of the graphics windows that are open, the one in front draws and the others are told to
-wait; a hidden or minimised one waits too.
+wait; a hidden or minimised one waits too. The shell says which when an app opens (with the frame's load
+message), on every change of the window in front, and once more when the app reports that it started: the
+frame takes no message between its load and the start of its page, and a pause sent then was lost, so an app
+restored behind another one drew all the same (two graphics apps running at once: issue #86). To see on a
+device what each one draws, open the shell with `#gfxdebug` in its address: a small box lists every open
+graphics app with its frames a second, and the ones that wait must read 0.
 
 ## Building one
 

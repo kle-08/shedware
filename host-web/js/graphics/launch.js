@@ -122,6 +122,7 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
   // Whether the shell wants this app to wait. Kept here because the shell may say so before the frame can
   // hear it: the frame's boot script takes no message until it has loaded the page host, so a pause sent to a
   // window that was just opened behind another one was lost, and both drew. It travels with the load message.
+  // What changes after the load has gone out is said again when the app reports that it started (below).
   let held = false;
 
   const onMessage = (e) => {
@@ -141,6 +142,11 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
         send({ type: "load", sdkSource: hostSource, workerSource, soundSource, ...graph, storage, storageGranted, held, lang: getLang() });
         break;
       case "launched":
+        // Say once more whether this app is to run or to wait. The frame takes no message between its load and
+        // the start of its page (frame-boot.js passes messages on only once the page has started), so a pause
+        // or a resume sent in that gap was lost: an app restored behind another one drew all the same, and two
+        // graphics apps ran at once (issue #86). By now the page is there to hear it.
+        send({ type: held ? "gfx-pause" : "gfx-resume" });
         handlers.onLaunched && handlers.onLaunched();
         break;
       case "launch-error":

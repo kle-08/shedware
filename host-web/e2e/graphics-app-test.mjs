@@ -123,7 +123,18 @@ try {
           "",
         );
         // As the shell does for a window opened behind another graphics app: at once, before the frame is ready.
-        if (pauseAtOnce) window.__h.pause();
+        if (pauseAtOnce === true) window.__h.pause();
+        // …or a moment later: after the frame has said it is ready and been sent its load, and before the
+        // page inside it has started (it is still importing its code). This listener was added after the
+        // launcher's own, so it runs after the load has gone out.
+        if (pauseAtOnce === "gap") {
+          const once = (e) => {
+            if (e.data?.type !== "ready") return;
+            window.removeEventListener("message", once);
+            window.__h.pause();
+          };
+          window.addEventListener("message", once);
+        }
       },
       [FIXTURE_GFX_APP.id, pauseAtOnce],
     );
@@ -348,6 +359,50 @@ try {
   ok(
     s.fps.some((f) => f > 0),
     "…then draws when resumed",
+    s.fps.join(),
+  );
+
+  // The same pause sent a moment later: the frame has its load, and its page has not started yet. The frame
+  // takes no message in that gap, so the pause was lost and the app drew behind the one in front: two graphics
+  // apps restored together after a reload both ran (issue #86).
+  await launch("gap");
+  s = await until((x) => x.launched);
+  await sleep(2500); // the count of frames is sent every two seconds: let the one that spans the start go by
+  await page.evaluate(() => (window.__g.fps = []));
+  await sleep(4500);
+  s = await state();
+  ok(
+    s.launched && s.fps.length > 0 && s.fps.every((f) => f === 0),
+    "an app told to wait while its frame was still starting draws no frame",
+    s.fps.join(),
+  );
+  await page.evaluate(() => window.__h.resume());
+  await page.evaluate(() => (window.__g.fps = []));
+  await sleep(4500);
+  s = await state();
+  ok(
+    s.fps.some((f) => f > 0),
+    "…and draws once it is told to",
+    s.fps.join(),
+  );
+  // The other way round: held from the start, told to run in the same gap. It must run.
+  await page.evaluate(() => (window.__resumeInGap = true));
+  await launch(true);
+  await page.evaluate(() => {
+    const once = (e) => {
+      if (e.data?.type !== "ready") return;
+      window.removeEventListener("message", once);
+      window.__h.resume();
+    };
+    window.addEventListener("message", once);
+  });
+  s = await until((x) => x.launched);
+  await page.evaluate(() => (window.__g.fps = []));
+  await sleep(4500);
+  s = await state();
+  ok(
+    s.fps.some((f) => f > 0),
+    "an app held at first and told to run while its frame was starting runs",
     s.fps.join(),
   );
 
