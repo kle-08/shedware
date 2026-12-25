@@ -14,10 +14,21 @@
   border: 0 !important; border-radius: 0 !important; box-shadow: none !important; z-index: 40;
 }
 #os.phone .pane.app-pane .pane-resize { display: none !important; } /* no resize handle */
+/* A full-screen app is above everything a skin draws: its bar holds the only way to close it. A skin whose top
+   bar had a z-index of its own, with the work area held under it (`#ws { z-index: 1 !important }`), lay over
+   that bar, and the app could only be closed by turning the phone (issue #109). So while an app is on screen
+   the work area and the stage are lifted with the window layer: a skin that confines either cannot keep the
+   app down. Only while an app is on screen: at other times whatever the top bar drops over the home (the
+   notification list) stays above it. The chat button, the bubble and the chat itself stay above the app. */
+#os.phone #windows { z-index: 8000 !important; }
+#os.phone #ws:has(#windows > .pane.app-pane:not(.minimized):not(.other-ws)),
+#os.phone #stagewrap:has(> #windows > .pane.app-pane:not(.minimized):not(.other-ws)) { z-index: 8000 !important; }
+#os.phone .may-show { z-index: 8100 !important; }
+#os.phone .voice-bubble { z-index: 8150 !important; }
 #os.phone #may { display: none !important; }                         /* chat hidden by default → Home shows */
 #os.phone.chat-open #may {                                           /* chat opened via the FAB → full-screen overlay */
   display: flex !important; position: fixed !important; inset: 0 !important; left: 0 !important; top: 0 !important;
-  width: 100% !important; height: var(--app-h, 100%) !important; /* above an open keyboard: js/keyboard.js */ z-index: 50; border: 0 !important; border-radius: 0 !important;
+  width: 100% !important; height: var(--app-h, 100%) !important; /* above an open keyboard: js/keyboard.js */ z-index: 8200 !important; border: 0 !important; border-radius: 0 !important;
 }
 #os.phone .may-show { display: flex !important; }                    /* the 💬 chat FAB is always reachable on phone */
 /* phone app top-bar: drop the drag grip, maximize, and id tag (no WM on phone, keep it clean) */
