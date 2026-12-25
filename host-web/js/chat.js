@@ -20,6 +20,7 @@ import {
 } from "./cards.js";
 import { designWins, isPhone, relayout } from "./design-pane.js";
 import { $, copyText, el, renderMarkdown, toast } from "./dom.js";
+import { edgeResize } from "./edge-resize.js";
 import { clearPending, openFiles, uploadFile } from "./files-ui.js";
 import { IC, lineIcon } from "./settings.js";
 import { openApp } from "./share-dnd.js";
@@ -680,48 +681,40 @@ export const setupMayResize = () => {
   const may = $("#may");
   if (!may || may.querySelector(".may-resize")) return;
   may.style.position = "relative";
-  const h = el("div", "may-resize");
-  S._placeMayHandle = () => {
-    h.setAttribute(
-      "style",
-      S.shell.dock === "bottom"
-        ? "position:absolute;top:-3px;left:0;right:0;height:9px;cursor:ns-resize;z-index:5;touch-action:none"
-        : "position:absolute;left:-3px;top:0;bottom:0;width:9px;cursor:ew-resize;z-index:5;touch-action:none",
-    );
-  };
-  S._placeMayHandle();
-  may.append(h);
-  h.addEventListener("pointerdown", (e) => {
-    if (S.shell.dock === "hidden") return;
-    e.preventDefault();
-    const bottom = S.shell.dock === "bottom";
-    const r = may.getBoundingClientRect();
-    const sx = e.clientX,
-      sy = e.clientY,
-      sw = r.width,
-      sh = r.height;
-    const shield = el("div", "drag-shield");
-    document.body.append(shield);
-    const mv = (ev) => {
-      if (bottom) may.style.height = Math.max(140, Math.min(mayMaxH(), sh - (ev.clientY - sy))) + "px";
-      else may.style.width = Math.max(220, Math.min(mayMaxW(), sw - (ev.clientX - sx))) + "px";
-    };
-    const up = () => {
-      document.removeEventListener("pointermove", mv);
-      document.removeEventListener("pointerup", up);
-      shield.remove();
+  // The panel's one free edge: the left one when it is docked on the right, the top one when it is docked at
+  // the bottom. The handles and the gesture are the ones a window and a tile have (js/edge-resize.js): lit
+  // under a mouse, a held press and a resize mode for a finger.
+  const bottom = () => S.shell.dock === "bottom";
+  let from = null;
+  const { handles } = edgeResize(may, {
+    edges: ["w", "n"],
+    // A phone shows the chat over the whole screen: nothing to resize there.
+    enabled: () => S.shell.dock !== "hidden" && !$("#os")?.classList.contains("phone"),
+    onStart: (edge) => {
+      if ((edge === "n") !== bottom()) return false;
+      const r = may.getBoundingClientRect();
+      from = { w: r.width, h: r.height };
+    },
+    onMove: (_edge, dx, dy) => {
+      if (bottom()) may.style.height = Math.max(140, Math.min(mayMaxH(), from.h - dy)) + "px";
+      else may.style.width = Math.max(220, Math.min(mayMaxW(), from.w - dx)) + "px";
+    },
+    onEnd: () => {
       const rr = may.getBoundingClientRect();
       const prev = maySize();
-      const next = bottom ? { w: prev.w, h: Math.round(rr.height) } : { w: Math.round(rr.width), h: prev.h };
+      const next = bottom() ? { w: prev.w, h: Math.round(rr.height) } : { w: Math.round(rr.width), h: prev.h };
       try {
         localStorage.setItem(MAY_SIZE_KEY, JSON.stringify(next));
       } catch {
         /* storage is unavailable (private mode, quota): go on without it */
       }
-    };
-    document.addEventListener("pointermove", mv);
-    document.addEventListener("pointerup", up);
+    },
   });
+  for (const h of handles) h.classList.add("may-resize");
+  S._placeMayHandle = () => {
+    for (const h of handles) h.hidden = (h.dataset.edge === "n") !== bottom();
+  };
+  S._placeMayHandle();
 };
 
 // The chat panel FLOATS over the stage instead of taking a column/row of the layout. The stage (and its widget

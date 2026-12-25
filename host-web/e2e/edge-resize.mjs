@@ -299,6 +299,63 @@ try {
     "after a reload the window has the size and place it was given",
     JSON.stringify({ kept, b }),
   );
+  // ── the chat panel, with a mouse ──
+  const MAY = "#may";
+  const mh = (edge) => `${MAY} > .edge-h[data-edge="${edge}"]`;
+  ok(
+    (await page.locator(mh("w")).isVisible()) && !(await page.locator(mh("n")).isVisible()),
+    "docked on the right, the chat panel's free edge is its left one",
+  );
+  let m0 = await box(page, MAY);
+  await dragBy(page, mh("w"), -110, 0);
+  let m1 = await box(page, MAY);
+  ok(
+    near(m1.width, m0.width + 110) && near(m1.left + m1.width, m0.left + m0.width),
+    "its left edge dragged out makes the panel wider; the right side stays",
+    JSON.stringify({ m0, m1 }),
+  );
+  await dragBy(page, mh("w"), 3000, 0);
+  ok((await box(page, MAY)).width === 220, "the panel does not get narrower than its least width", JSON.stringify(await box(page, MAY)));
+  await dragBy(page, mh("w"), -150, 0);
+  m1 = await box(page, MAY);
+  await page.reload({ waitUntil: "load" });
+  await page.locator(".w-board .w-tile").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(1000);
+  ok(
+    near((await box(page, MAY)).width, m1.width),
+    "after a reload the panel has the width it was given",
+    `${(await box(page, MAY)).width} vs ${m1.width}`,
+  );
+  // Docked at the bottom the free edge is the top one.
+  await page.evaluate(async () => {
+    const { S } = await import("/js/state.js");
+    const { afterDockChange } = await import("/js/chat.js");
+    S.shell.dock = "bottom";
+    S.skin.applyChrome();
+    afterDockChange();
+  });
+  await page.waitForTimeout(400);
+  ok(
+    (await page.locator(mh("n")).isVisible()) && !(await page.locator(mh("w")).isVisible()),
+    "docked at the bottom, the free edge is the top one",
+  );
+  m0 = await box(page, MAY);
+  await dragBy(page, mh("n"), 0, -80);
+  m1 = await box(page, MAY);
+  ok(
+    near(m1.height, m0.height + 80) && near(m1.width, m0.width),
+    "the top edge dragged up makes the panel taller",
+    JSON.stringify({ m0, m1 }),
+  );
+  await page.evaluate(async () => {
+    const { S } = await import("/js/state.js");
+    const { afterDockChange } = await import("/js/chat.js");
+    S.shell.dock = "hidden";
+    S.skin.applyChrome();
+    afterDockChange();
+  });
+  await page.waitForTimeout(300);
+  ok(!(await page.locator(mh("n")).isVisible()) && !(await page.locator(mh("w")).isVisible()), "hidden, the panel has no handle");
   ok(desk.errors.length === 0, "no page errors (mouse)", desk.errors.join(" | "));
   await desk.ctx.close();
 
@@ -360,6 +417,22 @@ try {
   await touch("touchEnd", []);
   await tp.waitForTimeout(300);
   ok(!(await cls(WIN, "resize-mode")), "a tap elsewhere leaves resize mode");
+  // The chat panel, by a finger.
+  let p0 = await box(tp, "#may");
+  c = await centreOf(tp, '#may > .edge-h[data-edge="w"]');
+  await touch("touchStart", [[c.x, c.y]]);
+  await tp.waitForTimeout(550);
+  ok(await cls("#may", "resize-mode"), "a finger held on the chat panel's edge enters resize mode");
+  await touch("touchMove", [[c.x - 40, c.y]]);
+  await touch("touchMove", [[c.x - 90, c.y]]);
+  await touch("touchEnd", []);
+  await tp.waitForTimeout(300);
+  let p1 = await box(tp, "#may");
+  ok(near(p1.width, p0.width + 90, 6), "…and the drag makes the panel wider", JSON.stringify({ p0, p1 }));
+  await touch("touchStart", [[20, 400]]);
+  await touch("touchEnd", []);
+  await tp.waitForTimeout(300);
+  ok(!(await cls("#may", "resize-mode")), "a tap elsewhere leaves the panel's resize mode");
   // A tile, by a finger: minimise the window first so the board is reachable.
   await tp.evaluate(() => document.querySelector(".pane.app-pane .icon-btn[title]")?.blur());
   await tp.evaluate(async () => {

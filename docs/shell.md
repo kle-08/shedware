@@ -319,7 +319,7 @@ other workspaces are hidden, not closed. Dropping a window's title bar on a work
   size and state to `localStorage` (`pai-session`), per browser. `restoreSession` reopens them at boot.
 
 **The chat panel** (`#may`) floats over the stage on the right or at the bottom, can be hidden, and can be
-resized by its edge. It has two tabs (the conversation and the activity list), a search box that filters the
+resized by its free edge (the left one docked right, the top one docked at the bottom) with the same handle and gesture as a window. It has two tabs (the conversation and the activity list), a search box that filters the
 turns on screen, and a button that picks the models. Files are attached with the button, by pasting an image,
 or by a drop on the panel. The microphone button dictates into the message box (`js/voice.js`): the words
 are written where the caret was and nothing is sent; a second press stops it, and sending the message or

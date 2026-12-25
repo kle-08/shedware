@@ -47,7 +47,7 @@
 .attach-pill .attach-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .attach-pill .icon-btn { flex: none; }
 .may.drop { outline: 2px dashed var(--accent); outline-offset: -4px; }
-.may-resize:hover { background: var(--accent); opacity: 0.35; } /* drag to resize the chat panel */
+/* The chat panel's free edge is an .edge-h handle (css/windows.css); `may-resize` is kept on it for skins. */
 .a-grants { margin: 6px 0 2px; padding-left: 2px; list-style: none; display: flex; flex-direction: column; gap: 3px; }
 .a-grants li { font-size: 0.82rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line-2); border-radius: 8px; padding: 4px 8px; word-break: break-word; }
 .ctx-pack { width: 100%; box-sizing: border-box; margin: 6px 0 2px; padding: 8px 10px; font: inherit; font-size: 0.82rem; line-height: 1.4; color: var(--fg); background: var(--bg); border: 1px solid var(--line-2); border-radius: 8px; resize: vertical; }
