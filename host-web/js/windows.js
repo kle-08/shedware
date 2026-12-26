@@ -17,6 +17,9 @@ import { settleGraphics } from "./graphics/running.js";
 // CORE chrome strings live in i18n.js: t(key, vars) + applyI18n(root). New text goes there, never inline.
 export const appWins = new Map(); // manifest.id -> { id, manifest, handle, body, panel, canvasSession, recent }
 
+/** A window of the shell's own, not an app's: a design preview (`__design__<draft>`) or the browser (`__browser__`). */
+export const isPaneId = (id) => String(id).startsWith("__");
+
 // ---------- app windows (multiple apps open at once) ----------
 /** Mark the window in front, so the look can tell it from the ones behind (css/windows.css). */
 const markFront = () => {
@@ -37,7 +40,7 @@ export const focusWin = (win) => {
     /* best effort: the browser may refuse this, and nothing depends on it */
   }
   if (changed) {
-    if (!String(win.id).startsWith("__design__")) {
+    if (!isPaneId(win.id)) {
       S.ctxOverride = null;
       noteRecentApp(win.id);
     }
@@ -51,11 +54,11 @@ export const focusWin = (win) => {
 export const ctxAppId = () => {
   if (S.ctxOverride === "none") return null;
   if (S.ctxOverride) return S.ctxOverride;
-  return typeof S.focusedId === "string" && !S.focusedId.startsWith("__design__") ? S.focusedId : null;
+  return typeof S.focusedId === "string" && !isPaneId(S.focusedId) ? S.focusedId : null;
 };
 
 const noteRecentApp = (id) => {
-  if (!id || String(id).startsWith("__design__")) return;
+  if (!id || isPaneId(id)) return;
   S.recentApps = [id, ...S.recentApps.filter((x) => x !== id)].slice(0, 20);
 };
 
@@ -347,8 +350,8 @@ const renderRunningDock = () => {
   dock.hidden = mins.length === 0;
 };
 
-/** An app window, not a design preview (`__design__<draft>`): only these are the assistant's to manage. */
-const isAppWindow = (w) => !String(w.id).startsWith("__design__");
+/** An app window, not one of the shell's own (a design preview, the browser): only these are the assistant's to manage. */
+const isAppWindow = (w) => !isPaneId(w.id);
 
 /**
  * What the assistant asked for one or more windows (issue #135): what the owner could do with a window's buttons,

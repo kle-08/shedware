@@ -58,6 +58,7 @@ const FAST = [
   "i18n-test",
   "import-file-test",
   "claude-once-test",
+  "browser-test",
   "config-paths-test",
   "config-settings-test",
   "access-test",

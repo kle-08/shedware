@@ -1,0 +1,22 @@
+/* The built-in browser window (js/browser-pane.js, issue #137): tabs, the address bar, and the page's picture. */
+.browser-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 0; }
+.br-tabs { display: flex; align-items: center; gap: 4px; padding: 6px 8px 0; overflow-x: auto; flex: none; }
+.br-tab { display: flex; align-items: center; min-width: 0; max-width: 200px; flex: 0 1 auto; background: var(--bg); border: 1px solid var(--line); border-bottom: none; border-radius: 8px 8px 0 0; color: var(--muted); }
+.br-tab.active { background: var(--surface); color: var(--fg); border-color: var(--line-2, var(--line)); }
+.br-tab-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: 0; color: inherit; font: inherit; font-size: 0.74rem; padding: 5px 4px 5px 10px; cursor: pointer; text-align: left; }
+.br-tab-x { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 3px; background: none; border: 0; border-radius: 6px; color: inherit; cursor: pointer; }
+.br-tab-x svg { width: 12px; height: 12px; }
+.br-tab-x:hover, .br-tab-name:hover { color: var(--fg); }
+.br-tab-new { flex: none; }
+.br-bar { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); flex: none; }
+.br-addr { flex: 1 1 auto; min-width: 0; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 0.82rem; }
+.br-addr:focus { outline: 2px solid var(--accent, currentColor); outline-offset: -1px; }
+.br-stage { position: relative; flex: 1 1 auto; min-height: 0; background: var(--bg); overflow: hidden; touch-action: none; }
+.br-frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-select: none; cursor: default; }
+/* Under the picture and out of sight, but focusable: the keys go here (an input method composes in it). */
+.br-keys { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; pointer-events: none; font-size: 16px; }
+.br-note { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 0.85rem; pointer-events: none; }
+.br-dialog { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); width: min(360px, calc(100% - 24px)); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; box-shadow: 0 12px 40px rgba(0,0,0,0.4); z-index: 2; }
+.br-dialog-msg { margin: 0 0 10px; white-space: pre-wrap; word-break: break-word; font-size: 0.85rem; }
+.br-dialog-in { width: 100%; box-sizing: border-box; margin-bottom: 10px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }
+.br-note[hidden], .br-dialog[hidden] { display: none; }

@@ -81,6 +81,7 @@ import {
 } from "./chat.js";
 import { applyPhoneClass, designWins, isPhone, openDesignPreview, renderDesignBar, toggleTile } from "./design-pane.js";
 import { $, el, toast } from "./dom.js";
+import { openBrowser } from "./browser-pane.js";
 import { clearPending, closeFiles, renderFiles, setPending, toggleFiles, uploadToFolder } from "./files-ui.js";
 import { appIconEl, closeLauncher, installedApps, nameOf, toggleLauncher } from "./launcher.js";
 import { pushRefresh } from "./push-ui.js";
@@ -94,7 +95,7 @@ import { mountWidgetApp, renderStageFresh, showActiveStage } from "./stage.js";
 import { openAppById, renderTasks } from "./tasks-ui.js";
 import { clearWidgetApps, layoutBoard, resolveWants, widgetApps, withBoard } from "./widgets.js";
 import { appsForChange } from "./data-refresh.js";
-import { appWins, renderCtxChip, restoreSession, syncWsWindows, sysCard } from "./windows.js";
+import { appWins, isPaneId, renderCtxChip, restoreSession, syncWsWindows, sysCard } from "./windows.js";
 import { setupVoice, stopVoice, voiceWay } from "./voice.js";
 import { setupChatButton } from "./chat-button.js";
 import { setupKeyboard } from "./keyboard.js";
@@ -432,7 +433,7 @@ export const subscribe = () => {
         // published a new build (e.g. a toolbar/toggle change) shows the STALE old version. This was the
         // "sửa xong mà không thấy đổi" bug: the 'version' reload broadcast was lost in the SSE gap.
         for (const [id, w] of appWins) {
-          if (id.startsWith("__design__")) continue;
+          if (isPaneId(id)) continue;
           try {
             const m = await findInstalled(id);
             if (m?.version && w.manifest?.version && m.version !== w.manifest.version) openApp(m, `${m.version}-${Date.now()}`);
@@ -1142,6 +1143,7 @@ export const boot = async () => {
   $("#tile-btn").addEventListener("click", toggleTile);
   $("#apps-btn").addEventListener("click", toggleLauncher);
   $("#files-btn").addEventListener("click", toggleFiles);
+  $("#browser-btn")?.addEventListener("click", openBrowser);
   $("#settings-btn").addEventListener("click", openSettings); // shown on a phone only, where the rail (and its Settings button) is hidden
   $("#activity-chip").addEventListener("click", toggleActivity);
   // Máy panel tabs + status + conversation search (chat-frame mockup).

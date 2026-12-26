@@ -68,6 +68,7 @@ import { createAppAdmin } from "./apps/admin.ts";
 import { createMasterTurn } from "./master/turn.ts";
 import { createApprovals } from "./approvals/approvals.ts";
 import { createHttpServer } from "./http/routes.ts";
+import { createBrowser } from "./browser/browser.ts";
 import { MESSAGES } from "./i18n/messages/server.mjs";
 
 // Every line the owner reads comes from the table, in the OS language (`tx`, not `t`: this file uses `t` for locals).
@@ -794,6 +795,9 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     tx,
   });
 
+  // The built-in browser window's server side (issue #137): browser/browser.ts.
+  const browser = createBrowser({ tx });
+
   // The HTTP server: the service proxy and every route: http/routes.ts.
   const { server } = createHttpServer({
     db,
@@ -901,6 +905,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     handlePurge,
     handleSay,
     handleApproval,
+    browser,
     tx,
   });
 

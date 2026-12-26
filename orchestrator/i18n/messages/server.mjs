@@ -20,6 +20,17 @@ export const MESSAGES = {
   "status.queued": { vi: "đang xếp", en: "queued" },
   "status.no_change": { vi: "không đổi gì (đã có sẵn)", en: "no change (already there)" },
 
+  // ── the built-in browser (browser/browser.ts) ──
+  "browser.none": {
+    vi: "Không tìm thấy trình duyệt nào trên máy chủ. Cài Brave, Chrome hoặc Chromium, hoặc đặt PAI_BROWSER_PATH.",
+    en: "No browser was found on the server. Install Brave, Chrome or Chromium, or set PAI_BROWSER_PATH.",
+  },
+  "browser.closed": { vi: "Trình duyệt đã đóng.", en: "The browser has closed." },
+  "browser.badAddress": {
+    vi: "Chỉ mở được địa chỉ web (http hoặc https).",
+    en: "Only web addresses (http or https) can be opened.",
+  },
+
   // ── settings ──
   "picture.noKey": {
     vi: "Trình tạo ảnh chưa có khoá của mô hình ảnh. Thêm khoá GEMINI trong Cài đặt, mục khoá.",

@@ -55,6 +55,7 @@ Read in this order.
 | [graphics.md](graphics.md) | current | Pictures an image model makes for an app: how it works, and a log of the first builds |
 | [graphics-apps.md](graphics-apps.md) | current | Apps that draw with three.js in a worker: what the tier is, what was measured, what is not built |
 | [device.md](device.md) | current | Copy, location and the camera |
+| [browser.md](browser.md) | current | The built-in browser window: a browser on the server, streamed to the shell |
 | [share.md](share.md) | current | Dragging from one app to another, or onto the chat |
 | [i18n.md](i18n.md) | current (vi) | The rules for text a user reads |
 | [playtest.md](playtest.md) | current | How a built app is run before and after install: the headless playtest, the agent's own tries, the browser probes and their write guard, recorded flows, how a run is judged, what the runners cannot see |

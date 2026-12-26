@@ -40,6 +40,7 @@ export const IC = {
   check: "M5 12l5 5 9-10",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3",
   plus: "M12 5v14M5 12h14",
+  keyboard: "M3 7h18v10H3zM7 10.5h.01M10.5 10.5h.01M14 10.5h.01M17.5 10.5h.01M7.5 14h9",
   minus: "M5 12h14",
   down: "M12 5v14M6 13l6 6 6-6",
   maximize: "M8 3H3v5M16 3h5v5M21 16v5h-5M3 16v5h5",
