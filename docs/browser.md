@@ -38,6 +38,15 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   method can compose Vietnamese (Telex) before anything is sent. Pasting sends the pasted text.
 - **A page's dialogs** (alert, confirm, prompt) are shown in the window and answered there.
 - A link that opens a new tab, or a sign-in popup, comes on screen as a tab.
+- **History.** Every page that loads in a tab that is not private goes into a list the OS keeps beside the
+  profile (`browser/history.json` in the key folder, mode 600; the newest 3,000 pages). The clock button opens
+  it: search (every word must match the address or the title), open a page, remove one, or clear it all (two
+  presses). The address bar suggests pages from it as the owner types. Clearing also deletes the browser's own
+  history file in the profile, at once when the browser is not running, else when it next stops.
+- **Private tabs.** The mask button opens one. Private tabs share one separate browser context, like an
+  incognito window: they see none of the normal tabs' cookies and sign-ins, and the normal tabs see none of
+  theirs. What they hold lives in memory only and is thrown away when the last private tab closes; their pages
+  do not go into the history. A private tab is marked on its tab, and the bar is tinted while one is on screen.
 
 ## Transport
 

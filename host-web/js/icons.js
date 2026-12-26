@@ -41,6 +41,8 @@ export const IC = {
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3",
   plus: "M12 5v14M5 12h14",
   keyboard: "M3 7h18v10H3zM7 10.5h.01M10.5 10.5h.01M14 10.5h.01M17.5 10.5h.01M7.5 14h9",
+  history: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2",
+  incognito: "M2 10h20M5 10l2-5h10l2 5M3 15.5a3 3 0 1 0 6 0 3 3 0 0 0-6 0zM15 15.5a3 3 0 1 0 6 0 3 3 0 0 0-6 0zM9 15.5c1-.8 5-.8 6 0",
   minus: "M5 12h14",
   down: "M12 5v14M6 13l6 6 6-6",
   maximize: "M8 3H3v5M16 3h5v5M21 16v5h-5M3 16v5h5",

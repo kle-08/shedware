@@ -12,11 +12,13 @@
 // every other route. The browser starts when a window opens and closes after PAI_BROWSER_IDLE_MS with none.
 // Only the owner drives it in this first version: nothing gives the master or an app a way in.
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
 import { agentEnv } from "../lib/child-env.ts";
+import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
 import { log } from "../lib/log.ts";
 
 /** Where a Chromium-based browser is looked for, in this order: Brave (it blocks ads and trackers), Chrome, Chromium. */
@@ -137,7 +139,36 @@ export const toCommand = (e: any): { method: string; params: Record<string, any>
   return null;
 };
 
-type Tab = { id: string; url: string; title: string };
+type Tab = { id: string; url: string; title: string; private?: boolean };
+type Visit = { id: number; url: string; title: string; at: number };
+
+/** The most pages the history keeps (newest first). */
+export const HISTORY_MAX = 3000;
+
+/**
+ * The history after a page was opened: newest first, at most HISTORY_MAX. Opening the page that is already
+ * newest (a reload, a page that rewrote its address) only refreshes that entry.
+ */
+export const addVisit = (list: Visit[], url: string, title: string, at: number): Visit[] => {
+  if (list[0]?.url === url) return [{ ...list[0], title: title || list[0].title, at }, ...list.slice(1)];
+  const id = Math.max(0, ...list.slice(0, 50).map((v) => v.id)) + 1;
+  return [{ id, url, title, at }, ...list].slice(0, HISTORY_MAX);
+};
+
+/** The visits whose address or title holds every word of `q` (any case), newest first, at most `limit`. */
+export const searchVisits = (list: Visit[], q: string, limit: number): Visit[] => {
+  const words = String(q || "")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  const out: Visit[] = [];
+  for (const v of list) {
+    const hay = (v.url + " " + v.title).toLowerCase();
+    if (words.every((w) => hay.includes(w))) out.push(v);
+    if (out.length >= limit) break;
+  }
+  return out;
+};
 type View = { width: number; height: number; scale: number };
 type Res = { write: (s: string) => boolean; once: (ev: string, fn: () => void) => any };
 
@@ -157,6 +188,34 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
   let view: View = { width: 1280, height: 800, scale: 1 };
   let idle: NodeJS.Timeout | null = null;
   let stderrTail = "";
+  // The pages the owner opened (not in a private tab): kept beside the profile, in the key folder.
+  const historyFile = () => paths.keyDir("browser", "history.json");
+  let history: Visit[] | null = null;
+  const visits = (): Visit[] => (history ??= (readJsonOr(historyFile(), []) as Visit[]).filter((v) => v && typeof v.url === "string"));
+  let saveTimer: NodeJS.Timeout | null = null;
+  const saveHistory = () => {
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      try {
+        writeJsonAtomic(historyFile(), visits(), { mode: 0o600 });
+      } catch (e) {
+        log.warn("browser", "could not save the history", e);
+      }
+    }, 1000);
+    saveTimer.unref?.();
+  };
+  // The browser keeps a history of its own in the profile; when the owner clears the history, that file goes too,
+  // the next time the browser is not running.
+  let wipeOwn = false;
+  const wipeBrowserHistory = () => {
+    for (const f of ["History", "History-journal", "Visited Links"])
+      rmSync(join(paths.keyDir("browser", "owner"), "Default", f), { force: true });
+    wipeOwn = false;
+  };
+  // Private tabs share one browser context, like an incognito window: its cookies, storage and history live in
+  // memory only and are thrown away when its last tab closes.
+  let privateContext: string | null = null;
   // Headless, the browser names itself "HeadlessChrome", which some sites refuse; each tab says "Chrome" instead.
   let userAgent = "";
 
@@ -247,9 +306,14 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     if (viewers.size) await startCast();
     emitTabs();
   };
-  const newTab = async (url = "about:blank") => {
-    const { targetId } = await send("Target.createTarget", { url });
-    if (!tabs.has(targetId)) tabs.set(targetId, { id: targetId, url, title: "" });
+  const newTab = async (url = "about:blank", priv = false) => {
+    if (priv && !privateContext) {
+      privateContext = (await send("Target.createBrowserContext", { disposeOnDetach: false })).browserContextId as string;
+      sendQuiet("Browser.setDownloadBehavior", { behavior: "deny", browserContextId: privateContext });
+    }
+    const { targetId } = await send("Target.createTarget", { url, ...(priv ? { browserContextId: privateContext } : {}) });
+    const known = tabs.get(targetId);
+    tabs.set(targetId, { id: targetId, url: known?.url ?? url, title: known?.title ?? "", ...(priv ? { private: true } : {}) });
     await activate(targetId);
   };
 
@@ -278,13 +342,22 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       const info = p.targetInfo;
       if (info?.type !== "page") return;
       const fresh = !tabs.has(info.targetId);
-      tabs.set(info.targetId, { id: info.targetId, url: info.url, title: info.title });
+      const priv = !!privateContext && info.browserContextId === privateContext;
+      tabs.set(info.targetId, { id: info.targetId, url: info.url, title: info.title, ...(priv ? { private: true } : {}) });
       // A page opened by a page (a link to a new tab, a sign-in popup) comes on screen, as in a browser.
       if (fresh && ready && info.openerId) activate(info.targetId).catch((e) => log.warn("browser", "could not show the new tab", e));
       emitTabs();
     } else if (method === "Target.targetDestroyed" || method === "Target.detachedFromTarget") {
       const id = p.targetId;
-      if (method === "Target.targetDestroyed") tabs.delete(id);
+      if (method === "Target.targetDestroyed") {
+        tabs.delete(id);
+        // The last private tab closed: its context, and everything the sites put in it, is thrown away.
+        if (privateContext && ![...tabs.values()].some((t) => t.private)) {
+          const ctx = privateContext;
+          privateContext = null;
+          sendQuiet("Target.disposeBrowserContext", { browserContextId: ctx });
+        }
+      }
       for (const [tid, s] of sessions) if (s === p.sessionId || tid === id) sessions.delete(tid);
       if (id === active && method === "Target.targetDestroyed") {
         active = null;
@@ -294,12 +367,20 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       emitTabs();
     } else if (method === "Page.screencastFrame" && session) onFrame(p, session);
     else if ((method === "Page.loadEventFired" || method === "Page.domContentEventFired") && session) {
-      // A page's title is not always announced when it loads: ask for it.
+      // A page's title is not always announced when it loads: ask for it. A page that loaded in a tab that is not
+      // private goes into the history.
       const id = [...sessions].find(([, s]) => s === session)?.[0];
       if (id)
         send("Target.getTargetInfo", { targetId: id })
           .then(({ targetInfo: info }) => {
-            if (info && tabs.has(id)) tabs.set(id, { id, url: info.url, title: info.title });
+            const tab = tabs.get(id);
+            if (info && tab) {
+              tabs.set(id, { ...tab, url: info.url, title: info.title });
+              if (!tab.private && /^https?:/i.test(info.url)) {
+                history = addVisit(visits(), info.url, info.title, Date.now());
+                saveHistory();
+              }
+            }
             emitTabs();
           })
           .catch(() => {});
@@ -337,6 +418,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     ready = false;
     casting = false;
     userAgent = "";
+    privateContext = null;
     viewChain = Promise.resolve();
     pipeIn = null;
     proc = null;
@@ -347,6 +429,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     if (!bin) throw new Error(tx("browser.none"));
     const dir = paths.keyDir("browser", "owner");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (wipeOwn) wipeBrowserHistory();
     const args = [
       `--user-data-dir=${dir}`,
       "--remote-debugging-pipe",
@@ -380,6 +463,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       if (proc !== p) return;
       log.info("browser", `the browser stopped (code ${code})`);
       reset();
+      if (wipeOwn) wipeBrowserHistory();
       sse("state", { status: "closed", error: tx("browser.closed") });
     });
     p.on("error", (e) => log.warn("browser", "could not run the browser", e));
@@ -469,6 +553,20 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
   /** POST /browser/do: the window's buttons (address, back, forward, reload, tabs, a page's dialog) and its size. */
   const handleDo = async (body: any) => {
     const op = String(body?.op || "");
+    // The history is the OS's own list: it is read and cleared without starting the browser.
+    if (op === "history") return { ok: true, visits: searchVisits(visits(), String(body.q || ""), int(body.limit, 1, 500, 100)) };
+    if (op === "history-remove") {
+      history = visits().filter((v) => v.id !== Number(body.id));
+      saveHistory();
+      return { ok: true };
+    }
+    if (op === "history-clear") {
+      history = [];
+      saveHistory();
+      wipeOwn = true;
+      if (!proc) wipeBrowserHistory();
+      return { ok: true };
+    }
     try {
       await ensureStarted();
       const s = activeSession();
@@ -490,7 +588,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
           stopCast();
           await startCast();
         }
-      } else if (op === "tab-new") await newTab(toAddress(body.url || "") || "about:blank");
+      } else if (op === "tab-new") await newTab(toAddress(body.url || "") || "about:blank", body.private === true);
       else if (op === "tab-switch") await activate(String(body.id || ""));
       else if (op === "tab-close") {
         const id = String(body.id || "");

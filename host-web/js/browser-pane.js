@@ -81,13 +81,23 @@ export const openBrowser = () => {
   addr.autocomplete = "off";
   addr.spellcheck = false;
   addr.setAttribute("autocapitalize", "off");
+  // Pages from the history, offered as the owner types.
+  const sugg = el("datalist");
+  sugg.id = "br-suggest";
+  addr.setAttribute("list", sugg.id);
+  const histBtn = el("button", "icon-btn br-nav br-hist-btn");
+  histBtn.type = "button";
+  histBtn.append(glyph("history"));
+  histBtn.title = t("br.history");
+  histBtn.setAttribute("aria-label", t("br.history"));
+  histBtn.onclick = () => (histPanel.hidden ? openHistory() : (histPanel.hidden = true));
   const kb = el("button", "icon-btn br-nav br-kb");
   kb.type = "button";
   kb.append(glyph("keyboard"));
   kb.title = t("br.keyboard");
   kb.setAttribute("aria-label", t("br.keyboard"));
   kb.onclick = () => keys.focus({ preventScroll: true });
-  bar.append(back, fwd, reload, addr, kb);
+  bar.append(back, fwd, reload, addr, sugg, histBtn, kb);
   bar.onsubmit = (e) => {
     e.preventDefault();
     if (addr.value.trim()) act({ op: "go", url: addr.value });
@@ -109,7 +119,9 @@ export const openBrowser = () => {
   const note = el("div", "br-note", t("br.starting"));
   const dialog = el("div", "br-dialog");
   dialog.hidden = true;
-  stage.append(img, keys, note, dialog);
+  const histPanel = el("div", "br-history");
+  histPanel.hidden = true;
+  stage.append(img, keys, note, dialog, histPanel);
   body.append(tabsRow, bar, stage);
   panel.append(head, body);
   $("#windows").append(panel);
@@ -138,13 +150,106 @@ export const openBrowser = () => {
   focusWin(win);
   if (S.tileMode) relayout();
 
+  /** One of the window's buttons, on the server; a refusal is shown. Resolves to the answer (null on failure). */
   const act = async (b) => {
     try {
       const r = await api("/browser/do", b);
       if (r && !r.ok && r.error) toast(t("br.title"), r.error);
+      return r && r.ok ? r : null;
     } catch (e) {
       toast(t("br.title"), String((e && e.message) || e));
+      return null;
     }
+  };
+
+  // ── history: suggestions in the address bar, and a panel to search, open, remove and clear ──
+  let suggTimer = null;
+  addr.addEventListener("input", () => {
+    clearTimeout(suggTimer);
+    const q = addr.value.trim();
+    suggTimer = setTimeout(async () => {
+      const r = q ? await act({ op: "history", q, limit: 8 }) : null;
+      sugg.replaceChildren(
+        ...(r?.visits || []).map((v) => {
+          const o = document.createElement("option");
+          o.value = v.url;
+          o.label = v.title || v.url;
+          return o;
+        }),
+      );
+    }, 150);
+  });
+  const openHistory = async (q = "") => {
+    histPanel.hidden = false;
+    histPanel.replaceChildren();
+    const head = el("div", "br-hist-head");
+    const search = el("input", "br-hist-search");
+    search.type = "search";
+    search.placeholder = t("br.history.search");
+    search.setAttribute("aria-label", t("br.history.search"));
+    search.value = q;
+    let searchTimer = null;
+    search.oninput = () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => fill(search.value), 150);
+    };
+    const clear = el("button", "modal-btn ghost br-hist-clear", t("br.history.clear"));
+    clear.type = "button";
+    let armed = false;
+    clear.onclick = async () => {
+      // Two presses: the first asks, the second clears.
+      if (!armed) {
+        armed = true;
+        clear.textContent = t("br.history.confirm");
+        return;
+      }
+      await act({ op: "history-clear" });
+      toast(t("br.history"), t("br.history.cleared"));
+      fill("");
+    };
+    const x = el("button", "icon-btn");
+    x.type = "button";
+    x.append(glyph("close"));
+    x.title = t("common.close");
+    x.setAttribute("aria-label", t("common.close"));
+    x.onclick = () => (histPanel.hidden = true);
+    head.append(el("span", "br-hist-title", t("br.history")), search, clear, x);
+    const list = el("div", "br-hist-list");
+    histPanel.append(head, list);
+    const fill = async (text) => {
+      const r = await act({ op: "history", q: text, limit: 200 });
+      const visits = r?.visits || [];
+      list.replaceChildren();
+      if (!visits.length) list.append(el("div", "br-hist-empty", t("br.history.empty")));
+      for (const v of visits) {
+        const row = el("div", "br-hist-row");
+        const open = el("button", "br-hist-open");
+        open.type = "button";
+        open.title = v.url;
+        open.append(
+          el("span", "br-hist-name", v.title || v.url),
+          el("span", "br-hist-url", v.url),
+          el("span", "br-hist-at", new Date(v.at).toLocaleString()),
+        );
+        open.onclick = () => {
+          histPanel.hidden = true;
+          act({ op: "go", url: v.url });
+        };
+        const rm = el("button", "br-tab-x br-hist-rm");
+        rm.type = "button";
+        rm.append(glyph("close"));
+        rm.title = t("br.history.remove");
+        rm.setAttribute("aria-label", t("br.history.remove"));
+        rm.onclick = async () => {
+          await act({ op: "history-remove", id: v.id });
+          row.remove();
+        };
+        row.append(open, rm);
+        list.append(row);
+      }
+    };
+    await fill(q);
+    if (!touchScreen()) search.focus({ preventScroll: true });
   };
 
   // ── input: queued, sent in order; mouse moves between two sends collapse into the last one ──
@@ -330,10 +435,15 @@ export const openBrowser = () => {
   const renderTabs = (list) => {
     tabsRow.replaceChildren();
     for (const tab of list) {
-      const b = el("div", "br-tab" + (tab.active ? " active" : ""));
-      const name = el("button", "br-tab-name", tab.title || tab.url || t("br.newtab"));
+      const b = el("div", "br-tab" + (tab.active ? " active" : "") + (tab.private ? " private" : ""));
+      const name = el(
+        "button",
+        "br-tab-name",
+        (tab.url !== "about:blank" && (tab.title || tab.url)) || t(tab.private ? "br.newprivate" : "br.newtab"),
+      );
       name.type = "button";
-      name.title = tab.url;
+      name.title = tab.private ? `${t("br.private")} · ${tab.url}` : tab.url;
+      if (tab.private) name.prepend(glyph("incognito"));
       name.onclick = () => act({ op: "tab-switch", id: tab.id });
       const x = el("button", "br-tab-x");
       x.type = "button";
@@ -344,6 +454,7 @@ export const openBrowser = () => {
       b.append(name, x);
       tabsRow.append(b);
       if (tab.active && document.activeElement !== addr) addr.value = tab.url === "about:blank" ? "" : tab.url;
+      if (tab.active) panel.classList.toggle("br-private", !!tab.private);
     }
     const plus = el("button", "icon-btn br-tab-new");
     plus.type = "button";
@@ -351,7 +462,13 @@ export const openBrowser = () => {
     plus.title = t("br.newtab");
     plus.setAttribute("aria-label", t("br.newtab"));
     plus.onclick = () => act({ op: "tab-new" });
-    tabsRow.append(plus);
+    const priv = el("button", "icon-btn br-tab-new br-tab-private");
+    priv.type = "button";
+    priv.append(glyph("incognito"));
+    priv.title = t("br.newprivate");
+    priv.setAttribute("aria-label", t("br.newprivate"));
+    priv.onclick = () => act({ op: "tab-new", private: true });
+    tabsRow.append(plus, priv);
   };
 
   // ── the stream: open while the window is shown on a visible page ──

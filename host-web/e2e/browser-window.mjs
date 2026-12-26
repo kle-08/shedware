@@ -152,6 +152,30 @@ try {
   ok(await until(async () => (await page.locator(".br-tab").count()) === 2), "the + button opens a second tab");
   await page.locator(".br-tab.active .br-tab-x").click();
   ok(await until(async () => (await page.locator(".br-tab").count()) === 1), "its ✕ closes it");
+  // History: the panel lists the page, searches it, and the address bar suggests it.
+  await page.click(".br-hist-btn");
+  ok(await until(async () => (await page.locator(".br-hist-row").count()) > 0), "the history button shows the pages opened");
+  ok((await page.locator(".br-hist-name").first().textContent()) === "Test page", "with their titles");
+  await page.fill(".br-hist-search", "no-such-page-xyz");
+  ok(await until(async () => (await page.locator(".br-hist-empty").count()) === 1), "a search with no match says so");
+  await page.locator(".br-hist-head .icon-btn").click();
+  ok(await page.locator(".br-history").isHidden(), "the panel closes");
+  await page.fill(".br-addr", "");
+  await page.locator(".br-addr").pressSequentially("Test", { delay: 20 });
+  ok(
+    await until(async () => (await page.locator("#br-suggest option").count()) > 0),
+    "typing in the address bar suggests pages from the history",
+  );
+  await page.press(".br-addr", "Escape");
+  // Private tab: marked, and the bar tinted while it is on screen.
+  await page.click(".br-tab-private");
+  ok(
+    await until(async () => (await page.locator(".br-tab.private.active").count()) === 1),
+    "the private-tab button opens a private tab, marked on the tab",
+  );
+  ok((await page.locator(".browser-pane.br-private").count()) === 1, "the bar shows a private tab is on screen");
+  await page.locator(".br-tab.private .br-tab-x").click();
+  ok(await until(async () => (await page.locator(".br-tab.private").count()) === 0), "the private tab closes");
   const listed = await page.evaluate(async () => (await import("/js/windows.js")).openWindows().map((w) => w.id));
   ok(!listed.includes("__browser__"), "the browser window is not one of the app windows told to the assistant");
   await pane.locator(".pane-head .icon-btn").last().click();
