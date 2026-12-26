@@ -1,8 +1,9 @@
 # Shedware
 
 Shedware is a self-hosted runtime for apps written by an AI agent. The agent runs caged on a server you own
-and compiles each app to a WebAssembly component; a thin PWA client runs it in a sandbox under a capability
-manifest, and nothing is installed until a paired device signs the approval.
+and compiles each app to a WebAssembly component, or, for a game or a moving scene in 2D or 3D, writes it
+against three.js; a thin PWA client runs it in a sandbox under a capability manifest, and nothing is installed
+until a paired device signs the approval.
 
 ![The home screen with three widgets and the chat along the bottom](docs/img/home.png)
 
@@ -49,6 +50,14 @@ One person's project, early, built with Claude Code. Read [Status](#status) befo
   component that imports only the interfaces its manifest grants (`contracts/wit/world.wit`), and no DOM:
   a view is a tree the SDK builds from an allowlist. `net` and `ai` are requests the orchestrator checks
   and makes on the app's behalf. `host-web/js/sandbox.js`
+- **Games and scenes, 2D and 3D, draw with three.js.** A graphics app is a JavaScript module, not a
+  component: it runs in a worker inside the same sandboxed frame and draws on an `OffscreenCanvas`, with
+  three.js and its post-processing add-ons, and the Rapier physics engine for whatever touches, falls or is
+  grabbed. A 2D game is drawn under a camera with no perspective. Because only the browser's sandbox stands
+  around that code, such an app is given its own storage and nothing else: no data, files, network or model.
+  Every build is run once in headless Chrome, on the GPU when there is one, and must draw a frame. Pictures
+  (characters, tiles, buildings) are made for it by an image model after the build. `host-web/js/graphics/`,
+  [`docs/graphics-apps.md`](docs/graphics-apps.md)
 
 ![The approval card of a new app](docs/img/approval.png)
 
@@ -66,7 +75,9 @@ One person's project, early, built with Claude Code. Read [Status](#status) befo
   - a regenerated shell look is as trusted as the shell
   - until the first device is paired, the API is open to whoever reaches the port
 - **Gates catch crashes, not awkwardness.** Expect to iterate on what it builds.
-- **Not built:** the dedicated device from the first design. The client is a browser. Games are 2D only.
+- **Not built:** the dedicated device from the first design. The client is a browser. A graphics app (a 2D
+  or 3D game or scene) holds only its own storage: it cannot read the owner's data, call a model or use the
+  network.
 
 ## Running it
 
