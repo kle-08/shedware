@@ -58,6 +58,7 @@ import {
   chatToEnd,
   clearBuildCard,
   clearDesignProgressCard,
+  clearOsJobCard,
   designCard,
   filterThread,
   handleResult,
@@ -568,8 +569,11 @@ export const subscribe = () => {
     } else if (d.type === "escalated") {
       clearBuildCard();
       sysLine(t("heal.escalated"), "error");
+    } else if (d.type === "job" && d.app === "skin" && d.status === "done") {
+      clearOsJobCard("@skin"); // the skin build is over, well or badly: its card goes, what follows says how
     } else if (d.type === "skin") {
       // A new SKIN version was built — register it and offer a preview (never auto-apply).
+      clearOsJobCard("@skin");
       registerSkinVersion(d.id, d.label);
       skinOfferCard(d.id, d.label);
     } else if (d.type === "skin-applied") {

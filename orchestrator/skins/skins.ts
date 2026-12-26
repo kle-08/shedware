@@ -33,6 +33,9 @@ export const redesignBase = (applied: { id: string } | null, own: unknown, repor
   return typeof own === "string" && own && own !== "baseline" ? own : reported;
 };
 
+/** What a skin build is called on the list of what is building. Not an app id: those have no "@". */
+export const SKIN_JOB = "@skin";
+
 export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: Deps) => {
   // Recently-built skin offers (so a built skin is discoverable even if the client missed the
   // ephemeral SSE `skin` event — e.g. an orchestrator restart or SSE drop during the build).
@@ -163,6 +166,11 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
   // S5 Phase 3b: build a new SKIN (the regenerable look). Unlike apps, the result is NOT
   // auto-applied — it is a proposed version the owner previews + signs to apply (kernel-gated,
   // client side). We build + store + serve it, record it as a pending offer, and announce it.
+  // A skin build under way. It is not an app, so it was on no list of what is building: the chat's build card
+  // asked "is it still building?", was told no, and said "Done" twenty seconds after the build began (issue
+  // #101); and the health answer counted no build while one ran. It is listed under a name no app can have.
+  let jobs = 0;
+  const skinJobs = (): string[] => (jobs > 0 ? [SKIN_JOB] : []);
   const runRedesignFlow = async (body: any, label: any) => {
     try {
       // The redesign builds ON the skin in use, not on the built-in one (redesignBase).
@@ -197,6 +205,7 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
       logActivity("build", tx("skin.error.log", { label, error: String((e && e.message) || e).slice(0, 200) }));
       sayDone(tx("skin.build.error", { error: String((e && e.message) || e).slice(0, 150) }));
     } finally {
+      jobs = Math.max(0, jobs - 1);
       broadcast({ type: "job", app: "skin", status: "done" });
     }
   };
@@ -207,8 +216,9 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     const label = named ? shortTitle(named) : tx("skin.defaultLabel");
     logActivity("build", tx("skin.redesign.start", { label }));
     broadcast({ type: "job", app: "skin", status: "building" });
+    jobs++;
     runRedesignFlow(body, label);
-    return { tool: "redesign_shell", status: "queued", name: label, surface: "shell" };
+    return { tool: "redesign_shell", status: "queued", name: label, surface: "shell", app_id: SKIN_JOB };
   };
 
   // Repair a skin the owner reports broken (the recovery/repair-agent, spec §4). With the
@@ -231,6 +241,7 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     } catch (e: any) {
       sayDone(tx("skin.repair.error", { error: String((e && e.message) || e).slice(0, 150) }));
     } finally {
+      jobs = Math.max(0, jobs - 1);
       broadcast({ type: "job", app: "skin", status: "done" });
     }
   };
@@ -238,8 +249,9 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     if (!body.id) return { ok: false, error: tx("err.id.missing") };
     logActivity("heal", tx("skin.repair.start", { id: body.id }));
     broadcast({ type: "job", app: "skin", status: "building" });
+    jobs++;
     runRepairFlow(body.id);
     return { ok: true, status: "queued" };
   };
-  return { pendingSkins, readActiveSkin, appliedSkin, storedSkins, applySkin, handleSkinDelete, startRedesign, startRepair };
+  return { pendingSkins, readActiveSkin, appliedSkin, storedSkins, applySkin, handleSkinDelete, startRedesign, startRepair, skinJobs };
 };
