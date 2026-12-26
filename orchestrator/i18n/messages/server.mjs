@@ -33,6 +33,10 @@ export const MESSAGES = {
     vi: "Đã tạo {count} ảnh cho {name}: {list}.",
     en: "Made {count} picture(s) for {name}: {list}.",
   },
+  "design.notGraphics": {
+    vi: 'Game đồ họa thì mình không dựng bản thiết kế tĩnh: nó không cho thấy nét vẽ, tỉ lệ, góc nhìn hay cảm giác điều khiển. Thay vào đó mình dựng một bản thử nhỏ chơi được (một cảnh, vài ảnh) để bạn duyệt rồi mới làm đầy đủ. Bạn nói "dựng bản thử" là mình làm.',
+    en: 'A graphics game gets no still design from me: it would show nothing of the drawings, the scale, the camera or how the controls feel. Instead I build a small trial you can play (one place, a few pictures) for you to judge before the full game. Say "build the trial" and I will.',
+  },
   "pictures.flawed": {
     vi: 'Mấy ảnh này của {name} đã vẽ nhưng nền chưa đúng, kể cả sau khi vẽ lại một lần: {list}. Muốn vẽ lại thì bảo mình "vẽ lại ảnh <tên>", và tả phong cách mà không nhắc tới giấy hay phông nền.',
     en: 'These pictures of {name} were drawn but their background is not right, also after one more try: {list}. To have one drawn again, tell me "draw <name> again", and describe the style without speaking of paper or a backdrop.',

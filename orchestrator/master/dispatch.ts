@@ -23,6 +23,7 @@ import { stopService } from "../runtime/services.mjs";
 import { improveAsk } from "../build/decisions.ts";
 import { langOf } from "../i18n/i18n.mjs";
 import { chatPlacePatch, chatPlaceUnused } from "./tools/appearance.ts";
+import { appRuntime } from "../build/worktree.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sayDone" | "tx"> & {
@@ -233,6 +234,14 @@ export const createDispatch = ({
     design_app: async (action) => {
       // Non-trivial app → mock up the UI/flow FIRST (cheap, no WASM). Fire-and-forget: the draft saves +
       // broadcasts when ready → the client opens the preview pane. app_id redesigns an existing app.
+      // A graphics game is never mocked (issue #122): a still mock shows nothing of what there is to judge in
+      // one (the drawings, the scale, the camera, the feel), so the rule is a small trial build instead. The
+      // assistant is told so; this is what holds when it asks for a mock anyway.
+      const graphicsTarget = action.app_id && appRuntime(action.app_id, db.latestVersion(action.app_id)) === "graphics";
+      if (action.surface === "graphics" || graphicsTarget) {
+        broadcast({ type: "reply", text: tx("design.notGraphics") });
+        return { tool: "design_app", status: "answer", refused: "graphics" };
+      }
       const spec = action.text,
         targetAppId = action.app_id || null,
         name = action.name,

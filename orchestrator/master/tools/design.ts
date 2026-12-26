@@ -11,8 +11,19 @@ const designApp: Validate = (a, { openApp, attachedId, known }) => {
   // "paste a UI + make it like this" works even if the master omits the ref.
   const ref = typeof a.ref_file_id === "string" && a.ref_file_id.trim() ? a.ref_file_id.trim() : attachedId || undefined;
   const draftId = typeof a.draft_id === "string" && /^dsg_[a-z0-9]+$/.test(a.draft_id.trim()) ? a.draft_id.trim() : undefined;
+  // The kind of app being designed, when the model says it: kept only for "graphics", which is never mocked
+  // (the dispatcher refuses it and says why: issue #122).
+  const graphics = typeof a.surface === "string" && a.surface.trim().toLowerCase() === "graphics";
   if (typeof a.text === "string" && a.text.trim())
-    actions.push({ tool: "design_app", text: a.text.trim(), name, app_id: id, ref_file_id: ref, draft_id: draftId });
+    actions.push({
+      tool: "design_app",
+      text: a.text.trim(),
+      name,
+      app_id: id,
+      ref_file_id: ref,
+      draft_id: draftId,
+      ...(graphics ? { surface: "graphics" } : {}),
+    });
   return actions;
 };
 
@@ -34,7 +45,7 @@ export const designTools: ToolDef[] = [
     name: "design_app",
     group: "design",
     doc: () => [
-      `  {"tool":"design_app","name":"<short app name>","app_id":"<id ONLY when redesigning an existing app>","ref_file_id":"<ONLY if the user attached a UI image to copy>","draft_id":"<ONLY when editing an OPEN design preview — re-gens into it>","text":"<full description, OR the change to apply when draft_id is set>"}  // mock the UI + flow FIRST (cheap, no build), tweak live, THEN build. ref_file_id → designer SEES that image + matches it. draft_id → refine the open draft in place.`,
+      `  {"tool":"design_app","name":"<short app name>","surface":"<the kind of app, as for create_app; say it when it is \"graphics\">","app_id":"<id ONLY when redesigning an existing app>","ref_file_id":"<ONLY if the user attached a UI image to copy>","draft_id":"<ONLY when editing an OPEN design preview — re-gens into it>","text":"<full description, OR the change to apply when draft_id is set>"}  // mock the UI + flow FIRST (cheap, no build), tweak live, THEN build. ref_file_id → designer SEES that image + matches it. draft_id → refine the open draft in place. NEVER for a graphics game or scene (surface "graphics", new or installed): the OS refuses to mock one; build a small trial with create_app instead (TRIAL-FIRST).`,
     ],
     validate: designApp,
   },

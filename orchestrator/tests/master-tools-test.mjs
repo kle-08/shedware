@@ -295,6 +295,57 @@ ok(
   );
 }
 
+// A graphics game is never mocked (issue #122): the tool keeps the kind when it is "graphics", and the
+// dispatcher refuses to start a design for one, new or installed, and tells the owner why.
+{
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const design = (a) => validateActions([{ tool: "design_app", text: "a farm game", ...a }], ctx)[0];
+  ok(design({ surface: " Graphics " })?.surface === "graphics", "design_app: the kind is kept when it is graphics");
+  ok(design({ surface: "view" })?.surface === undefined && design({})?.surface === undefined, "design_app: any other kind is not carried");
+  // Two installed apps: a graphics one and a view one, told apart by their manifests.
+  const box = mkdtempSync(join(tmpdir(), "pai-design-kind-"));
+  const bundle = (id, manifest) => {
+    mkdirSync(join(box, id), { recursive: true });
+    writeFileSync(join(box, id, "manifest.toml"), manifest);
+    return { version: "0.1.0", bundle_dir: join(box, id) };
+  };
+  const installed = {
+    game: bundle("game", 'id = "game"\ntier = "graphics"\n'),
+    notes: bundle("notes", 'id = "notes"\nlang = "js"\n'),
+  };
+  const said = [];
+  const started = [];
+  const { dispatchAction } = createDispatch({
+    db: { latestVersion: (id) => installed[id] || null },
+    broadcast: (m) => said.push(m),
+    tx: (k) => k,
+    logActivity: () => {},
+    designInflight: new Set(),
+    handleDesignGenerate: async (d) => (started.push(d), { ok: true }),
+  });
+  const fresh = await dispatchAction({ tool: "design_app", text: "a farm game", surface: "graphics" });
+  ok(
+    fresh.refused === "graphics" && started.length === 0 && said.length === 1 && said[0].text === "design.notGraphics",
+    "a design for a new graphics game is refused, and the owner is told why",
+    JSON.stringify({ fresh, said }),
+  );
+  const change = await dispatchAction({ tool: "design_app", text: "add fishing", app_id: "game" });
+  ok(
+    change.refused === "graphics" && started.length === 0 && said.length === 2,
+    "…and so is one for an installed graphics app, whatever kind the action names",
+  );
+  const view = await dispatchAction({ tool: "design_app", text: "add tags", app_id: "notes", name: "Notes" });
+  await new Promise((res) => setTimeout(res, 20));
+  ok(
+    view.refused === undefined && started.length === 1 && started[0].targetAppId === "notes",
+    "a design for a view app starts as before",
+    JSON.stringify(view),
+  );
+  rmSync(box, { recursive: true, force: true });
+}
+
 // make_picture: the image model draws a picture for the owner; it comes back as a file shown in the chat.
 {
   const ctx = validateContext({ apps: [], openApp: null });
