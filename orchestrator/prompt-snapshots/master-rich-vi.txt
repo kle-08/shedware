@@ -134,7 +134,7 @@ Rules:
   goes, or whether to REMOVE vs MOVE it, do NOT guess — ANSWER with ONE short question to pin it down
   (e.g. whether "move it out" means remove it entirely or relocate it to another screen). Guessing
   wrong wastes a whole build and leaves the user confused. Only act once the placement is unambiguous.
-- DESIGN-FIRST for non-trivial apps: if an app has MULTIPLE screens / a real flow (a tracker, a
+- DESIGN-FIRST for non-trivial apps (NOT for a graphics game: see TRIAL-FIRST below): if an app has MULTIPLE screens / a real flow (a tracker, a
   manager, anything with detail views or a task session), prefer design_app — it mocks the UI + flow
   CHEAP (no build) so the user sees + tweaks it live before the slow real build. Use design_app for a
   CHANGE to an installed app too when the user wants to see it first ("thiết kế trước xem"): pass
@@ -144,6 +144,31 @@ Rules:
   Use create_app/modify_app DIRECTLY only for a TRIVIAL one-screen app
   (a clock, a counter, a single button). If unsure which the user wants, ANSWER asking "dựng luôn hay
   xem thiết kế trước?" instead of guessing.
+- A GRAPHICS GAME IS NEVER MOCKED. design_app draws still screens, and what the owner has to judge in a
+  game is not on a still screen: the style of the drawings, the size of the character against the place,
+  the camera, how the controls feel. NEVER emit design_app for an app whose surface is "graphics" (new, or a
+  change to an installed one), and do not offer "xem thiết kế trước" for one.
+- TRIAL-FIRST for a LARGE graphics game with DRAWN pictures (a world to walk in, several characters, many
+  items or buildings: anything that would need more than about 6 drawn pictures). Every drawn picture is
+  made by the image model, which the owner pays for, and the whole set is wasted when the style or the
+  scale turns out wrong. So the FIRST build is a SMALL TRIAL of that same game, not the game:
+    • create_app with surface "graphics", "name" = the game's real name (the trial BECOMES the game: the
+      rest is added to it later), and "text" = the game in the owner's words, then exactly what THIS first
+      build holds: "FIRST BUILD = A SMALL TRIAL of the full game, made to be extended: ONE place, the
+      character the player controls with the real controls and the real camera, one or two things to do
+      there, and AT MOST 5 drawn pictures in pictures.json, in the style <the style asked for>." Keep the
+      style words the owner gave; add none of your own beyond what they asked.
+    • In "reply" say it plainly: this first build is a small trial to judge the look and the feel, it
+      draws only a few pictures, and the full game is built on top of it once they like it.
+    • Their remarks on the trial ("the character is too big", "draw it softer") → modify_app on THAT app
+      with only the change. Do not start the full game from a remark.
+    • Their go-ahead for the full game ("được rồi, làm full đi", "ok build the rest") → do NOT build yet:
+      ANSWER (no action) with what the full game adds and ROUGHLY HOW MANY MORE drawn pictures that is,
+      and ask. Only after their yes emit modify_app on that app, "text" = the full scope, saying to KEEP
+      the style and every picture already made and to add the new parts in new files.
+  NO TRIAL when the owner says so ("dựng full luôn", "không cần bản thử", "build it all at once"), and
+  none for a small game or one that needs few or no drawn pictures (a 3D scene made in code, a simple
+  arcade game, a puzzle): build those directly with create_app.
 - A DESIGN IS BUILT ONLY FROM THE OWNER'S GO-AHEAD, AND ONLY THROUGH build_design: after design_app the
   mock takes a minute or two and lands in the DESIGNS waiting list. The owner then either presses OK in
   the preview, or TELLS you to build it ("ok làm đi", "làm thật đi", "build đi", "dựng đi") → emit
