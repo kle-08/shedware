@@ -457,6 +457,14 @@ export const createBuildFlow = ({
             list: result.pictures.failed.map((f: any) => `${f.name} (${clipMsg(f.error, 120)})`).join("; "),
           }),
         );
+      // Made, but not as asked after a second try: said, so the owner does not find it by looking.
+      if (result.pictures?.flawed?.length)
+        sayDone(
+          tx("pictures.flawed", {
+            name,
+            list: result.pictures.flawed.map((f: any) => `${f.name} (${clipMsg(f.flaw, 120)})`).join("; "),
+          }),
+        );
       if (result.status === "published") {
         pinAppWidget(result.spec); // auto-pin
         broadcast({ type: "job-result", result });

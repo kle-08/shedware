@@ -33,6 +33,10 @@ export const MESSAGES = {
     vi: "Đã tạo {count} ảnh cho {name}: {list}.",
     en: "Made {count} picture(s) for {name}: {list}.",
   },
+  "pictures.flawed": {
+    vi: 'Mấy ảnh này của {name} đã vẽ nhưng nền chưa đúng, kể cả sau khi vẽ lại một lần: {list}. Muốn vẽ lại thì bảo mình "vẽ lại ảnh <tên>", và tả phong cách mà không nhắc tới giấy hay phông nền.',
+    en: 'These pictures of {name} were drawn but their background is not right, also after one more try: {list}. To have one drawn again, tell me "draw <name> again", and describe the style without speaking of paper or a backdrop.',
+  },
   "pictures.notMade": { vi: "Chưa tạo được ảnh cho {name}: {list}.", en: "Could not make these pictures for {name}: {list}." },
   "picture.missing": { vi: 'App không có ảnh tên "{name}".', en: 'The app has no picture named "{name}".' },
   "picture.blocked": {

@@ -11,6 +11,11 @@
 // "like": the same drawing in another pose (same style). "of": the same CHARACTER drawn in another style, which
 // "shows" describes (a detailed portrait and its small fighter on the battlefield).
 //
+// "fill": true: the picture covers its whole frame (a tile of ground, a backdrop, a room). Without it a picture
+// is a CUTOUT: a subject with nothing behind it. The image model is asked for one or the other, and what it
+// returns is measured (files/picture-alpha.ts): a cutout with a background painted behind it, or a fill with
+// holes, is drawn once more, and named to the owner when it is still wrong.
+//
 // The app's ICON as a picture (optional): "icon": { "shows": "a paper lantern" } beside "pictures". It is made
 // like the others and kept under the OS's own name (files/app-pictures.ts APP_ICON_PICTURE); the shell lays it
 // over the line icon of the manifest, which every app still has and which shows when there is no picture.
@@ -28,6 +33,8 @@ import type { createAppPictures } from "../files/app-pictures.ts";
 import type { createPictureMaker } from "../integrations/picture-maker.ts";
 import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
 import { readPlainFile } from "../lib/no-links.ts";
+import { log } from "../lib/log.ts";
+import { backgroundProblem, type PictureAlpha } from "../files/picture-alpha.ts";
 
 /** A row of frames is this many wide: the picture's shape is `frames:1`. */
 export const FRAME_COUNTS = [1, 2, 4, 8];
@@ -40,7 +47,7 @@ const STYLE_MAX = 300;
 const SHOWS_MAX = 600;
 const FILE_MAX = 16 * 1024;
 
-export type PictureOrder = { name: string; shows: string; frames: number; like?: string; of?: string; take?: number };
+export type PictureOrder = { name: string; shows: string; frames: number; like?: string; of?: string; take?: number; fill?: boolean };
 export type PictureList = { style: string; pictures: PictureOrder[] };
 export type PicturesOutcome = {
   /** Made now, in this build. */
@@ -49,6 +56,8 @@ export type PicturesOutcome = {
   kept: string[];
   /** Not made, with the reason the owner is told. */
   failed: Array<{ name: string; error: string }>;
+  /** Made and kept, but its background is not what was asked for, after one more try. */
+  flawed?: Array<{ name: string; flaw: string }>;
 };
 
 /** What is added to an icon's words: it is shown very small, on the OS's own tile, in a dark and a light look. */
@@ -113,6 +122,10 @@ export const readPictureList = (dir: string): PictureList | null | { error: stri
       return {
         error: `the picture "${p.name}" has take = ${JSON.stringify(p.take)}; a whole number from 1 (raise it to have the picture drawn again)`,
       };
+    if (p.fill !== undefined && typeof p.fill !== "boolean")
+      return {
+        error: `the picture "${p.name}" has fill = ${JSON.stringify(p.fill)}; true for a picture that covers its whole frame (ground, a backdrop), or leave it out for a subject with nothing behind it`,
+      };
     names.add(p.name);
     pictures.push({
       name: p.name,
@@ -121,6 +134,7 @@ export const readPictureList = (dir: string): PictureList | null | { error: stri
       ...(p.like ? { like: p.like } : {}),
       ...(p.of ? { of: p.of } : {}),
       ...(p.take > 1 ? { take: p.take } : {}),
+      ...(p.fill === true ? { fill: true } : {}),
     });
   }
   for (const p of pictures) {
@@ -162,6 +176,7 @@ export const picturePrompt = (
   order: PictureOrder,
   withReference: boolean,
   layout: { aspect: string; rows: number } = { aspect: `${order.frames}:1`, rows: 1 },
+  again = false,
 ): { prompt: string; aspect: string } => {
   const perRow = Math.ceil(order.frames / layout.rows);
   const grid =
@@ -176,16 +191,32 @@ export const picturePrompt = (
       ? "The reference image shows a character. Draw that SAME character (same costume, colours, hair, weapon and identifying features), " +
         "redrawn in the different style described next. Do not copy the reference's art style, framing or pose."
       : "Same character, same proportions, same colours and same art style as the reference image.";
-  const parts = [
-    relation,
-    style && !withReference ? `Art style: ${style}` : "",
-    order.shows,
-    order.frames === 1
-      ? "A single picture: the whole subject inside the frame with some margin, centred."
-      : grid +
-        "the subject at the same scale and standing on the same baseline in every frame, centred in its own frame, nothing crossing from one frame into the next.",
-    "No ground, no shadow, no text, no borders, no numbers.",
-  ];
+  const parts = order.fill
+    ? [
+        relation,
+        style && !withReference ? `Art style: ${style}` : "",
+        order.shows,
+        order.frames === 1
+          ? "A single picture that covers the whole frame, edge to edge: no margin, nothing left empty."
+          : grid + "each frame covered edge to edge, nothing crossing from one frame into the next.",
+        "Every part of the frame is painted and solid: nothing transparent. No text, no borders, no numbers.",
+        // Said once more, and first, when the first try came back with holes.
+        again ? "IMPORTANT: the last attempt left parts of the frame transparent. Paint every pixel, fully opaque, to all four edges." : "",
+      ]
+    : [
+        relation,
+        style && !withReference ? `Art style: ${style}` : "",
+        order.shows,
+        order.frames === 1
+          ? "A single picture: the whole subject inside the frame with some margin, centred."
+          : grid +
+            "the subject at the same scale and standing on the same baseline in every frame, centred in its own frame, nothing crossing from one frame into the next.",
+        "The subject alone on a fully transparent background. No ground, no shadow, no text, no borders, no numbers.",
+        // Said once more when the first try came back with a background painted behind the subject.
+        again
+          ? "IMPORTANT: the last attempt painted a background behind the subject. Whatever the art style says of paper, canvas, grain or a backdrop applies to the subject's own surface only: every pixel that is not the subject must be fully transparent. No sheet of paper, no wash of colour, no vignette, no frame."
+          : "",
+      ];
   return { prompt: parts.filter(Boolean).join(" "), aspect: layout.aspect };
 };
 
@@ -196,6 +227,8 @@ type Deps = {
   shrink?: (png: Buffer, frames: number, rows: number) => Promise<Buffer>;
   /** What the owner is told when a sheet could not be put in one row of square frames. */
   shapeError?: () => string;
+  /** How see-through a picture is (files/picture-alpha.ts); null when it cannot be measured, and then nothing is checked. */
+  alpha?: (png: Buffer) => Promise<PictureAlpha | null>;
 };
 
 export const createPictureOrders = ({
@@ -203,6 +236,7 @@ export const createPictureOrders = ({
   appPictures,
   shrink = async (png) => png,
   shapeError = () => "the sheet of frames could not be put in one row (ffmpeg is needed for this image model)",
+  alpha = async () => null,
 }: Deps) => {
   // Which take of each picture is kept. (Until 2026-12-18 this file held a hash of the picture's words: such an
   // entry, like a picture with no entry at all, counts as take 1.)
@@ -215,15 +249,42 @@ export const createPictureOrders = ({
     style: string,
     o: PictureOrder,
     known: Record<string, unknown>,
-  ): Promise<{ ok: true } | { ok: false; error: string; stops?: boolean }> => {
+  ): Promise<{ ok: true; flaw?: string } | { ok: false; error: string; stops?: boolean }> => {
     const from = refOf(o);
     const ref = from ? appPictures.read(appId, from) : null;
     const layout = maker.layout ? maker.layout(o.frames) : { aspect: `${o.frames}:1`, rows: 1 };
-    const { prompt, aspect } = picturePrompt(style, o, !!ref, layout);
-    const r = await maker.make({ prompt, aspect, refs: ref ? [ref] : [], app: appId, purpose: o.name });
+    /** One request to the picture maker, brought to the size it is shown at, with what is wrong with its background. */
+    const draw = async (again: boolean) => {
+      const { prompt, aspect } = picturePrompt(style, o, !!ref, layout, again);
+      const r = await maker.make({
+        prompt,
+        aspect,
+        refs: ref ? [ref] : [],
+        app: appId,
+        purpose: o.name,
+        background: o.fill ? "opaque" : "transparent",
+      });
+      if (!r.ok) return r;
+      // Kept at the size it is shown at; a "like" picture is drawn from the kept one (smaller, same character).
+      const shown = await shrink(r.png, o.frames, layout.rows).catch(() => r.png);
+      const seen = await alpha(shown).catch(() => null);
+      return { ok: true as const, png: shown, flaw: seen ? backgroundProblem(!!o.fill, seen) : "" };
+    };
+    let r = await draw(false);
     if (!r.ok) return { ok: false, error: r.error, stops: r.reason !== "failed" };
-    // Kept at the size it is shown at; a "like" picture is drawn from the kept one (smaller, same character).
-    const png = await shrink(r.png, o.frames, layout.rows).catch(() => r.png);
+    // The background is not what was asked for: one more try, told what went wrong. One only: each try is paid
+    // for. A second try that cannot be made, or is no better, leaves the first.
+    if (r.flaw) {
+      log.info("picture", `${appId}/${o.name}: ${r.flaw}; drawing it once more`);
+      const second = await draw(true);
+      if (second.ok && !second.flaw) r = second;
+      else
+        log.info(
+          "picture",
+          `${appId}/${o.name}: the second try ${second.ok ? "has the same fault" : "could not be made"}; the first is kept`,
+        );
+    }
+    const png = r.png;
     // An app shows a sheet as one row of square frames. A provider that makes another shape needs the
     // scaler to rebuild it; left as it came it would be shown squeezed, so it is not kept (it was paid for:
     // the owner is told why).
@@ -234,7 +295,7 @@ export const createPictureOrders = ({
     if (!kept.ok) return { ok: false, error: kept.error };
     known[o.name] = o.take || 1;
     writeJsonAtomic(ordersFile(appId), known);
-    return { ok: true };
+    return r.flaw ? { ok: true, flaw: r.flaw } : { ok: true };
   };
 
   /**
@@ -295,7 +356,7 @@ export const createPictureOrders = ({
     let stopped = "";
     let n = 0;
     /** One picture: what became of it. */
-    const makeOne = async (o: PictureOrder): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const makeOne = async (o: PictureOrder): Promise<{ ok: true; flaw?: string } | { ok: false; error: string }> => {
       if (stopped) return { ok: false, error: stopped };
       onProgress({ name: o.name, n: ++n, total: todo.length });
       const r = await makeAndKeep(appId, list.style, o, known);
@@ -317,8 +378,10 @@ export const createPictureOrders = ({
     }
     for (const o of todo) {
       const r = results.get(o.name);
-      if (r?.ok) out.made.push(o.name);
-      else out.failed.push({ name: o.name, error: r?.error || stopped || "not made" });
+      if (r?.ok) {
+        out.made.push(o.name);
+        if (r.flaw) (out.flawed ||= []).push({ name: o.name, flaw: r.flaw });
+      } else out.failed.push({ name: o.name, error: r?.error || stopped || "not made" });
     }
     return out;
   };

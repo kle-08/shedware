@@ -186,7 +186,7 @@ around a scene; a game that moves the camera itself does not need it.
 For anything that should be DRAWN rather than modelled (a character, a creature, a portrait, a building seen
 from the side or from above, a tile of ground, an item, a background), do not type it pixel by pixel and do
 not build it from squares and circles: list it in `pictures.json` next to `manifest.toml`. After the build
-passes, the OS has an image model draw each one (a PNG with a transparent background).
+passes, the OS has an image model draw each one (a PNG; a subject with a transparent background unless you say `"fill": true`).
 
 ```
 {"style":"<one sentence of art style, reused for every picture>",
@@ -205,6 +205,24 @@ passes, the OS has an image model draw each one (a PNG with a transparent backgr
   leave existing entries as they are and only add.
 - Say in `shows` the view (from above, from the side, facing which way) and what must fill the square:
   pictures of one game are drawn from the same side, at the same scale.
+- **Say which KIND each picture is.** There are two, and the OS asks for them differently and checks what
+  comes back:
+  - a **cutout** (the default, nothing to write): ONE subject with nothing behind it, on a transparent
+    background. A character, an item, a tree, a building, a cloud: everything you place ON the scene.
+  - a **fill**, `"fill": true`: a picture that covers its whole frame, with nothing transparent. A tile of
+    ground or water that repeats, a backdrop behind the scene, the inside of a room, a card's face.
+  ```json
+  { "name": "bong", "shows": "a panda walking, seen from the side", "frames": 4 },
+  { "name": "hills", "shows": "far hills in morning mist, a wide view", "fill": true }
+  ```
+  A cutout that comes back with a background painted behind it shows as a rectangle in your scene; a fill
+  with holes shows what is behind it. Choose by how YOU draw it: a plane with `transparent: true` over the
+  scene is a cutout; a plane that is the ground or the back of the scene is a fill.
+- **The `style` line describes how things are DRAWN, never what they are drawn ON.** No paper, parchment,
+  canvas, paper grain, "on a cream background", vignette, frame or border in it: the image model then
+  paints that sheet behind every cutout. Speak of line, colour and shading ("fine ink outlines, soft washes
+  of indigo and moss, muted palette"). When the scene should feel like paper, that is a fill picture of its
+  own (the backdrop) or a colour you set in code.
 
 Use one:
 

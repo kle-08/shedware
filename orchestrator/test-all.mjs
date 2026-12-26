@@ -25,6 +25,7 @@ const FAST = [
   "shown-pictures-test",
   "js-engine-test",
   "js-source-test",
+  "picture-background-test",
   "graphics-source-test",
   "app-icon-test",
   "contracts-test",
