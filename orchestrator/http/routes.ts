@@ -93,6 +93,8 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   patchShell: ReturnType<typeof createShellLayout>["patchShell"];
   workspaceOp: ReturnType<typeof createShellLayout>["workspaceOp"];
   buildingList: ReturnType<typeof createBuildFlow>["buildingList"];
+  /** Skin builds under way (skins.ts): counted with the builds in the health answer. */
+  skinJobs: () => string[];
   trackedRequest: ReturnType<typeof createBuildFlow>["trackedRequest"];
   importApp: ReturnType<typeof createBuildFlow>["importApp"];
   healApp: ReturnType<typeof createBuildFlow>["healApp"];
@@ -264,6 +266,7 @@ export const createHttpServer = ({
   patchShell,
   workspaceOp,
   buildingList,
+  skinJobs,
   trackedRequest,
   importApp,
   healApp,
@@ -694,7 +697,7 @@ export const createHttpServer = ({
         paired: isPaired(),
         auth: authRequired(),
         session: sessionValid(tokenOf(req.headers)),
-        builds: builds.list().length,
+        builds: builds.list().length + skinJobs().length,
       });
     },
     "POST /session/challenge": async ({ send }) => send(200, { ok: true, ...newChallenge() }),

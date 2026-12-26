@@ -301,6 +301,9 @@ const fmtDur = (ms) => {
   return s < 60 ? `${s}s` : t("dur.min", { m: Math.floor(s / 60), s: String(s % 60).padStart(2, "0") });
 };
 
+/** A build that is not an app's: the OS names it with "@" (a skin is "@skin"), which no app id has. */
+const isOsJob = (id) => typeof id === "string" && id.startsWith("@");
+
 const startBuildCard = (name, appId) => {
   if (S.buildCard && S.buildCard.wrap.isConnected) {
     clearInterval(S.buildCard.timerIv);
@@ -314,7 +317,8 @@ const startBuildCard = (name, appId) => {
   const timer = el("span", "build-timer", "0s");
   head.append(timer);
   // Stop this build: nothing is installed, the version in use stays (server: POST /build/cancel).
-  if (appId) {
+  // Not for a build that is not an app's (a skin, "@skin"): there is nothing to cancel it with.
+  if (appId && !isOsJob(appId)) {
     const stop = el("button", "build-cancel", t("common.cancel"));
     stop.type = "button";
     stop.onclick = async () => {
@@ -375,6 +379,11 @@ export const buildCardPhase = (phase, round, total) => {
   return true;
 };
 
+/** Drop the card of a build that is not an app's, when the OS says that build is over. */
+export const clearOsJobCard = (id) => {
+  if (S.buildCard && S.buildCard.appId === id) clearBuildCard();
+};
+
 export const clearBuildCard = () => {
   if (S.buildCard) {
     clearInterval(S.buildCard.timerIv);
@@ -402,6 +411,9 @@ export const reconcileBuildCard = async () => {
   const name = S.buildCard.name,
     appId = S.buildCard.appId;
   clearBuildCard();
+  // A skin build that ended: its own card (to preview and approve) or the assistant's line says how. "Done"
+  // here was said of a skin twenty seconds after its build began, because no list named it (issue #101).
+  if (isOsJob(appId)) return;
   // The build may have ended WAITING FOR APPROVAL, not installed: show that card (its live event was the
   // thing that got lost), and only call it done when nothing is waiting for this app.
   let waiting = false;
