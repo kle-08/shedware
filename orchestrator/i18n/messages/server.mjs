@@ -321,6 +321,10 @@ export const MESSAGES = {
     vi: 'Thiết kế "{name}" chưa ra được ({error}). Thử lại hoặc mô tả rõ hơn giúp mình nha.',
     en: 'The design for "{name}" didn\'t come out ({error}). Try again or describe it in more detail.',
   },
+  "design.silent": {
+    vi: 'Bản thiết kế "{name}" bị dừng giữa chừng vì mô hình ngừng trả lời quá lâu. Không phải do yêu cầu của bạn: bảo mình "thiết kế lại" là mình làm lại.',
+    en: 'The design of "{name}" was stopped part-way: the model went quiet for too long. It is not your request: tell me "design it again" and I will.',
+  },
   "design.tooBig": {
     vi: 'Thiết kế "{name}" quá lớn để vẽ trong một lần nên chưa ra được. Bạn xin thiết kế cho một màn hoặc một phần thôi, hoặc bảo mình làm thẳng từng phần mà không cần thiết kế trước.',
     en: 'The design for "{name}" is too much to draw in one go, so it did not come out. Ask for the design of one screen or one part, or tell me to build it part by part without a design first.',

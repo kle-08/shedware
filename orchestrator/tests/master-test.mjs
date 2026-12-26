@@ -200,7 +200,7 @@ check(
   );
   check("…and it does not ask for more detail", !/more detail/.test(tooBig.en || "") && !/rõ hơn/.test(tooBig.vi || ""));
   const dispatch = readFileSync(new URL("../master/dispatch.ts", import.meta.url), "utf8");
-  check("the dispatcher uses it when the designer timed out", /timed out\|timeout[^\n]*\n[\s\S]{0,200}design\.tooBig/.test(dispatch));
+  check("the dispatcher uses it when the designer timed out", /timed out\|timeout[^\n]*\n[\s\S]{0,900}design\.tooBig/.test(dispatch));
 }
 
 // The same long message twice in a row is one request (AUDIT.md B70): it became two paid builds of one app.

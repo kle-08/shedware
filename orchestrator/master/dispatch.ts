@@ -23,6 +23,7 @@ import { stopService } from "../runtime/services.mjs";
 import { improveAsk } from "../build/decisions.ts";
 import { langOf } from "../i18n/i18n.mjs";
 import { chatPlacePatch, chatPlaceUnused } from "./tools/appearance.ts";
+import { WENT_SILENT } from "../llm/claude-once.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sayDone" | "tx"> & {
@@ -257,12 +258,20 @@ export const createDispatch = ({
             logActivity("build", tx("design.failed.log", { name: name || "", error: (r && r.error) || "?" }).slice(0, 120));
             // A design that ran out of time is too much for one drawing: "describe it in more detail" makes it bigger.
             const tooBig = /timed out|timeout/i.test(String(r && r.error));
+            // Stopped for its silence (llm/claude-once.ts): the model stalled. Neither "too big" nor an error
+            // to show as it is: the owner is told what happened and that asking again is the thing to do.
+            const silent = String(r && r.error).startsWith(WENT_SILENT);
             broadcast({
               type: "reply",
-              text: tooBig
-                ? tx("design.tooBig", { name: name || "app" })
-                : tx("design.failed", { name: name || "app", error: (r && r.error) || tx("common.error") }),
+              text: silent
+                ? tx("design.silent", { name: name || "app" })
+                : tooBig
+                  ? tx("design.tooBig", { name: name || "app" })
+                  : tx("design.failed", { name: name || "app", error: (r && r.error) || tx("common.error") }),
             });
+            // The "designing…" card in the chat goes now: only a finished design used to remove it, so after
+            // a failure it stayed until it gave up by itself.
+            broadcast({ type: "design-failed", id: draftId || null });
           } else if (!draftId) {
             // NEW design (not a live edit) → drop a PERSISTENT card in chat: an OS utterance tagged with
             // design_id so it survives reload (loadHistory re-renders it) + a live event to show it now.

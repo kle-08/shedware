@@ -38,7 +38,7 @@ export const SETTINGS: Record<string, Setting> = {
   PAI_AGENT_RESUME: { default: "", doc: "`off` disables resuming an agent session for a follow-up change." },
   PAI_AGENT_IDLE_MS: {
     default: 5 * MIN,
-    doc: "Kill a build agent that has printed nothing for this long. A design mock is ended the same way, and by nothing else.",
+    doc: "Kill a build agent that has printed nothing for this long. A design mock is ended by the same silence (its model call prints a line for every chunk it writes), and has no limit on its whole time.",
   },
   PAI_AGENT_HARD_MS: {
     default: 30 * MIN,

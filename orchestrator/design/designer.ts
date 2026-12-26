@@ -21,6 +21,14 @@ import { loadR2, getBytes } from "../storage/r2.mjs";
  *   ownerStyle: the owner's standing app-style rules (owner-style.mjs), appended verbatim.
  * @returns {Promise<{ok:boolean, screens?:Array, transitions?:Object, start?:string, flow?:Array, changed?:string[], error?:string}>}
  */
+/**
+ * The clocks of a design's model call. No limit on the whole of it: a design is asked for by the owner, who is
+ * waiting for it, and a big one on a slower model went past every limit set here (3 minutes, then 6). What ends
+ * it is silence: the call prints a line for every chunk it writes, and one that prints nothing for
+ * PAI_AGENT_IDLE_MS is stopped.
+ */
+export const designCallLimits = (): { timeoutMs: number; idleMs: number } => ({ timeoutMs: 0, idleMs: settings.num("PAI_AGENT_IDLE_MS") });
+
 export const designDraft = async (
   spec: any,
   { lang = osLang(), refImage = null, prior = null, currentSource = "", ownerStyle = [] }: any = {},
@@ -60,17 +68,14 @@ export const designDraft = async (
   // nothing to read it gets NO tool at all. It always runs in the jail, in a throwaway directory.
   if (!dir) dir = mkdtempSync(join(tmpdir(), "pai-dsg-"));
   const prompt = designPromptFor(spec, { prior, current, langName }) + styleBlock(ownerStyle) + refNote;
-  // No limit on the whole of it: a design is asked for by the owner, who is waiting for it and sees it being
-  // made, and a big one on a slower model went past every limit set here (3 minutes, then 6). What ends it is
-  // silence: the call prints as it works, and one that prints nothing for PAI_AGENT_IDLE_MS is stopped.
+  // The call's clocks: designCallLimits below.
   const r = await runClaudeOnce({
     tag: "design",
     prompt,
     model: settings.str("PAI_AGENT_MODEL"),
     tools: refNote || current ? ["Read"] : [],
     cwd: dir,
-    timeoutMs: 0,
-    idleMs: settings.num("PAI_AGENT_IDLE_MS"),
+    ...designCallLimits(),
   });
   try {
     rmSync(dir, { recursive: true, force: true });
