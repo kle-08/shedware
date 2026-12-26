@@ -10,7 +10,7 @@ import { installFixtureWidgets } from "./fixture-widgets.mjs";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findBrowser } from "../../orchestrator/browser/browser.ts";
@@ -59,7 +59,7 @@ const until = async (cond, ms = 15000) => {
 };
 
 let orch, web, browser;
-try {
+const startOrch = async () => {
   orch = spawn(`${NODE_PREFIX}/bin/node`, ["run.mjs"], {
     cwd: ORCH,
     env: {
@@ -76,6 +76,9 @@ try {
     const t = setTimeout(() => rej(new Error("orch timeout")), 8000);
     orch.stdout.on("data", (d) => d.toString().includes("orchestrator on") && (clearTimeout(t), res()));
   });
+};
+try {
+  await startOrch();
   await installFixtureWidgets();
   web = spawn("node", ["serve.mjs", String(WEB_PORT)], { cwd: HOST_WEB, env: { ...process.env, PAI_WEB_DIR: ISO_ENV.PAI_WEB_DIR } });
   await new Promise((res, rej) => {
@@ -145,6 +148,24 @@ try {
     "typed letters, composed Vietnamese text, Backspace and Enter reach the page in order",
     got.filter((u) => u.startsWith("/enter")).join(" "),
   );
+  // An input method composing a word (Chrome's IME commands, as Telex or a phone keyboard would): the page shows
+  // the word while it is composed, and gets it once when it is finished.
+  const cdp = await ctx.newCDPSession(page);
+  await page.keyboard.press("Control+a");
+  for (const part of ["c", "ch", "chu", "chư", "chữ"]) {
+    await cdp.send("Input.imeSetComposition", { text: part, selectionStart: part.length, selectionEnd: part.length });
+    await page.waitForTimeout(60);
+  }
+  await cdp.send("Input.insertText", { text: "chữ" });
+  await page.keyboard.press("Enter");
+  ok(
+    await until(() => got.includes("/enter?v=" + encodeURIComponent("chữ"))),
+    "a word composed by an input method reaches the page once, as composed",
+    got
+      .filter((u) => u.startsWith("/enter"))
+      .slice(-2)
+      .join(" "),
+  );
   await page.mouse.move(stage.x + 300, stage.y + 300);
   await page.mouse.wheel(0, 600);
   ok(await until(() => got.includes("/scrolled")), "the mouse wheel scrolls the page");
@@ -176,6 +197,39 @@ try {
   ok((await page.locator(".browser-pane.br-private").count()) === 1, "the bar shows a private tab is on screen");
   await page.locator(".br-tab.private .br-tab-x").click();
   ok(await until(async () => (await page.locator(".br-tab.private").count()) === 0), "the private tab closes");
+  // Hidden in another workspace, the window stops its stream; the globe button brings it here and it streams again.
+  const streams = () =>
+    page.evaluate(() => performance.getEntriesByType("resource").filter((r) => r.name.includes("/browser/stream")).length);
+  const s0 = await streams();
+  await page.evaluate(async () => {
+    const { switchWs } = await import("/js/app.js");
+    const { S } = await import("/js/state.js");
+    switchWs(S.workspaces[1].name);
+  });
+  await page.waitForTimeout(600);
+  ok(await page.locator(".browser-pane").isHidden(), "in another workspace the browser window is hidden");
+  await page.click("#browser-btn");
+  ok(await until(() => page.locator(".browser-pane").isVisible()), "the globe button brings it to the workspace on screen");
+  ok(await until(async () => (await streams()) > s0), "and its stream, stopped while it was hidden, opens again");
+  // The orchestrator restarts: the window reconnects and the browser comes back.
+  // Frames are counted as they are set (a page that looks the same gives the same picture, so the address of the
+  // picture alone cannot tell a new frame from the old one).
+  await page.evaluate(() => {
+    window.__frames = 0;
+    new MutationObserver(() => window.__frames++).observe(document.querySelector(".br-frame"), {
+      attributes: true,
+      attributeFilter: ["src"],
+    });
+  });
+  orch.kill();
+  await new Promise((r) => orch.once("exit", r));
+  await page.evaluate(() => (window.__frames = 0));
+  await startOrch();
+  ok(
+    await until(async () => (await streams()) > s0 + 1 && (await page.evaluate(() => window.__frames)) > 0, 30000),
+    "after the orchestrator restarts, the window reconnects on its own and shows the browser again",
+    await page.locator(".br-note-text").textContent(),
+  );
   const listed = await page.evaluate(async () => (await import("/js/windows.js")).openWindows().map((w) => w.id));
   ok(!listed.includes("__browser__"), "the browser window is not one of the app windows told to the assistant");
   await pane.locator(".pane-head .icon-btn").last().click();
@@ -200,7 +254,7 @@ try {
   // A fresh load (not a reload, which keeps the scroll of the wheel test): the input is at the top and has no focus.
   await ph.page.fill(".br-addr", SITE + "/?phone");
   await ph.page.press(".br-addr", "Enter");
-  await until(() => got.includes("/?phone"));
+  ok(await until(() => got.includes("/?phone")), "an address typed on the phone opens the page");
   await ph.page.waitForTimeout(1200);
   const st = await ph.page.locator(".br-stage").boundingBox();
   await ph.page.touchscreen.tap(st.x + 60, st.y + 30);
@@ -215,6 +269,7 @@ try {
   orch?.kill();
   web?.kill();
   site.close();
+  rmSync(DIR, { recursive: true, force: true });
 }
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

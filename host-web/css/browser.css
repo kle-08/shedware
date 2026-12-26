@@ -15,7 +15,9 @@
 .br-frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-select: none; cursor: default; }
 /* Under the picture and out of sight, but focusable: the keys go here (an input method composes in it). */
 .br-keys { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; pointer-events: none; font-size: 16px; }
-.br-note { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 0.85rem; pointer-events: none; }
+.br-note { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 20px; text-align: center; color: var(--muted); font-size: 0.85rem; pointer-events: none; background: var(--bg); }
+.br-retry { pointer-events: auto; }
+.br-retry[hidden] { display: none; }
 .br-dialog { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); width: min(360px, calc(100% - 24px)); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; box-shadow: 0 12px 40px rgba(0,0,0,0.4); z-index: 2; }
 .br-dialog-msg { margin: 0 0 10px; white-space: pre-wrap; word-break: break-word; font-size: 0.85rem; }
 .br-dialog-in { width: 100%; box-sizing: border-box; margin-bottom: 10px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }

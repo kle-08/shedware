@@ -8,18 +8,20 @@ import { api, ORCH_URL } from "./api.js";
 import { activeWs } from "./app.js";
 import { el, $, toast } from "./dom.js";
 import { relayout, setupAppWindow } from "./design-pane.js";
-import { appWins, closeWin, focusWin, inWs, restoreWin, winsHere, wsDragHooks } from "./windows.js";
+import { appWins, closeWin, focusWin, inWs, restoreWin, syncWsWindows, winsHere, wsDragHooks } from "./windows.js";
 
 export const BROWSER_ID = "__browser__";
 
-/** Mouse and key modifiers as the browser counts them: Alt 1, Ctrl 2, Meta 4, Shift 8. */
-const mods = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 const BUTTON = ["left", "middle", "right"];
 const touchScreen = () => window.matchMedia("(pointer: coarse)").matches;
+// The browser runs on Linux, where Cmd means nothing: on a Mac, Cmd is sent as Ctrl (Cmd+C copies there too).
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || "");
+/** Modifiers as the browser counts them: Alt 1, Ctrl 2, Meta 4, Shift 8. */
+const mods = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey || (MAC && e.metaKey) ? 2 : 0) | (!MAC && e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 
 /**
- * Where a point on the shown frame is on the page. The frame is drawn whole (object-fit: contain), so the
- * bands beside it are left out.
+ * Where a point on the shown frame is on the page, or null in the bands beside it (the frame is drawn whole,
+ * object-fit: contain).
  * @param {DOMRect} r the picture's box
  * @param {{w:number,h:number}} f the page's size in CSS pixels, as the last frame said
  * @param {number} cx
@@ -31,19 +33,22 @@ export const pagePoint = (r, f, cx, cy) => {
   const ch = cw / aspect;
   const ox = (r.width - cw) / 2,
     oy = (r.height - ch) / 2;
-  return {
-    x: Math.max(0, Math.min(f.w, ((cx - r.left - ox) * f.w) / cw)),
-    y: Math.max(0, Math.min(f.h, ((cy - r.top - oy) * f.h) / ch)),
-  };
+  const x = ((cx - r.left - ox) * f.w) / cw,
+    y = ((cy - r.top - oy) * f.h) / ch;
+  if (x < -1 || y < -1 || x > f.w + 1 || y > f.h + 1) return null;
+  return { x: Math.max(0, Math.min(f.w, x)), y: Math.max(0, Math.min(f.h, y)) };
 };
 
 /** Open the browser window, or bring it to the front. */
 export const openBrowser = () => {
   const have = appWins.get(BROWSER_ID);
   if (have) {
+    if (!inWs(have)) {
+      have.ws = activeWs()?.id; // brought to this workspace…
+      syncWsWindows(); // …and shown here
+    }
     if (have.minimized) restoreWin(have);
     else focusWin(have);
-    if (!inWs(have)) have.ws = activeWs()?.id;
     return;
   }
   const panel = el("section", "pane app-pane browser-pane");
@@ -116,7 +121,21 @@ export const openBrowser = () => {
   keys.setAttribute("autocapitalize", "off");
   keys.autocomplete = "off";
   keys.spellcheck = false;
-  const note = el("div", "br-note", t("br.starting"));
+  const note = el("div", "br-note");
+  const noteText = el("span", "br-note-text", t("br.starting"));
+  const retry = el("button", "modal-btn br-retry", t("br.retry"));
+  retry.type = "button";
+  retry.hidden = true;
+  retry.onclick = () => {
+    retry.hidden = true;
+    restart(0);
+  };
+  note.append(noteText, retry);
+  const say = (text, canRetry = false) => {
+    note.hidden = false;
+    noteText.textContent = text;
+    retry.hidden = !canRetry;
+  };
   const dialog = el("div", "br-dialog");
   dialog.hidden = true;
   const histPanel = el("div", "br-history");
@@ -280,6 +299,17 @@ export const openBrowser = () => {
   let touch = null; // a finger on the page: a tap clicks, a drag scrolls
   stage.addEventListener("contextmenu", (e) => e.preventDefault());
   img.addEventListener("pointerdown", (e) => {
+    // A mouse's side buttons go back and forward, as in a browser.
+    if (e.button === 3 || e.button === 4) {
+      e.preventDefault();
+      act({ op: e.button === 3 ? "back" : "forward" });
+      return;
+    }
+    // A second finger (a pinch) is not followed, and the first one no longer taps.
+    if (e.pointerType === "touch" && touch && e.pointerId !== touch.id) {
+      touch.scrolling = true;
+      return;
+    }
     const p = at(e);
     if (!p) return;
     e.preventDefault();
@@ -321,6 +351,8 @@ export const openBrowser = () => {
     if (p) push({ t: "mouse", type: "mouseMoved", ...p, button: e.buttons & 1 ? "left" : "none", buttons: e.buttons, modifiers: mods(e) });
   });
   img.addEventListener("pointerup", (e) => {
+    if (e.button === 3 || e.button === 4) return;
+    if (e.pointerType === "touch" && (!touch || e.pointerId !== touch.id)) return;
     if (touch && e.pointerId === touch.id) {
       const tap = !touch.scrolling;
       const p = touch.p;
@@ -343,7 +375,9 @@ export const openBrowser = () => {
         modifiers: mods(e),
       });
   });
-  img.addEventListener("pointercancel", () => (touch = null));
+  img.addEventListener("pointercancel", (e) => {
+    if (touch && e.pointerId === touch.id) touch = null;
+  });
   stage.addEventListener(
     "wheel",
     (e) => {
@@ -357,25 +391,24 @@ export const openBrowser = () => {
   );
 
   // ── keys ──
-  // A key that does something by itself (Enter, Backspace, arrows, Tab, Escape…) or any key with Ctrl or Meta
-  // held is sent as a key press. A letter is left to the box, whose text is sent once it is final — so a
-  // Vietnamese input method can compose "ệ" from several keys before anything leaves.
+  // A key press is sent as one: letters and Space too, so that Space scrolls and a site's one-key shortcuts work.
+  // What an input method composes (Telex, a phone keyboard, which composes every word) is sent as it changes:
+  // the letters it adds, and Backspace for those it takes back, so the page shows the word while it is typed.
   const down = new Set();
   keys.addEventListener("keydown", (e) => {
-    if (e.isComposing || e.keyCode === 229) return;
-    const special = e.key.length > 1 || e.ctrlKey || e.metaKey;
-    if (!special) return;
+    if (e.isComposing || e.keyCode === 229) return; // the input method has it
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return; // paste: the box's paste event sends the text
     e.preventDefault();
     down.add(e.code);
+    const m = mods(e);
     push({
       t: "key",
       type: "down",
       key: e.key,
       code: e.code,
       keyCode: e.keyCode,
-      text: e.key.length === 1 ? e.key : "",
-      modifiers: mods(e),
+      text: e.key.length === 1 && !(m & 6) ? e.key : "",
+      modifiers: m,
     });
   });
   keys.addEventListener("keyup", (e) => {
@@ -387,16 +420,35 @@ export const openBrowser = () => {
     push({ t: "key", type: "down", key, code, keyCode });
     push({ t: "key", type: "up", key, code, keyCode });
   };
+  let composed = ""; // what the input method has put in the page so far for the word it is composing
+  /** Bring what the page shows of the word being composed from `composed` to `next`. */
+  const compose = (next) => {
+    let same = 0;
+    while (same < composed.length && same < next.length && composed[same] === next[same]) same++;
+    for (let k = composed.length; k > same; k--) press("Backspace", "Backspace", 8);
+    if (next.length > same) push({ t: "text", text: next.slice(same) });
+    composed = next;
+  };
+  let committed = null; // the word an input method just finished: Firefox repeats it in an input event after
+  keys.addEventListener("compositionstart", () => (composed = ""));
+  keys.addEventListener("compositionupdate", (e) => compose(e.data || ""));
+  keys.addEventListener("compositionend", (e) => {
+    compose(e.data || "");
+    committed = e.data || "";
+    composed = "";
+    keys.value = "";
+    setTimeout(() => (committed = null), 0);
+  });
   keys.addEventListener("input", (e) => {
-    if (e.isComposing) return;
     const ie = /** @type {InputEvent} */ (e);
+    if (ie.isComposing) return;
+    if (committed !== null && ie.data === committed) {
+      keys.value = "";
+      return;
+    }
     if (ie.inputType === "deleteContentBackward") press("Backspace", "Backspace", 8);
     else if (ie.inputType === "insertLineBreak") press("Enter", "Enter", 13);
     else if (ie.data) push({ t: "text", text: ie.data });
-    keys.value = "";
-  });
-  keys.addEventListener("compositionend", (e) => {
-    if (e.data) push({ t: "text", text: e.data });
     keys.value = "";
   });
   keys.addEventListener("paste", (e) => {
@@ -471,32 +523,57 @@ export const openBrowser = () => {
     tabsRow.append(plus, priv);
   };
 
-  // ── the stream: open while the window is shown on a visible page ──
+  // ── the stream: open while the window is on screen (not minimised, not in another workspace) and the page
+  // is visible. With none open, the server lets the browser close after a while. ──
+  let shown = true; // the window's page area is on screen
+  let restartTimer = null;
+  const restart = (ms) => {
+    clearTimeout(restartTimer);
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      if (!closed && shown && !document.hidden) start();
+    }, ms);
+  };
+  let closed = false;
+  let failures = 0;
   const start = () => {
-    if (es) return;
+    if (es || closed) return;
     es = new EventSource(`${ORCH_URL}/browser/stream`, { withCredentials: true }); // carries the session cookie
     es.addEventListener("frame", (e) => {
       const f = JSON.parse(e.data);
       frame = { w: f.w, h: f.h };
       img.src = "data:image/jpeg;base64," + f.d;
       note.hidden = true;
+      failures = 0;
     });
     es.addEventListener("tabs", (e) => renderTabs(JSON.parse(e.data).tabs || []));
     es.addEventListener("dialog", (e) => showDialog(JSON.parse(e.data)));
     es.addEventListener("state", (e) => {
       const s = JSON.parse(e.data);
-      if (s.status === "ready") sendView(true);
-      else {
-        note.hidden = false;
-        note.textContent = s.status === "starting" ? t("br.starting") : s.error || t("br.closed");
-      }
-      if (s.status === "closed") {
-        // The browser stopped (it crashed, or was idle too long while this window was hidden): start it again.
-        es?.close();
-        es = null;
-        setTimeout(start, 1000);
+      if (s.status === "ready") {
+        lastView = "";
+        sendView(true);
+      } else if (s.status === "starting") say(t("br.starting"));
+      else if (s.status === "error") {
+        // The browser could not start: said, and started again only when the owner asks.
+        stopStream();
+        say(s.error || t("br.closed"), true);
+      } else if (s.status === "closed") {
+        // It stopped (it crashed, or closed while nobody watched): start it again.
+        stopStream();
+        say(t("br.closed"));
+        restart(1000);
       }
     });
+    // A refused or broken connection (the orchestrator restarted, the session ended): the shell opens a new
+    // session on its own; try again after a pause that grows, and say so.
+    es.onerror = () => {
+      if (!es || es.readyState !== EventSource.CLOSED) return;
+      stopStream();
+      failures++;
+      say(t("br.reconnecting"));
+      restart(Math.min(30000, 1000 * 2 ** Math.min(failures, 5)));
+    };
   };
   const stopStream = () => {
     es?.close();
@@ -521,13 +598,29 @@ export const openBrowser = () => {
   };
   ro = new ResizeObserver(() => sendView());
   ro.observe(stage);
-  const onVisible = () => (document.hidden ? stopStream() : start());
-  document.addEventListener("visibilitychange", onVisible);
+  const sync = () => {
+    if (shown && !document.hidden) {
+      if (!es && !restartTimer && retry.hidden) start();
+    } else {
+      stopStream();
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+  };
+  const io = new IntersectionObserver((entries) => {
+    shown = entries.at(-1)?.isIntersecting ?? true;
+    sync();
+  });
+  io.observe(stage);
+  document.addEventListener("visibilitychange", sync);
   const stop = () => {
+    closed = true;
     stopStream();
     ro?.disconnect();
+    io.disconnect();
     clearTimeout(viewTimer);
-    document.removeEventListener("visibilitychange", onVisible);
+    clearTimeout(restartTimer);
+    document.removeEventListener("visibilitychange", sync);
   };
   start();
   // Ready to type at once with a mouse; on a touch screen that would open the keyboard before it is wanted.

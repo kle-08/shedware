@@ -520,6 +520,8 @@ export const I18N = {
   "br.newtab": { vi: "Tab mới", en: "New tab" },
   "br.closetab": { vi: "Đóng tab", en: "Close tab" },
   "br.ok": { vi: "OK", en: "OK" },
+  "br.retry": { vi: "Thử lại", en: "Try again" },
+  "br.reconnecting": { vi: "Mất kết nối với trình duyệt. Đang nối lại…", en: "Lost the connection to the browser. Reconnecting…" },
   "br.private": { vi: "Ẩn danh", en: "Private" },
   "br.newprivate": { vi: "Tab ẩn danh mới", en: "New private tab" },
   "br.history": { vi: "Lịch sử", en: "History" },

@@ -9,15 +9,15 @@
 // backup does not copy.
 //
 // Frames go to the shell as server-sent events, input comes back as POSTs: both behind the session check of
-// every other route. The browser starts when a window opens and closes after PAI_BROWSER_IDLE_MS with none.
-// Only the owner drives it in this first version: nothing gives the master or an app a way in.
+// every other route. Only opening a window starts the browser, input and buttons are refused while no window is
+// watching, and the browser closes PAI_BROWSER_IDLE_MS after the last window closed. Only the owner drives it
+// in this first version: nothing gives the master or an app a way in.
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
-import { agentEnv } from "../lib/child-env.ts";
 import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
 import { log } from "../lib/log.ts";
 
@@ -169,22 +169,118 @@ export const searchVisits = (list: Visit[], q: string, limit: number): Visit[] =
   }
   return out;
 };
+/** The variables of the orchestrator's environment the browser may see: what it needs to run, find fonts and use
+ *  a proxy. No key, token or setting of the orchestrator's. */
+const ENV_NAMES = new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LANG",
+  "LANGUAGE",
+  "TZ",
+  "FONTCONFIG_PATH",
+  "FONTCONFIG_FILE",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "ALL_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "all_proxy",
+]);
+
+/**
+ * The browser's whole environment. Its configuration and cache folders are pointed into `dir` (the browser's
+ * folder in the key folder), so nothing of the signed-in browsing lands in ~/.cache, and Brave writes its crash
+ * folder there instead of into the owner's everyday browser profile.
+ */
+export const browserEnv = (dir: string, base: NodeJS.ProcessEnv = process.env): Record<string, string> => {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) if (v !== undefined && (ENV_NAMES.has(k) || k.startsWith("LC_"))) env[k] = v;
+  env.XDG_CONFIG_HOME = join(dir, "config");
+  env.XDG_CACHE_HOME = join(dir, "cache");
+  return env;
+};
+
+/**
+ * A browser left from the last run of the orchestrator still holds the profile (it exits a moment after its pipe
+ * closed, as on a restart), and a second one cannot open it. Wait for it, up to 5 s, then end it — only when the
+ * process holding the lock really is a browser on this profile.
+ */
+const freeProfile = async (dir: string) => {
+  let pid = 0;
+  try {
+    pid = Number(/-(\d+)$/.exec(readlinkSync(join(dir, "SingletonLock")))?.[1] || 0);
+  } catch {
+    return; // no lock
+  }
+  const ours = () => {
+    try {
+      // The browser rewrites its own command line, joining the arguments with spaces instead of NULs.
+      const args = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      const flag = `--user-data-dir=${dir}`;
+      return args.split("\0").includes(flag) || ` ${args.replace(/\0/g, " ")} `.includes(` ${flag} `);
+    } catch {
+      return false;
+    }
+  };
+  if (!pid || pid === process.pid || !ours()) return;
+  for (let i = 0; i < 50 && ours(); i++) await new Promise((r) => setTimeout(r, 100));
+  if (!ours()) return;
+  log.warn("browser", "a browser left from before still held the profile: ended");
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    /* gone meanwhile */
+  }
+  for (let i = 0; i < 20 && ours(); i++) await new Promise((r) => setTimeout(r, 100));
+};
+
+/** The density the browser draws at, whatever the window: each window gets frames scaled to its own density. */
+const RENDER_SCALE = 2;
+/** Node fires a longer timer at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const BLANK = /^(about:blank|chrome:\/\/newtab\/?|brave:\/\/newtab\/?|chrome:\/\/new-tab-page\/?)$/i;
+
 type View = { width: number; height: number; scale: number };
 type Res = { write: (s: string) => boolean; once: (ev: string, fn: () => void) => any };
+type Dialog = { type: string; message: string; value: string };
 
 /** The browser window's server side: one browser, its tabs, and the windows watching it. */
 export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, any>) => string }) => {
   let proc: ChildProcess | null = null;
   let starting: Promise<void> | null = null;
   let pipeIn: Writable | null = null;
+  let up = false; // started: its tabs are known and one is on screen
+  let closing = false;
   let seq = 0;
   const pending = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void; timer: NodeJS.Timeout }>();
-  const tabs = new Map<string, Tab>();
+  const tabs = new Map<string, Tab & { opener?: string }>();
   const sessions = new Map<string, string>(); // tab id → its attached session
+  const prepared = new Map<string, Promise<void>>(); // tab id → its session made ready (user agent, size)
+  const dialogs = new Map<string, Dialog>(); // tab id → the dialog it shows now
   let active: string | null = null;
-  let ready = false; // the tabs the browser opened with are known: a page made after this is a new tab to show
   let casting = false;
-  const viewers = new Set<Res>();
+  const viewers = new Map<Res, { busy: boolean }>();
+  let lastFrame = "";
+  // The size can be lost when a page moves to a new renderer process (seen: a frame at the browser's own size
+  // after the first load of a site, then nothing, the page being still). A frame at another size than the window's
+  // has the size applied again and the stream started again, at most once a second.
+  let healedAt = 0;
+  const heal = (w: number, h: number) => {
+    if (Math.abs(w - view.width) <= 1 && Math.abs(h - view.height) <= 1) return;
+    if (Date.now() - healedAt < 1000) return;
+    healedAt = Date.now();
+    applyView()
+      .then(() => {
+        stopCast();
+        return startCast();
+      })
+      .catch(() => {});
+  };
   let view: View = { width: 1280, height: 800, scale: 1 };
   let idle: NodeJS.Timeout | null = null;
   let stderrTail = "";
@@ -216,14 +312,15 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
   // Private tabs share one browser context, like an incognito window: its cookies, storage and history live in
   // memory only and are thrown away when its last tab closes.
   let privateContext: string | null = null;
-  // Headless, the browser names itself "HeadlessChrome", which some sites refuse; each tab says "Chrome" instead.
+  // Headless, the browser names itself "HeadlessChrome", which some sites refuse; every tab says "Chrome" instead,
+  // set before its first page loads (new tabs wait for it: Target.setAutoAttach below).
   let userAgent = "";
 
   const sse = (event: string, data: any) => {
     const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const r of viewers) r.write(line);
+    for (const r of viewers.keys()) r.write(line);
   };
-  const tabList = () => [...tabs.values()].map((t) => ({ ...t, active: t.id === active }));
+  const tabList = () => [...tabs.values()].map(({ opener: _opener, ...t }) => ({ ...t, active: t.id === active }));
   let tabsTimer: NodeJS.Timeout | null = null;
   const emitTabs = () => {
     if (tabsTimer) return;
@@ -232,6 +329,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       sse("tabs", { tabs: tabList() });
     }, 50);
   };
+  const tabOfSession = (session: string) => [...sessions].find(([, s]) => s === session)?.[0];
 
   /** One browser command; `session` addresses a tab. */
   const send = (method: string, params: Record<string, any> = {}, session?: string): Promise<any> =>
@@ -240,7 +338,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       const id = ++seq;
       const timer = setTimeout(() => {
         pending.delete(id);
-        fail(new Error(`${method}: no answer`));
+        fail(new Error(tx("browser.noAnswer")));
       }, 15000);
       pending.set(id, { ok, fail, timer });
       pipeIn.write(JSON.stringify({ id, method, params, ...(session ? { sessionId: session } : {}) }) + "\0");
@@ -250,11 +348,17 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
   };
 
   const activeSession = () => (active ? sessions.get(active) : undefined);
+  /** The tab on screen; while one replaces another (the last tab closed), wait a little for it. */
+  const activeSoon = async () => {
+    for (let i = 0; i < 30 && !activeSession() && up; i++) await new Promise((r) => setTimeout(r, 100));
+    return activeSession();
+  };
 
   const startCast = async () => {
     const s = activeSession();
     if (!s || !viewers.size) return;
     casting = true;
+    // The page is drawn at RENDER_SCALE; the frames are scaled to the density of the window that asked last.
     await send(
       "Page.startScreencast",
       {
@@ -272,38 +376,56 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     casting = false;
     if (s) sendQuiet("Page.stopScreencast", {}, s);
   };
+  const sizeOf = (s: string) =>
+    send(
+      "Emulation.setDeviceMetricsOverride",
+      { width: view.width, height: view.height, deviceScaleFactor: RENDER_SCALE, mobile: false },
+      s,
+    );
   // One size change at a time, each with the size asked for last.
   let viewChain: Promise<void> = Promise.resolve();
   const applyView = () => {
     const run = async () => {
       const s = activeSession();
-      if (s)
-        await send(
-          "Emulation.setDeviceMetricsOverride",
-          { width: view.width, height: view.height, deviceScaleFactor: view.scale, mobile: false },
-          s,
-        );
+      if (s) await sizeOf(s);
     };
     const next = viewChain.then(run, run);
     viewChain = next.catch(() => {});
     return next;
   };
 
-  /** Show a tab: attach to it, give it the window's size, and stream it to the viewers. */
+  /** A session to a page: its events, its user agent and size; then the page may go on loading. */
+  // Sent together, not one after another's answer: a paused new tab answers only once it runs again. The browser
+  // carries out a session's commands in order, so the user agent is set before the page goes on loading.
+  const prepare = (id: string, s: string, waiting: boolean) => {
+    const steps = [send("Page.enable", {}, s), ...(userAgent ? [send("Emulation.setUserAgentOverride", { userAgent }, s)] : []), sizeOf(s)];
+    if (waiting) sendQuiet("Runtime.runIfWaitingForDebugger", {}, s);
+    const ready = Promise.all(steps).then(
+      () => {},
+      () => {},
+    );
+    prepared.set(id, ready);
+    return ready;
+  };
+
+  /** Show a tab: give it the window's size, and stream it to the viewers. */
   const activate = async (id: string) => {
     if (!tabs.has(id)) return;
     if (active && active !== id) stopCast();
     active = id;
-    let s = sessions.get(id);
-    if (!s) {
-      s = (await send("Target.attachToTarget", { targetId: id, flatten: true })).sessionId as string;
+    // A tab the browser opened is attached by itself (setAutoAttach); wait a moment for that before attaching here.
+    for (let i = 0; i < 10 && !sessions.has(id); i++) await new Promise((r) => setTimeout(r, 50));
+    if (!sessions.has(id)) {
+      const s = (await send("Target.attachToTarget", { targetId: id, flatten: true })).sessionId as string;
       sessions.set(id, s);
-      await send("Page.enable", {}, s);
-      if (userAgent) await send("Emulation.setUserAgentOverride", { userAgent }, s);
+      prepare(id, s, false);
     }
+    await prepared.get(id);
+    if (active !== id) return;
     sendQuiet("Target.activateTarget", { targetId: id });
     await applyView();
     if (viewers.size) await startCast();
+    sse("dialog", dialogs.get(id) ?? null);
     emitTabs();
   };
   const newTab = async (url = "about:blank", priv = false) => {
@@ -317,51 +439,82 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     await activate(targetId);
   };
 
-  /** A frame of the tab on screen goes to every viewer; the next one is asked for once they have taken it in. */
+  /**
+   * A frame of the tab on screen goes to every viewer that has taken in the last one. A viewer still sending the
+   * last one (a slow phone) is skipped, and gets the newest frame once it has caught up: it gets fewer frames,
+   * never a backlog, and it does not slow the others down.
+   */
+  const write = (r: Res, line: string) => {
+    const st = viewers.get(r);
+    if (!st || st.busy) return;
+    if (r.write(line)) return;
+    st.busy = true;
+    r.once("drain", () => {
+      st.busy = false;
+      if (lastFrame && lastFrame !== line) write(r, lastFrame);
+    });
+  };
   const onFrame = (p: any, session: string) => {
-    if (session !== activeSession()) return;
-    const line = `event: frame\ndata: ${JSON.stringify({ w: p.metadata?.deviceWidth, h: p.metadata?.deviceHeight, d: p.data })}\n\n`;
-    const slow: Promise<void>[] = [];
-    for (const r of viewers) {
-      if (!r.write(line))
-        slow.push(
-          new Promise((done) => {
-            const t = setTimeout(done, 3000);
-            r.once("drain", () => {
-              clearTimeout(t);
-              done();
-            });
-          }),
-        );
+    if (session === activeSession()) {
+      heal(Number(p.metadata?.deviceWidth), Number(p.metadata?.deviceHeight));
+      lastFrame = `event: frame\ndata: ${JSON.stringify({ w: p.metadata?.deviceWidth, h: p.metadata?.deviceHeight, d: p.data })}\n\n`;
+      for (const r of viewers.keys()) write(r, lastFrame);
     }
-    Promise.all(slow).then(() => sendQuiet("Page.screencastFrameAck", { sessionId: p.sessionId }, session));
+    sendQuiet("Page.screencastFrameAck", { sessionId: p.sessionId }, session);
   };
 
   const onEvent = (method: string, p: any, session?: string) => {
-    if (method === "Target.targetCreated" || method === "Target.targetInfoChanged") {
+    if (method === "Target.attachedToTarget") {
+      const info = p.targetInfo;
+      // Only pages are kept; anything else the browser attached (a worker) is let go on at once.
+      if (info?.type !== "page") {
+        if (p.waitingForDebugger) sendQuiet("Runtime.runIfWaitingForDebugger", {}, p.sessionId);
+        sendQuiet("Target.detachFromTarget", { sessionId: p.sessionId });
+        return;
+      }
+      if (sessions.has(info.targetId)) {
+        if (p.waitingForDebugger) sendQuiet("Runtime.runIfWaitingForDebugger", {}, p.sessionId);
+        return;
+      }
+      sessions.set(info.targetId, p.sessionId);
+      prepare(info.targetId, p.sessionId, !!p.waitingForDebugger);
+    } else if (method === "Target.targetCreated" || method === "Target.targetInfoChanged") {
       const info = p.targetInfo;
       if (info?.type !== "page") return;
-      const fresh = !tabs.has(info.targetId);
+      const had = tabs.get(info.targetId);
       const priv = !!privateContext && info.browserContextId === privateContext;
-      tabs.set(info.targetId, { id: info.targetId, url: info.url, title: info.title, ...(priv ? { private: true } : {}) });
+      tabs.set(info.targetId, {
+        id: info.targetId,
+        url: info.url,
+        title: info.title,
+        ...(priv ? { private: true } : {}),
+        ...(had?.opener || info.openerId ? { opener: had?.opener || info.openerId } : {}),
+      });
       // A page opened by a page (a link to a new tab, a sign-in popup) comes on screen, as in a browser.
-      if (fresh && ready && info.openerId) activate(info.targetId).catch((e) => log.warn("browser", "could not show the new tab", e));
+      if (!had && up && info.openerId) activate(info.targetId).catch((e) => log.warn("browser", "could not show the new tab", e));
       emitTabs();
     } else if (method === "Target.targetDestroyed" || method === "Target.detachedFromTarget") {
-      const id = p.targetId;
-      if (method === "Target.targetDestroyed") {
-        tabs.delete(id);
-        // The last private tab closed: its context, and everything the sites put in it, is thrown away.
-        if (privateContext && ![...tabs.values()].some((t) => t.private)) {
-          const ctx = privateContext;
-          privateContext = null;
-          sendQuiet("Target.disposeBrowserContext", { browserContextId: ctx });
-        }
+      const id = p.targetId || (p.sessionId && tabOfSession(p.sessionId));
+      if (method === "Target.detachedFromTarget" && id) {
+        sessions.delete(id);
+        prepared.delete(id);
+        return;
       }
-      for (const [tid, s] of sessions) if (s === p.sessionId || tid === id) sessions.delete(tid);
-      if (id === active && method === "Target.targetDestroyed") {
+      const gone = tabs.get(id);
+      tabs.delete(id);
+      sessions.delete(id);
+      prepared.delete(id);
+      dialogs.delete(id);
+      // The last private tab closed: its context, and everything the sites put in it, is thrown away.
+      if (privateContext && ![...tabs.values()].some((t) => t.private)) {
+        const ctx = privateContext;
+        privateContext = null;
+        sendQuiet("Target.disposeBrowserContext", { browserContextId: ctx });
+      }
+      if (id === active && !closing) {
         active = null;
-        const next = [...tabs.keys()].at(-1);
+        // Back to the tab that opened it (a sign-in popup that closed itself), else the newest.
+        const next = gone?.opener && tabs.has(gone.opener) ? gone.opener : [...tabs.keys()].at(-1);
         (next ? activate(next) : newTab()).catch((e) => log.warn("browser", "could not show another tab", e));
       }
       emitTabs();
@@ -369,7 +522,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     else if ((method === "Page.loadEventFired" || method === "Page.domContentEventFired") && session) {
       // A page's title is not always announced when it loads: ask for it. A page that loaded in a tab that is not
       // private goes into the history.
-      const id = [...sessions].find(([, s]) => s === session)?.[0];
+      const id = tabOfSession(session);
       if (id)
         send("Target.getTargetInfo", { targetId: id })
           .then(({ targetInfo: info }) => {
@@ -384,9 +537,18 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
             emitTabs();
           })
           .catch(() => {});
-    } else if (method === "Page.javascriptDialogOpening" && session === activeSession()) {
-      sse("dialog", { type: p.type, message: word(p.message, 2000), value: word(p.defaultPrompt, 500) });
-    } else if (method === "Page.javascriptDialogClosed" && session === activeSession()) sse("dialog", null);
+    } else if (method === "Page.javascriptDialogOpening" && session) {
+      // Kept until it is answered: a window that opens later, or that comes to this tab, is shown it too.
+      const id = tabOfSession(session);
+      if (!id) return;
+      dialogs.set(id, { type: word(p.type, 20), message: word(p.message, 2000), value: word(p.defaultPrompt, 500) });
+      if (id === active) sse("dialog", dialogs.get(id));
+    } else if (method === "Page.javascriptDialogClosed" && session) {
+      const id = tabOfSession(session);
+      if (!id) return;
+      dialogs.delete(id);
+      if (id === active) sse("dialog", null);
+    }
   };
 
   const onMessage = (text: string) => {
@@ -406,6 +568,20 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     } else if (msg.method) onEvent(msg.method, msg.params || {}, msg.sessionId);
   };
 
+  /** End the browser and every process it started: Brave's command is a script that runs the browser as a child. */
+  const killAll = (p: ChildProcess | null, signal: NodeJS.Signals = "SIGKILL") => {
+    if (!p?.pid) return;
+    try {
+      process.kill(-p.pid, signal); // its own process group (spawned detached)
+    } catch {
+      try {
+        p.kill(signal);
+      } catch {
+        /* already gone */
+      }
+    }
+  };
+
   const reset = () => {
     for (const p of pending.values()) {
       clearTimeout(p.timer);
@@ -414,9 +590,13 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     pending.clear();
     tabs.clear();
     sessions.clear();
+    prepared.clear();
+    dialogs.clear();
     active = null;
-    ready = false;
+    up = false;
+    closing = false;
     casting = false;
+    lastFrame = "";
     userAgent = "";
     privateContext = null;
     viewChain = Promise.resolve();
@@ -427,8 +607,10 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
   const launch = async () => {
     const bin = findBrowser();
     if (!bin) throw new Error(tx("browser.none"));
+    const home = paths.keyDir("browser");
     const dir = paths.keyDir("browser", "owner");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    await freeProfile(dir);
     if (wipeOwn) wipeBrowserHistory();
     const args = [
       `--user-data-dir=${dir}`,
@@ -436,15 +618,17 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       "--no-first-run",
       "--no-default-browser-check",
       "--password-store=basic", // no keyring prompt that nobody could answer
+      "--disable-breakpad", // no crash reports written or sent
       // Headless: a browser with a real window (on a virtual display) keeps part of the page's size to itself —
       // it is never narrower than about 500 px, and a bar it shows above the page shrinks it — so a phone's view
       // cannot be matched and clicks land off. The new headless mode is the same browser, drawn off screen.
       "--headless=new",
+      `--force-device-scale-factor=${RENDER_SCALE}`, // a size override alone does not change the frames' density
       "--window-size=1280,800",
       "about:blank",
     ];
-    // The browser gets no secret of the orchestrator's environment (provider keys and the like).
-    const p = spawn(bin, args, { env: agentEnv(), stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+    // Its own process group, so that a kill reaches the browser and not only Brave's starter script.
+    const p = spawn(bin, args, { env: browserEnv(home), detached: true, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
     proc = p;
     pipeIn = p.stdio[3] as Writable;
     stderrTail = "";
@@ -461,34 +645,51 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     pipeIn.on("error", () => {});
     p.on("exit", (code) => {
       if (proc !== p) return;
-      log.info("browser", `the browser stopped (code ${code})`);
+      const wasUp = up;
+      killAll(p); // what it started, if it is still there
       reset();
       if (wipeOwn) wipeBrowserHistory();
-      sse("state", { status: "closed", error: tx("browser.closed") });
+      // During a start the start's own error is what the windows are told (ensureStarted), not "closed": a window
+      // told "closed" starts the browser again, and a browser that cannot start would be started every second.
+      if (wasUp) {
+        log.info("browser", `the browser stopped (code ${code})`);
+        sse("state", { status: "closed", error: tx("browser.closed") });
+      }
     });
     p.on("error", (e) => log.warn("browser", "could not run the browser", e));
     userAgent = String((await send("Browser.getVersion")).userAgent || "").replace(/HeadlessChrome/g, "Chrome");
     // Downloads have nowhere to go yet (docs/browser.md): refused, rather than written to a folder on this machine.
     sendQuiet("Browser.setDownloadBehavior", { behavior: "deny" });
     await send("Target.setDiscoverTargets", { discover: true });
+    await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
     const { targetInfos } = await send("Target.getTargets");
-    for (const t of targetInfos || []) if (t.type === "page") tabs.set(t.targetId, { id: t.targetId, url: t.url, title: t.title });
-    ready = true;
-    const first = [...tabs.keys()][0];
+    const pages = (targetInfos || []).filter((t: any) => t.type === "page");
+    for (const t of pages) tabs.set(t.targetId, { id: t.targetId, url: t.url, title: t.title });
+    // The tabs of the last session come back, plus the blank page of the command line: the blank ones go when
+    // there is anything else, and one blank tab stays when there is not.
+    const real = pages.filter((t: any) => !BLANK.test(t.url));
+    const blanks = pages.filter((t: any) => BLANK.test(t.url));
+    for (const t of real.length ? blanks : blanks.slice(1)) {
+      tabs.delete(t.targetId);
+      sendQuiet("Target.closeTarget", { targetId: t.targetId });
+    }
+    const first = real[0]?.targetId ?? blanks[0]?.targetId;
     if (first) await activate(first);
     else await newTab();
+    up = true;
     log.info("browser", `started ${bin.split("/").pop()}`);
   };
 
   const ensureStarted = async () => {
-    if (proc && pipeIn && active) return;
+    if (proc && pipeIn && up) return;
     if (!starting)
       starting = launch()
         .catch((e) => {
           const p = proc;
           reset();
-          p?.kill();
+          killAll(p);
           if (stderrTail) log.warn("browser", `start failed; its last words: ${stderrTail.slice(-400)}`);
+          sse("state", { status: "error", error: String(e?.message || e) });
           throw e;
         })
         .finally(() => {
@@ -500,20 +701,19 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
   const stop = () => {
     const p = proc;
     if (!p) return;
+    closing = true;
     sendQuiet("Browser.close");
     setTimeout(() => {
-      if (p.exitCode === null) p.kill("SIGKILL");
+      if (p.exitCode === null) killAll(p);
     }, 3000).unref();
   };
-  process.on("exit", () => {
-    proc?.kill("SIGKILL");
-  });
+  process.on("exit", () => killAll(proc));
 
   /** GET /browser/stream: frames, the tab list and dialogs, as server-sent events, while the window is open. */
   const handleStream = (req: any, res: any) => {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     res.write(": connected\n\n");
-    viewers.add(res);
+    viewers.set(res, { busy: false });
     if (idle) clearTimeout(idle);
     idle = null;
     const ping = setInterval(() => res.write(": ping\n\n"), 20000);
@@ -522,21 +722,31 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       viewers.delete(res);
       if (viewers.size) return;
       stopCast();
-      idle = setTimeout(stop, settings.num("PAI_BROWSER_IDLE_MS"));
+      idle = setTimeout(stop, Math.min(settings.num("PAI_BROWSER_IDLE_MS"), MAX_TIMER_MS));
       idle.unref();
     });
     res.write(`event: state\ndata: ${JSON.stringify({ status: "starting" })}\n\n`);
     ensureStarted()
       .then(async () => {
+        if (!viewers.has(res)) return;
         res.write(`event: state\ndata: ${JSON.stringify({ status: "ready" })}\n\n`);
         res.write(`event: tabs\ndata: ${JSON.stringify({ tabs: tabList() })}\n\n`);
+        res.write(`event: dialog\ndata: ${JSON.stringify((active && dialogs.get(active)) ?? null)}\n\n`);
         if (!casting) await startCast();
+        else if (lastFrame) write(res, lastFrame);
       })
-      .catch((e) => res.write(`event: state\ndata: ${JSON.stringify({ status: "error", error: String(e.message || e) })}\n\n`));
+      .catch(() => {
+        /* ensureStarted told every window */
+      });
   };
+
+  // Only a window that is open may drive the browser: nothing else, a model-written skin with the session
+  // included, can use it unseen, or keep it running with nobody watching.
+  const noWindow = () => ({ ok: false, error: tx("browser.noWindow") });
 
   /** POST /browser/input: the owner's mouse, wheel, keys and typed text, replayed in order on the tab on screen. */
   const handleInput = (body: any) => {
+    if (!viewers.size) return noWindow();
     const s = activeSession();
     if (!s) return { ok: false, error: tx("browser.closed") };
     const events = Array.isArray(body?.events) ? body.events.slice(0, 200) : [];
@@ -550,10 +760,11 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     return { ok: true, sent };
   };
 
-  /** POST /browser/do: the window's buttons (address, back, forward, reload, tabs, a page's dialog) and its size. */
+  /** POST /browser/do: the window's buttons (address, back, forward, reload, tabs, history, a page's dialog) and its size. */
   const handleDo = async (body: any) => {
+    if (!viewers.size) return noWindow();
     const op = String(body?.op || "");
-    // The history is the OS's own list: it is read and cleared without starting the browser.
+    // The history is the OS's own list: it is read and cleared without the browser.
     if (op === "history") return { ok: true, visits: searchVisits(visits(), String(body.q || ""), int(body.limit, 1, 500, 100)) };
     if (op === "history-remove") {
       history = visits().filter((v) => v.id !== Number(body.id));
@@ -568,8 +779,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       return { ok: true };
     }
     try {
-      await ensureStarted();
-      const s = activeSession();
+      const s = await activeSoon();
       if (!s) return { ok: false, error: tx("browser.closed") };
       if (op === "go") {
         const url = toAddress(body.url);
@@ -582,7 +792,11 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       } else if (op === "reload") await send("Page.reload", {}, s);
       else if (op === "stop") await send("Page.stopLoading", {}, s);
       else if (op === "view") {
-        view = { width: int(body.width, 200, 3840, 1280), height: int(body.height, 150, 2160, 800), scale: num(body.scale, 1, 3) || 1 };
+        view = {
+          width: int(body.width, 200, 3840, 1280),
+          height: int(body.height, 150, 2160, 800),
+          scale: num(body.scale, 1, RENDER_SCALE) || 1,
+        };
         await applyView();
         if (viewers.size) {
           stopCast();
@@ -594,17 +808,28 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
         const id = String(body.id || "");
         if (tabs.has(id)) await send("Target.closeTarget", { targetId: id });
       } else if (op === "dialog") {
+        if (!dialogs.has(active as string)) return { ok: true }; // already answered (by another window)
         await send(
           "Page.handleJavaScriptDialog",
           { accept: !!body.accept, ...(typeof body.text === "string" ? { promptText: body.text.slice(0, 2000) } : {}) },
           s,
         );
-      } else return { ok: false, error: "unknown op" };
+      } else return { ok: false, error: tx("browser.failed") };
       return { ok: true };
     } catch (e: any) {
-      return { ok: false, error: String(e?.message || e) };
+      // The browser's own words are for the log; the owner is told in their language.
+      log.warn("browser", `${op} failed`, e);
+      return { ok: false, error: tx("browser.failed") };
     }
   };
 
-  return { handleStream, handleInput, handleDo, stop, running: () => !!proc };
+  return {
+    handleStream,
+    handleInput,
+    handleDo,
+    stop,
+    running: () => !!proc,
+    /** The process the browser was started as (tests look at its arguments and environment). */
+    pid: () => proc?.pid ?? null,
+  };
 };

@@ -135,6 +135,7 @@ const LOCAL = [
   "server-smoke-test",
   "service-page-origin-test",
   "staging-test",
+  "browser-live-test",
 ];
 /** Run by hand. (Empty: `service-tier-test` was listed here as needing podman; it needs none and is in the fast set.) */
 const HAND_RUN = [];

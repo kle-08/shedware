@@ -26,6 +26,12 @@ export const MESSAGES = {
     en: "No browser was found on the server. Install Brave, Chrome or Chromium, or set PAI_BROWSER_PATH.",
   },
   "browser.closed": { vi: "Trình duyệt đã đóng.", en: "The browser has closed." },
+  "browser.noAnswer": { vi: "Trình duyệt không trả lời.", en: "The browser did not answer." },
+  "browser.failed": { vi: "Trình duyệt không làm được việc đó.", en: "The browser could not do that." },
+  "browser.noWindow": {
+    vi: "Trình duyệt chỉ nhận lệnh khi cửa sổ của nó đang mở.",
+    en: "The browser takes commands only while its window is open.",
+  },
   "browser.badAddress": {
     vi: "Chỉ mở được địa chỉ web (http hoặc https).",
     en: "Only web addresses (http or https) can be opened.",
