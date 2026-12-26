@@ -520,6 +520,8 @@ export const subscribe = () => {
         rec.handle.updatePreview({ screens: fresh.screens || [], transitions: fresh.transitions || {}, start: fresh.start });
         renderDesignBar(rec);
       } else openDesignPreview(fresh);
+    } else if (d.type === "design-failed") {
+      clearDesignProgressCard(); // the mock failed (the assistant's line says why): the "designing…" card goes
     } else if (d.type === "design-ready") {
       clearDesignProgressCard(); // the mock finished → replace the in-progress card with the real design card
       // New design finished → drop a persistent card in the chat (it also lives in history via its utterance).

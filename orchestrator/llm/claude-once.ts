@@ -35,7 +35,15 @@ export type OnceOptions = {
   tools: string[];
   /** Working directory; with the cage, the only place the call can write. */
   cwd: string;
+  /** The most the whole call may take. 0 = no such limit: give `idleMs` then, or nothing ends a call that hangs. */
   timeoutMs?: number;
+  /**
+   * End the call when it has printed nothing for this long. Given, the CLI is asked to print as it writes (a
+   * line for every chunk of its answer) instead of once at the end, so a call that is still writing is told
+   * from one that hangs: a long piece of work the owner is waiting for (a design) needs no limit on the whole
+   * of it. The clock runs from the start: a call that never prints is ended too.
+   */
+  idleMs?: number;
   /** Run inside the bubblewrap jail (default true). A missing `bwrap` is then an error, not a silent fallback. */
   cage?: boolean;
   /** The jail wrapper; replaceable so a test can stand in for a machine without bwrap. */
@@ -45,12 +53,21 @@ export type OnceOptions = {
 export type OnceResult = { ok: true; text: string } | { ok: false; error: string };
 
 /** The CLI arguments for one tool-restricted, context-free call. */
-export const onceArgs = ({ model, tools }: Pick<OnceOptions, "model" | "tools">, env: NodeJS.ProcessEnv = process.env): string[] => {
+export const onceArgs = (
+  { model, tools, stream = false }: Pick<OnceOptions, "model" | "tools"> & { stream?: boolean },
+  env: NodeJS.ProcessEnv = process.env,
+): string[] => {
   const list = tools.join(",");
   // --no-session-persistence: a one-shot call is never resumed, and in the cage the CLI's own folder is
   // read-only. From CLI 2.1.34x a session that cannot be saved is an ERROR, not a silent skip — every caged
   // call (designer, file reader, critics) failed with "check that this system user can write to that folder".
-  const base = ["-p", "--model", model, "--output-format", "json", "--permission-mode", "acceptEdits", "--no-session-persistence"];
+  // Printing as it WRITES: "stream-json" (which the CLI gives only with --verbose) prints one line per finished
+  // message, and an answer written in one piece, as a design is, is one message: nothing for minutes. With
+  // --include-partial-messages a line is printed for every chunk as it is written (measured on one 120-word
+  // answer: 9 lines without it, 66 with it). The build agent learned this the same way (build/build-agents.mjs).
+  // The last line is the same result object that "json" prints alone.
+  const format = stream ? ["--output-format", "stream-json", "--verbose", "--include-partial-messages"] : ["--output-format", "json"];
+  const base = ["-p", "--model", model, ...format, "--permission-mode", "acceptEdits", "--no-session-persistence"];
   return [
     ...base,
     "--tools",
@@ -66,18 +83,53 @@ export const onceArgs = ({ model, tools }: Pick<OnceOptions, "model" | "tools">,
   ];
 };
 
+/** How the error of a call that was stopped for its silence begins: a caller tells it from other failures by this. */
+export const WENT_SILENT = "stopped: it printed nothing";
+
+/** The result object among the lines the CLI printed as it worked, or null. */
+export const resultLine = (out: string): any => {
+  const lines = out.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!line.startsWith("{")) continue;
+    try {
+      const j = JSON.parse(line);
+      if (j && j.type === "result") return j;
+    } catch {
+      /* a line cut in two, or not JSON: not the result */
+    }
+  }
+  return null;
+};
+
+/**
+ * The two clocks of a call, from its options: null = that clock is not set.
+ * @param o.timeoutMs the whole call (120 s when not given; 0 = no limit)
+ * @param o.idleMs    silence (not given or 0 = not watched)
+ */
+export const onceLimits = ({
+  timeoutMs = 120000,
+  idleMs = 0,
+}: Pick<OnceOptions, "timeoutMs" | "idleMs">): { total: number | null; idle: number | null } => ({
+  total: timeoutMs > 0 ? timeoutMs : null,
+  idle: idleMs > 0 ? idleMs : null,
+});
+
 export const runClaudeOnce = ({
   tag,
   prompt,
   model,
   tools,
   cwd,
-  timeoutMs = 120000,
+  timeoutMs,
+  idleMs,
   cage = true,
   wrap = wrapCommand,
 }: OnceOptions): Promise<OnceResult> =>
   new Promise<any>((resolve) => {
-    const args = onceArgs({ model, tools });
+    const limits = onceLimits({ timeoutMs, idleMs });
+    const stream = limits.idle !== null;
+    const args = onceArgs({ model, tools, stream });
     // In the cage the CLI gets a private copy of its sign-in (lib/claude-home.ts): without it a caged call
     // fails wherever the login belongs to another user id (Docker), as "Not logged in".
     const home = cage ? seedClaudeHome() : null;
@@ -92,25 +144,50 @@ export const runClaudeOnce = ({
     const p = spawn(wrapped.cmd, wrapped.args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     let out = "",
       err = "",
-      timedOut = false;
-    p.stdout.on("data", (d) => (out += d));
+      timedOut = false,
+      silent = false;
+    // Silence: every line the CLI prints starts the wait again.
+    let idle: ReturnType<typeof setTimeout> | null = null;
+    const heard = () => {
+      if (!stream) return;
+      if (idle) clearTimeout(idle);
+      idle = setTimeout(() => {
+        silent = true;
+        p.kill("SIGKILL");
+      }, limits.idle as number);
+    };
+    heard();
+    p.stdout.on("data", (d) => {
+      out += d;
+      heard();
+    });
     p.stderr.on("data", (d) => (err = (err + d).slice(-4000)));
-    const timer = setTimeout(() => {
-      timedOut = true;
-      p.kill("SIGKILL");
-    }, timeoutMs);
+    const timer =
+      limits.total !== null
+        ? setTimeout(() => {
+            timedOut = true;
+            p.kill("SIGKILL");
+          }, limits.total)
+        : null;
+    const stopClocks = () => {
+      if (timer) clearTimeout(timer);
+      if (idle) clearTimeout(idle);
+    };
     p.on("error", (e) => {
-      clearTimeout(timer);
+      stopClocks();
       dropClaudeHome(home);
       resolve({ ok: false, error: String(e) });
     });
     p.on("close", (code) => {
-      clearTimeout(timer);
+      stopClocks();
       dropClaudeHome(home);
-      if (timedOut) return resolve({ ok: false, error: `timed out after ${Math.round(timeoutMs / 1000)}s` });
+      if (timedOut) return resolve({ ok: false, error: `timed out after ${Math.round((limits.total as number) / 1000)}s` });
+      if (silent) return resolve({ ok: false, error: `${WENT_SILENT} for ${Math.round((limits.idle as number) / 1000)}s` });
       if (code !== 0) return resolve({ ok: false, error: (err || out).slice(-300) || `exited ${code}` });
       try {
-        const j = JSON.parse(out);
+        // Printed as it worked: the result is the last line that says it is one.
+        const j = stream ? resultLine(out) : JSON.parse(out);
+        if (!j) return resolve({ ok: false, error: "bad provider output" });
         logUsage(tag, j);
         if (j.is_error) return resolve({ ok: false, error: String(j.result || "the model call reported an error").slice(0, 300) });
         resolve({ ok: true, text: String(j.result || "") });

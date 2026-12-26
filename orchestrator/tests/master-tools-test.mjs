@@ -295,6 +295,47 @@ ok(
   );
 }
 
+// A design that fails: the owner is told in words that fit how it failed, and the chat's "designing…" card
+// is told to go (it used to stay until it gave up by itself).
+{
+  const run = async (error) => {
+    const said = [];
+    const { dispatchAction } = createDispatch({
+      db: { latestVersion: () => null },
+      broadcast: (m) => said.push(m),
+      tx: (k) => k,
+      logActivity: () => {},
+      designInflight: new Set(),
+      handleDesignGenerate: async () => ({ ok: false, error }),
+    });
+    await dispatchAction({ tool: "design_app", text: "a tracker", name: "Tracker" });
+    await new Promise((res) => setTimeout(res, 20));
+    return said;
+  };
+  const silent = await run("stopped: it printed nothing for 300s");
+  ok(
+    silent.some((m) => m.type === "reply" && m.text === "design.silent") &&
+      !silent.some((m) => /design\.(failed|tooBig)$/.test(m.text || "")),
+    "a design stopped for its silence is said as that, not as too big and not with the raw error",
+    JSON.stringify(silent),
+  );
+  ok(
+    silent.some((m) => m.type === "design-failed"),
+    "…and the chat is told the design failed, so its card goes",
+    JSON.stringify(silent),
+  );
+  const timed = await run("timed out after 120s");
+  ok(
+    timed.some((m) => m.text === "design.tooBig") && timed.some((m) => m.type === "design-failed"),
+    "a design that ran out of time is still said as too big",
+  );
+  const other = await run("bad provider output");
+  ok(
+    other.some((m) => m.text === "design.failed") && other.some((m) => m.type === "design-failed"),
+    "any other failure is said with its reason",
+  );
+}
+
 // A graphics game is never mocked (issue #122): the tool keeps the kind when it is "graphics", and the
 // dispatcher refuses to start a design for one, new or installed, and tells the owner why.
 {
