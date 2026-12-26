@@ -408,6 +408,14 @@ export const createDispatch = ({
       return { tool: action.tool, status: r.ok ? "reverted" : "answer", app_id: action.app_id, version: r.version, error: r.error };
     },
     open_app: async (action) => ({ tool: action.tool, status: "open_app", app_id: action.app_id }),
+    // Windows are the device's own: the shell that sent the message does it, from this result.
+    manage_windows: async (action) => ({
+      tool: action.tool,
+      status: "windows",
+      op: action.op,
+      ...(action.app_id ? { app_id: action.app_id } : {}),
+      ...(action.workspace ? { workspace: action.workspace } : {}),
+    }),
     open_files: async (action) => ({ tool: action.tool, status: "open_files" }),
     // The image model draws a picture; it is kept as a file of the owner's and shown like any file. The turn
     // waits for it (some twenty seconds): the picture is what the turn answers with.

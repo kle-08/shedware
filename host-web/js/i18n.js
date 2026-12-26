@@ -507,6 +507,10 @@ export const I18N = {
   "exp.fail": { vi: "Xuất lỗi", en: "Export failed" },
   "exp.fail.body": { vi: "không xuất được", en: "could not export" },
   "win.moved": { vi: "Đã chuyển", en: "Moved" },
+  "win.nothing": {
+    vi: "Không có cửa sổ nào để làm việc đó trên thiết bị này.",
+    en: "There is no window to do that to on this device.",
+  },
   "win.min": { vi: "Thu nhỏ (chạy ngầm)", en: "Minimize (keeps running)" },
   "win.max": { vi: "Phóng to / thu nhỏ", en: "Maximize / restore" },
   "win.maxonly": { vi: "Phóng to", en: "Maximize" },

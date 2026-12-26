@@ -5,8 +5,8 @@ import { glyph } from "./icons.js";
 import { S } from "./state.js";
 import { stopCanvas } from "./app-host.js";
 import { findInstalled } from "./app-sheet.js";
-import { activeWs } from "./app.js";
-import { relayout } from "./design-pane.js";
+import { activeWs, switchWs } from "./app.js";
+import { relayout, toggleTile } from "./design-pane.js";
 import { $, el, toast } from "./dom.js";
 import { installedApps, nameOf } from "./launcher.js";
 import { move, towards } from "./motion.js";
@@ -346,6 +346,72 @@ const renderRunningDock = () => {
   }
   dock.hidden = mins.length === 0;
 };
+
+/** An app window, not a design preview (`__design__<draft>`): only these are the assistant's to manage. */
+const isAppWindow = (w) => !String(w.id).startsWith("__design__");
+
+/**
+ * What the assistant asked for one or more windows (issue #135): what the owner could do with a window's buttons,
+ * the tile button and a drag to a workspace. Nothing inside an app, and never a design preview.
+ * @param {string} op close | minimize | restore | maximize | unmaximize | focus | move | tile | untile
+ * @param {string} [target] an app id, "all" (the app windows of the workspace on screen) or "others" (those but the one in front)
+ * @param {string} [workspace] with "move": the workspace's name
+ * @returns {number} how many windows it was done to (0: nothing to do, which the chat says)
+ */
+export const windowAction = (op, target, workspace) => {
+  const phone = $("#os")?.classList.contains("phone");
+  // On a phone an app fills the screen and there is no tile or maximise button to undo either: not done there.
+  if (phone && ["tile", "untile", "maximize", "unmaximize"].includes(op)) return 0;
+  if (op === "tile" || op === "untile") {
+    if (S.tileMode !== (op === "tile")) toggleTile();
+    return 1;
+  }
+  const front = S.focusedId;
+  const here = winsHere().filter(isAppWindow);
+  const one = appWins.get(target);
+  const wins = target === "all" ? here : target === "others" ? here.filter((w) => w.id !== front) : one && isAppWindow(one) ? [one] : [];
+  /** A window in another workspace is shown where it lives: that workspace comes on screen first, as opening the app does. */
+  const goTo = (win) => {
+    if (inWs(win)) return;
+    const home = S.workspaces.find((w) => w.id === wsOf(win));
+    if (home) switchWs(home.name);
+  };
+  let done = 0;
+  for (const win of wins) {
+    if (op === "close") closeWin(win, true);
+    else if (op === "minimize") minimizeWin(win);
+    else if (op === "restore" || op === "focus" || op === "maximize" || op === "unmaximize") {
+      goTo(win);
+      if (win.minimized) restoreWin(win);
+      else focusWin(win);
+      if ((op === "maximize" || op === "unmaximize") && win.panel.classList.contains("maximized") !== (op === "maximize"))
+        win.toggleMax?.();
+      if (phone) $("#os")?.classList.remove("chat-open"); // the window was asked for: the chat that covers it steps aside
+    } else if (op === "move") {
+      const ws = S.workspaces.find(
+        (w) =>
+          w.name.toLowerCase() ===
+          String(workspace || "")
+            .trim()
+            .toLowerCase(),
+      );
+      if (!ws || wsOf(win) === ws.id) continue;
+      moveWinToWs(win, ws);
+    } else continue;
+    done++;
+  }
+  return done;
+};
+
+/** The app windows of this device, as the assistant is told them with every message (manage_windows). */
+export const openWindows = () =>
+  [...appWins.values()].filter(isAppWindow).map((w) => ({
+    id: w.id,
+    ...(w.minimized ? { minimized: true } : {}),
+    ...(w.panel.classList.contains("maximized") ? { maximized: true } : {}),
+    ...(S.focusedId === w.id ? { front: true } : {}),
+    workspace: S.workspaces.find((x) => x.id === wsOf(w))?.name || "",
+  }));
 
 // ---------- session persistence (open apps + layout survive a refresh) ----------
 // Device-local (localStorage): which apps are open, each window's geometry +

@@ -66,6 +66,39 @@ export const REPEAT_MIN_CHARS = 120;
 export const REPEAT_WINDOW_MS = 2 * 60 * 1000;
 
 /**
+ * The open windows the shell says it has, kept to what can be shown to the model: ids that look like app ids,
+ * a few flags, a workspace name on one line of at most 40 characters, at most 30 windows. It is the device's word
+ * about its own screen, written into the prompt: what a session of the owner could send anyway, kept short.
+ */
+const oneLine = (v: string): string =>
+  v
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 40);
+export const openWindowsOf = (
+  raw: unknown,
+): { id: string; minimized?: boolean; maximized?: boolean; front?: boolean; workspace?: string }[] =>
+  (Array.isArray(raw) ? raw : [])
+    .filter((w: any) => w && typeof w.id === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(w.id))
+    .slice(0, 30)
+    .map((w: any) => ({
+      id: w.id,
+      ...(w.minimized === true ? { minimized: true } : {}),
+      ...(w.maximized === true ? { maximized: true } : {}),
+      ...(w.front === true ? { front: true } : {}),
+      ...(typeof w.workspace === "string" && oneLine(w.workspace) ? { workspace: oneLine(w.workspace) } : {}),
+    }));
+
+/**
+ * The app an OS turn is tagged with, so that a later "change it again" finds it: the first app a result names,
+ * else the open app. "all" and "others" (manage_windows) name no app.
+ */
+export const turnTargetApp = (results: any[], openApp: unknown): string | null =>
+  results.map((r) => r?.spec?.id || r?.app_id).find((id) => typeof id === "string" && id && id !== "all" && id !== "others") ||
+  (typeof openApp === "string" && openApp ? openApp : null);
+
+/**
  * Is this the same long message as the last one, arriving again shortly after? A pasted request sent twice
  * became two builds of the same app, one after the other, each paid for (2026-12-18: a game was rebuilt
  * twice and its twelve pictures were made twice). A short message ("ok", "again", "next") may be repeated on
@@ -212,6 +245,7 @@ export const createMasterTurn = ({
       connectors: listConnectors(),
       files,
       layout,
+      windows: openWindowsOf(body.windows),
       chatPlace: chatPlaceLine(entities.shellSettings()?.data),
       trash: listTrash(),
       building: buildsForMaster(),
@@ -369,7 +403,7 @@ export const createMasterTurn = ({
     const results = [];
     for (const action of plan.actions) results.push(await dispatchAction(action, { baseSkin: body.skin, userMessage: body.text || "" }));
     // Tag the OS turn with the app it touched so later "sửa tiếp cho nó" resolves.
-    const targetApp = results.map((r) => r.spec?.id || r.app_id).find(Boolean) || body.open_app || null;
+    const targetApp = turnTargetApp(results, body.open_app);
     recordOs(plan.reply, plan.actions, targetApp);
     return { reply: plan.reply, actions: plan.actions, results };
   };

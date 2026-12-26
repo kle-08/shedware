@@ -11,6 +11,7 @@ export const state = ({
   recent,
   files,
   layout,
+  windows,
   chatPlace,
   trash,
   building,
@@ -73,6 +74,16 @@ export const state = ({
     list,
     ...(trashList ? [trashList] : []),
     `Currently open app: ${openApp ? `"${openApp}"` : "(none)"}`,
+    `OPEN WINDOWS on this device (what manage_windows acts on): ${
+      windows.length
+        ? windows
+            .map(
+              (w) =>
+                `"${w.id}"${w.front ? " (in front)" : ""}${w.minimized ? " (in the dock)" : ""}${w.maximized ? " (full screen)" : ""}${w.workspace ? ` [${w.workspace}]` : ""}`,
+            )
+            .join(", ")
+        : "(none)"
+    }`,
     ...(chatPlace ? [`The CHAT panel now: ${chatPlace}.`] : []),
     `Shell layout — workspaces + the widgets on each (this IS what's on screen; you can`,
     `answer what's shown, and use add_widget/remove_widget/switch_workspace). Every workspace is a full`,

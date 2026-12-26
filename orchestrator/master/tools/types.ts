@@ -20,6 +20,8 @@ export type ValidateContext = {
   draftIds: Set<string>;
   /** ids of registered services */
   knownSvc: Set<string>;
+  /** names of the workspaces */
+  workspaces: Set<string>;
   /** ids of apps in the trash */
   trashed: Set<string>;
 };
