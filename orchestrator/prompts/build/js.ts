@@ -111,7 +111,7 @@ export const jsPrompt = (spec: any) =>
     `      of: the name of another picture whose CHARACTER this one shows in ANOTHER style, which "shows" then describes — e.g. a small chibi`,
     `      fighter for the battlefield, "of" the hero's detailed portrait. Use one of like/of, not both. A sprite sheet costs the same as a single`,
     `      picture, so a figure that stands on screen should be a sheet (an idle loop), not a still. At most 64 pictures, and each`,
-    `      costs the owner money: list only what the app really shows. The OS makes them AFTER your build passes (transparent background) and keeps`,
+    `      costs the owner money: list only what the app really shows. The OS makes them AFTER your build passes (a subject on a transparent background; "fill": true for a picture that covers its whole frame) and keeps`,
     `      them for the app. A picture that EXISTS is kept, whatever you later change in its entry: rewording "shows" or "style" draws nothing again.`,
     `      To have ONE picture drawn again (the owner asked for a different drawing of it), add "take":2 to its entry (then 3…). Never raise a take`,
     `      the request did not ask for: each one is paid for. On a MODIFY, leave every existing entry exactly as it is and only ADD entries.`,

@@ -46,6 +46,7 @@ import { createPictureOrders } from "./build/pictures.ts";
 import { createMadePictures } from "./files/made-pictures.ts";
 import { loadR2, getBytes as r2getBytes, put as r2put } from "./storage/r2.mjs";
 import { shrinkPicture } from "./files/picture-shrink.ts";
+import { pictureAlpha } from "./files/picture-alpha.ts";
 import { createAppMedia } from "./files/app-media.ts";
 import { createAppPictures } from "./files/app-pictures.ts";
 import { createUploads } from "./files/uploads.ts";
@@ -567,6 +568,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     appPictures,
     shrink: (png, frames, rows) => shrinkPicture(png, frames, undefined, rows),
     shapeError: () => tx("picture.shape"),
+    alpha: (png) => pictureAlpha(png),
   });
   ctx.makePictures = pictureOrders.fulfil;
   // A picture the owner asks the assistant for, kept as one of their files (files/made-pictures.ts).

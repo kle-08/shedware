@@ -911,6 +911,7 @@ export const process_ = async (ctx, request, builderIn, { onProgress } = {}) => 
         }
         outcome.kept = r.kept.filter((name) => !madeNow.has(name));
         outcome.failed = r.failed.filter((f) => !madeNow.has(f.name)); // the latest round's word on what is missing
+        for (const f of r.flawed || []) if (!(outcome.flawed ||= []).some((x) => x.name === f.name)) outcome.flawed.push(f);
         return outcome;
       }
     : null;

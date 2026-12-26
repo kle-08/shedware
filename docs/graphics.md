@@ -117,6 +117,14 @@ Three pieces, each small enough to land alone.
    - A picture that exists is KEPT, whatever a later build does to its entry. It is drawn again only when
      the entry says `"take": 2` (then 3…); `registry/<app>/pictures/orders.json` keeps the take of each.
      (At first a picture was drawn again whenever its words changed: see "The third real build".)
+   - A picture is a **cutout** (one subject, a transparent background: the default) or a **fill**
+     (`"fill": true`: it covers its whole frame, nothing transparent: ground, a backdrop). The picture maker
+     is asked for the one or the other, and what it returns is measured (`files/picture-alpha.ts`: ffmpeg
+     reads the alpha channel, in the cage; with no ffmpeg nothing is measured). A cutout with a background
+     painted behind it (its corners are not see-through, or under 2% of it is) or a fill with holes (over 2%
+     see-through) is drawn ONCE more, told what went wrong; when it is still wrong the first is kept and the
+     owner is told which pictures and why. Seen first with an art style that spoke of paper: three of five
+     cutouts came back on a sheet of cream paper, 0% see-through, and nothing looked.
    - An app imported from a folder may bring its `pictures.json` (`docs/import-app.md`).
 
 4. **An app's icon as a picture** — BUILT (2026-12-22); no picture from the image model has been looked at.
