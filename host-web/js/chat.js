@@ -28,7 +28,7 @@ import { openApp } from "./share-dnd.js";
 import { shellCommit } from "./shell-state.js";
 import { contextCard, deleteCard, taskCard } from "./tasks-ui.js";
 import { force } from "./widgets.js";
-import { appWins, ctxAppId } from "./windows.js";
+import { appWins, ctxAppId, openWindows, windowAction } from "./windows.js";
 
 // ---------- Máy (chat) ----------
 // Small bubble timestamp: HH:MM for today, else "DD/MM HH:MM". `ts` is an ISO/ms from history; omit
@@ -579,6 +579,7 @@ export const onSay = async (text, { files: withFiles = true } = {}) => {
       rid,
       text,
       open_app: designFocused ? null : ctxAppId(),
+      windows: openWindows(), // what the assistant's manage_windows acts on (issue #135)
       design_open: designOpen,
       files: fileRefs,
       file: fileRefs[0] || null,
@@ -613,6 +614,8 @@ export const handleResult = async (r) => {
   } else if (r.status === "open_app") {
     const m = S.workspaces && (await findInstalled(r.app_id));
     if (m) openApp(m);
+  } else if (r.status === "windows") {
+    windowAction(r.op, r.app_id, r.workspace); // the assistant asked for the app windows on this screen
   } else if (r.status === "open_files") {
     openFiles();
   } else if (r.status === "show_file") {

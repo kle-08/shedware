@@ -241,6 +241,7 @@ export const openApp = async (manifest, bust = "", item = "") => {
   const w = setupAppWindow(panel, head, winsHere().length - 1, wsDragHooks(win));
   win.setGeom = w.setGeom;
   win.state = w.getState;
+  win.toggleMax = w.toggleMax; // the assistant's manage_windows uses it as the button does
   maxBtn.onclick = w.toggleMax;
   minBtn.onclick = () => minimizeWin(win);
   close.onclick = () => closeWin(win, true);

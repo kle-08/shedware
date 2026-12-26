@@ -71,6 +71,25 @@ export const REPEAT_WINDOW_MS = 2 * 60 * 1000;
  * twice and its twelve pictures were made twice). A short message ("ok", "again", "next") may be repeated on
  * purpose and is never taken for a repeat.
  */
+/**
+ * The open windows the shell says it has, kept to what can be shown to the model: ids that look like app ids,
+ * a few flags, a workspace name, at most 30. It is the device's word about its own screen; nothing is trusted
+ * from it but what the assistant is shown.
+ */
+export const openWindowsOf = (
+  raw: unknown,
+): { id: string; minimized?: boolean; maximized?: boolean; front?: boolean; workspace?: string }[] =>
+  (Array.isArray(raw) ? raw : [])
+    .filter((w: any) => w && typeof w.id === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(w.id))
+    .slice(0, 30)
+    .map((w: any) => ({
+      id: w.id,
+      ...(w.minimized === true ? { minimized: true } : {}),
+      ...(w.maximized === true ? { maximized: true } : {}),
+      ...(w.front === true ? { front: true } : {}),
+      ...(typeof w.workspace === "string" && w.workspace.trim() ? { workspace: w.workspace.trim().slice(0, 40) } : {}),
+    }));
+
 export const isRepeatedAsk = (last: { text: string; at: number } | null, text: string, now: number): boolean =>
   !!last && text.length >= REPEAT_MIN_CHARS && text === last.text && now - last.at >= 0 && now - last.at < REPEAT_WINDOW_MS;
 
@@ -212,6 +231,7 @@ export const createMasterTurn = ({
       connectors: listConnectors(),
       files,
       layout,
+      windows: openWindowsOf(body.windows),
       chatPlace: chatPlaceLine(entities.shellSettings()?.data),
       trash: listTrash(),
       building: buildsForMaster(),

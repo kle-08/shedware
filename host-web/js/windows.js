@@ -6,7 +6,7 @@ import { S } from "./state.js";
 import { stopCanvas } from "./app-host.js";
 import { findInstalled } from "./app-sheet.js";
 import { activeWs } from "./app.js";
-import { relayout } from "./design-pane.js";
+import { relayout, toggleTile } from "./design-pane.js";
 import { $, el, toast } from "./dom.js";
 import { installedApps, nameOf } from "./launcher.js";
 import { move, towards } from "./motion.js";
@@ -350,6 +350,62 @@ const renderRunningDock = () => {
 // ---------- session persistence (open apps + layout survive a refresh) ----------
 // Device-local (localStorage): which apps are open, each window's geometry +
 // maximized state, tile mode, and which is focused.
+/**
+ * What the assistant asked for one or more windows (issue #135): what the owner could do with a window's buttons,
+ * the tile button and a drag to a workspace. Nothing inside an app is touched.
+ * @param {string} op close | minimize | restore | maximize | unmaximize | focus | move | tile | untile
+ * @param {string} [target] an app id, "all" (the windows of the workspace on screen) or "others" (those but the one in front)
+ * @param {string} [workspace] with "move": the workspace's name
+ * @returns {number} how many windows it was done to
+ */
+export const windowAction = (op, target, workspace) => {
+  if (op === "tile" || op === "untile") {
+    if (S.tileMode !== (op === "tile")) toggleTile();
+    return 1;
+  }
+  const front = S.focusedId;
+  const wins =
+    target === "all" ? winsHere() : target === "others" ? winsHere().filter((w) => w.id !== front) : [appWins.get(target)].filter(Boolean);
+  let done = 0;
+  for (const win of wins) {
+    if (op === "close") closeWin(win, true);
+    else if (op === "minimize") minimizeWin(win);
+    else if (op === "restore" || op === "focus") {
+      if (!inWs(win) && op === "focus") continue; // a window in another workspace is moved there, not pulled here
+      if (win.minimized) restoreWin(win);
+      else focusWin(win);
+    } else if (op === "maximize" || op === "unmaximize") {
+      if (win.minimized) restoreWin(win);
+      if (win.panel.classList.contains("maximized") !== (op === "maximize")) win.toggleMax?.();
+    } else if (op === "move")
+      moveWinToWs(
+        win,
+        S.workspaces.find(
+          (w) =>
+            w.name.toLowerCase() ===
+            String(workspace || "")
+              .trim()
+              .toLowerCase(),
+        ),
+      );
+    else continue;
+    done++;
+  }
+  return done;
+};
+
+/** The app windows of this device, as the assistant is told them with every message (manage_windows). */
+export const openWindows = () =>
+  [...appWins.values()]
+    .filter((w) => !String(w.id).startsWith("__design__"))
+    .map((w) => ({
+      id: w.id,
+      ...(w.minimized ? { minimized: true } : {}),
+      ...(w.panel.classList.contains("maximized") ? { maximized: true } : {}),
+      ...(S.focusedId === w.id ? { front: true } : {}),
+      workspace: S.workspaces.find((x) => x.id === wsOf(w))?.name || "",
+    }));
+
 export const saveSession = () => {
   if (S.restoring) return;
   try {

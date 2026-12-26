@@ -58,6 +58,7 @@ const PROMPT_ORDER = [
   "restore_app",
   "revert_app",
   "open_app",
+  "manage_windows",
   "remember",
   "forget",
   "set_theme",

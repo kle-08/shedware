@@ -6,6 +6,8 @@ export type AppRef = { id: string; name?: string };
 export type Turn = { role: string; text: string; appId?: string };
 export type Widget = { id?: string; title?: string; widget?: string | null; type?: string | null; size?: string | null };
 export type Workspace = { name: string; kind: string; active?: boolean; widgets: Widget[] };
+/** An app window open on the device that sent the message (host-web/js/chat.js openWindows). */
+export type OpenWindow = { id: string; minimized?: boolean; maximized?: boolean; front?: boolean; workspace?: string };
 /** `shown`: an attached picture that travels inside this message, so the master sees it. */
 export type FileRef = { id: string; name: string; mime?: string; summary?: string; shown?: boolean };
 export type DesignRef = { id: string; name?: string; targetAppId?: string | null };
@@ -50,6 +52,8 @@ export type MasterContext = {
   connectors: ConnectorRef[];
   files: FileRef[];
   layout: Workspace[];
+  /** The app windows on the screen of the device that sent the message. */
+  windows: OpenWindow[];
   /** Where the chat panel is and how large, in words (master/tools/appearance.ts chatPlaceLine). */
   chatPlace: string;
   trash: AppRef[];
@@ -87,6 +91,7 @@ export const withDefaults = (input: Partial<MasterContext>): SectionContext => {
     connectors: [],
     files: [],
     layout: [],
+    windows: [],
     chatPlace: "",
     trash: [],
     building: [],

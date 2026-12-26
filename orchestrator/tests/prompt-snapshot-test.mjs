@@ -51,6 +51,10 @@ const rich = {
     },
   ],
   chatPlace: "a column on the right, 300 px wide (it has no height of its own)",
+  windows: [
+    { id: "thoi-tiet", front: true, workspace: "Trang chủ" },
+    { id: "ghi-chu", minimized: true, workspace: "Trang chủ" },
+  ],
   trash: [{ id: "cu", name: "App cũ" }],
   building: ["thoi-tiet — running 12s, agent is writing code (amend_build is applied live)"],
   awaiting: ["ghi-chu — built, waiting for the owner to approve (request 7)"],

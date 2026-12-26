@@ -25,6 +25,7 @@ of at most 8 MB.
 |---|---|
 | `text` | What the owner wrote |
 | `open_app` | The id of the app window in use, or null |
+| `windows` | The app windows open on this device: id, whether minimised, maximised or in front, and its workspace (`openWindows` in `host-web/js/windows.js`). Kept to that and to 30 (`openWindowsOf` in `master/turn.ts`); shown to the master as OPEN WINDOWS |
 | `design_open` | The id of the design draft open on screen, or null |
 | `files`, `file` | Files attached to this message, each `{id, name, mime}`. The shell uploads them first; a message with files and no text is stored and never reaches the master |
 | `skin` | The look the device shows. A redesign builds on it only while the owner has not yet signed for an applied look (`redesignBase` in `skins/skins.ts`) |
@@ -135,7 +136,7 @@ that every tool except `answer` and `research` has a handler in the dispatcher.
 
 | Group | File | Tools |
 |---|---|---|
-| core (6) | `core.ts` | `answer`, `open_app`, `remember`, `forget`, `research`, `read_source` |
+| core (7) | `core.ts` | `answer`, `open_app`, `manage_windows`, `remember`, `forget`, `research`, `read_source` |
 | apps (8) | `apps.ts` | `create_app`, `modify_app`, `improve_app`, `review_app`, `rename_app`, `delete_app`, `restore_app`, `revert_app` |
 | design (2) | `design.ts` | `design_app`, `build_design` |
 | builds (2) | `builds.ts` | `amend_build`, `cancel_build` |
@@ -173,6 +174,7 @@ failed one does not undo the ones before it. Each handler calls the same functio
 | Tools | What the handler does |
 |---|---|
 | `open_app`, `open_files`, `show_file` | Returns a result; the shell opens the app, the file grid or the file |
+| `manage_windows` | Returns a result; the shell of the device that sent the message closes, minimises, restores, maximises, brings to the front or moves to a workspace one window, "all" or "others" (the windows of the workspace on screen), or tiles and untiles them (`windowAction` in `host-web/js/windows.js`). Nothing inside an app |
 | `remember`, `forget` | Creates a note; archives every note whose text contains the given words (section 8) |
 | `rename_app`, `restore_app`, `revert_app` | `renameApp`, `restoreApp`, `revertApp` in `build/pipeline.mjs` |
 | `amend_build`, `cancel_build` | `amendBuild`, `cancelBuild` in `build/flow.ts`; see [build-control.md](build-control.md) |

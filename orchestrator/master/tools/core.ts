@@ -10,6 +10,24 @@ const research: Validate = (a, _ctx) => {
   return actions;
 };
 
+// The app windows on the owner's screen (issue #135): what the owner could do with the buttons of a window, the
+// shell's tile button and a drag to a workspace. Only the window: nothing inside an app is touched. The shell of
+// the device that sent the message does it (host-web/js/windows.js windowAction).
+const WINDOW_OPS = ["close", "minimize", "restore", "maximize", "unmaximize", "focus", "move", "tile", "untile"];
+const manageWindows: Validate = (a, { openApp, known }) => {
+  const op = typeof a.op === "string" ? a.op.trim().toLowerCase() : "";
+  if (!WINDOW_OPS.includes(op)) return [];
+  if (op === "tile" || op === "untile") return [{ tool: "manage_windows", op }];
+  const raw = typeof a.app_id === "string" ? a.app_id.trim() : "";
+  const target = raw === "all" || raw === "others" ? raw : known.has(raw) ? raw : raw === openApp && openApp ? openApp : "";
+  if (!target) return [];
+  if (op === "move") {
+    const workspace = typeof a.workspace === "string" ? a.workspace.trim().slice(0, 40) : "";
+    return workspace ? [{ tool: "manage_windows", op, app_id: target, workspace }] : [];
+  }
+  return [{ tool: "manage_windows", op, app_id: target }];
+};
+
 // Have the code of an app read before answering: an installed app named by id, else the open app. A separate
 // caged reader searches the whole source and answers the question (master/code-reader.ts).
 const readSource: Validate = (a, { openApp, known }) => {
@@ -69,6 +87,14 @@ export const coreTools: ToolDef[] = [
     group: "core",
     doc: () => [`  {"tool":"open_app","app_id":"<an installed app id>"}`],
     validate: openApp,
+  },
+  {
+    name: "manage_windows",
+    group: "core",
+    doc: () => [
+      `  {"tool":"manage_windows","op":"close|minimize|restore|maximize|unmaximize|focus|move|tile|untile","app_id":"<an app id from OPEN WINDOWS, or \"all\", or \"others\" (all but the one in front)>","workspace":"<ONLY with op move: the workspace's name>"}  // the app WINDOWS on this device's screen, as the owner would with a window's buttons: close it, put it away to the dock (minimize) or bring it back (restore), fill the screen with it or not, bring it to the front, move it to another workspace. tile/untile: all windows side by side, or free again (no app_id). "all" and "others" mean the windows of the workspace on screen. Only the window: never anything inside an app. "Dọn màn hình / đóng hết app" → close all; "để mỗi cái này thôi" → close others with that app in front first (focus, then close others).`,
+    ],
+    validate: manageWindows,
   },
   {
     name: "remember",

@@ -17,7 +17,7 @@ const ok = (c, m) => {
 };
 const names = TOOL_DEFS.map((d) => d.name);
 
-ok(names.length === 60 && new Set(names).size === 60, `60 tools, each defined once (${names.length})`);
+ok(names.length === 61 && new Set(names).size === 61, `61 tools, each defined once (${names.length})`);
 const GROUPS = ["core", "apps", "design", "builds", "files", "data", "widgets", "appearance", "services", "notify"];
 ok(
   TOOL_DEFS.every((d) => GROUPS.includes(d.group) && typeof d.validate === "function" && typeof d.doc === "function"),
@@ -31,7 +31,7 @@ const badDoc = TOOL_DEFS.filter((d) => {
 }).map((d) => d.name);
 ok(badDoc.length === 0, "every doc line documents its own tool" + (badDoc.length ? ": " + badDoc.join(", ") : ""));
 const lines = toolDocLines();
-ok(lines.length === 66, `66 documented forms (${lines.length})`);
+ok(lines.length === 67, `67 documented forms (${lines.length})`);
 ok(
   promptFor({ apps: [], openApp: null, message: "x", recent: [] }).includes(lines.join("\n")),
   "the prompt contains the registry's tool block, in registry order",
@@ -385,6 +385,71 @@ ok(
     JSON.stringify(view),
   );
   rmSync(box, { recursive: true, force: true });
+}
+
+// The app windows on the owner's screen (issue #135): what a window's buttons, the tile button and a drag to a
+// workspace do. The shell of the device that sent the message acts on the result.
+{
+  const win = (a, c = ctx) => validateActions([{ tool: "manage_windows", ...a }], c);
+  const eq = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  ok(
+    eq(win({ op: "close", app_id: "ghi-chu" }), [{ tool: "manage_windows", op: "close", app_id: "ghi-chu" }]),
+    "manage_windows: an installed app's window can be closed",
+  );
+  ok(
+    ["minimize", "restore", "maximize", "unmaximize", "focus"].every((op) => win({ op, app_id: "ghi-chu" }).length === 1),
+    "manage_windows: minimised, restored, maximised and back, brought to the front",
+  );
+  ok(
+    win({ op: " Close ", app_id: "all" })[0]?.app_id === "all" && win({ op: "close", app_id: "others" })[0]?.app_id === "others",
+    "manage_windows: all and others are targets",
+  );
+  ok(
+    eq(win({ op: "tile", app_id: "ghi-chu" }), [{ tool: "manage_windows", op: "tile" }]) && win({ op: "untile" }).length === 1,
+    "manage_windows: tiling names no window",
+  );
+  ok(
+    eq(win({ op: "move", app_id: "ghi-chu", workspace: " Làm việc " }), [
+      { tool: "manage_windows", op: "move", app_id: "ghi-chu", workspace: "Làm việc" },
+    ]),
+    "manage_windows: a window is moved to a workspace by name",
+  );
+  ok(win({ op: "move", app_id: "ghi-chu" }).length === 0, "manage_windows: a move with no workspace is dropped");
+  ok(
+    win({ op: "close", app_id: "not-installed" }).length === 0 && win({ op: "close" }).length === 0,
+    "manage_windows: a window of no installed app is dropped",
+  );
+  ok(
+    win({ op: "type", app_id: "ghi-chu" }).length === 0 && win({ op: "click", app_id: "ghi-chu" }).length === 0,
+    "manage_windows: nothing but what a window's buttons do",
+  );
+  const { dispatchAction } = createDispatch({});
+  const r = await dispatchAction({ tool: "manage_windows", op: "move", app_id: "ghi-chu", workspace: "Làm việc" });
+  ok(
+    eq(r, { tool: "manage_windows", status: "windows", op: "move", app_id: "ghi-chu", workspace: "Làm việc" }),
+    "manage_windows: the result tells the shell what to do",
+    JSON.stringify(r),
+  );
+  // What the assistant is told of the device's windows: only what can be shown to it.
+  const { openWindowsOf } = await import("../master/turn.ts");
+  const told = openWindowsOf([
+    { id: "ghi-chu", front: true, workspace: "Trang chủ", extra: "x" },
+    { id: "../etc", minimized: true },
+    { id: "thoi-tiet", minimized: true, maximized: "yes", workspace: "  " },
+    "junk",
+  ]);
+  ok(
+    eq(told, [
+      { id: "ghi-chu", front: true, workspace: "Trang chủ" },
+      { id: "thoi-tiet", minimized: true },
+    ]),
+    "the open windows a device reports are kept to ids, flags and a workspace name",
+    JSON.stringify(told),
+  );
+  ok(
+    openWindowsOf(Array.from({ length: 50 }, (_, i) => ({ id: "a" + i }))).length === 30 && eq(openWindowsOf(null), []),
+    "…at most 30, and none when nothing is sent",
+  );
 }
 
 // make_picture: the image model draws a picture for the owner; it comes back as a file shown in the chat.
