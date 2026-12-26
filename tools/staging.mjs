@@ -5,6 +5,9 @@
 //   node tools/staging.mjs start --from <the install's checkout> [--keys <its key folder>] [--mock]
 //   node tools/staging.mjs status
 //   node tools/staging.mjs keep  --from <the install's checkout>     pictures made in staging, copied to the install
+//   node tools/staging.mjs publish <app id> --from <the install's checkout>   an app built in staging, installed
+//                                                                    in the install: its newest version and its
+//                                                                    pictures, no data, no earlier versions
 //   node tools/staging.mjs stop                                      ends it and deletes the copy
 //
 // What "start" does: copies the install's registry, database, installed apps and key folder into a folder of
@@ -19,7 +22,7 @@
 //   - background jobs (PAI_NO_JOBS), container services (PAI_NO_SERVICES), notifications to devices.
 // What it does NOT isolate: model and image requests are real and cost real money (the copy has its own
 // ledger); an app that holds credentials for an outside service or bucket reaches the real one.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, lstatSync, openSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -233,8 +236,97 @@ const keep = () => {
   );
 };
 
+/**
+ * An app built (or changed) in staging goes to the install: the newest version staging has, published there
+ * the way a build publishes it (signed by the install's agent key, recorded, installed, put in the app's source
+ * history), with the pictures the OS drew for it. Nothing else comes along: no data the app stored, no earlier
+ * versions, no build conversation. The install gets it fresh.
+ *
+ * It runs with the INSTALL's own code and default folders, in a process that is given nothing of this one's
+ * environment, so it cannot write into the staging copy by mistake. Graphics apps only for now: their record
+ * (one capability, one kind) can be written from the manifest alone.
+ */
+const publish = () => {
+  const app = argv[1] || "";
+  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(app)) die("usage: node tools/staging.mjs publish <app id> --from <the install's checkout>");
+  const from = fromOf();
+  const src = join(STAGE, "data", "registry", app);
+  if (!existsSync(src)) die(`staging has no app "${app}" (start staging and build it there first)`);
+  const versions = readdirSync(src)
+    .filter((n) => /^\d+\.\d+\.\d+$/.test(n))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const version = versions.at(-1);
+  if (!version) die(`staging has no published version of "${app}"`);
+  const bundle = join(src, version);
+  const manifest = existsSync(join(bundle, "manifest.toml")) ? readFileSync(join(bundle, "manifest.toml"), "utf8") : "";
+  if (!/^tier\s*=\s*"graphics"/m.test(manifest) || !existsSync(join(bundle, "web", "app.mjs")))
+    die(`"${app}" is not a graphics app: only graphics apps can be brought over for now`);
+  const script = `
+    import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+    import { join } from "node:path";
+    const { APP: ID, VERSION, BUNDLE, PICTURES } = process.env;
+    const { paths } = await import("./config/paths.ts");
+    const { WEB_APPS } = await import("./build/env.ts");
+    const where = { database: paths.db(), registry: paths.registry(ID), web: WEB_APPS };
+    for (const [k, p] of Object.entries(where)) if (String(p).includes("shedware-staging")) throw new Error(k + " is the staging copy: " + p);
+    const have = existsSync(where.registry) ? readdirSync(where.registry).filter((n) => /^\\d+\\.\\d+\\.\\d+$/.test(n)) : [];
+    if (have.includes(VERSION)) throw new Error("the install already has " + ID + " " + VERSION);
+    const { openDb } = await import("./storage/db.mjs");
+    const { publishBundle } = await import("./build/publish.ts");
+    const { signAs, sha256sums } = await import("./security/keys.mjs");
+    const { bundleFiles } = await import("./build/bundle.ts");
+    const db = openDb(where.database);
+    const before = db.latestVersion(ID)?.version || null;
+    const newer = (a, b) => a.localeCompare(b, undefined, { numeric: true }) > 0;
+    if (before && !newer(VERSION, before)) throw new Error("the install has " + ID + " " + before + ", which is not older than " + VERSION);
+    const toml = readFileSync(join(BUNDLE, "manifest.toml"), "utf8");
+    const nameOf = (lang) => (toml.match(new RegExp("^name\\\\s*=.*\\\\b" + lang + "\\\\s*=\\\\s*\\"([^\\"]*)\\"", "m")) || [])[1] || "";
+    // The pictures first: the install draws the app's icon and its scenes from them.
+    if (existsSync(PICTURES)) {
+      mkdirSync(join(where.registry, "pictures"), { recursive: true });
+      for (const name of readdirSync(PICTURES)) {
+        if (!lstatSync(join(PICTURES, name)).isFile() || !(/^[a-z0-9][a-z0-9-]{0,39}\\.png$/.test(name) || name === "orders.json")) continue;
+        cpSync(join(PICTURES, name), join(where.registry, "pictures", name));
+      }
+    }
+    const bundleDir = join(where.registry, VERSION);
+    cpSync(BUNDLE, bundleDir, { recursive: true });
+    for (const f of ["SHA256SUMS", "SIGNATURES"]) rmSync(join(bundleDir, f), { force: true });
+    const spec = {
+      id: ID,
+      version: VERSION,
+      nameVi: (before && db.appName(ID)) || nameOf("vi") || nameOf("en") || ID,
+      nameEn: nameOf("en") || ID,
+      runtime: "graphics",
+      tier: "graphics",
+      capabilities: /^storage\\s*=\\s*"own"/m.test(toml) ? { storage: "own" } : {},
+      isModify: !!before,
+      changeText: "a version built and tried in a staging instance, brought to the install",
+    };
+    const r = publishBundle(db, spec, bundleDir, { agent: signAs("agent", sha256sums(bundleFiles(bundleDir))) });
+    console.log("staging: " + ID + " " + (before ? before + " -> " : "(new) ") + db.latestVersion(ID)?.version + " is installed in the install, signed by its " + r.signedBy + " key");
+    console.log("  not brought over: what the app stored, earlier versions, the build conversation");
+    console.log("  an install that is running shows it after a restart");
+  `;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: join(from, "orchestrator"),
+    // Nothing of this process's environment: the install's code then uses the install's own folders.
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, APP: app, VERSION: version, BUNDLE: bundle, PICTURES: join(src, "pictures") },
+    stdio: ["ignore", "inherit", "pipe"],
+    encoding: "utf8",
+  });
+  if (r.status !== 0) {
+    const why = String(r.stderr || "")
+      .split("\n")
+      .find((l) => /Error: /.test(l));
+    die(`"${app}" was not brought over: ${why ? why.replace(/^.*Error: /, "") : String(r.stderr || "").slice(-400)}`);
+  }
+};
+
 if (cmd === "start") await start();
 else if (cmd === "stop") stop();
 else if (cmd === "status") status();
 else if (cmd === "keep") keep();
-else die("usage: node tools/staging.mjs start|status|keep|stop [--from <the install's checkout>] (see the top of this file)");
+else if (cmd === "publish") publish();
+else
+  die("usage: node tools/staging.mjs start|status|keep|publish <app id>|stop [--from <the install's checkout>] (see the top of this file)");
