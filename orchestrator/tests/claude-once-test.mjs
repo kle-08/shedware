@@ -53,6 +53,55 @@ ok(
   ok(r.ok === false && /sandbox/.test(r.error), "without the sandbox the call is refused, not run unconfined");
 }
 
+// A call ended by silence, not by the time it takes (a design the owner waits for: the designer's use).
+{
+  const { resultLine } = await import("../llm/claude-once.ts");
+  const streamed = onceArgs({ model: "haiku", tools: [], stream: true });
+  ok(
+    after(streamed, "--output-format") === "stream-json" && streamed.includes("--verbose"),
+    "asked to print as it works, the CLI is given stream-json",
+  );
+  ok(after(onceArgs({ model: "haiku", tools: [] }), "--output-format") === "json", "…and prints once at the end otherwise, as before");
+  ok(
+    resultLine('{"type":"system"}\n{"type":"assistant"}\n{"type":"result","result":"x"}\n')?.result === "x" &&
+      resultLine('{"type":"assistant"}\n') === null,
+    "the result is the last line that says it is one",
+  );
+  const FAKE = join(HERE, "tests", "fixtures", "fake-once.mjs");
+  const standIn = (mode) => () => ({ cmd: process.execPath, args: [FAKE, mode], sandboxed: true });
+  const call = (mode, opts) => runClaudeOnce({ tag: "t", prompt: "x", model: "haiku", tools: [], cwd: HERE, wrap: standIn(mode), ...opts });
+  let t0 = Date.now();
+  const works = await call("works", { timeoutMs: 0, idleMs: 600 });
+  ok(
+    works.ok === true && works.text === "done",
+    "a call at work for longer than the silence allowed, but never silent that long, finishes",
+    JSON.stringify(works),
+  );
+  ok(Date.now() - t0 >= 800, "…and it did run longer than the silence allowed", String(Date.now() - t0));
+  t0 = Date.now();
+  const hangs = await call("hangs", { timeoutMs: 0, idleMs: 400 });
+  ok(
+    hangs.ok === false && /printed nothing for/.test(hangs.error),
+    "a call that goes silent is stopped, and says so",
+    JSON.stringify(hangs),
+  );
+  ok(Date.now() - t0 < 5000, "…soon after the silence, not at the end of its work", String(Date.now() - t0));
+  const once = await call("once", { timeoutMs: 5000 });
+  ok(
+    once.ok === true && once.text === "done",
+    "a call with no silence limit reads the one object printed at the end, as before",
+    JSON.stringify(once),
+  );
+  const capped = await call("hangs", { timeoutMs: 400 });
+  ok(capped.ok === false && /timed out after/.test(capped.error), "…and is still ended by its time limit");
+  // The designer asks for no limit on the whole and for the silence limit.
+  const designer = readFileSync(join(HERE, "design", "designer.ts"), "utf8");
+  ok(
+    /timeoutMs: 0,\s*idleMs: settings\.num\("PAI_AGENT_IDLE_MS"\)/.test(designer),
+    "a design has no limit on its whole time: silence ends it",
+  );
+}
+
 // every place that starts the CLI is one of the known transports
 const KNOWN = new Set(["llm/claude-once.ts", "llm/llm.mjs", "master/research.mjs", "build/build-agents.mjs"]);
 const strays = sourceFiles()

@@ -139,7 +139,9 @@ export const setupScrollEnd = () => {
 // it's an utterance (design_id on it) it survives reload: loadHistory re-renders this card. Click to reopen.
 // In-progress design card (shown while the master mocks a design; replaced by the real design card on
 // design-ready). Client-only: uses the design_app action's name from the /say plan. Transient (not persisted).
-const DESIGN_PROGRESS_MAX_MS = 10 * 60 * 1000; // a design is capped at 6 min server-side; past this the card is stale
+// A design has no limit on its whole time (the orchestrator stops one that goes silent). This is only for a
+// card whose end was never heard of: an hour on, it is stale.
+const DESIGN_PROGRESS_MAX_MS = 60 * 60 * 1000;
 
 const startDesignProgressCard = (name) => {
   clearDesignProgressCard();

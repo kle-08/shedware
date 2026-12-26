@@ -60,15 +60,17 @@ export const designDraft = async (
   // nothing to read it gets NO tool at all. It always runs in the jail, in a throwaway directory.
   if (!dir) dir = mkdtempSync(join(tmpdir(), "pai-dsg-"));
   const prompt = designPromptFor(spec, { prior, current, langName }) + styleBlock(ownerStyle) + refNote;
-  // 6 min: a big multi-screen design (many cards/sections) on a slower model (opus) can exceed 180s. Designs
-  // are rare + owner-initiated, so the longer ceiling is fine. (Simpler requests still finish fast.)
+  // No limit on the whole of it: a design is asked for by the owner, who is waiting for it and sees it being
+  // made, and a big one on a slower model went past every limit set here (3 minutes, then 6). What ends it is
+  // silence: the call prints as it works, and one that prints nothing for PAI_AGENT_IDLE_MS is stopped.
   const r = await runClaudeOnce({
     tag: "design",
     prompt,
     model: settings.str("PAI_AGENT_MODEL"),
     tools: refNote || current ? ["Read"] : [],
     cwd: dir,
-    timeoutMs: 360000,
+    timeoutMs: 0,
+    idleMs: settings.num("PAI_AGENT_IDLE_MS"),
   });
   try {
     rmSync(dir, { recursive: true, force: true });
