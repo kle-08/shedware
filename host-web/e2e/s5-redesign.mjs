@@ -466,6 +466,36 @@ try {
   );
   clearInterval(watchConfirm);
   await ctx2.close();
+  // ---- the card of a skin build (issue #101) ----
+  // A skin is not an app: its build was on no list, so the chat's build card took it for finished and said
+  // "Done" twenty seconds after it began.
+  {
+    const started = await (await redesign("named for the list")).json();
+    check('a skin build is named "@skin" for the build card', started.app_id === "@skin", JSON.stringify(started));
+    await page.locator("#may-thread .turn.skin-offer").first().waitFor({ timeout: 15000 });
+    const listed = await (await fetch(`http://localhost:${ORCH_PORT}/building`)).json();
+    check("once it is over it is on no list of what is building", !listed.building.includes("@skin"), JSON.stringify(listed));
+    // The card as the chat draws it for that answer, then the question it asks every twenty seconds.
+    const toasts = () => page.evaluate(() => [...document.querySelectorAll(".toasts > *")].map((n) => n.textContent).join(" | "));
+    await page.evaluate(async (r) => {
+      for (const n of document.querySelectorAll(".toasts > *")) n.remove();
+      const { handleResult } = await import("/js/chat.js");
+      await handleResult(r);
+    }, started);
+    const card = await page.evaluate(() => ({
+      there: !!document.querySelector("#may-thread .build-card"),
+      stop: !!document.querySelector("#may-thread .build-card .build-cancel"),
+    }));
+    check("the chat shows a build card for it, with no stop button", card.there && !card.stop, JSON.stringify(card));
+    await page.evaluate(async () => (await import("/js/chat.js")).reconcileBuildCard());
+    await page.waitForTimeout(400);
+    check(
+      'a skin build that is over takes its card away without a "Done"',
+      (await page.locator("#may-thread .build-card").count()) === 0 && !/Done/.test(await toasts()),
+      await toasts(),
+    );
+  }
+
   // ---- a skin built while the device was away (issue #105) ----
   // The live event is lost with the connection; the card must come when the connection is back, with no reload.
   {
