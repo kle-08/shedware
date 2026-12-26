@@ -107,9 +107,7 @@ self.addEventListener("install", (e) => {
       .open(SHELL)
       // One file at a time: a file that cannot be fetched is reported and skipped, it does not stop the
       // worker from installing (addAll is all-or-nothing).
-      .then((c) =>
-        Promise.all(PRECACHE.map((p) => c.add(p).catch((err) => console.warn("[sw] not precached:", p, String(err))))),
-      )
+      .then((c) => Promise.all(PRECACHE.map((p) => c.add(p).catch((err) => console.warn("[sw] not precached:", p, String(err))))))
       .then(() => self.skipWaiting()),
   );
 });
