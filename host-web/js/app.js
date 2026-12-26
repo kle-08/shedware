@@ -59,6 +59,7 @@ import {
   clearBuildCard,
   clearDesignProgressCard,
   clearOsJobCard,
+  syncChatButton,
   designCard,
   filterThread,
   handleResult,
@@ -1212,6 +1213,7 @@ export const boot = async () => {
     stopVoice({ discard: true, where: "box" }); // the stop control is hidden with the chat: nothing may go on listening behind it
     if (isPhone()) {
       document.getElementById("os").classList.remove("chat-open");
+      syncChatButton();
       return;
     }
     // Put away, the panel remembers the place it was in, to come back to it.
@@ -1223,8 +1225,15 @@ export const boot = async () => {
     if (S._shellId) shellCommit([{ kind: "patch", id: S._shellId, patch: { dock: "hidden", dockShown } }]).catch(() => {});
   });
   $("#may-show").addEventListener("click", () => {
+    // The button is always on screen and is the way out as well as the way in (issue #103: with the chat
+    // open it was hidden on a desktop, and on a phone it stayed and did nothing). Closing is what the chat's
+    // own close button does.
+    const os = document.getElementById("os");
+    const open = isPhone() ? os.classList.contains("chat-open") : S.shell.dock !== "hidden";
+    if (open) return $("#may-hide").click();
     if (isPhone()) {
-      document.getElementById("os").classList.add("chat-open");
+      os.classList.add("chat-open");
+      syncChatButton();
       chatToEnd();
       return;
     }

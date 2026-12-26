@@ -1155,7 +1155,13 @@ const layoutChatNow = () => {
   relayout();
 };
 
-export const chatObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => layoutChat()) : null;
+export const chatObserver =
+  typeof ResizeObserver === "function"
+    ? new ResizeObserver(() => {
+        layoutChat();
+        liftChatButton(); // the message box may have grown
+      })
+    : null;
 
 // Re-place the resize handle + re-apply the saved size whenever the dock mode changes.
 /** Put the chat at its newest message. A thread that is not on screen (panel hidden, or the Activity tab
@@ -1194,6 +1200,34 @@ export const pinChatEndAtBoot = () => {
   chatToEnd();
 };
 
+/**
+ * The round chat button: always on screen, and it says whether the chat is open (pressed = open, drawn as a
+ * cross: a press then closes the chat). It used to be hidden on a desktop while the chat was open.
+ */
+export const syncChatButton = () => {
+  const btn = $("#may-show");
+  const os = $("#os");
+  if (!btn || !os) return;
+  btn.hidden = false;
+  const open = os.classList.contains("phone") ? os.classList.contains("chat-open") : S.shell.dock !== "hidden";
+  btn.setAttribute("aria-pressed", String(open));
+  liftChatButton();
+};
+
+/**
+ * Where the stylesheet puts the button (the owner has not dragged it), it stands just above the message box
+ * while the chat is open: the box is in the same corner, and it grows with a file or the open app's chip.
+ */
+const liftChatButton = () => {
+  const btn = $("#may-show");
+  const box = $(".may-composer") || $("#say-row");
+  if (!btn) return;
+  const r = box ? box.getBoundingClientRect() : null;
+  if (btn.getAttribute("aria-pressed") === "true" && r && r.height > 0)
+    btn.style.setProperty("--chat-btn-lift", Math.max(16, Math.round(window.innerHeight - r.top + 12)) + "px");
+  else btn.style.removeProperty("--chat-btn-lift");
+};
+
 export const afterDockChange = () => {
   // CORE-ENFORCE the dock chrome: "Ẩn/Hide" is a CORE behavior, so set the dock class on #os + the re-show
   // button ourselves (not only via the skin's applyChrome). A buggy/custom skin whose applyChrome mishandles
@@ -1204,8 +1238,7 @@ export const afterDockChange = () => {
     os.classList.remove("dock-right", "dock-left", "dock-bottom", "dock-float", "dock-hidden");
     os.classList.add("dock-" + (S.shell.dock === "hidden" ? "hidden" : dockOf(S.shell.dock)));
   }
-  const showBtn = $("#may-show");
-  if (showBtn) showBtn.hidden = S.shell.dock !== "hidden";
+  syncChatButton();
   S._placeMayHandle?.();
   applyMaySize();
   layoutChat();

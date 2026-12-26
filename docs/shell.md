@@ -377,6 +377,13 @@ ways to hear, chosen when the shell starts:
 
 A browser that can do neither shows no button.
 
+**The chat button is always on screen and both opens and closes the chat**, on a desktop and on a phone
+(`syncChatButton` in `js/chat.js`). With the chat open it is pressed (`aria-pressed="true"`): drawn as a
+cross, above the chat panel wherever the panel is, and, where the owner has not dragged it, lifted just above
+the message box (`--chat-btn-lift`, measured from the box). A press then does what the chat's own close
+button does. Holding it to speak and dragging it are unchanged: with the chat open a hold starts the message
+box's own microphone.
+
 **The chat button** (`js/chat-button.js`) is the round button that opens the chat when the chat is not on
 screen: the dock is hidden, or the device is a phone. One pointer handler tells three gestures apart, so they
 cannot fight over a press. A press and release in place opens the chat. A move of more than 8 pixels drags

@@ -52,7 +52,7 @@ export const initSkin = (core) => {
     os.classList.toggle("light", shell.theme === "light");
     os.classList.remove("dock-right", "dock-left", "dock-bottom", "dock-float", "dock-hidden");
     os.classList.add("dock-" + (["left", "bottom", "float", "hidden"].includes(shell.dock) ? shell.dock : "right"));
-    $("#may-show").hidden = shell.dock !== "hidden";
+    $("#may-show").hidden = false; // always on screen: it opens and closes the chat (js/chat.js syncChatButton)
     const clk = $("#clock"); // top-bar clock — hideable (redundant once a clock widget exists)
     if (clk) clk.style.display = shell.topClock === false ? "none" : "";
     const root = document.documentElement.style;

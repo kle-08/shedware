@@ -641,6 +641,67 @@ try {
   await pp.waitForTimeout(300);
   check("phone: a press opens the chat", (await st(pp)).chat);
   await phone.ctx.close();
+  // ── the button opens AND closes the chat, on a desktop and on a phone alike (issue #103) ──
+  // It used to be hidden on a desktop while the chat was open; on a phone it stayed on screen and a second
+  // press did nothing.
+  for (const [label, w, h, touch] of [
+    ["desktop", 1280, 800, false],
+    ["phone", 390, 780, true],
+  ]) {
+    const t = await open(w, h, true, touch);
+    const tp = t.page;
+    const look = () =>
+      tp.evaluate(() => {
+        const btn = document.querySelector("#may-show");
+        const r = btn.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        const row = document.querySelector("#say-row")?.getBoundingClientRect();
+        const os = document.querySelector("#os").classList;
+        return {
+          chat: os.contains("phone") ? os.contains("chat-open") : !os.contains("dock-hidden"),
+          shown: !btn.hidden && r.width > 0 && getComputedStyle(btn).display !== "none",
+          onTop: !!hit && (hit === btn || btn.contains(hit)),
+          pressed: btn.getAttribute("aria-pressed"),
+          cross: getComputedStyle(btn, "::after").content,
+          overBox: !!row && row.width > 0 && r.left < row.right && r.right > row.left && r.top < row.bottom && r.bottom > row.top,
+        };
+      });
+    if ((await look()).chat) {
+      await tp.locator("#may-hide").click();
+      await tp.waitForTimeout(500);
+    }
+    let v = await look();
+    check(
+      `${label}: with the chat closed the button is on screen and not pressed`,
+      !v.chat && v.shown && v.onTop && v.pressed === "false",
+      JSON.stringify(v),
+    );
+    await tp.locator("#may-show").click();
+    await tp.waitForTimeout(600);
+    v = await look();
+    check(`${label}: a press opens the chat`, v.chat, JSON.stringify(v));
+    check(
+      `${label}: with the chat open the button is still on screen, on top, drawn as a cross`,
+      v.shown && v.onTop && v.pressed === "true" && /✕/.test(v.cross),
+      JSON.stringify(v),
+    );
+    check(`${label}: …and clear of the message box and its send button`, !v.overBox, JSON.stringify(v));
+    await tp.locator("#may-show").click();
+    await tp.waitForTimeout(600);
+    v = await look();
+    check(
+      `${label}: a second press closes the chat, and the button stays`,
+      !v.chat && v.shown && v.onTop && v.pressed === "false",
+      JSON.stringify(v),
+    );
+    await tp.locator("#may-show").click();
+    await tp.waitForTimeout(500);
+    await tp.locator("#may-hide").click();
+    await tp.waitForTimeout(500);
+    v = await look();
+    check(`${label}: closed by the chat's own button, the round one says closed too`, !v.chat && v.pressed === "false", JSON.stringify(v));
+    await t.ctx.close();
+  }
 
   check("no page errors", errors.length === 0, errors.join(" | "));
 } catch (e) {
