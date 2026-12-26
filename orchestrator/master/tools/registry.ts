@@ -114,6 +114,7 @@ type PlanContext = {
   designs?: { id: string }[];
   notifications?: { id: string }[];
   tasks?: { id: string }[];
+  layout?: { name: string }[];
 };
 
 /** The lookups validators need, built once per plan. */
@@ -127,6 +128,7 @@ export const validateContext = ({
   designs = [],
   notifications = [],
   tasks = [],
+  layout = [],
 }: PlanContext): ValidateContext => ({
   openApp,
   attachedId,
@@ -137,6 +139,7 @@ export const validateContext = ({
   draftIds: new Set([...designs.map((d) => d.id), ...(designOpen ? [designOpen] : [])]),
   knownSvc: new Set(services.map((x) => x.id)),
   trashed: new Set(trash.map((t) => t.id)),
+  workspaces: new Set(layout.map((w) => w.name).filter((n) => typeof n === "string")),
 });
 
 /** Keep only actions of known tools that pass their tool's check, normalised, in the order given. */

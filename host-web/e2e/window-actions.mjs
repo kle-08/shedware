@@ -70,18 +70,32 @@ try {
   await page.locator("#rail .wsitem").first().waitFor({ timeout: 15000 });
   await page.waitForTimeout(1500);
   const A = FIXTURE_APP.id,
-    B = "gate-list"; // a home tile app of the fixtures, opened here as a window
-  for (const id of [A, B]) {
-    await page.evaluate(async (appId) => {
+    B = "gate-list", // home tile apps of the fixtures, opened here as windows
+    C = "gate-stat";
+  const openOne = (id) =>
+    page.evaluate(async (appId) => {
       const { openApp } = await import("/js/share-dnd.js");
       await openApp(await (await fetch(`/apps/${appId}/manifest.json`)).json());
     }, id);
-    await page
-      .locator(`.pane.app-pane`)
-      .nth(id === A ? 0 : 1)
-      .waitFor({ timeout: 10000 });
-  }
+  for (const id of [A, B, C]) await openOne(id);
+  await page.locator(".pane.app-pane").nth(2).waitFor({ timeout: 10000 });
   await page.waitForTimeout(800);
+  // A design preview is a pane too (its id begins "__design__"): it is not the assistant's to manage.
+  await page.evaluate(async () => {
+    const { appWins } = await import("/js/windows.js");
+    const { S } = await import("/js/state.js");
+    const panel = document.createElement("section");
+    panel.className = "pane app-pane design-stand-in";
+    document.querySelector("#windows").append(panel);
+    const ws = S.workspaces.find((w) => w.name === S.shell.active)?.id;
+    appWins.set("__design__dsg_test", {
+      id: "__design__dsg_test",
+      manifest: { id: "__design__dsg_test", name: {} },
+      panel,
+      ws,
+      recent: [],
+    });
+  });
   // As the assistant's answer arrives: through the same handler.
   const act = (op, app_id, workspace) =>
     page.evaluate(
@@ -105,14 +119,20 @@ try {
         wins: Object.fromEntries([...appWins.entries()].map(([id, w]) => [id, one(w)])),
         front: S.focusedId,
         tile: !!S.tileMode,
+        active: S.shell.active,
         told: openWindows(),
+        lines: [...document.querySelectorAll("#may-thread .turn")].map((n) => n.textContent).slice(-1)[0] || "",
       };
     });
+  const DESIGN = "__design__dsg_test";
   let s = await state();
-  ok(s.wins[A]?.open && s.wins[B]?.open, "two app windows are open", JSON.stringify(s.wins));
+  ok(s.wins[A]?.open && s.wins[B]?.open && s.wins[C]?.open, "three app windows are open", JSON.stringify(s.wins));
   ok(
-    s.told.length === 2 && s.told.every((w) => w.workspace) && s.told.filter((w) => w.front).length === 1,
-    "the shell tells the assistant its open windows, which is in front, and their workspace",
+    s.told.length === 3 &&
+      s.told.every((w) => w.workspace) &&
+      s.told.filter((w) => w.front).length === 1 &&
+      !s.told.some((w) => w.id === DESIGN),
+    "the shell tells the assistant its app windows (not the design preview), which is in front, and their workspace",
     JSON.stringify(s.told),
   );
 
@@ -143,6 +163,9 @@ try {
   await act("unmaximize", B);
   await page.waitForTimeout(400);
   ok(!(await state()).wins[B].maximized, "unmaximize gives it back its size");
+  await act("unmaximize", B);
+  await page.waitForTimeout(300);
+  ok(!(await state()).wins[B].maximized, "…and asked again it stays so");
 
   await act("focus", B);
   await page.waitForTimeout(300);
@@ -151,10 +174,18 @@ try {
   await act("tile");
   await page.waitForTimeout(300);
   ok((await state()).tile, "tile lays the windows side by side");
+  await act("tile");
+  await page.waitForTimeout(300);
+  ok((await state()).tile, "…and asked again they stay so");
   await act("untile");
   await page.waitForTimeout(300);
   ok(!(await state()).tile, "untile frees them again");
+  await act("untile");
+  await page.waitForTimeout(300);
+  ok(!(await state()).tile, "…and asked again they stay free");
 
+  // A window in another workspace.
+  const home = s.active;
   await act("move", A, "desk");
   await page.waitForTimeout(500);
   s = await state();
@@ -164,25 +195,139 @@ try {
     JSON.stringify(s.told),
   );
   await act("move", A, "Nowhere");
-  await page.waitForTimeout(300);
-  ok((await state()).told.find((w) => w.id === A)?.workspace === "Desk", "a workspace that does not exist moves nothing");
-
-  // "others" and "all" are the windows of the workspace on screen: A, in Desk, is left alone.
-  await act("close", "others");
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(400);
   s = await state();
   ok(
-    s.wins[B]?.open && s.wins[A]?.open,
-    "close others keeps the window in front, and a window in another workspace",
+    s.told.find((w) => w.id === A)?.workspace === "Desk" && /no window to do that/.test(s.lines),
+    "a workspace that does not exist moves nothing, and the chat says so",
+    s.lines,
+  );
+  await act("minimize", A);
+  await page.waitForTimeout(300);
+  await act("restore", A);
+  await page.waitForTimeout(700);
+  s = await state();
+  ok(
+    s.active === "Desk" && s.wins[A].shown && s.front === A,
+    "restoring a window in another workspace brings that workspace on screen, with the window in front",
+    JSON.stringify({ active: s.active, a: s.wins[A], front: s.front }),
+  );
+  await page.evaluate(async (n) => (await import("/js/app.js")).switchWs(n), home);
+  await page.waitForTimeout(600);
+  await act("focus", B);
+  await page.waitForTimeout(300);
+
+  // "others" and "all" are the app windows of the workspace on screen: A (in Desk) and the design preview stay.
+  s = await state();
+  ok(s.active === home && s.front === B, "back home, with B in front", JSON.stringify({ active: s.active, front: s.front }));
+  await act("close", "others");
+  await page.waitForTimeout(700);
+  s = await state();
+  ok(
+    s.wins[B]?.open && !s.wins[C] && s.wins[A]?.open && s.wins[DESIGN]?.open,
+    "close others closes the other app windows here, and keeps the one in front, one in another workspace and the design preview",
+    JSON.stringify(s.wins),
+  );
+  await act("minimize", "all");
+  await page.waitForTimeout(500);
+  s = await state();
+  ok(
+    s.wins[B].minimized && !s.wins[DESIGN].minimized && s.wins[DESIGN].shown,
+    "minimize all leaves the design preview where it is",
     JSON.stringify(s.wins),
   );
   await act("close", "all");
   await page.waitForTimeout(800);
   s = await state();
-  ok(!s.wins[B] && s.wins[A]?.open, "close all closes the windows of the workspace on screen", JSON.stringify(s.wins));
+  ok(
+    !s.wins[B] && s.wins[A]?.open && s.wins[DESIGN]?.open,
+    "close all closes the app windows of the workspace on screen, never the design preview",
+    JSON.stringify(s.wins),
+  );
   await act("close", A);
   await page.waitForTimeout(800);
   ok(!(await state()).wins[A], "close by app id closes a window wherever it is");
+  await act("close", C);
+  await page.waitForTimeout(300);
+  ok(/no window to do that/.test((await state()).lines), "a window that is not open here: nothing is done, and the chat says so");
+
+  // The whole way round: the message the shell sends carries its windows, and the answer is acted on.
+  await openOne(B);
+  await page.locator(".pane.app-pane:not(.design-stand-in)").first().waitFor({ timeout: 10000 });
+  await page.waitForTimeout(600);
+  let sent = null;
+  await page.route("**/say", async (route) => {
+    sent = JSON.parse(route.request().postData() || "{}");
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": `http://localhost:${WEB_PORT}`, "access-control-allow-credentials": "true" },
+      body: JSON.stringify({
+        reply: "Cleared.",
+        actions: [],
+        results: [{ tool: "manage_windows", status: "windows", op: "minimize", app_id: "all" }],
+      }),
+    });
+  });
+  await page.evaluate(async () => (await import("/js/chat.js")).onSay("clear my screen"));
+  await page.waitForTimeout(800);
+  s = await state();
+  ok(
+    Array.isArray(sent?.windows) && sent.windows.length === 1 && sent.windows[0].id === B && !sent.windows.some((w) => w.id === DESIGN),
+    "a message carries the device's app windows",
+    JSON.stringify(sent?.windows),
+  );
+  ok(s.wins[B]?.minimized, "…and the answer is done on this screen", JSON.stringify(s.wins[B]));
+  await page.unroute("**/say");
+  // On a phone an app fills the screen: no tiling or maximising there (no button would undo it), and a window
+  // asked for is not left under the chat.
+  {
+    const pctx = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+    await pctx.addInitScript((u) => {
+      try {
+        localStorage.setItem("orchUrl", u);
+      } catch {}
+    }, ORCH_URL);
+    const pp = await pctx.newPage();
+    pp.on("pageerror", (e) => errors.push("phone: " + e.message));
+    await pp.goto(`http://localhost:${WEB_PORT}`, { waitUntil: "load" });
+    await pp.locator("#rail .wsitem").first().waitFor({ state: "attached", timeout: 15000 });
+    await pp.waitForTimeout(1500);
+    await pp.evaluate(async (appId) => {
+      const { openApp } = await import("/js/share-dnd.js");
+      await openApp(await (await fetch(`/apps/${appId}/manifest.json`)).json());
+    }, A);
+    await pp.locator(".pane.app-pane").first().waitFor({ timeout: 10000 });
+    const pact = (op, app_id) =>
+      pp.evaluate(async (r) => (await import("/js/chat.js")).handleResult(r), { tool: "manage_windows", status: "windows", op, app_id });
+    const pstate = () =>
+      pp.evaluate(async () => {
+        const { S } = await import("/js/state.js");
+        const { appWins } = await import("/js/windows.js");
+        const w = [...appWins.values()][0];
+        return {
+          tile: !!S.tileMode,
+          maximized: !!w?.panel.classList.contains("maximized"),
+          chatOpen: document.querySelector("#os").classList.contains("chat-open"),
+          line: [...document.querySelectorAll("#may-thread .turn")].map((n) => n.textContent).slice(-1)[0] || "",
+        };
+      });
+    await pact("tile");
+    await pact("maximize", A);
+    await pp.waitForTimeout(300);
+    let ps = await pstate();
+    ok(
+      !ps.tile && !ps.maximized && /no window to do that/.test(ps.line),
+      "phone: tile and maximize are not done, and the chat says so",
+      JSON.stringify(ps),
+    );
+    await pp.evaluate(() => document.querySelector("#os").classList.add("chat-open"));
+    await pact("restore", A);
+    await pp.waitForTimeout(300);
+    ps = await pstate();
+    ok(!ps.chatOpen, "phone: a window asked for is not left under the chat", JSON.stringify(ps));
+    await pctx.close();
+  }
   ok(errors.length === 0, "no page errors", errors.join(" | "));
 } catch (e) {
   ok(

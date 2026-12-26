@@ -615,7 +615,9 @@ export const handleResult = async (r) => {
     const m = S.workspaces && (await findInstalled(r.app_id));
     if (m) openApp(m);
   } else if (r.status === "windows") {
-    windowAction(r.op, r.app_id, r.workspace); // the assistant asked for the app windows on this screen
+    // The assistant asked for the app windows on this screen. Nothing to do (the app is not open here, no such
+    // workspace, an action a phone has not) is said, so a "done" in the reply is not the last word.
+    if (!windowAction(r.op, r.app_id, r.workspace)) sysLine(t("win.nothing"), "muted");
   } else if (r.status === "open_files") {
     openFiles();
   } else if (r.status === "show_file") {

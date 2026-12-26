@@ -6,7 +6,7 @@ export type AppRef = { id: string; name?: string };
 export type Turn = { role: string; text: string; appId?: string };
 export type Widget = { id?: string; title?: string; widget?: string | null; type?: string | null; size?: string | null };
 export type Workspace = { name: string; kind: string; active?: boolean; widgets: Widget[] };
-/** An app window open on the device that sent the message (host-web/js/chat.js openWindows). */
+/** An app window open on the device that sent the message (host-web/js/windows.js openWindows). */
 export type OpenWindow = { id: string; minimized?: boolean; maximized?: boolean; front?: boolean; workspace?: string };
 /** `shown`: an attached picture that travels inside this message, so the master sees it. */
 export type FileRef = { id: string; name: string; mime?: string; summary?: string; shown?: boolean };
