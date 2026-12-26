@@ -1,9 +1,10 @@
 # Building a graphics app
 
-You are writing a **graphics app**: one JavaScript module, `src/app.mjs`, that draws with three.js, in real
+You are writing a **graphics app**: a JavaScript module, `src/app.mjs`, that draws with three.js, in real
 time. It is the tier for a game or a moving scene, in 3D or in 2D (a 2D game is drawn on flat boards under a
-camera with no perspective: see "A 2D game"). Everything is in that one file, in `manifest.toml`, and in
-`pictures.json` when the app needs drawings (see "Pictures the OS draws").
+camera with no perspective: see "A 2D game"). Everything is in that file (and, for a large app, in the other
+files it imports: see "More than one file"), in `manifest.toml`, and in `pictures.json` when the app needs
+drawings (see "Pictures the OS draws").
 
 ## How it runs
 
@@ -82,7 +83,40 @@ import { orbitControls } from "shedware/orbit"; // the OS's camera controls, see
 import RAPIER from "@dimforge/rapier3d-compat"; // a physics engine, see "Physics"
 ```
 
-Write each import as its own statement at the top of the file. No `import()`, no other file, no CDN.
+Write each import as its own statement at the top of the file. No `import()`, no CDN, no package that is not
+listed here. The only other thing you can import is a file of your own (next section).
+
+## More than one file
+
+A small app is ONE file, `src/app.mjs`: a scene, a toy, a game of a few hundred lines. Do not split it.
+
+An app that is large, or that a change is making large (many hundreds of lines; a game with a world, people,
+an inventory, dialogue, screens), keeps its parts in separate files under `src/`, each about ONE thing, and
+imports them by relative path:
+```js
+import { MAP, TREES, HOUSES } from "./data/map.mjs"; // the full name, ending in .mjs
+import { makeNpcs } from "./npc.mjs";
+import { makeHud } from "./hud.mjs";
+```
+- `src/app.mjs` stays the entry and must itself export `start(canvas, env)`. Keep it short: it builds the
+  renderer and the scene, makes the parts, and runs the loop.
+- Split by what changes together, and keep the RULES apart from the DRAWING: plain data (the map, the items,
+  the people and their lines) in files that export constants; the rules of the game (time, money, relations,
+  crops) in files of functions that take the state and return what changed, with no three.js in them; what is
+  drawn (the world, the figures, the HUD, the panels) in files that are handed the scene and the state.
+- A part gets what it needs as arguments (`makeHud({ scene, camera, state, env })`) and returns what the rest
+  calls (`{ update(dt), resize(w, h), dispose() }`). Do not reach into another file's variables; one shared
+  `state` object, made in `src/app.mjs` and passed in, is how the parts see the game.
+- No function of many hundreds of lines. A `start` that holds the whole game in one closure is the thing
+  this section exists to prevent.
+- You can import only your own `.mjs` files under `src/` (subfolders are fine) and what "What you can import"
+  lists. Every file may import three.js for itself. Two files must not import each other in a circle.
+- What is installed is ONE module: the OS joins your files in the order they are imported. An error's line
+  number therefore counts lines of the joined module, not of your file: find the code by its text.
+- At most 80 files, and 400 KB once joined.
+
+When you CHANGE an existing app, a new part goes in a new file; working code is not moved around to tidy it
+(the prompt says how a change makes a new file).
 
 ## What is different from a page
 
@@ -373,6 +407,6 @@ the app cannot be a graphics app.
 
 ## Checking your work
 
-The prompt names a command that reads `src/app.mjs` and prints what is wrong with it: a syntax error, a
+The prompt names a command that reads `src/app.mjs` and the files it imports and prints what is wrong: a syntax error, a
 missing `start`, an import that is not allowed, something a worker does not have. Fix everything it prints.
 It does not run the app: the OS runs it in a browser after you finish and tells you what it saw.

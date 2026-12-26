@@ -9,6 +9,7 @@ import { t, REGISTRY } from "../build/env.ts";
 import { gainedSensitive } from "../runtime/capabilities.mjs";
 import { graphicsCaps } from "./graphics-tier.ts";
 import { GRAPHICS_SOURCE, isGraphicsPackage, kindChange } from "./graphics-build.ts";
+import { graphicsSourceFiles, graphicsSourceText } from "./graphics-source.ts";
 import { JS_ENTRY, jsSourceFiles, jsSourceText } from "./js-source.ts";
 
 // Stored caps carry the quantity flag too so later modifies preserve it; the
@@ -35,6 +36,7 @@ export const appSourceText = (dir: string): string => {
   // A JavaScript app may be several files: all of them, so that a check that searches the code misses none.
   try {
     if (existsSync(join(dir, JS_ENTRY))) return jsSourceText(dir);
+    if (existsSync(join(dir, GRAPHICS_SOURCE))) return graphicsSourceText(dir); // a graphics app may be several files too
   } catch {
     /* unreadable or a link: fall through to the single files */
   }
@@ -98,11 +100,13 @@ export const assembleBundle = (spec: any, wasm: any, worktree: any, webDir: any)
       cpSync(join(worktree, rel), join(dir, rel));
     }
   }
-  // …and a graphics app has src/app.mjs.
-  const srcGraphics = join(worktree, GRAPHICS_SOURCE);
-  if (existsSync(srcGraphics)) {
-    mkdirSync(join(dir, "src"), { recursive: true });
-    cpSync(srcGraphics, join(dir, GRAPHICS_SOURCE));
+  // …and a graphics app has src/app.mjs, and the other .mjs files under src/ when it is written in several
+  // (build/graphics-source.ts): all of them, or the next change would start from a part of the app.
+  if (existsSync(join(worktree, GRAPHICS_SOURCE))) {
+    for (const rel of graphicsSourceFiles(worktree)) {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      cpSync(join(worktree, rel), join(dir, rel));
+    }
   }
   // Line-art app icon the build agent authored → travels with the bundle so installToWeb can read it.
   const iconSvg = join(worktree, "icon.svg");

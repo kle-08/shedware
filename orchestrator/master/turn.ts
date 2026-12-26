@@ -28,7 +28,9 @@ import { ensureServiceSource, listServices, readServiceSource, serviceLogs } fro
 import { langOf, regionOf, regionText } from "../i18n/i18n.mjs";
 import { shownPictures } from "../files/shown-pictures.ts";
 import { readAppCode, readerContext } from "./code-reader.ts";
-import { dirname } from "node:path";
+import { dirname, sep } from "node:path";
+import { graphicsSourceFiles } from "../build/graphics-source.ts";
+import { jsSourceFiles } from "../build/js-source.ts";
 import { chatPlaceLine } from "./tools/appearance.ts";
 import { getBytes, loadR2 } from "../storage/r2.mjs";
 
@@ -163,10 +165,19 @@ export const createMasterTurn = ({
     // The start of the open app's source rides on every turn (kept short: it is sent each time). When the master
     // needs the rest to diagnose a report, it asks with read_source and is asked again with all of it.
     let fullSource = "";
+    // An app written in several files: their names ride along, so the master knows the text it is shown is
+    // the start of the entry file and not the app (read_source reads every file).
+    let sourceFiles: string[] = [];
     if (body.open_app) {
       try {
         const sp = latestSource(body.open_app, db.latestVersion(body.open_app));
         if (sp && existsSync(sp)) fullSource = readFileSync(sp, "utf8");
+        if (sp && /\.m?js$/.test(sp)) {
+          const versionDir = dirname(dirname(sp));
+          sourceFiles = (sp.endsWith(".mjs") ? graphicsSourceFiles(versionDir) : jsSourceFiles(versionDir)).map((f) =>
+            f.split(sep).join("/"),
+          );
+        }
       } catch (e) {
         log.warn("master/turn", "could not read the open app's source for the master", e);
       }
@@ -175,6 +186,7 @@ export const createMasterTurn = ({
         name: db.appName(body.open_app) || body.open_app,
         source: fullSource ? fullSource.slice(0, OPEN_SOURCE_SHOWN) : null,
         total: fullSource.length,
+        ...(sourceFiles.length > 1 ? { files: sourceFiles.slice(0, 80) } : {}),
         language: /\.rs$/.test(String(latestSource(body.open_app, db.latestVersion(body.open_app)) || "")) ? "rust" : "javascript",
       };
     }

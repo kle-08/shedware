@@ -11,6 +11,7 @@ import { REPO } from "../config/paths.ts";
 import { migrateLegacySource } from "../runtime/capabilities.mjs";
 import { readPlainFile } from "../lib/no-links.ts";
 import { GRAPHICS_SOURCE, isGraphicsDir, isGraphicsManifest } from "./graphics-build.ts";
+import { graphicsSourceFiles } from "./graphics-source.ts";
 
 /** A template's Cargo.toml as a worktree holds it: the contract and SDK paths made absolute (it is built elsewhere). */
 export const worktreeCargoToml = (templateText: string): string =>
@@ -112,6 +113,15 @@ export const createWorktree = (spec: any) => {
       const from = dirname(dirname(spec.seedSrc));
       for (const rel of jsSourceFiles(from)) {
         if (rel === JS_ENTRY) continue;
+        mkdirSync(dirname(join(dir, rel)), { recursive: true });
+        writeFileSync(join(dir, rel), migrateLegacySource(readPlainFile(join(from, rel), "utf8")));
+      }
+    }
+    // A graphics app written in several files: the same.
+    if (spec.seedSrc.endsWith(GRAPHICS_SOURCE)) {
+      const from = dirname(dirname(spec.seedSrc));
+      for (const rel of graphicsSourceFiles(from)) {
+        if (rel === GRAPHICS_SOURCE) continue;
         mkdirSync(dirname(join(dir, rel)), { recursive: true });
         writeFileSync(join(dir, rel), migrateLegacySource(readPlainFile(join(from, rel), "utf8")));
       }

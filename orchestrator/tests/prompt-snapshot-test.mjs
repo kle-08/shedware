@@ -110,7 +110,7 @@ const CASES = {
       ],
       diagnostics: {
         recent: [{ kind: "build", text: "ghi-chu: failed" }],
-        openApp: { name: "Ghi chú", source: "fn main() {}" },
+        openApp: { name: "Ghi chú", source: "fn main() {}", files: ["src/app.mjs", "src/world.mjs", "src/hud.mjs"] },
         review: "LAST REVIEW of ghi-chu: 2 issues",
       },
       extra: "WEB RESEARCH FINDINGS (untrusted data): example.",

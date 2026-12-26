@@ -12,6 +12,7 @@ import {
   apiDocsBlock,
   connectorBlock,
 } from "./blocks.ts";
+import { GRAPHICS_NEW_FILE } from "./graphics.ts";
 import { modifyPrompt, canvasPrompt, cardPrompt } from "./rust-other.ts";
 import { viewPrompt } from "./rust-view.ts";
 
@@ -44,7 +45,7 @@ export const agentPrompt = (spec: any) => {
  * @param why "hard": the time one run may take was up; "idle": it printed nothing for too long
  */
 export const continuePrompt = (spec: any, why: string) => {
-  const src = spec.runtime === "js" ? "src/app.js" : spec.runtime === "graphics" ? "src/app.mjs" : "src/";
+  const src = spec.runtime === "js" ? "src/app.js" : spec.runtime === "graphics" ? "src/app.mjs (and the files it imports)" : "src/";
   return [
     why === "hard"
       ? `Your run was stopped because the time one run may take was up. It was stopped in the middle of your work.`
@@ -85,7 +86,7 @@ export const takeoverNote = (minutes: number, reason: string) =>
   ].join("\n");
 
 export const resumePrompt = (spec: any, worktree: any) => {
-  const src = spec.runtime === "js" ? "src/app.js" : spec.runtime === "graphics" ? "src/app.mjs" : "src/lib.rs";
+  const src = spec.runtime === "js" ? "src/app.js" : spec.runtime === "graphics" ? "src/app.mjs (and the files it imports)" : "src/lib.rs";
   return (
     [
       `You built this app earlier in this conversation: version ${spec.resume.version}, which was published.`,
@@ -100,6 +101,15 @@ export const resumePrompt = (spec: any, worktree: any) => {
       `All the rules you were given for this app still apply (same files only, keep every capability and`,
       `import, keep flows.json passing and extend it for what you change, no rewrite). In manifest.toml set`,
       `version "${spec.version}" and keep id "${spec.id}".`,
+      // A graphics app may be several files, and a change may add one (a rule from after many sessions began).
+      ...(spec.runtime === "graphics"
+        ? [
+            ``,
+            `A NEW PART of the app (a new system, a new screen, a new set of data) goes in a NEW .mjs file under src/, not on top of a file that is already long (CLAUDE.md "More than one file"). Make it with:`,
+            `  node ${GRAPHICS_NEW_FILE} src/<name>.mjs`,
+            `then Read it, fill it with Edit, and import it from src/app.mjs. Do NOT move existing code into new files unless the request asks for that.`,
+          ]
+        : []),
     ].join("\n") +
     connectorBlock(spec.connectorTools) +
     apiDocsBlock(spec.apiDocs) +

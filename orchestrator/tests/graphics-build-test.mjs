@@ -12,7 +12,8 @@ import { iconPart } from "../prompts/build/blocks.ts";
 import { graphicsSourceProblems } from "../build/graphics-check.ts";
 import { fixToolsFor, selfTestFor } from "../build/agent-runner.ts";
 import { graphicsAuthoringPrompt } from "../prompts/build/graphics.ts";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { commitBuild } from "../build/app-repo.mjs";
 import { join } from "node:path";
 
 let pass = 0,
@@ -126,6 +127,70 @@ try {
     const s = specFromRequest({ kind: "create_app", surface: "graphics", text: name, name }, undefined);
     return buildVerify(s, (_spec, worktree) => write(worktree), { maxRounds: 1 });
   };
+
+  // --- an app written in several files (issue #113): joined into the one module, which is what runs ---
+  {
+    const manySpec = specFromRequest({ kind: "create_app", surface: "graphics", text: "several files", name: "several-files" }, undefined);
+    const many = await buildVerify(
+      manySpec,
+      (_spec, worktree) => {
+        // The starter, with a part of it kept in two other files: a constant, and a function that uses three.js.
+        const starter = readFileSync(join(worktree, "src", "app.mjs"), "utf8");
+        mkdirSync(join(worktree, "src", "parts"), { recursive: true });
+        writeFileSync(join(worktree, "src", "parts", "tint.mjs"), `export const TINT = "#3a7bd5"; // màu nền\n`);
+        writeFileSync(
+          join(worktree, "src", "marker.mjs"),
+          `import * as THREE from "three";\nimport { TINT } from "./parts/tint.mjs";\nexport const marker = () => new THREE.Color(TINT);\n`,
+        );
+        writeFileSync(
+          join(worktree, "src", "app.mjs"),
+          `import { marker } from "./marker.mjs";\n${starter}\nexport const severalFilesMarker = marker();\n`,
+        );
+      },
+      { maxRounds: 1 },
+    );
+    check(
+      "an app in several files builds: joined, checked, run in a browser, assembled",
+      many.ok === true,
+      String(many.error || "").slice(0, 400),
+    );
+    if (many.ok) {
+      const web = readdirSync(join(many.bundleDir, "web")).sort();
+      const installed = readFileSync(join(many.bundleDir, "web", "app.mjs"), "utf8");
+      check("its web folder is still the one module", web.join() === "app.mjs", web.join());
+      check(
+        "…which holds the code of every file and imports none of them",
+        installed.includes("#3a7bd5") && installed.includes("severalFilesMarker") && !/from\s*["']\.\//.test(installed),
+      );
+      check(
+        "every source file is kept beside it for the next change",
+        ["app.mjs", "marker.mjs", join("parts", "tint.mjs")].every((f) => existsSync(join(many.bundleDir, "src", f))),
+      );
+      const prev = { caps: JSON.stringify(capsOf(manySpec)), version: manySpec.version, bundle_dir: many.bundleDir, name: "several-files" };
+      const seed = latestSource(manySpec.id, prev);
+      const mod = specFromRequest({ kind: "modify_app", app_id: manySpec.id, text: "make it green" }, prev);
+      const wt = createWorktree({ ...mod, seedSrc: seed });
+      check(
+        "the worktree of a change holds every file of the app",
+        readFileSync(join(wt, "src", "marker.mjs"), "utf8").includes("TINT") &&
+          readFileSync(join(wt, "src", "parts", "tint.mjs"), "utf8").includes("#3a7bd5") &&
+          readFileSync(join(wt, "src", "app.mjs"), "utf8").includes("./marker.mjs"),
+      );
+      rmSync(wt, { recursive: true, force: true });
+      const kept = commitBuild({ id: manySpec.id, bundleDir: many.bundleDir, version: manySpec.version, message: "several files" });
+      const repo = join(many.bundleDir, "..", "repo");
+      check(
+        "the app's history keeps every file",
+        kept.ok === true && existsSync(join(repo, "src", "marker.mjs")) && existsSync(join(repo, "src", "parts", "tint.mjs")),
+        JSON.stringify(kept),
+      );
+      const modPrompt = graphicsAuthoringPrompt({ ...mod, brief: "make it green" });
+      check(
+        "a change is told how to add a file, and not to move working code",
+        /graphics-new-file\.mjs src\/<name>\.mjs/.test(modPrompt) && /Do NOT move existing code/.test(modPrompt),
+      );
+    }
+  }
   const src = (body, imports = 'import * as THREE from "three";') => `${imports}\nexport const start = (canvas, env) => {\n${body}\n};\n`;
   const scene = `const r = new THREE.WebGLRenderer({ canvas }); r.setSize(env.width, env.height, false); const s = new THREE.Scene(); s.background = new THREE.Color(0x224466);
   const c = new THREE.PerspectiveCamera(50, env.width / env.height, 0.1, 10); c.position.z = 3; s.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffaa00 }))); r.setAnimationLoop(() => r.render(s, c));`;
