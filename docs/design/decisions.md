@@ -72,7 +72,7 @@
 ### [MỞ] / ghi chú
 - **App good-app giữ wasi-free** (chỉ import pai:os) để SDK trình duyệt khỏi phải shim WASI. Tránh `format!`/`String` (các path này kéo WASI). Real app ở M3 sẽ cần chốt: hoặc template app wasi-free (no_std), hoặc SDK trình duyệt có WASI shim niêm phong. **Liên quan trực tiếp tới điểm sealed-WASI của M1 — cần chủ máy chốt ở M3.**
 - Font: dùng system-ui (Be Vietnam Pro cần fetch mạng, vướng offline + CSP). Hiển thị tiếng Việt vẫn đúng.
-- Icon PWA sinh bằng script thuần Node (`make-icons.mjs`, không thư viện ảnh).
+- Icon PWA: lúc đầu sinh bằng script thuần Node (`make-icons.mjs`); nay là logo chữ "S" của Shedware, lưu thẳng trong repo (`host-web/icons/`, `host-web/favicon.ico`), script đã bỏ.
 - Thêm app `good-app-nostore` (bản clone manifest bỏ storage) để minh hoạ chặn capability.
 
 ### Nghiệm thu (tự động, headless Chrome qua Playwright, 9/9 — `make web-test`)
