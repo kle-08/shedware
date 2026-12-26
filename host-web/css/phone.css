@@ -25,6 +25,8 @@
 #os.phone #stagewrap:has(> #windows > .pane.app-pane:not(.minimized):not(.other-ws)) { z-index: 8000 !important; }
 #os.phone .may-show { z-index: 8100 !important; }
 #os.phone .voice-bubble { z-index: 8150 !important; }
+/* With the chat open the button stays on top of it (css/chat-cards.css draws it as a cross). */
+#os.phone.chat-open .may-show { z-index: 8300 !important; }
 #os.phone #may { display: none !important; }                         /* chat hidden by default → Home shows */
 #os.phone.chat-open #may {                                           /* chat opened via the FAB → full-screen overlay */
   display: flex !important; position: fixed !important; inset: 0 !important; left: 0 !important; top: 0 !important;
