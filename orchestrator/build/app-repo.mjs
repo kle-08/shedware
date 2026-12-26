@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, existsSync, readFileSync, cpSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { jsSourceFiles } from "./js-source.ts";
+import { graphicsSourceFiles } from "./graphics-source.ts";
 import { fileURLToPath } from "node:url";
 
 // (the repository root is defined once, in config/paths.ts)
@@ -76,7 +77,8 @@ export const commitBuild = ({ id, bundleDir, version, message }) => {
     copy("src/lib.rs"); // a Rust app's source
     // A JS app's source (it used to be left out of the history — AUDIT.md B22): one file or several.
     for (const rel of existsSync(join(bundleDir, "src", "app.js")) ? jsSourceFiles(bundleDir) : []) copy(rel);
-    copy("src/app.mjs"); // a graphics app's module
+    // A graphics app's module: one file or several.
+    for (const rel of existsSync(join(bundleDir, "src", "app.mjs")) ? graphicsSourceFiles(bundleDir) : []) copy(rel);
     copy("manifest.toml");
     copy("DEV_LOG.md");
     copy(join("web", "flows.json")); // the authored interaction flows travel with the source history

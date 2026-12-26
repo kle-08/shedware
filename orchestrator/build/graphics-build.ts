@@ -11,10 +11,11 @@ import { readPlainFile } from "../lib/no-links.ts";
 import { parseManifestCaps } from "../runtime/capabilities.mjs";
 import { run } from "./env.ts";
 import { graphicsSourceProblems } from "./graphics-check.ts";
+import { GRAPHICS_SOURCE, joinGraphicsSource } from "./graphics-source.ts";
 import { GRAPHICS_ENTRY, GRAPHICS_TIER, refusedGraphicsCaps } from "./graphics-tier.ts";
 
 /** Where a graphics app's source is, in a worktree and in a stored version. */
-export const GRAPHICS_SOURCE = join("src", GRAPHICS_ENTRY);
+export { GRAPHICS_SOURCE };
 const RENDER_TOOL = join(REPO, "host-web", "e2e", "graphics-render.mjs");
 
 /** Does this manifest text say the app is a graphics app? */
@@ -78,16 +79,20 @@ export const kindChange = (spec: { runtime?: string; tier?: string; canvas?: boo
 export const isGraphicsPackage = (artifact: unknown): boolean => String(artifact).endsWith(".mjs");
 
 /** "Compile": check the module and set it aside as the build's artifact. Nothing of the app runs here. */
-export const buildGraphicsWorktree = (dir: string): { ok: boolean; wasm: string; log: string } => {
+export const buildGraphicsWorktree = async (dir: string): Promise<{ ok: boolean; wasm: string; log: string }> => {
   const out = join(dir, ".graphics-package");
   const entry = join(out, GRAPHICS_ENTRY);
-  let src: string;
-  try {
-    src = readPlainFile(join(dir, GRAPHICS_SOURCE), "utf8"); // a link is refused, like any source the OS reads
-  } catch {
-    return { ok: false, wasm: entry, log: `${GRAPHICS_SOURCE} is missing or is a link` };
-  }
-  const problems = graphicsSourceProblems(src);
+  // One file, or several joined into one module (build/graphics-source.ts). A link is refused, like any source
+  // the OS reads. What is checked below is the joined text, so no file of the app stays out of a check.
+  const joined = await joinGraphicsSource(dir);
+  if (!joined.ok)
+    return {
+      ok: false,
+      wasm: entry,
+      log: /missing|plain file/.test(joined.log) ? `${GRAPHICS_SOURCE} is missing or is a link` : joined.log,
+    };
+  const src = joined.source;
+  const problems = graphicsSourceProblems(src, joined.files.length);
   if (problems.length) return { ok: false, wasm: entry, log: problems.map((p) => "- " + p).join("\n") };
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });

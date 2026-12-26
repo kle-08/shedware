@@ -154,13 +154,26 @@ The build agent works as for a JavaScript app: in the cage, with `Read`, `Write`
 tier are in the template's `CLAUDE.md`. It checks its own work with `node orchestrator/graphics-try.mjs`,
 which reads the module and runs nothing.
 
+**One file or several.** A small app is `src/app.mjs` alone. A large one keeps its parts in other `.mjs`
+files under `src/` and imports them by relative path (data, the rules of the game, what is drawn: the
+template's `CLAUDE.md`, "More than one file"). What is installed is still one module: the build joins the
+files (`build/graphics-source.ts`, the join a view app has in `build/js-source.ts`), everything below is
+done on the joined text, and the shell loads one `app.mjs` as before, so no file of an app can stay out of
+a check. An app whose entry imports none of its own files is checked and installed byte for byte, as every
+app built before this was. An app may import only its own files and what the table of imports allows; at
+most 80 files, 400 KB once joined. Every file is stored with the version, seeded into the worktree of a
+change and kept in the app's history. A change is made with `Read` and `Edit` only (it cannot write a whole
+file, so that it cannot replace working code with a rewrite); it adds a file with
+`node orchestrator/graphics-new-file.mjs src/<name>.mjs`, which makes a new file of one line and never
+touches one that exists. An error at run time names a line of the joined module, not of a source file.
+
 A graphics app is not compiled. The four steps of `build/toolchain.ts` do this for it (`build/graphics-build.ts`):
 
 | Step | For a component | For a graphics app |
 |---|---|---|
 | build | compile to a component | `graphicsSourceProblems` (`build/graphics-check.ts`): the module parses, exports `start`, imports only `three` and the listed add-ons, has no `import()`, is under 400 KB, and does not lean on what a worker lacks (a page, a loader, audio, the network). The parser's list of imports must equal the list the shell's pattern finds |
 | imports ⊆ capabilities | the component's imports | `refusedGraphicsCaps`: any capability but `storage = "own"` fails the build, and the agent is told to remove it |
-| transpile | jco | the module is copied as `web/app.mjs`, from the text that was checked |
+| transpile | jco | the module (the app's files joined, when it has several) is written as `web/app.mjs`, from the text that was checked |
 | fuzz | the test host presses random input | the app is **run once in headless Chrome** through the shell's own launcher (`host-web/e2e/graphics-render.mjs`): it must start, raise no error, and show more than one flat colour. What it logged and threw goes back to the agent |
 
 The kind of an app is fixed when it is created. The build agent may edit `manifest.toml`, so every round

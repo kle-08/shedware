@@ -6,9 +6,9 @@ Build a complete graphics app in THIS directory: a game or a moving scene, 2D or
 request (do not reinterpret it or substitute your own idea):
 "a 3D maze game with a timer".
 
-Edit ONLY src/app.mjs, manifest.toml and pictures.json. (A working starter is in src/app.mjs: replace it.)
+Edit ONLY src/app.mjs (and the .mjs files under src/ it imports: CLAUDE.md "More than one file"), manifest.toml and pictures.json. (A working starter is in src/app.mjs: replace it.)
 
-WHAT IT IS: one ES module, src/app.mjs, exporting start(canvas, env). It runs in a WORKER and draws on the
+WHAT IT IS: an ES module, src/app.mjs, exporting start(canvas, env). It runs in a WORKER and draws on the
 canvas with three.js. There is no page: no HTML, no CSS, no network, no files. Text, score and controls are
 drawn in the scene. What should be a DRAWING (a character, a tile, a building, a portrait) is listed in
 pictures.json and drawn by the OS after the build: read it with env.picture(name), which is null until
@@ -48,7 +48,7 @@ all apps share one look (think Feather/Lucide):
   No background square/circle behind it: the OS draws the tile.
 CHECK IT BEFORE YOU FINISH (required). From this directory:
   node <REPO>/orchestrator/graphics-try.mjs
-reads src/app.mjs and prints what is wrong with it: a syntax error, a missing start, an import that is not
+reads src/app.mjs (and the files it imports) and prints what is wrong: a syntax error, a missing start, an import that is not
 allowed, something a worker does not have. Fix everything it prints and run it again until it prints OK.
 It does NOT run the app. After you finish, the OS runs the app in a browser and, if it does not start or the
 screen stays blank, sends you what it saw. It is a tool only: do not copy or modify it, and do not create

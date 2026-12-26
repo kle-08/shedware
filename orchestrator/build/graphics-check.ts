@@ -35,12 +35,14 @@ const NOT_IN_A_WORKER: [RegExp, string][] = [
 
 /**
  * The problems of a graphics app's module, in words the build agent can act on. Empty when there are none.
- * @param src the text of src/app.mjs
+ * @param src the text of src/app.mjs, or of the app's files joined into one module (build/graphics-source.ts)
+ * @param files how many files that text was made from: more than one, and a problem may be in any of them
  */
-export const graphicsSourceProblems = (src: string): string[] => {
+export const graphicsSourceProblems = (src: string, files = 1): string[] => {
   const problems: string[] = [];
+  const NAME = files > 1 ? "the app's code (src/app.mjs and the files it imports, joined)" : "src/app.mjs";
   if (typeof src !== "string" || !src.trim()) return ["src/app.mjs is empty"];
-  if (Buffer.byteLength(src) > GRAPHICS_SOURCE_MAX) problems.push(`src/app.mjs is larger than ${GRAPHICS_SOURCE_MAX / 1024} KB`);
+  if (Buffer.byteLength(src) > GRAPHICS_SOURCE_MAX) problems.push(`${NAME} is larger than ${GRAPHICS_SOURCE_MAX / 1024} KB`);
 
   // Parse it, and let the parser say what it imports and exports (every import left external).
   let imports: { path: string; kind: string }[] = [];
@@ -63,12 +65,12 @@ export const graphicsSourceProblems = (src: string): string[] => {
   } catch (e: any) {
     const first = e?.errors?.[0];
     const where = first?.location ? ` (line ${first.location.line})` : "";
-    return [...problems, `src/app.mjs does not parse${where}: ${String(first?.text || e?.message || e).slice(0, 200)}`];
+    return [...problems, `${NAME} does not parse${where}: ${String(first?.text || e?.message || e).slice(0, 200)}`];
   }
 
   if (!exported.includes("start")) problems.push("src/app.mjs must export a function start(canvas, env)");
   if (imports.some((i) => i.kind === "dynamic-import"))
-    problems.push("import() is not available: use import statements at the top of the file");
+    problems.push("import() is not available: use import statements at the top of a file");
   const stated = imports.filter((i) => i.kind === "import-statement").map((i) => i.path);
   for (const spec of new Set(stated)) {
     try {
