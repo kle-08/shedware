@@ -348,7 +348,9 @@ export const openWorkspace = async ({
       const command = String(a?.command || "").trim();
       if (!command) return fail("Error: no command.");
       const ms = Math.min(RUN_MAX_MS, Math.max(1000, (Number(a?.timeout) || 120) * 1000));
-      const w: any = cage("sh", ["-c", command], { dir, net: false } as any);
+      // At a low priority, as the browser: a script that OCRs a book must not make the owner's machine stall.
+      const nice = existsSync("/usr/bin/nice") ? ["/usr/bin/nice", ["-n", "10", "sh", "-c", command]] : ["sh", ["-c", command]];
+      const w: any = cage(nice[0] as string, nice[1] as string[], { dir, net: false } as any);
       if (!w.sandboxed) return fail(`Error: the sandbox is not available here, so nothing was run (${w.reason || "no bwrap"}).`);
       return new Promise<ToolResult>((done) => {
         const p = spawn(w.cmd, w.args, { cwd: dir, env: agentEnv({ HOME: dir }), stdio: ["ignore", "pipe", "pipe"] });

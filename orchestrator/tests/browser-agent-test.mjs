@@ -12,6 +12,7 @@ import { onceArgs } from "../llm/claude-once.ts";
 import { createBrowserAgent, FILE_TOOLS, HANDOVER_MAX_MS } from "../browser/agent.ts";
 import { listTasks, mimeOf, openWorkspace, pruneTasks, readTask, safeName, workRoot, writeTask } from "../browser/workspace.ts";
 import { browsePrompt } from "../prompts/master/browse.ts";
+import { blobType } from "../http/routes.ts";
 
 let pass = 0,
   total = 0;
@@ -506,6 +507,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await ws.close();
   ok(dirs.at(-1) === null && !existsSync(sock), "when the run ends, downloads are refused again and the socket goes");
 }
+
+// ── a saved text file is served as UTF-8 (a book read in a browser showed "Ä\u0091áº¡i" for "Đại") ──
+ok(
+  blobType("text/plain") === "text/plain; charset=utf-8" &&
+    blobType("text/markdown") === "text/markdown; charset=utf-8" &&
+    blobType("application/json") === "application/json; charset=utf-8",
+  "text without a charset is served as UTF-8",
+);
+ok(
+  blobType("text/plain; charset=windows-1258") === "text/plain; charset=windows-1258" &&
+    blobType("application/pdf") === "application/pdf" &&
+    blobType("") === "application/octet-stream",
+  "a given charset and binary types are left as they are",
+);
 
 // ── the prompt ──
 {

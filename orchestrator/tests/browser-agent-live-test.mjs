@@ -225,6 +225,8 @@ try {
     "a command of run has no network, not even this machine's",
     textOf(net),
   );
+  const niceness = await ws.call("run", { command: "nice" });
+  ok(/^Exit code 0\.\n10$/.test(textOf(niceness).trim()), "a command runs at a low priority (nice 10)", textOf(niceness));
   const prof = await ws.call("run", { command: `test -e '${dir}' && echo SEEN || echo HIDDEN` });
   ok(textOf(prof).includes("HIDDEN"), "nor the assistant's profile", textOf(prof));
   if (Buffer.byteLength(join(ws.dir, ".pai", "browser.sock")) < 104) {

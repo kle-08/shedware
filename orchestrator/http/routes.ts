@@ -224,6 +224,17 @@ export const forwardedHeaders = (headers: Record<string, any>, hostPort: number)
   return out;
 };
 
+/**
+ * The content type a stored file is served with. Text without a charset is said to be UTF-8, which is how the OS
+ * writes text: a browser left to guess reads it as Latin-1, and Vietnamese turns into "Ä\u0091áº¡i" (seen with a
+ * book the browser agent saved, opened from the Files folder).
+ */
+export const blobType = (mime: unknown): string => {
+  const m = String(mime || "").trim() || "application/octet-stream";
+  const textual = /^text\//i.test(m) || /^application\/(json|xml|javascript)\b/i.test(m) || /\+(json|xml)\b/i.test(m);
+  return textual && !/;\s*charset=/i.test(m) ? `${m}; charset=utf-8` : m;
+};
+
 /** An error that is the caller's: it carries the HTTP status to answer with. */
 const httpError = (status: number, message: string): Error & { status: number } => Object.assign(new Error(message), { status });
 
@@ -1052,7 +1063,7 @@ export const createHttpServer = ({
         if (!cfg) return send(503, { error: tx("err.r2.short") });
         const r = await r2getBytes(cfg, ent.data.r2key);
         if (!r.ok) return send(502, { error: `r2 ${r.status}` });
-        res.writeHead(200, { "content-type": ent.data.mime || "application/octet-stream", "cache-control": "private, max-age=3600" });
+        res.writeHead(200, { "content-type": blobType(ent.data.mime), "cache-control": "private, max-age=3600" });
         res.end(r.bytes);
         return;
       }
