@@ -234,6 +234,24 @@ try {
   ok((await page.locator(".browser-pane.br-private").count()) === 1, "the bar shows a private tab is on screen");
   await page.locator(".br-tab.private .br-tab-x").click();
   ok(await until(async () => (await page.locator(".br-tab.private").count()) === 0), "the private tab closes");
+  // The minimize button puts it in the top bar's dock; its chip brings it back, streaming again.
+  const before = await page.evaluate(
+    () => performance.getEntriesByType("resource").filter((r) => r.name.includes("/browser/stream")).length,
+  );
+  await pane.locator(".pane-head .pane-ctrl .icon-btn").first().click();
+  ok(await until(() => pane.isHidden(), 3000), "the minimize button puts the browser window away");
+  const chip = page.locator("#running-dock .run-chip");
+  ok(await until(async () => (await chip.count()) === 1), "into a chip in the top bar");
+  await chip.first().click();
+  ok(await until(() => pane.isVisible(), 3000), "the chip brings it back");
+  ok(
+    await until(
+      async () =>
+        (await page.evaluate(() => performance.getEntriesByType("resource").filter((r) => r.name.includes("/browser/stream")).length)) >
+        before,
+    ),
+    "streaming again",
+  );
   // Hidden in another workspace, the window stops its stream; the globe button brings it here and it streams again.
   const streams = () =>
     page.evaluate(() => performance.getEntriesByType("resource").filter((r) => r.name.includes("/browser/stream")).length);

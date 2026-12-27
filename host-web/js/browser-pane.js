@@ -12,7 +12,7 @@ import { api, ORCH_URL } from "./api.js";
 import { activeWs } from "./app.js";
 import { el, $, toast } from "./dom.js";
 import { relayout, setupAppWindow } from "./design-pane.js";
-import { appWins, closeWin, focusWin, inWs, restoreWin, syncWsWindows, winsHere, wsDragHooks } from "./windows.js";
+import { appWins, closeWin, focusWin, inWs, minimizeWin, restoreWin, syncWsWindows, winsHere, wsDragHooks } from "./windows.js";
 
 export const BROWSER_ID = "__browser__";
 
@@ -81,6 +81,11 @@ export const openBrowser = (which) => {
   const mineBtn = profBtn("owner", t("br.profile.mine"));
   const masterBtn = profBtn("master", t("br.profile.master"));
   head.append(profiles);
+  // Put away to the top bar's dock, like an app's window: hidden, its stream stops (the page area is not seen).
+  const minBtn = el("button", "icon-btn");
+  minBtn.append(glyph("minus"));
+  minBtn.title = t("win.min");
+  minBtn.setAttribute("aria-label", t("win.min"));
   const maxBtn = el("button", "icon-btn max-btn");
   maxBtn.append(glyph("maximize"), glyph("restore"));
   maxBtn.title = t("win.maxonly");
@@ -88,7 +93,7 @@ export const openBrowser = (which) => {
   closeBtn.append(glyph("close"));
   closeBtn.title = t("common.close");
   const ctrl = el("span", "pane-ctrl");
-  ctrl.append(maxBtn, closeBtn);
+  ctrl.append(minBtn, maxBtn, closeBtn);
   head.append(ctrl);
 
   const body = el("div", "pane-body browser-body");
@@ -198,6 +203,7 @@ export const openBrowser = (which) => {
   win.state = w.getState;
   win.toggleMax = w.toggleMax;
   maxBtn.onclick = w.toggleMax;
+  minBtn.onclick = () => minimizeWin(win);
   closeBtn.onclick = () => closeWin(win, true);
   panel.addEventListener("pointerdown", () => focusWin(win), true);
   focusWin(win);
