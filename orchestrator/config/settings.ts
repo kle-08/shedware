@@ -111,6 +111,13 @@ export const SETTINGS: Record<string, Setting> = {
   // ── dictation ──
   PAI_SPEECH_MODEL: { default: "whisper-large-v3-turbo", doc: "Speech model dictation asks at Groq (integrations/speech.ts)." },
 
+  // ── browser ──
+  PAI_BROWSER_PATH: {
+    default: "",
+    doc: "The Chromium-based browser the built-in browser window runs (docs/browser.md). Unset: the first of Brave, Chrome and Chromium found on this machine.",
+  },
+  PAI_BROWSER_IDLE_MS: { default: 10 * MIN, doc: "The built-in browser closes this long after its last window closed." },
+
   // ── schedule ──
   PAI_NIGHTLY_HOUR: { default: 3, doc: "Local hour of the nightly improvement pass. 0 = midnight.", zero: true },
   PAI_NIGHTLY_MAX: { default: 2, doc: "Apps the nightly pass may improve. 0 = none.", zero: true },

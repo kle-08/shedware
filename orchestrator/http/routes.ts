@@ -24,6 +24,7 @@ import type { createScheduleSweep } from "../runtime/schedule-sweep.ts";
 import type { createServices } from "../services/services.ts";
 import type { createShellLayout } from "../shell/layout.ts";
 import type { createSkins } from "../skins/skins.ts";
+import type { createBrowser } from "../browser/browser.ts";
 import type { CoreDeps } from "../types/os.ts";
 import {
   authRequired,
@@ -161,6 +162,7 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   handlePurge: ReturnType<typeof createAppAdmin>["handlePurge"];
   handleSay: ReturnType<typeof createMasterTurn>["handleSay"];
   handleApproval: ReturnType<typeof createApprovals>["handleApproval"];
+  browser: ReturnType<typeof createBrowser>;
 };
 
 const MB = 1024 * 1024;
@@ -333,6 +335,7 @@ export const createHttpServer = ({
   handlePurge,
   handleSay,
   handleApproval,
+  browser,
   tx,
 }: Deps) => {
   issueLocalToken(); // a new one at every start: what a script on this machine shows to POST /import
@@ -801,6 +804,11 @@ export const createHttpServer = ({
       }
       return send(200, r);
     },
+    // The built-in browser window (browser/browser.ts, docs/browser.md): its frames as server-sent events, the
+    // owner's input, and its buttons. Behind the session like every route; nothing else reaches the browser.
+    "GET /browser/stream": async ({ req, res }) => browser.handleStream(req, res),
+    "POST /browser/input": async ({ body, send }) => send(200, browser.handleInput(await body())),
+    "POST /browser/do": async ({ body, send }) => send(200, await browser.handleDo(await body())),
     "GET /events": async ({ req, res }) => {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       res.write(": connected\n\n");

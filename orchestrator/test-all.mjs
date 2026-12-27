@@ -58,6 +58,7 @@ const FAST = [
   "i18n-test",
   "import-file-test",
   "claude-once-test",
+  "browser-test",
   "config-paths-test",
   "config-settings-test",
   "access-test",
@@ -134,6 +135,7 @@ const LOCAL = [
   "server-smoke-test",
   "service-page-origin-test",
   "staging-test",
+  "browser-live-test",
 ];
 /** Run by hand. (Empty: `service-tier-test` was listed here as needing podman; it needs none and is in the fast set.) */
 const HAND_RUN = [];

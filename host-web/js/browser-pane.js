@@ -1,0 +1,670 @@
+// The built-in browser window (issue #137, docs/browser.md). The page runs in a browser on the server; this
+// window shows its frames and sends the owner's mouse, wheel, keys and touches back. One window in the OS, like
+// an app's. Part of the shell (CORE chrome): no app and no model drives it.
+import { t } from "./i18n.js";
+import { glyph } from "./icons.js";
+import { S } from "./state.js";
+import { api, ORCH_URL } from "./api.js";
+import { activeWs } from "./app.js";
+import { el, $, toast } from "./dom.js";
+import { relayout, setupAppWindow } from "./design-pane.js";
+import { appWins, closeWin, focusWin, inWs, restoreWin, syncWsWindows, winsHere, wsDragHooks } from "./windows.js";
+
+export const BROWSER_ID = "__browser__";
+
+const BUTTON = ["left", "middle", "right"];
+const touchScreen = () => window.matchMedia("(pointer: coarse)").matches;
+// The server's browser runs on Linux (the server is Linux), where Cmd means nothing: on a Mac, Cmd is sent as Ctrl
+// (Cmd+C copies there too).
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || "");
+/** Modifiers as the browser counts them: Alt 1, Ctrl 2, Meta 4, Shift 8. */
+const mods = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey || (MAC && e.metaKey) ? 2 : 0) | (!MAC && e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+
+/**
+ * Where a point on the shown frame is on the page, or null in the bands beside it (the frame is drawn whole,
+ * object-fit: contain). With `clamp`, a point outside is brought to the page's edge instead: a drag that ends
+ * past the edge still lets the button go on the page.
+ * @param {DOMRect} r the picture's box
+ * @param {{w:number,h:number}} f the page's size in CSS pixels, as the last frame said
+ * @param {number} cx
+ * @param {number} cy
+ * @param {boolean} [clamp]
+ */
+export const pagePoint = (r, f, cx, cy, clamp = false) => {
+  const aspect = f.w / f.h;
+  const cw = r.width / r.height > aspect ? r.height * aspect : r.width;
+  const ch = cw / aspect;
+  const ox = (r.width - cw) / 2,
+    oy = (r.height - ch) / 2;
+  const x = ((cx - r.left - ox) * f.w) / cw,
+    y = ((cy - r.top - oy) * f.h) / ch;
+  if (!clamp && (x < -1 || y < -1 || x > f.w + 1 || y > f.h + 1)) return null;
+  return { x: Math.max(0, Math.min(f.w, x)), y: Math.max(0, Math.min(f.h, y)) };
+};
+
+/** Open the browser window, or bring it to the front. */
+export const openBrowser = () => {
+  const have = appWins.get(BROWSER_ID);
+  if (have) {
+    if (!inWs(have)) {
+      have.ws = activeWs()?.id; // brought to this workspace…
+      syncWsWindows(); // …and shown here
+    }
+    if (have.minimized) restoreWin(have);
+    else focusWin(have);
+    return;
+  }
+  const panel = el("section", "pane app-pane browser-pane");
+  const head = el("div", "pane-head");
+  head.append(el("span", "grip", "⠿"), el("span", "ttl", t("br.title")));
+  const maxBtn = el("button", "icon-btn max-btn");
+  maxBtn.append(glyph("maximize"), glyph("restore"));
+  maxBtn.title = t("win.maxonly");
+  const closeBtn = el("button", "icon-btn");
+  closeBtn.append(glyph("close"));
+  closeBtn.title = t("common.close");
+  const ctrl = el("span", "pane-ctrl");
+  ctrl.append(maxBtn, closeBtn);
+  head.append(ctrl);
+
+  const body = el("div", "pane-body browser-body");
+  const tabsRow = el("div", "br-tabs");
+  const bar = el("form", "br-bar");
+  const navBtn = (icon, label, op) => {
+    const b = el("button", "icon-btn br-nav");
+    b.type = "button";
+    b.append(glyph(icon));
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.onclick = () => act({ op });
+    return b;
+  };
+  const back = navBtn("back", t("br.back"), "back");
+  const fwd = navBtn("chevron", t("br.forward"), "forward");
+  const reload = navBtn("redo", t("br.reload"), "reload");
+  const addr = el("input", "br-addr");
+  addr.type = "text";
+  addr.placeholder = t("br.address");
+  addr.setAttribute("aria-label", t("br.address"));
+  addr.autocomplete = "off";
+  addr.spellcheck = false;
+  addr.setAttribute("autocapitalize", "off");
+  // Pages from the history, offered as the owner types.
+  const sugg = el("datalist");
+  sugg.id = "br-suggest";
+  addr.setAttribute("list", sugg.id);
+  const histBtn = el("button", "icon-btn br-nav br-hist-btn");
+  histBtn.type = "button";
+  histBtn.append(glyph("history"));
+  histBtn.title = t("br.history");
+  histBtn.setAttribute("aria-label", t("br.history"));
+  histBtn.onclick = () => (histPanel.hidden ? openHistory() : (histPanel.hidden = true));
+  const kb = el("button", "icon-btn br-nav br-kb");
+  kb.type = "button";
+  kb.append(glyph("keyboard"));
+  kb.title = t("br.keyboard");
+  kb.setAttribute("aria-label", t("br.keyboard"));
+  kb.onclick = () => keys.focus({ preventScroll: true });
+  bar.append(back, fwd, reload, addr, sugg, histBtn, kb);
+  bar.onsubmit = (e) => {
+    e.preventDefault();
+    if (addr.value.trim()) act({ op: "go", url: addr.value });
+    // With a mouse, typing goes on into the page; on a touch screen the keyboard closes.
+    if (touchScreen()) addr.blur();
+    else keys.focus({ preventScroll: true });
+  };
+  const stage = el("div", "br-stage");
+  const img = el("img", "br-frame");
+  img.alt = "";
+  img.draggable = false;
+  // Keys go to this box, kept under the picture: an input method composes in it (Telex), a phone opens its
+  // keyboard for it, and what it finally holds is sent as text.
+  const keys = el("textarea", "br-keys");
+  keys.setAttribute("aria-label", t("br.page"));
+  keys.setAttribute("autocapitalize", "off");
+  keys.autocomplete = "off";
+  keys.spellcheck = false;
+  const note = el("div", "br-note");
+  const noteText = el("span", "br-note-text", t("br.starting"));
+  const retry = el("button", "modal-btn br-retry", t("br.retry"));
+  retry.type = "button";
+  retry.hidden = true;
+  retry.onclick = () => {
+    retry.hidden = true;
+    crashes = 0;
+    restart(0);
+  };
+  note.append(noteText, retry);
+  const say = (text, canRetry = false) => {
+    note.hidden = false;
+    noteText.textContent = text;
+    retry.hidden = !canRetry;
+  };
+  const dialog = el("div", "br-dialog");
+  dialog.hidden = true;
+  const histPanel = el("div", "br-history");
+  histPanel.hidden = true;
+  stage.append(img, keys, note, dialog, histPanel);
+  body.append(tabsRow, bar, stage);
+  panel.append(head, body);
+  $("#windows").append(panel);
+
+  /** @type {{w:number,h:number}|null} */
+  let frame = null;
+  let es = null;
+  let ro = null;
+  const win = {
+    id: BROWSER_ID,
+    manifest: { id: BROWSER_ID, name: { vi: t("br.title"), en: t("br.title") } },
+    // The OS's dark or light mode follows into the pages (shell-state.js pushThemeToApps calls setTheme).
+    handle: { destroy: () => stop(), setTheme: () => sendScheme() },
+    body,
+    panel,
+    recent: [],
+    ws: activeWs()?.id,
+  };
+  appWins.set(BROWSER_ID, win);
+  const w = setupAppWindow(panel, head, winsHere().length - 1, wsDragHooks(win));
+  win.setGeom = w.setGeom;
+  win.state = w.getState;
+  win.toggleMax = w.toggleMax;
+  maxBtn.onclick = w.toggleMax;
+  closeBtn.onclick = () => closeWin(win, true);
+  panel.addEventListener("pointerdown", () => focusWin(win), true);
+  focusWin(win);
+  if (S.tileMode) relayout();
+
+  /** One of the window's buttons, on the server; a refusal is shown unless `quiet`. Resolves to the answer (null on failure). */
+  const act = async (b, quiet = false) => {
+    try {
+      const r = await api("/browser/do", b);
+      if (r && !r.ok && r.error && !quiet) toast(t("br.title"), r.error);
+      return r && r.ok ? r : null;
+    } catch (e) {
+      if (!quiet) toast(t("br.title"), String((e && e.message) || e));
+      return null;
+    }
+  };
+  // Also while the window is hidden (the server takes it without a window): the pages follow at once when it is back.
+  const sendScheme = () => act({ op: "scheme", dark: S.shell?.theme !== "light" }, true);
+
+  // ── history: suggestions in the address bar, and a panel to search, open, remove and clear ──
+  let suggTimer = null;
+  addr.addEventListener("input", () => {
+    clearTimeout(suggTimer);
+    const q = addr.value.trim();
+    suggTimer = setTimeout(async () => {
+      const r = q ? await act({ op: "history", q, limit: 8 }, true) : null;
+      sugg.replaceChildren(
+        ...(r?.visits || []).map((v) => {
+          const o = document.createElement("option");
+          o.value = v.url;
+          o.label = v.title || v.url;
+          return o;
+        }),
+      );
+    }, 150);
+  });
+  const openHistory = async (q = "") => {
+    histPanel.hidden = false;
+    histPanel.replaceChildren();
+    const head = el("div", "br-hist-head");
+    const search = el("input", "br-hist-search");
+    search.type = "search";
+    search.placeholder = t("br.history.search");
+    search.setAttribute("aria-label", t("br.history.search"));
+    search.value = q;
+    let searchTimer = null;
+    search.oninput = () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => fill(search.value), 150);
+    };
+    const clear = el("button", "modal-btn ghost br-hist-clear", t("br.history.clear"));
+    clear.type = "button";
+    let armed = false;
+    clear.onclick = async () => {
+      // Two presses: the first asks, the second clears.
+      if (!armed) {
+        armed = true;
+        clear.textContent = t("br.history.confirm");
+        return;
+      }
+      armed = false;
+      clear.textContent = t("br.history.clear");
+      if (!(await act({ op: "history-clear" }))) return;
+      toast(t("br.history"), t("br.history.cleared"));
+      fill(search.value);
+    };
+    const x = el("button", "icon-btn");
+    x.type = "button";
+    x.append(glyph("close"));
+    x.title = t("common.close");
+    x.setAttribute("aria-label", t("common.close"));
+    x.onclick = () => (histPanel.hidden = true);
+    head.append(el("span", "br-hist-title", t("br.history")), search, clear, x);
+    const list = el("div", "br-hist-list");
+    histPanel.append(head, list);
+    const fill = async (text) => {
+      const r = await act({ op: "history", q: text, limit: 200 });
+      const visits = r?.visits || [];
+      list.replaceChildren();
+      if (!visits.length) list.append(el("div", "br-hist-empty", t("br.history.empty")));
+      for (const v of visits) {
+        const row = el("div", "br-hist-row");
+        const open = el("button", "br-hist-open");
+        open.type = "button";
+        open.title = v.url;
+        open.append(
+          el("span", "br-hist-name", v.title || v.url),
+          el("span", "br-hist-url", v.url),
+          el("span", "br-hist-at", new Date(v.at).toLocaleString()),
+        );
+        open.onclick = () => {
+          histPanel.hidden = true;
+          act({ op: "go", url: v.url });
+        };
+        const rm = el("button", "br-tab-x br-hist-rm");
+        rm.type = "button";
+        rm.append(glyph("close"));
+        rm.title = t("br.history.remove");
+        rm.setAttribute("aria-label", t("br.history.remove"));
+        rm.onclick = async () => {
+          if (await act({ op: "history-remove", id: v.id })) row.remove();
+        };
+        row.append(open, rm);
+        list.append(row);
+      }
+    };
+    await fill(q);
+    if (!touchScreen()) search.focus({ preventScroll: true });
+  };
+
+  // ── input: queued, sent in order; mouse moves between two sends collapse into the last one ──
+  let queue = [];
+  let sending = false;
+  const flush = async () => {
+    if (sending || !queue.length) return;
+    sending = true;
+    const events = queue;
+    queue = [];
+    try {
+      await api("/browser/input", { events });
+    } catch {
+      /* the server is unreachable: the next frame or a reconnect tells the owner */
+    }
+    sending = false;
+    if (queue.length) flush();
+  };
+  const push = (ev) => {
+    const last = queue[queue.length - 1];
+    if (ev.t === "mouse" && ev.type === "mouseMoved" && last?.t === "mouse" && last.type === "mouseMoved") queue[queue.length - 1] = ev;
+    else queue.push(ev);
+    flush();
+  };
+  const at = (e, clamp = false) => (frame ? pagePoint(img.getBoundingClientRect(), frame, e.clientX, e.clientY, clamp) : null);
+
+  let lastDown = { time: 0, x: 0, y: 0, count: 0 };
+  let touch = null; // a finger on the page: a tap clicks, a drag scrolls
+  stage.addEventListener("contextmenu", (e) => e.preventDefault());
+  // The side buttons are the page's: the device's own browser must not take the shell back or forward on release.
+  const side = (e) => {
+    if (e.button === 3 || e.button === 4) e.preventDefault();
+  };
+  img.addEventListener("mouseup", side);
+  img.addEventListener("auxclick", side);
+  img.addEventListener("pointerdown", (e) => {
+    // A mouse's side buttons go back and forward, as in a browser.
+    if (e.button === 3 || e.button === 4) {
+      e.preventDefault();
+      act({ op: e.button === 3 ? "back" : "forward" });
+      return;
+    }
+    // A second finger (a pinch) is not followed, and the first one no longer taps.
+    if (e.pointerType === "touch" && touch && e.pointerId !== touch.id) {
+      touch.scrolling = true;
+      return;
+    }
+    const p = at(e);
+    if (!p) return;
+    e.preventDefault();
+    img.setPointerCapture(e.pointerId);
+    // A word still being composed ends here: what the input method takes back later must not reach the field
+    // clicked now.
+    if (composed) {
+      keys.blur();
+      composed = "";
+    }
+    // A finger does not take the keys: a phone would open its keyboard at every tap. The keyboard button does.
+    if (e.pointerType !== "touch") keys.focus({ preventScroll: true });
+    if (e.pointerType === "touch") {
+      touch = { id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, p, scrolling: false };
+      return;
+    }
+    const now = performance.now();
+    const again = now - lastDown.time < 450 && Math.abs(p.x - lastDown.x) < 5 && Math.abs(p.y - lastDown.y) < 5;
+    lastDown = { time: now, x: p.x, y: p.y, count: again ? Math.min(3, lastDown.count + 1) : 1 };
+    push({
+      t: "mouse",
+      type: "mousePressed",
+      ...p,
+      button: BUTTON[e.button] || "left",
+      buttons: e.buttons,
+      clickCount: lastDown.count,
+      modifiers: mods(e),
+    });
+  });
+  img.addEventListener("pointermove", (e) => {
+    if (touch && e.pointerId === touch.id) {
+      const dx = e.clientX - touch.lx,
+        dy = e.clientY - touch.ly;
+      if (!touch.scrolling && Math.hypot(e.clientX - touch.sx, e.clientY - touch.sy) > 8) touch.scrolling = true;
+      if (touch.scrolling && (dx || dy)) {
+        const scale = frame ? frame.w / img.getBoundingClientRect().width : 1;
+        push({ t: "wheel", ...touch.p, dx: -dx * scale, dy: -dy * scale });
+      }
+      touch.lx = e.clientX;
+      touch.ly = e.clientY;
+      return;
+    }
+    if (e.pointerType === "touch") return;
+    const p = at(e, e.buttons !== 0); // a drag goes on past the edge, held at it
+    if (p) push({ t: "mouse", type: "mouseMoved", ...p, button: e.buttons & 1 ? "left" : "none", buttons: e.buttons, modifiers: mods(e) });
+  });
+  img.addEventListener("pointerup", (e) => {
+    if (e.button === 3 || e.button === 4) return e.preventDefault();
+    if (e.pointerType === "touch" && (!touch || e.pointerId !== touch.id)) return;
+    if (touch && e.pointerId === touch.id) {
+      const tap = !touch.scrolling;
+      const p = touch.p;
+      touch = null;
+      if (tap) {
+        push({ t: "mouse", type: "mousePressed", ...p, button: "left", buttons: 1, clickCount: 1 });
+        push({ t: "mouse", type: "mouseReleased", ...p, button: "left", buttons: 0, clickCount: 1 });
+      }
+      return;
+    }
+    const p = at(e, true); // let go past the edge: the page still gets it, or its button stays held
+    if (p)
+      push({
+        t: "mouse",
+        type: "mouseReleased",
+        ...p,
+        button: BUTTON[e.button] || "left",
+        buttons: e.buttons,
+        clickCount: lastDown.count,
+        modifiers: mods(e),
+      });
+  });
+  img.addEventListener("pointercancel", (e) => {
+    if (touch && e.pointerId === touch.id) touch = null;
+  });
+  stage.addEventListener(
+    "wheel",
+    (e) => {
+      if (e.target !== img) return; // the history panel and a dialog scroll as themselves
+      const p = at(e);
+      if (!p) return;
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      push({ t: "wheel", ...p, dx: e.deltaX * unit, dy: e.deltaY * unit, modifiers: mods(e) });
+    },
+    { passive: false },
+  );
+
+  // ── keys ──
+  // A key press is sent as one: letters and Space too, so that Space scrolls and a site's one-key shortcuts work.
+  // What an input method composes (Telex, a phone keyboard, which composes every word) is sent as it changes:
+  // the letters it adds, and Backspace for those it takes back, so the page shows the word while it is typed.
+  const down = new Set();
+  keys.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return; // the input method has it
+    if (e.key === "Dead") return; // an accent key: the device composes the letter, sent as text when it is made
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return; // paste: the box's paste event sends the text
+    e.preventDefault();
+    down.add(e.code);
+    // AltGr (Windows reports it as Ctrl+Alt) types a character ("@", "€" on many layouts): text, not a shortcut.
+    const altGr = e.key.length === 1 && (e.getModifierState?.("AltGraph") || (!MAC && e.ctrlKey && e.altKey));
+    const m = altGr ? mods(e) & ~3 : mods(e);
+    push({
+      t: "key",
+      type: "down",
+      key: e.key,
+      code: e.code,
+      keyCode: e.keyCode,
+      text: e.key.length === 1 && !(m & 6) ? e.key : "",
+      modifiers: m,
+    });
+  });
+  keys.addEventListener("keyup", (e) => {
+    if (!down.delete(e.code)) return;
+    e.preventDefault();
+    push({ t: "key", type: "up", key: e.key, code: e.code, keyCode: e.keyCode, modifiers: mods(e) });
+  });
+  const press = (key, code, keyCode) => {
+    push({ t: "key", type: "down", key, code, keyCode });
+    push({ t: "key", type: "up", key, code, keyCode });
+  };
+  let composed = ""; // what the input method has put in the page so far for the word it is composing
+  /** Bring what the page shows of the word being composed from `composed` to `next`. */
+  const compose = (next) => {
+    let same = 0;
+    while (same < composed.length && same < next.length && composed[same] === next[same]) same++;
+    for (let k = composed.length; k > same; k--) press("Backspace", "Backspace", 8);
+    if (next.length > same) push({ t: "text", text: next.slice(same) });
+    composed = next;
+  };
+  let committed = null; // the word an input method just finished: Firefox repeats it in an input event after
+  keys.addEventListener("compositionstart", () => (composed = ""));
+  keys.addEventListener("compositionupdate", (e) => compose(e.data || ""));
+  keys.addEventListener("compositionend", (e) => {
+    compose(e.data || "");
+    committed = e.data || "";
+    composed = "";
+    keys.value = "";
+    setTimeout(() => (committed = null), 0);
+  });
+  keys.addEventListener("input", (e) => {
+    const ie = /** @type {InputEvent} */ (e);
+    if (ie.isComposing) return;
+    if (committed !== null && ie.data === committed) {
+      keys.value = "";
+      return;
+    }
+    if (ie.inputType === "deleteContentBackward") press("Backspace", "Backspace", 8);
+    else if (ie.inputType === "insertLineBreak") press("Enter", "Enter", 13);
+    else if (ie.data) push({ t: "text", text: ie.data });
+    keys.value = "";
+  });
+  keys.addEventListener("paste", (e) => {
+    const text = e.clipboardData?.getData("text/plain");
+    e.preventDefault();
+    if (text) push({ t: "text", text });
+  });
+
+  // ── the page's dialogs (alert, confirm, prompt) are answered here: the server's window has nobody at it ──
+  const showDialog = (d) => {
+    dialog.replaceChildren();
+    dialog.hidden = !d;
+    if (!d) return;
+    const field = d.type === "prompt" ? el("input", "br-dialog-in") : null;
+    if (field) field.value = d.value || "";
+    const okBtn = el("button", "modal-btn", t("br.ok"));
+    okBtn.type = "button";
+    okBtn.onclick = () => {
+      act({ op: "dialog", accept: true, ...(field ? { text: field.value } : {}) });
+      showDialog(null);
+    };
+    const row = el("div", "modal-row");
+    if (d.type !== "alert") {
+      const no = el("button", "modal-btn ghost", t("common.cancel"));
+      no.type = "button";
+      no.onclick = () => {
+        act({ op: "dialog", accept: false });
+        showDialog(null);
+      };
+      row.append(no);
+    }
+    row.append(okBtn);
+    dialog.append(el("p", "br-dialog-msg", d.message), ...(field ? [field] : []), row);
+  };
+
+  // A new tab is for typing an address, as in a browser: the bar is emptied and takes the keys.
+  const newTabAndType = async (b) => {
+    if (!(await act(b))) return;
+    addr.value = "";
+    addr.focus({ preventScroll: true });
+  };
+  const renderTabs = (list) => {
+    tabsRow.replaceChildren();
+    for (const tab of list) {
+      const b = el("div", "br-tab" + (tab.active ? " active" : "") + (tab.private ? " private" : ""));
+      const name = el(
+        "button",
+        "br-tab-name",
+        (tab.url !== "about:blank" && (tab.title || tab.url)) || t(tab.private ? "br.newprivate" : "br.newtab"),
+      );
+      name.type = "button";
+      name.title = tab.private ? `${t("br.private")} · ${tab.url}` : tab.url;
+      if (tab.private) name.prepend(glyph("incognito"));
+      name.onclick = () => act({ op: "tab-switch", id: tab.id });
+      const x = el("button", "br-tab-x");
+      x.type = "button";
+      x.append(glyph("close"));
+      x.title = t("br.closetab");
+      x.setAttribute("aria-label", t("br.closetab"));
+      x.onclick = () => act({ op: "tab-close", id: tab.id });
+      b.append(name, x);
+      tabsRow.append(b);
+      if (tab.active && document.activeElement !== addr) addr.value = tab.url === "about:blank" ? "" : tab.url;
+      if (tab.active) panel.classList.toggle("br-private", !!tab.private);
+    }
+    const plus = el("button", "icon-btn br-tab-new");
+    plus.type = "button";
+    plus.append(glyph("plus"));
+    plus.title = t("br.newtab");
+    plus.setAttribute("aria-label", t("br.newtab"));
+    plus.onclick = () => newTabAndType({ op: "tab-new" });
+    const priv = el("button", "icon-btn br-tab-new br-tab-private");
+    priv.type = "button";
+    priv.append(glyph("incognito"));
+    priv.title = t("br.newprivate");
+    priv.setAttribute("aria-label", t("br.newprivate"));
+    priv.onclick = () => newTabAndType({ op: "tab-new", private: true });
+    tabsRow.append(plus, priv);
+  };
+
+  // ── the stream: open while the window is on screen (not minimised, not in another workspace) and the page
+  // is visible. With none open, the server lets the browser close after a while. ──
+  let shown = true; // the window's page area is on screen
+  let restartTimer = null;
+  const restart = (ms) => {
+    clearTimeout(restartTimer);
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      if (!closed && shown && !document.hidden) start();
+    }, ms);
+  };
+  let closed = false;
+  let failures = 0;
+  let readyAt = 0;
+  let crashes = 0; // the browser stopped soon after it came up, this many times in a row
+  const start = () => {
+    if (es || closed) return;
+    // Its density in the address: if this window starts the browser, it draws at it (1x or 2x).
+    const scale = Math.min(2, Math.round(window.devicePixelRatio || 1));
+    es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}`, { withCredentials: true }); // carries the session cookie
+    es.addEventListener("frame", (e) => {
+      const f = JSON.parse(e.data);
+      frame = { w: f.w, h: f.h };
+      img.src = "data:image/jpeg;base64," + f.d;
+      note.hidden = true;
+      failures = 0;
+    });
+    es.addEventListener("tabs", (e) => renderTabs(JSON.parse(e.data).tabs || []));
+    es.addEventListener("dialog", (e) => showDialog(JSON.parse(e.data)));
+    es.addEventListener("state", (e) => {
+      const s = JSON.parse(e.data);
+      if (s.status === "ready") {
+        readyAt = Date.now();
+        lastView = "";
+        sendView(true);
+        sendScheme();
+      } else if (s.status === "starting") say(t("br.starting"));
+      else if (s.status === "error") {
+        // The browser could not start: said, and started again only when the owner asks.
+        stopStream();
+        say(s.error || t("br.closed"), true);
+      } else if (s.status === "closed") {
+        // It stopped (it crashed, or closed while nobody watched): start it again, waiting longer each time it
+        // stops soon after it came up, and after three such times only when the owner asks.
+        stopStream();
+        crashes = Date.now() - readyAt < 15000 ? crashes + 1 : 1;
+        if (crashes >= 3) return say(t("br.closed"), true);
+        say(t("br.closed"));
+        restart(1000 * 2 ** (crashes - 1));
+      }
+    });
+    // A refused or broken connection (the orchestrator restarted, the session ended): the shell opens a new
+    // session on its own; try again after a pause that grows, and say so.
+    es.onerror = () => {
+      if (!es) return;
+      say(t("br.reconnecting"));
+      // Unreachable: the stream tries again by itself. Refused: it gave up, and is opened again here.
+      if (es.readyState !== EventSource.CLOSED) return;
+      stopStream();
+      failures++;
+      say(t("br.reconnecting"));
+      restart(Math.min(30000, 1000 * 2 ** Math.min(failures, 5)));
+    };
+  };
+  const stopStream = () => {
+    es?.close();
+    es = null;
+  };
+  let viewTimer = null;
+  let lastView = "";
+  const sendView = (now = false) => {
+    clearTimeout(viewTimer);
+    viewTimer = setTimeout(
+      () => {
+        const r = stage.getBoundingClientRect();
+        if (r.width < 50 || r.height < 50) return;
+        const v = { width: Math.round(r.width), height: Math.round(r.height), scale: Math.min(2, window.devicePixelRatio || 1) };
+        const key = JSON.stringify(v);
+        if (key === lastView && !now) return;
+        lastView = key;
+        act({ op: "view", ...v });
+      },
+      now ? 0 : 200,
+    );
+  };
+  ro = new ResizeObserver(() => sendView());
+  ro.observe(stage);
+  const sync = () => {
+    if (shown && !document.hidden) {
+      if (!es && !restartTimer && retry.hidden) start();
+    } else {
+      stopStream();
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+  };
+  const io = new IntersectionObserver((entries) => {
+    shown = entries.at(-1)?.isIntersecting ?? true;
+    sync();
+  });
+  io.observe(stage);
+  document.addEventListener("visibilitychange", sync);
+  const stop = () => {
+    closed = true;
+    stopStream();
+    ro?.disconnect();
+    io.disconnect();
+    clearTimeout(viewTimer);
+    clearTimeout(restartTimer);
+    document.removeEventListener("visibilitychange", sync);
+  };
+  start();
+  // Ready to type at once with a mouse; on a touch screen that would open the keyboard before it is wanted.
+  if (!touchScreen()) keys.focus({ preventScroll: true });
+};
