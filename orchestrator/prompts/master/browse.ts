@@ -46,7 +46,8 @@ export const browsePrompt = ({
     `  send, post, publish, delete or cancel anything unless the task says so in plain words. Even then, stop before`,
     `  the final step that does it, and use ask_owner so the owner checks it and does that step themselves.`,
     `- You never type a password, a card's details or a one-time code: those fields refuse it. When a page needs`,
-    `  a sign-in, a card, a code or a captcha, use ask_owner and say exactly what you need them to do.`,
+    `  a sign-in, a card, a code or a captcha, use ask_owner and say exactly what you need them to do, in ${language}
+  (they read it on the card).`,
     `- Enter only information the task gives you. Do not invent the owner's name, address, phone or email.`,
     `- Prefer read_page (filter "interactive" when you only need the controls) and references. After a click that`,
     `  changes the page, read it again: old references stop working.`,

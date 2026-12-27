@@ -208,6 +208,49 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(nope.isError, "a tool that does not exist is an error");
 }
 
+// ── a step is told as data, never as an English phrase (the card puts it into the owner's words) ──
+{
+  const steps = [];
+  const driver = {
+    start: async () => {},
+    send: async (method, params) => {
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "f" } } };
+      if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+      if (method === "Runtime.evaluate" && /focus\(\)/.test(params.expression))
+        return { result: { value: { secret: false, what: 'textbox "Q"' } } };
+      if (method === "Runtime.evaluate" && /point\(/.test(params.expression))
+        return { result: { value: { x: 5, y: 5, what: 'button "Gửi"', name: "Gửi" } } };
+      if (method === "Runtime.evaluate" && params.expression === "document.readyState") return { result: { value: "complete" } };
+      return { result: { value: "ready" } };
+    },
+    session: async () => "s",
+    activeId: () => "t",
+    tabs: () => [{ id: "t", url: "https://x.example/", title: "X", active: true }],
+    activate: async () => {},
+    openTab: async () => "t",
+    closeTab: async () => {},
+    dialog: () => null,
+    view: () => ({ width: 1280, height: 800 }),
+    touch: () => {},
+  };
+  const pt = createPageTools({ driver, askOwner: async () => "", step: (tool, detail) => steps.push([tool, detail]), settleMs: 0 });
+  await pt.call("type", { text: "xin chào" });
+  await pt.call("scroll", { scroll_direction: "down", scroll_amount: 2 });
+  await pt.call("left_click", { target: { type: "ref", ref: "ref_1" } });
+  await pt.call("wait", { duration: 0 });
+  ok(
+    JSON.stringify(steps) ===
+      JSON.stringify([
+        ["type", { chars: 8 }],
+        ["scroll", { dir: "down", n: 2 }],
+        ["left_click", { name: "Gửi" }],
+        ["wait", { secs: 0 }],
+      ]),
+    "steps carry a count, a direction, an element's own name: no English words",
+    JSON.stringify(steps),
+  );
+}
+
 // ── a page whose state cannot be read gets no keys and no screenshot (fail closed) ──
 {
   const sent = [];

@@ -32,6 +32,9 @@ export type Driver = {
   touch: () => void;
 };
 
+/** What a step acts on, as the owner's card shows it in their language: data, no sentence. */
+export type StepDetail = Record<string, string | number>;
+
 export type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 export type ToolResult = { content: Content[]; isError?: boolean };
 
@@ -330,7 +333,7 @@ export const PAGE_SCRIPT = String.raw`(() => {
         while (up && up !== hit) up = up.parentNode || up.host;
         if (hit && !up && !el.contains(hit)) covered = describe(hit);
       }
-      return { x, y, what: describe(el), secret: isSecret(el), covered };
+      return { x, y, what: describe(el), name: nameOf(el, roleOf(el) || tag(el)), secret: isSecret(el), covered };
     },
     // What has the keys now: a secret field, a payment frame, a frame of another site.
     focus: () => {
@@ -368,13 +371,13 @@ export const PAGE_SCRIPT = String.raw`(() => {
         if (!o) return { error: "no option " + q(String(value)) + " in " + describe(el) };
         el.value = o.value;
         fire();
-        return { done: describe(el) + " set to " + q(clean(o.text)) };
+        return { done: describe(el) + " set to " + q(clean(o.text)), name: nameOf(el, roleOf(el) || tag(el)) };
       }
       const ty = String(el.type || "").toLowerCase();
       if (t === "input" && (ty === "checkbox" || ty === "radio")) {
         const on = value === true || /^(true|on|yes|1|checked)$/i.test(String(value));
         if (el.checked !== on) el.click();
-        return { done: describe(el) + (el.checked ? " checked" : " unchecked") };
+        return { done: describe(el) + (el.checked ? " checked" : " unchecked"), name: nameOf(el, roleOf(el) || tag(el)) };
       }
       if (t === "input" || t === "textarea" || el.isContentEditable) {
         el.scrollIntoView({ block: "center", behavior: "instant" });
@@ -387,7 +390,7 @@ export const PAGE_SCRIPT = String.raw`(() => {
           sel.removeAllRanges();
           sel.addRange(range);
         }
-        return { type: true, what: describe(el) };
+        return { type: true, what: describe(el), name: nameOf(el, roleOf(el) || tag(el)) };
       }
       return { error: describe(el) + " cannot be filled in: click it, or use type" };
     },
@@ -659,7 +662,8 @@ export const createPageTools = ({
 }: {
   driver: Driver;
   askOwner: (reason: string) => Promise<string>;
-  step?: (tool: string, summary: string) => void;
+  /** Told each call as it starts: the tool and what it acts on, as data (a name, a count, an address), never words. */
+  step?: (tool: string, detail: StepDetail) => void;
   settleMs?: number;
   /** What happened meanwhile that the model should know (a download finished), added to the next result. */
   notes?: () => string[];
@@ -762,7 +766,9 @@ export const createPageTools = ({
   };
 
   /** The point a target names: a reference is found, scrolled to and told apart from what covers it. */
-  const pointOf = async (target: Target): Promise<{ x: number; y: number; what: string; note: string } | ToolResult> => {
+  const pointOf = async (
+    target: Target,
+  ): Promise<{ x: number; y: number; what: string; detail: StepDetail; note: string } | ToolResult> => {
     if (target?.type === "ref") {
       const p = await inPage(`point(${JSON.stringify(String(target.ref || ""))})`);
       if (!p || p.stale)
@@ -772,6 +778,7 @@ export const createPageTools = ({
         x: p.x,
         y: p.y,
         what: `${p.what} [${target.ref}]`,
+        detail: { name: String(p.name || "").slice(0, 120) },
         note: p.covered ? `Note: ${p.covered} is on top of it, and may have taken the click.\n` : "",
       };
     }
@@ -782,7 +789,7 @@ export const createPageTools = ({
         const v = driver.view();
         return fail(`Error: (${target.x}, ${target.y}) is outside the page, which is ${v.width}x${v.height}.`);
       }
-      return { x, y, what: `(${x}, ${y})`, note: "" };
+      return { x, y, what: `(${x}, ${y})`, detail: { x, y }, note: "" };
     }
     return fail('Error: target must be {"type":"ref","ref":"ref_N"} or {"type":"coordinate","x":N,"y":N}.');
   };
@@ -791,7 +798,7 @@ export const createPageTools = ({
   const click = async (target: Target, button: "left" | "right", count: number, modifiers: number, label: string) => {
     const p = await pointOf(target);
     if (isResult(p)) return p;
-    step(label, p.what);
+    step(label, p.detail);
     await mouse("mouseMoved", p.x, p.y, { modifiers });
     for (let i = 1; i <= count; i++) {
       await mouse("mousePressed", p.x, p.y, { button, buttons: button === "left" ? 1 : 2, clickCount: i, modifiers });
@@ -828,18 +835,18 @@ export const createPageTools = ({
       const s = await driver.session();
       const raw = String(a.url || "").trim();
       if (/^(back|forward)$/i.test(raw)) {
-        step("navigate", raw.toLowerCase());
+        step("navigate", { action: raw.toLowerCase() });
         const h = await driver.send("Page.getNavigationHistory", {}, s);
         const entry = h.entries?.[h.currentIndex + (/^back$/i.test(raw) ? -1 : 1)];
         if (!entry) return fail(`Error: there is no page to go ${raw.toLowerCase()} to.`);
         await driver.send("Page.navigateToHistoryEntry", { entryId: entry.id }, s);
       } else if (/^reload$/i.test(raw)) {
-        step("navigate", "reload");
+        step("navigate", { action: "reload" });
         await driver.send("Page.reload", {}, s);
       } else {
         const url = /^https?:\/\//i.test(raw) ? toAddress(raw) : /^[^\s:/]+\.[a-z]{2,}([/?#:]|$)/i.test(raw) ? toAddress(raw) : null;
         if (!url) return fail("Error: only http and https addresses can be opened (or back, forward, reload).");
-        step("navigate", url);
+        step("navigate", { url });
         const r = await driver.send("Page.navigate", { url }, s);
         if (r?.errorText) return fail(`Error: the page could not be opened (${r.errorText}).`);
       }
@@ -850,7 +857,7 @@ export const createPageTools = ({
       const filter = a.filter === "interactive" || a.filter === "all" ? a.filter : "";
       const depth = Math.min(40, Math.max(1, Math.round(Number(a.depth) || 15)));
       const ref = a.ref ? String(a.ref) : "";
-      step("read_page", filter || "page");
+      step("read_page", filter ? { filter } : {});
       const r = await inPage(`read(${JSON.stringify(filter)}, ${depth}, ${JSON.stringify(ref)})`);
       if (r?.stale) return fail(`Error: ${ref} is stale or not found on the current page. Re-read the page to get fresh references.`);
       const body = String(r?.text || "");
@@ -859,12 +866,12 @@ export const createPageTools = ({
       );
     },
     get_page_text: async () => {
-      step("get_page_text", "");
+      step("get_page_text", {});
       const t = String((await inPage("text()")) || "");
       return text(t.length > READ_MAX ? `${t.slice(0, READ_MAX)}\n… cut at ${READ_MAX} characters.` : t);
     },
     screenshot: async () => {
-      step("screenshot", "");
+      step("screenshot", {});
       const s = await driver.session();
       // A screenshot is taken only with the secret fields covered.
       const covered = await inPage("mask(true)").then(
@@ -892,7 +899,7 @@ export const createPageTools = ({
     hover: async (a) => {
       const p = await pointOf(a.target);
       if (isResult(p)) return p;
-      step("hover", p.what);
+      step("hover", p.detail);
       await mouse("mouseMoved", p.x, p.y);
       await sleep(settleMs);
       return text(`${p.note}The mouse is over ${p.what}.`);
@@ -905,7 +912,7 @@ export const createPageTools = ({
       if (isResult(p)) return p;
       const dir = String(a.scroll_direction || "down");
       const n = Math.min(10, Math.max(1, Math.round(Number(a.scroll_amount) || 3)));
-      step("scroll", `${dir} ${n}`);
+      step("scroll", { dir, n });
       const d = n * 100;
       await mouse("mouseWheel", p.x, p.y, {
         deltaX: dir === "left" ? -d : dir === "right" ? d : 0,
@@ -918,7 +925,7 @@ export const createPageTools = ({
       if (a.target?.type !== "ref") return fail('Error: scroll_to takes {"type":"ref","ref":"ref_N"}.');
       const p = await pointOf(a.target);
       if (isResult(p)) return p;
-      step("scroll_to", p.what);
+      step("scroll_to", p.detail);
       return text(`${p.what} is on screen.`);
     },
     type: async (a) => {
@@ -926,7 +933,7 @@ export const createPageTools = ({
       if (!t) return fail("Error: nothing to type.");
       const no = await keysAllowed();
       if (no) return no;
-      step("type", `${[...t].length} characters`);
+      step("type", { chars: [...t].length });
       const s = await driver.session();
       const lines = t.split("\n");
       for (let i = 0; i < lines.length; i++) {
@@ -949,7 +956,7 @@ export const createPageTools = ({
       const bad = keys.find(([, k]) => !k);
       if (!keys.length || bad) return fail(`Error: ${quoted(bad ? bad[0] : a.text)} is not a key this tool knows.`);
       const repeat = Math.min(100, Math.max(1, Math.round(Number(a.repeat) || 1)));
-      step("key", String(a.text).slice(0, 60));
+      step("key", { keys: String(a.text).slice(0, 60) });
       // A key that types a character, or a shortcut (ctrl+c, ctrl+v), never reaches a secret field: the field
       // that has the keys is checked before each one, as a Tab before it may have moved into one.
       for (let i = 0; i < repeat; i++)
@@ -973,7 +980,7 @@ export const createPageTools = ({
           `Refused: ${r.what} is a secret field (a password, a card or a one-time code). Ask the owner to type it: use ask_owner.`,
         );
       if (r.error) return fail(`Error: ${r.error}.`);
-      step("form_input", r.what || r.done || ref);
+      step("form_input", { name: String(r.name || "").slice(0, 120) });
       if (r.type) {
         const s = await driver.session();
         const v = String(a.value ?? "");
@@ -987,7 +994,7 @@ export const createPageTools = ({
     },
     wait: async (a) => {
       const secs = Math.min(30, Math.max(0, Number(a.duration) || 0));
-      step("wait", `${secs}s`);
+      step("wait", { secs });
       await sleep(secs * 1000);
       return text(`Waited ${secs} seconds.`);
     },
@@ -995,13 +1002,13 @@ export const createPageTools = ({
       const raw = String(a.url || "").trim();
       const url = raw ? toAddress(raw) : "about:blank";
       if (!url || (raw && !/^https?:/i.test(url))) return fail("Error: only http and https addresses can be opened.");
-      step("new_tab", url);
+      step("new_tab", raw ? { url } : {});
       const id = await driver.openTab(url);
       if (raw) await settle(15000);
       return text(`Created new tab with tab_id: ${tabIdOf(id)}, URL: ${url}. It is now the current tab.`);
     },
     list_tabs: async () => {
-      step("list_tabs", "");
+      step("list_tabs", {});
       const lines = driver
         .tabs()
         .map((t) => `• tab_id ${tabIdOf(t.id)}: ${quoted(t.title.slice(0, 200))} (${t.url.slice(0, 300)})${t.active ? " (current)" : ""}`);
@@ -1010,14 +1017,14 @@ export const createPageTools = ({
     switch_tab: async (a) => {
       const id = targetOf(String(a.tab_id || ""));
       if (!id || !driver.tabs().some((t) => t.id === id)) return fail(`Error: there is no tab ${quoted(a.tab_id)}. Use list_tabs.`);
-      step("switch_tab", String(a.tab_id));
+      step("switch_tab", { tab: String(a.tab_id) });
       await driver.activate(id);
       return text(`Switched to tab ${a.tab_id}.`);
     },
     close_tab: async (a) => {
       const id = targetOf(String(a.tab_id || ""));
       if (!id || !driver.tabs().some((t) => t.id === id)) return fail(`Error: there is no tab ${quoted(a.tab_id)}. Use list_tabs.`);
-      step("close_tab", String(a.tab_id));
+      step("close_tab", { tab: String(a.tab_id) });
       await driver.closeTab(id);
       return text(`Closed tab ${a.tab_id}.`);
     },
@@ -1026,7 +1033,7 @@ export const createPageTools = ({
         .trim()
         .slice(0, 500);
       if (!reason) return fail("Error: say what you need the owner to do.");
-      step("ask_owner", reason);
+      step("ask_owner", {});
       const said = await askOwner(reason);
       return text(said);
     },

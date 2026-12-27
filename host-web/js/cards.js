@@ -376,12 +376,33 @@ export const approve = async (res, decision) => {
 const browseCards = new Map();
 const LIVE = ["proposed", "running", "waiting_owner"];
 
-/** One step, as the card says it: what the assistant does, and on what (the orchestrator's words for the target). */
+/**
+ * One step, as the card says it: what the assistant does (the tool) and on what. The orchestrator sends what it
+ * acted on as data (an element's own name, a count, an address); the words around it are the shell's, in the
+ * owner's language. A name, an address, keys or a command are shown as they are.
+ */
 const stepLine = (last) => {
   if (!last) return "";
   const key = `browse.step.${last.tool}`;
   const verb = t(key) === key ? last.tool : t(key);
-  return last.summary ? `${verb}: ${last.summary}` : verb;
+  const d = last.detail || {};
+  const what =
+    d.name !== undefined
+      ? `"${d.name}"`
+      : d.x !== undefined
+        ? t("browse.d.point", { x: d.x, y: d.y })
+        : d.chars !== undefined
+          ? t("browse.d.chars", { n: d.chars })
+          : d.dir
+            ? t(`browse.d.scroll.${d.dir}`, { n: d.n })
+            : d.secs !== undefined
+              ? t("browse.d.secs", { n: d.secs })
+              : d.action
+                ? t(`browse.d.${d.action}`)
+                : d.filter
+                  ? t(`browse.d.filter.${d.filter}`)
+                  : String(d.url || d.keys || d.tab || d.command || d.file || "");
+  return what ? `${verb}: ${what}` : verb;
 };
 
 /** A card's button: its press is sent to the orchestrator; a refusal is said in the chat. */

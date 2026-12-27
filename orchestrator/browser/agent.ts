@@ -22,13 +22,14 @@ import { settings } from "../config/settings.ts";
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { log } from "../lib/log.ts";
 import { cleanFindings } from "../master/code-reader.ts";
-import { createPageTools, type Driver } from "./page-tools.ts";
+import { createPageTools, type Driver, type StepDetail } from "./page-tools.ts";
 import { startMcpServer } from "./mcp-http.ts";
 import { isTaskId, listTasks, openWorkspace, pruneTasks, readTask, writeTask } from "./workspace.ts";
 import { browsePrompt } from "../prompts/master/browse.ts";
 
 export type RunStatus = "proposed" | "running" | "waiting_owner" | "done" | "failed" | "stopped" | "dismissed";
-export type Step = { at: number; tool: string; summary: string };
+/** A step as the card shows it: the tool and what it acted on, as data the shell puts into words. */
+export type Step = { at: number; tool: string; detail: StepDetail };
 export type Run = {
   id: string;
   task: string;
@@ -221,8 +222,8 @@ export const createBrowserAgent = ({
       writeTask({ id: r.folder, task: r.task, created: earlier?.created ?? r.created, status: "running", saved: earlier?.saved ?? [] });
       await browser.driver.start();
       browser.setControl({ by: "agent", run: { id: r.id, task: r.task } });
-      const step = (tool: string, summary: string) => {
-        r.steps.push({ at: Date.now(), tool, summary: summary.slice(0, 200) });
+      const step = (tool: string, detail: StepDetail) => {
+        r.steps.push({ at: Date.now(), tool, detail });
         if (r.steps.length > STEPS_KEPT) r.steps.splice(0, r.steps.length - STEPS_KEPT);
         emit(r);
       };
@@ -242,7 +243,12 @@ export const createBrowserAgent = ({
         tools: [...page.tools, ...ws.tools],
         call: async (name, args) => {
           if (!own.has(name)) return page.call(name, args);
-          step(name, name === "run" ? String(args?.command || "").slice(0, 120) : String(args?.name || args?.path || ""));
+          step(
+            name,
+            name === "run"
+              ? { command: String(args?.command || "").slice(0, 120) }
+              : { file: String(args?.name || args?.path || "").slice(0, 120) },
+          );
           return folder.call(name, args);
         },
       });
