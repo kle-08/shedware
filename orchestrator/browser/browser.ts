@@ -144,6 +144,82 @@ export const toCommand = (e: any): { method: string; params: Record<string, any>
   return null;
 };
 
+/**
+ * The mouse pointers the window may show (CSS cursor keywords). The page is a picture in the window, so the
+ * pointer the page asks for is looked up where the owner's mouse is and shown over the picture; anything else
+ * (a custom picture, a value a page made up) is shown as the default pointer.
+ */
+export const CURSORS = new Set([
+  "default",
+  "pointer",
+  "text",
+  "vertical-text",
+  "move",
+  "grab",
+  "grabbing",
+  "crosshair",
+  "not-allowed",
+  "no-drop",
+  "help",
+  "wait",
+  "progress",
+  "copy",
+  "alias",
+  "cell",
+  "context-menu",
+  "col-resize",
+  "row-resize",
+  "n-resize",
+  "e-resize",
+  "s-resize",
+  "w-resize",
+  "ne-resize",
+  "nw-resize",
+  "se-resize",
+  "sw-resize",
+  "ew-resize",
+  "ns-resize",
+  "nesw-resize",
+  "nwse-resize",
+  "zoom-in",
+  "zoom-out",
+  "all-scroll",
+  "none",
+]);
+/** The pointer for a computed cursor value: its last keyword ("url(hand.png), pointer" → "pointer"), else the default. */
+export const cursorKind = (value: unknown): string => {
+  const last =
+    String(value ?? "")
+      .split(",")
+      .pop()
+      ?.trim()
+      .toLowerCase() || "";
+  return CURSORS.has(last) ? last : "default";
+};
+/**
+ * What the page shows under (x, y): the element's computed cursor; for "auto" (the browser decides), a text
+ * pointer over a field or over text, the default elsewhere. Run in a world of its own: what the page could do to
+ * it changes only which pointer is shown, and that is checked against CURSORS.
+ */
+const cursorProbe = (x: number, y: number) => `(() => {
+  const x = ${x}, y = ${y};
+  const el = document.elementFromPoint(x, y);
+  if (!el) return "default";
+  const c = getComputedStyle(el).cursor;
+  if (c !== "auto") return c;
+  const t = el.tagName;
+  if (el.isContentEditable || t === "TEXTAREA" || (t === "INPUT" && !/^(button|submit|reset|checkbox|radio|range|color|file|image|hidden)$/i.test(el.type))) return "text";
+  const r = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
+  if (r && r.startContainer.nodeType === 3) {
+    const range = document.createRange();
+    range.selectNodeContents(r.startContainer);
+    for (const b of range.getClientRects()) if (x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) return "text";
+  }
+  return "default";
+})()`;
+/** How often, at most, the pointer under the mouse is looked up while the owner moves it. */
+const CURSOR_MS = 100;
+
 type Tab = { id: string; url: string; title: string; private?: boolean };
 type Visit = { id: number; url: string; title: string; at: number };
 
@@ -980,6 +1056,7 @@ export const createBrowser = ({
     prepared.clear();
     frames.clear();
     dialogs.clear();
+    cursorWorlds.clear();
     if (cookieTimer) clearInterval(cookieTimer);
     cookieTimer = null;
     cookiesSaved = "";
@@ -1182,6 +1259,7 @@ export const createBrowser = ({
     });
     res.write(`event: state\ndata: ${JSON.stringify({ status: "starting" })}\n\n`);
     if (MASTER) res.write(`event: control\ndata: ${JSON.stringify(control)}\n\n`);
+    res.write(`event: cursor\ndata: ${JSON.stringify({ c: cursor })}\n\n`);
     // The window says its density in the address (?scale=2); the browser is drawn at it if this window starts it.
     // The assistant's is always drawn at 1x and its size never follows a window: the agent's coordinates are in
     // the pixels of its screenshots, which must not change under it.
@@ -1206,6 +1284,51 @@ export const createBrowser = ({
   // its own that nobody sees (docs/security-claims.md).
   const noWindow = () => ({ ok: false, error: tx("browser.noWindow") });
 
+  // ── the page's mouse pointer, looked up where the owner's mouse is ──
+  let cursor = "default";
+  const cursorWorlds = new Map<string, number>(); // tab session → the isolated world the lookup runs in
+  let cursorAt = 0;
+  let cursorTimer: NodeJS.Timeout | null = null;
+  let cursorPoint: { x: number; y: number } | null = null;
+  const lookCursor = async () => {
+    cursorTimer = null;
+    cursorAt = Date.now();
+    const s = activeSession();
+    const p = cursorPoint;
+    if (!s || !p) return;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        let ctx = cursorWorlds.get(s);
+        if (!ctx || attempt) {
+          const { frameTree } = await send("Page.getFrameTree", {}, s);
+          ctx = (await send("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: "pai-cursor" }, s))
+            .executionContextId as number;
+          cursorWorlds.set(s, ctx);
+        }
+        const r = await send(
+          "Runtime.evaluate",
+          { expression: cursorProbe(Math.round(p.x), Math.round(p.y)), contextId: ctx, returnByValue: true },
+          s,
+        );
+        if (r.exceptionDetails) throw new Error("lookup failed");
+        const kind = cursorKind(r.result?.value);
+        if (kind !== cursor) {
+          cursor = kind;
+          sse("cursor", { c: cursor });
+        }
+        return;
+      } catch {
+        /* the world went with its page: made again once */
+      }
+    }
+  };
+  /** The owner moved the mouse to (x, y): its pointer is looked up, at most every CURSOR_MS, at the last place. */
+  const cursorAtPoint = (x: number, y: number) => {
+    cursorPoint = { x, y };
+    if (cursorTimer) return;
+    cursorTimer = setTimeout(() => lookCursor().catch(() => {}), Math.max(0, cursorAt + CURSOR_MS - Date.now()));
+  };
+
   /** While the agent drives the assistant's browser, the owner's window only watches. */
   const agentDriving = () => ({ ok: false, error: tx("browser.agentDriving") });
 
@@ -1218,12 +1341,15 @@ export const createBrowser = ({
     const events = Array.isArray(body?.events) ? body.events.slice(0, 200) : [];
     inputAt = Date.now();
     let sent = 0;
+    let mouse: { x: number; y: number } | null = null;
     for (const e of events) {
       const c = toCommand(e);
       if (!c) continue;
       sendQuiet(c.method, c.params, s);
+      if (c.method === "Input.dispatchMouseEvent" && c.params.type !== "mouseWheel") mouse = { x: c.params.x, y: c.params.y };
       sent++;
     }
+    if (mouse) cursorAtPoint(mouse.x, mouse.y);
     return { ok: true, sent };
   };
 

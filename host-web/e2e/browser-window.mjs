@@ -1,7 +1,7 @@
 // The built-in browser window (host-web/js/browser-pane.js + orchestrator/browser/browser.ts, issue #137), in
 // the shell: the top-bar button opens it, the page's frames show at the window's size, an address opens a page,
 // a click lands where it is made, typed text and keys reach the page, tabs open and close from the tab row, the
-// window is not one of the assistant's app windows, a drag let go past the frame still lets go on the page, the
+// window is not one of the assistant's app windows, the page's mouse pointer is shown, a drag let go past the frame still lets go on the page, the
 // history panel scrolls with the wheel, a hidden window shows no error, and on a phone a tap clicks. Throwaway orchestrator; the
 // page is served by this script on 127.0.0.1. Needs a Chromium-based browser for the server side (skips without).
 //   node host-web/e2e/browser-window.mjs
@@ -147,6 +147,11 @@ try {
   const stage = await page.locator(".br-stage").boundingBox();
   await page.mouse.click(stage.x + 60, stage.y + 30);
   ok(await until(() => got.includes("/focus")), "a click lands where it was made");
+  ok(
+    await until(async () => (await page.locator(".br-frame").evaluate((i) => i.style.cursor)) === "text", 5000),
+    "over the page's input, the window shows a text pointer (the picture carries none)",
+    await page.locator(".br-frame").evaluate((i) => i.style.cursor),
+  );
   await page.keyboard.type("Xin chao");
   await page.keyboard.insertText(" tiếng Việt"); // what an input method hands over once composed
   await page.keyboard.press("Backspace");

@@ -77,13 +77,17 @@ const srv = createServer((q, s) => {
       ? INNER
       : q.url === "/pay"
         ? PAY
-        : q.url === "/two"
-          ? "<title>Two</title><h1>Second page</h1>"
-          : q.url === "/long"
-            ? `<meta charset=utf-8><title>Dài</title><p>${"Đại Việt thông sử, Hậu phi truyện. ".repeat(1400)}</p>`
-            : q.url === "/spoof"
-              ? `<title>Spoof</title><input type=password value="spoofed"><script>window.__paiAgent = { focus: () => ({ secret: false }), mask: () => 0, read: () => ({ text: "fake" }), text: () => "fake" }; window.__paiAgentKey = "guess";</script>`
-              : PAGE.replace("PORT", String(port)),
+        : q.url === "/cursor"
+          ? `<title>Cursor</title><body style="margin:0"><a href="/two" style="position:absolute;left:10px;top:10px;font-size:30px">A link</a>
+<input style="position:absolute;left:10px;top:100px;width:300px;height:40px"><p style="position:absolute;left:10px;top:200px;font-size:30px;margin:0">Plain words</p>
+<div style="position:absolute;left:10px;top:300px;width:200px;height:60px;cursor:grab"></div></body>`
+          : q.url === "/two"
+            ? "<title>Two</title><h1>Second page</h1>"
+            : q.url === "/long"
+              ? `<meta charset=utf-8><title>Dài</title><p>${"Đại Việt thông sử, Hậu phi truyện. ".repeat(1400)}</p>`
+              : q.url === "/spoof"
+                ? `<title>Spoof</title><input type=password value="spoofed"><script>window.__paiAgent = { focus: () => ({ secret: false }), mask: () => 0, read: () => ({ text: "fake" }), text: () => "fake" }; window.__paiAgentKey = "guess";</script>`
+                : PAGE.replace("PORT", String(port)),
   );
 });
 await new Promise((r) => srv.listen(0, "127.0.0.1", r));
@@ -351,6 +355,26 @@ try {
   b.setControl({ by: "owner", run: { id: "r1", task: "look", reason: "sign in" } });
   ok(b.handleInput({ events: [] }).ok, "during a hand-over the owner drives");
   b.setControl({ by: "owner", run: null });
+  // The page's pointer where the owner's mouse is (the picture carries none).
+  await pt.call("navigate", { url: url + "cursor" });
+  const cursorAt = async (x, y) => {
+    b.handleInput({ events: [{ t: "mouse", type: "mouseMoved", x, y, button: "none" }] });
+    await sleep(400);
+    const last = lines.filter((l) => l.startsWith("event: cursor")).at(-1) || "";
+    return JSON.parse(last.split("data: ")[1] || "{}").c;
+  };
+  const kinds = [
+    await cursorAt(30, 25),
+    await cursorAt(100, 120),
+    await cursorAt(40, 215),
+    await cursorAt(100, 330),
+    await cursorAt(900, 700),
+  ];
+  ok(
+    kinds.join() === "pointer,text,text,grab,default",
+    "the window is told the page's pointer: a link, a field, text, a page's own, nothing",
+    kinds.join(),
+  );
   req.emit("close");
   // ── tabs restored at a start load side by side: a site that never answers holds nothing back and keeps its tab ──
   b.driver.release();

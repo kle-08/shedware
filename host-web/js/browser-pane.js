@@ -607,6 +607,11 @@ export const openBrowser = (which) => {
     const scale = Math.min(2, Math.round(window.devicePixelRatio || 1));
     es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}&profile=${profile}`, { withCredentials: true }); // carries the session cookie
     es.addEventListener("control", (e) => showControl(JSON.parse(e.data)));
+    // The page's mouse pointer where the mouse is (the server looks it up; the picture itself carries none).
+    es.addEventListener("cursor", (e) => {
+      const c = String(JSON.parse(e.data)?.c || "default");
+      img.style.cursor = /^[a-z-]{1,20}$/.test(c) ? c : "default";
+    });
     es.addEventListener("frame", (e) => {
       const f = JSON.parse(e.data);
       frame = { w: f.w, h: f.h };
@@ -739,6 +744,7 @@ export const openBrowser = (which) => {
     restartTimer = null;
     frame = null;
     img.removeAttribute("src");
+    img.style.cursor = "";
     renderTabs([]);
     showControl(null);
     showDialog(null);

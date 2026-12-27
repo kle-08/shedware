@@ -56,7 +56,7 @@
 .br-banner-btn { flex: none; font-size: 0.74rem; padding: 4px 10px; }
 /* While the assistant drives, the window only watches. */
 .browser-pane.br-watching .br-bar, .browser-pane.br-watching .br-tabs { opacity: 0.55; pointer-events: none; }
-.browser-pane.br-watching .br-frame { cursor: not-allowed; }
+.browser-pane.br-watching .br-frame { cursor: not-allowed !important; } /* over the page's own pointer */
 /* The assistant's task card in the chat. */
 .browse-card .browse-status { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; }
 .browse-card .browse-status[hidden], .browse-card .a-body[hidden] { display: none; }

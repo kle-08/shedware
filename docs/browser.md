@@ -84,6 +84,11 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   when the owner switches it: a site that has a dark look uses it.
 - **Mouse:** clicks (double and triple), drags (one let go past the frame still lets go on the page), the
   wheel, right button. The wheel over the history panel or a dialog scrolls that.
+- **The page's mouse pointer.** The frames carry no pointer, so where the owner's mouse is the server asks the
+  page which pointer it shows there (the element's computed `cursor`, in a world of its own; for `auto`, a text
+  pointer over a field or text), at most ten times a second while the mouse moves, and the window shows it over
+  the picture: a hand over a link, a text bar over a field. Only CSS pointer keywords pass; a page's own picture
+  of a pointer is shown as the keyword after it, or the default. Not inside a frame of another site.
 - **Touch:** a tap clicks, a drag scrolls. A tap does not open the phone's keyboard; the ⌨ button does.
 - **Keys:** every key press is sent as one, letters and Space included (Space scrolls, a site's one-key shortcuts
   work). On a Mac, Cmd is sent as Ctrl. AltGr (which Windows reports as Ctrl+Alt) types its character. An accent
