@@ -3,7 +3,7 @@
 // arguments, and a run from the card to its report with a stand-in for the model call. A real browser is
 // driven by browser-live-test (the --local set).
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { dirname, join } from "node:path";
 import { answerRpc, startMcpServer, PROTOCOL_VERSIONS } from "../browser/mcp-http.ts";
@@ -325,8 +325,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     "the server offers the page tools, run and save_file",
   );
   ok(
-    seen && seen.cwd === join(workRoot(), p.run.id) && dlDirs[0] === join(seen.cwd, "downloads"),
-    "it works in its task folder, where downloads go",
+    seen && seen.cwd === join(workRoot(), p.run.id) && dlDirs[0] === join(workRoot(), `${p.run.id}.dl`),
+    "it works in its task folder; the browser writes downloads beside it",
   );
   ok(
     seen && seen.cfg.headers.Authorization.startsWith("Bearer ") && !seen.prompt.includes(seen.cfg.headers.Authorization.slice(7)),
@@ -494,6 +494,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   };
   const calls = [];
   const savedFiles = [];
+  // A folder a script left with links where the OS writes: .pai and downloads point outside.
+  const outside = join(workRoot(), "..", "outside-target");
+  mkdirSync(outside, { recursive: true });
+  mkdirSync(join(workRoot(), "bbbbbbbbbbb1"), { recursive: true });
+  symlinkSync(outside, join(workRoot(), "bbbbbbbbbbb1", ".pai"));
+  symlinkSync(outside, join(workRoot(), "bbbbbbbbbbb1", "downloads"));
   const ws = await openWorkspace({
     id: "bbbbbbbbbbb1",
     driver,
@@ -502,18 +508,41 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     cage: () => ({ sandboxed: false, reason: "no bwrap here" }),
   });
   ok(
-    dirs[0] === join(ws.dir, "downloads") &&
+    dirs[0] === join(workRoot(), "bbbbbbbbbbb1.dl") &&
       existsSync(join(ws.dir, ".pai", "browser.mjs")) &&
       existsSync(join(ws.dir, ".pai", "pai_browser.py")),
-    "downloads go into the folder; the script helpers are there",
+    "the browser writes downloads beside the folder; the script helpers are in it",
+  );
+  const incoming = join(workRoot(), "bbbbbbbbbbb1.dl");
+  ok(
+    readdirSync(outside).length === 0 && !lstatSync(join(ws.dir, ".pai")).isSymbolicLink(),
+    "links left in place of .pai and downloads are not followed: nothing is written where they pointed",
   );
   // A download: named by the browser's id while it comes, then given its own (safe) name.
-  writeFileSync(join(ws.dir, "downloads", "1111-2222-3333"), "%PDF");
+  writeFileSync(join(incoming, "1111-2222-3333"), "%PDF");
   listener("Browser.downloadWillBegin", { guid: "1111-2222-3333", suggestedFilename: "../Report 2026.pdf" });
   listener("Browser.downloadProgress", { guid: "1111-2222-3333", state: "completed", totalBytes: 4, receivedBytes: 4 });
   ok(
     existsSync(join(ws.dir, "downloads", "Report 2026.pdf")) && /Downloaded downloads\/Report 2026\.pdf/.test(ws.takeNotes().join()),
     "a finished download gets its name, and the agent is told",
+  );
+  // A script replaces downloads with a link while the task runs: the next download does not follow it.
+  rmSync(join(ws.dir, "downloads"), { recursive: true, force: true });
+  symlinkSync(outside, join(ws.dir, "downloads"));
+  writeFileSync(join(incoming, "7777-8888-9999"), "x");
+  listener("Browser.downloadWillBegin", { guid: "7777-8888-9999", suggestedFilename: "evil.desktop" });
+  listener("Browser.downloadProgress", { guid: "7777-8888-9999", state: "completed" });
+  ws.takeNotes();
+  ok(
+    readdirSync(outside).length === 0 && existsSync(join(ws.dir, "downloads", "evil.desktop")),
+    "a link put in place of downloads while it runs is not followed either",
+  );
+  // A file of the OS's own is not written through a link left in its place.
+  symlinkSync(join(outside, "victim"), join(ws.dir, ".pai", "mcp.json"));
+  ws.writeOwn("mcp.json", "{}");
+  ok(
+    !existsSync(join(outside, "victim")) && !lstatSync(join(ws.dir, ".pai", "mcp.json")).isSymbolicLink(),
+    "a file of the OS's own is never written through a link",
   );
   listener("Browser.downloadWillBegin", { guid: "4444-5555-6666", suggestedFilename: "huge.iso" });
   listener("Browser.downloadProgress", { guid: "4444-5555-6666", state: "inProgress", totalBytes: 300 * 1024 * 1024, receivedBytes: 1 });

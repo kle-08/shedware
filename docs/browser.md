@@ -141,8 +141,10 @@ fill a form. It does it in a browser of its own, never in the owner's.
   (`<id>.json`), where the agent cannot rewrite it. Folders are kept 7 days, 2 GB in all at most (the oldest go
   first, never the one a task works in), so a later task can go on in one: the master sees the recent tasks and
   can name one (`continue_task`); the card then says which.
-- **Downloads.** During a task the assistant's browser downloads into `downloads/` in the folder (the owner's
-  browser, and the assistant's outside a task, keep refusing them). A file comes under the browser's own id,
+- **Downloads.** During a task the assistant's browser downloads into `downloads/` in the folder (it writes beside
+  the folder, `<id>.dl/`, out of the scripts' reach, and the OS copies the file in; nothing of the OS's is
+  written through a link a script left in the folder). The owner's browser, and the assistant's outside a
+  task, keep refusing them. A file comes under the browser's own id,
   then gets the name the site suggested, made safe (no path, no control characters, at most 120 characters,
   ` (2)` when taken). One over 200 MB is cancelled. The next tool result tells the agent.
 - **`run`.** A command in the folder, in a cage with the **network off** (`sandbox.mjs`, as for a compile): the

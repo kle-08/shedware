@@ -16,7 +16,18 @@
 // gave is in them. What a task is about is kept beside its folder, where the agent cannot rewrite it.
 import { createServer, type Server } from "node:http";
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  constants,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { paths } from "../config/paths.ts";
 import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
@@ -98,6 +109,7 @@ const sizeOf = (dir: string): number => {
 export const pruneTasks = (keep: string[] = [], now = Date.now(), maxBytes = KEEP_BYTES) => {
   const drop = (id: string) => {
     rmSync(join(workRoot(), id), { recursive: true, force: true });
+    rmSync(join(workRoot(), `${id}.dl`), { recursive: true, force: true });
     rmSync(metaFile(id), { force: true });
   };
   const all = listTasks();
@@ -238,9 +250,42 @@ export const openWorkspace = async ({
   const dir = join(workRoot(), id);
   const pai = join(dir, ".pai");
   const downloads = join(dir, "downloads");
-  for (const d of [dir, pai, downloads]) mkdirSync(d, { recursive: true, mode: 0o700 });
-  writeFileSync(join(pai, "browser.mjs"), NODE_HELPER, { mode: 0o600 });
-  writeFileSync(join(pai, "pai_browser.py"), PY_HELPER, { mode: 0o600 });
+  // Where the browser writes a download while it comes: beside the folder, not in it. Scripts of `run` write in
+  // the folder, so a part of it they replaced with a link would send the browser's file, or the OS's own writes,
+  // wherever the link points (the browser and the orchestrator run outside the cage and follow links).
+  const incoming = join(workRoot(), `${id}.dl`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  rmSync(incoming, { recursive: true, force: true });
+  mkdirSync(incoming, { mode: 0o700 });
+  const root = realpathSync(dir);
+  /**
+   * A folder of the task's own (.pai, downloads), made sure of before the OS writes in it: a link or a file in its
+   * place is removed and the folder made again, and it must then be where it should be. Throws otherwise.
+   */
+  const ownDir = (p: string): string => {
+    const st = lstatSync(p, { throwIfNoEntry: false });
+    if (st && !st.isDirectory()) rmSync(p, { force: true }); // a link or a file: the link itself goes
+    if (!existsSync(p)) mkdirSync(p, { mode: 0o700 });
+    if (realpathSync(p) !== join(root, basename(p))) throw new Error(`${basename(p)} is not the task's own folder`);
+    return p;
+  };
+  /** Write a file of the OS's own into .pai: never through a link left in its place. */
+  const writeOwn = (name: string, data: string) => {
+    const f = join(ownDir(pai), name);
+    rmSync(f, { force: true });
+    writeFileSync(f, data, { mode: 0o600, flag: "wx" });
+    return f;
+  };
+  const removeOwn = (name: string) => {
+    try {
+      rmSync(join(ownDir(pai), name), { force: true });
+    } catch {
+      /* .pai is not the task's own any more: nothing of the OS's is removed through it */
+    }
+  };
+  ownDir(downloads);
+  writeOwn("browser.mjs", NODE_HELPER);
+  writeOwn("pai_browser.py", PY_HELPER);
 
   // ── downloads: named by the browser's id while they come, then given their own name ──
   const notes: string[] = [];
@@ -256,27 +301,29 @@ export const openWorkspace = async ({
       if (p.state === "inProgress" && big) {
         driver.cancelDownload(guid);
         coming.delete(guid);
-        rmSync(join(downloads, guid), { force: true });
+        rmSync(join(incoming, guid), { force: true });
         notes.push(`The download of ${JSON.stringify(name)} was cancelled: it is over ${kb(DOWNLOAD_MAX)}.`);
       } else if (p.state === "completed") {
         coming.delete(guid);
-        const to = freeName(downloads, name);
+        // Into the folder: never through a link (the folder is checked, and the copy refuses a name that exists).
         try {
-          renameSync(join(downloads, guid), join(downloads, to));
+          const to = freeName(ownDir(downloads), name);
+          copyFileSync(join(incoming, guid), join(downloads, to), constants.COPYFILE_EXCL);
           notes.push(`Downloaded downloads/${to} (${kb(statSync(join(downloads, to)).size)}).`);
         } catch {
-          notes.push(`A download (${JSON.stringify(name)}) finished but its file was not found.`);
+          notes.push(`A download (${JSON.stringify(name)}) finished but could not be put into downloads/.`);
         }
+        rmSync(join(incoming, guid), { force: true });
       } else if (p.state === "canceled") {
         coming.delete(guid);
         notes.push(`The download of ${JSON.stringify(name)} was cancelled by the site or the browser.`);
       }
     }
   });
-  await driver.downloads(downloads);
+  await driver.downloads(incoming);
 
   // ── the socket scripts drive the browser through ──
-  const sock = join(pai, "browser.sock");
+  const sock = join(ownDir(pai), "browser.sock");
   rmSync(sock, { force: true });
   let bridge: Server | null = null;
   if (Buffer.byteLength(sock) < 104) {
@@ -413,6 +460,9 @@ export const openWorkspace = async ({
     dir,
     tools,
     call,
+    /** Write or remove a file of the OS's own in .pai (the MCP configuration): never through a link. */
+    writeOwn,
+    removeOwn,
     /** What happened to downloads since the last call, for the next tool result. */
     takeNotes: () => notes.splice(0, notes.length),
     close: async () => {
@@ -420,9 +470,9 @@ export const openWorkspace = async ({
       for (const p of running) p.kill("SIGKILL");
       await driver.downloads(null);
       bridge?.close();
-      rmSync(sock, { force: true });
-      // Half-done downloads (still named by the browser's id) go.
-      for (const guid of coming.keys()) rmSync(join(downloads, guid), { force: true });
+      removeOwn("browser.sock");
+      // Half-done downloads go with the browser's folder for them.
+      rmSync(incoming, { recursive: true, force: true });
     },
   };
 };

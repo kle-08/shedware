@@ -16,7 +16,6 @@
 // One run at a time. What it did (which tool, on what; never the text it typed) is kept with the run and shown
 // on the card as it goes. A later task may go on in an earlier task's folder (its downloads, its scripts).
 import { randomBytes } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runClaudeOnce } from "../llm/claude-once.ts";
 import { settings } from "../config/settings.ts";
@@ -240,11 +239,9 @@ export const createBrowserAgent = ({
         },
       });
       const dir = ws.dir;
-      const config = join(dir, ".pai", "mcp.json");
-      writeFileSync(
-        config,
+      const config = ws.writeOwn(
+        "mcp.json",
         JSON.stringify({ mcpServers: { browser: { type: "http", url: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } } } }),
-        { mode: 0o600 },
       );
       const res = await run({
         tag: "browse",
@@ -283,7 +280,7 @@ export const createBrowserAgent = ({
       browser.setControl({ by: "owner", run: null });
       if (ws) {
         await ws.close().catch((e) => log.warn("browser/agent", "could not close the task's folder", e));
-        rmSync(join(ws.dir, ".pai", "mcp.json"), { force: true });
+        ws.removeOwn("mcp.json");
       }
       browser.driver.release();
       writeTask({
