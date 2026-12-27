@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -21,7 +22,18 @@ import { answerRpc, startMcpServer, PROTOCOL_VERSIONS } from "../browser/mcp-htt
 import { keyEvent, createPageTools, TOOLS } from "../browser/page-tools.ts";
 import { onceArgs, runClaudeOnce, OUT_KEEP } from "../llm/claude-once.ts";
 import { createBrowserAgent, FILE_TOOLS, HANDOVER_MAX_MS } from "../browser/agent.ts";
-import { listTasks, mimeOf, openWorkspace, pruneTasks, readTask, runEnv, safeName, workRoot, writeTask } from "../browser/workspace.ts";
+import {
+  holdDir,
+  listTasks,
+  mimeOf,
+  openWorkspace,
+  pruneTasks,
+  readTask,
+  runEnv,
+  safeName,
+  workRoot,
+  writeTask,
+} from "../browser/workspace.ts";
 import { browsePrompt } from "../prompts/master/browse.ts";
 import { blobHeaders, blobType } from "../http/routes.ts";
 import { startEgressProxy } from "../browser/egress-proxy.ts";
@@ -597,6 +609,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     "a command gets the path, the language and its own home",
   );
   ok(!Object.keys(env).some((k) => /CLAUDE|ANTHROPIC|OPENAI|PAI_/.test(k)), "and none of the model's keys or the OS's settings");
+}
+
+// ── a folder swapped for a link between the OS's check and its write gains nothing ──
+{
+  const base = join(workRoot(), "..", "hold-test");
+  const target = join(base, "elsewhere");
+  mkdirSync(join(base, "downloads"), { recursive: true });
+  mkdirSync(target, { recursive: true });
+  const h = holdDir(join(base, "downloads"));
+  // The swap a looping script would make, right after the check:
+  renameSync(join(base, "downloads"), join(base, "downloads.real"));
+  symlinkSync(target, join(base, "downloads"));
+  writeFileSync(join(h.via, "evil.desktop"), "x", { flag: "wx" });
+  h.close();
+  ok(
+    readdirSync(target).length === 0 && existsSync(join(base, "downloads.real", "evil.desktop")),
+    "a write goes into the folder that was checked, not where a link put in its place points",
+  );
+  let refused = false;
+  try {
+    holdDir(join(base, "downloads")).close();
+  } catch {
+    refused = true;
+  }
+  ok(refused, "and a link in the folder's place cannot be held at all");
 }
 
 // ── a task folder open for a run: downloads, save_file, run, the browser socket ──

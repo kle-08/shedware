@@ -17,8 +17,10 @@
 import { createServer, type Server } from "node:http";
 import { spawn } from "node:child_process";
 import {
+  closeSync,
   constants,
   copyFileSync,
+  openSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -173,6 +175,16 @@ def browser(tool, **args):
     return r.get("text", "")
 `;
 
+/**
+ * Hold a folder open and write in it through the open folder, not its path: `via` is /proc/self/fd/<n>, which
+ * names the folder that was opened whatever its path names afterwards. O_NOFOLLOW refuses a link in its place.
+ * So a script that swaps the folder for a link between the OS's check and its write gains nothing.
+ */
+export const holdDir = (p: string): { via: string; close: () => void } => {
+  const fd = openSync(p, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  return { via: `/proc/self/fd/${fd}`, close: () => closeSync(fd) };
+};
+
 /** A file name a browser suggested, made safe for the folder: no path, no control characters, not too long. */
 export const safeName = (raw: string): string => {
   let base = basename(String(raw || "").replace(/\\/g, "/"))
@@ -272,16 +284,27 @@ export const openWorkspace = async ({
     if (realpathSync(p) !== join(root, basename(p))) throw new Error(`${basename(p)} is not the task's own folder`);
     return p;
   };
-  /** Write a file of the OS's own into .pai: never through a link left in its place. */
+  /** One of the task's own folders, checked, then held open: what the OS writes goes through the open folder. */
+  const holdOwn = (p: string) => holdDir(ownDir(p));
+  /** Write a file of the OS's own into .pai: never through a link, at the folder or at the file. */
   const writeOwn = (name: string, data: string) => {
-    const f = join(ownDir(pai), name);
-    rmSync(f, { force: true });
-    writeFileSync(f, data, { mode: 0o600, flag: "wx" });
-    return f;
+    const h = holdOwn(pai);
+    try {
+      rmSync(join(h.via, name), { force: true });
+      writeFileSync(join(h.via, name), data, { mode: 0o600, flag: "wx" });
+    } finally {
+      h.close();
+    }
+    return join(pai, name);
   };
   const removeOwn = (name: string) => {
     try {
-      rmSync(join(ownDir(pai), name), { force: true });
+      const h = holdOwn(pai);
+      try {
+        rmSync(join(h.via, name), { force: true });
+      } finally {
+        h.close();
+      }
     } catch {
       /* .pai is not the task's own any more: nothing of the OS's is removed through it */
     }
@@ -315,9 +338,14 @@ export const openWorkspace = async ({
         coming.delete(guid);
         // Into the folder: never through a link (the folder is checked, and the copy refuses a name that exists).
         try {
-          const to = freeName(ownDir(downloads), name);
-          copyFileSync(join(incoming, guid), join(downloads, to), constants.COPYFILE_EXCL);
-          notes.push(`Downloaded downloads/${to} (${kb(statSync(join(downloads, to)).size)}).`);
+          const h = holdOwn(downloads);
+          try {
+            const to = freeName(h.via, name);
+            copyFileSync(join(incoming, guid), join(h.via, to), constants.COPYFILE_EXCL);
+            notes.push(`Downloaded downloads/${to} (${kb(statSync(join(h.via, to)).size)}).`);
+          } finally {
+            h.close();
+          }
         } catch {
           notes.push(`A download (${JSON.stringify(name)}) finished but could not be put into downloads/.`);
         }
@@ -334,7 +362,6 @@ export const openWorkspace = async ({
     await driver.downloads(incoming);
     // ── the socket scripts drive the browser through ──
     sock = join(ownDir(pai), "browser.sock");
-    rmSync(sock, { force: true });
     if (Buffer.byteLength(sock) < 104) await listenBridge();
   } catch (e) {
     // Half open: downloads are refused again and the listener goes, or every later download (the owner's in the
@@ -379,10 +406,17 @@ export const openWorkspace = async ({
         pageCall(tool, msg?.args || {}).then(reply, (e) => reply(fail(`Error: ${String(e?.message || e)}`)));
       });
     });
-    await new Promise<void>((ok, no) => {
-      bridge!.once("error", no);
-      bridge!.listen(sock, () => ok());
-    });
+    // Made through the held folder too (scripts reach it by its path in the folder).
+    const h = holdOwn(pai);
+    try {
+      rmSync(join(h.via, "browser.sock"), { force: true });
+      await new Promise<void>((ok, no) => {
+        bridge!.once("error", no);
+        bridge!.listen(join(h.via, "browser.sock"), () => ok());
+      });
+    } finally {
+      h.close();
+    }
   }
 
   /** A path the agent named, inside the folder and a plain file; null otherwise. */
