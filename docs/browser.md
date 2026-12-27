@@ -177,7 +177,8 @@ fill a form. It does it in a browser of its own, never in the owner's.
 - **`save_file`.** A plain file of the folder (not a link, not in `.pai`) goes into the owner's files (the shared
   📁), as an upload of theirs would (`files/uploads.ts` `storeOwnerFile`: R2, a `file` entity, a summary made in
   the background), 25 MB at most. Only out: nothing of the owner's files comes into a task. A saved page (HTML,
-  SVG, XML) is only downloaded from Files, never shown: shown, it would run on the orchestrator's address.
+  XML) is only downloaded from Files, never shown: shown, it would run on the orchestrator's address. An SVG is
+  shown as a picture, and opened by itself it is in a sandbox with no script.
 - **The tools** follow Anthropic's browser use toolset (`browser_toolset_20260801`): `navigate`, `read_page`,
   `get_page_text`, `screenshot`, `left_click`, `double_click`, `triple_click`, `right_click`, `hover`,
   `scroll`, `scroll_to`, `type`, `key`, `form_input`, `wait`, `new_tab`, `list_tabs`, `switch_tab`,

@@ -242,18 +242,18 @@ export const blobType = (mime: unknown, bytes?: Uint8Array): string => {
 /**
  * The headers a stored file is served with at /file/blob/. The file may come from anywhere: the owner's upload,
  * or a page the browser agent saved. Served from the orchestrator's own address, a page or a picture that runs a
- * script would run it there, with the owner's cookie. So nothing is sniffed into another type; a type that can
- * run a script in a browser (HTML, XHTML, SVG, XML) is only downloaded, never shown; and everything else shown
- * runs in a sandbox with no script and an origin of its own, except a PDF (a browser does not show a PDF in a
- * sandbox; its viewer runs no page script).
+ * script would run it there, with the owner's cookie. So nothing is sniffed into another type; a page (HTML,
+ * XHTML, XML) or a script is only downloaded, never shown; and everything else shown runs in a sandbox with no
+ * script and an origin of its own, except a PDF (a browser does not show a PDF in a sandbox; its viewer runs no
+ * page script). An SVG keeps its type, or no <img> would draw it: in an <img> a picture runs no script, and
+ * opened by itself it is in the sandbox.
  */
 export const blobHeaders = (mime: unknown, name: unknown, bytes?: Uint8Array): Record<string, string> => {
   const type = blobType(mime, bytes);
   const bare = type.split(";")[0].trim().toLowerCase();
   const active =
-    /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|text\/javascript|application\/javascript)$/.test(
-      bare,
-    ) || /\+xml$/.test(bare);
+    bare !== "image/svg+xml" &&
+    (/^(text\/html|text\/xml|application\/xml|text\/javascript|application\/javascript)$/.test(bare) || /\+xml$/.test(bare));
   const h: Record<string, string> = {
     "content-type": active ? "application/octet-stream" : type,
     "cache-control": "private, max-age=3600",
