@@ -39,6 +39,23 @@ const readSource: Validate = (a, { openApp, known }) => {
   return [{ tool: "read_source", app_id: id, ...(question ? { question } : {}) }];
 };
 
+// Use the web for the owner in the assistant's own browser (browser/agent.ts): only a card is shown; the owner
+// starts it. The task is what the browser agent reads; a start address must be a web address.
+const browse: Validate = (a, _ctx) => {
+  const task = typeof a.task === "string" ? a.task.trim().slice(0, 2000) : typeof a.text === "string" ? a.text.trim().slice(0, 2000) : "";
+  if (!task) return [];
+  let start = "";
+  if (typeof a.start_url === "string" && a.start_url.trim()) {
+    try {
+      const u = new URL(/^https?:\/\//i.test(a.start_url.trim()) ? a.start_url.trim() : "https://" + a.start_url.trim());
+      if (u.protocol === "http:" || u.protocol === "https:") start = u.href;
+    } catch {
+      /* not an address: started from a blank page */
+    }
+  }
+  return [{ tool: "browse", task, ...(start ? { start_url: start } : {}) }];
+};
+
 const openApp: Validate = (a, { openApp, known }) => {
   const actions: Action[] = [];
   const id = known.has(a.app_id) ? a.app_id : a.app_id === openApp ? openApp : null;
@@ -83,6 +100,14 @@ export const coreTools: ToolDef[] = [
       `  {"tool":"read_source","app_id":"<optional: an installed app id; default the open app>","question":"<what to find out in its code>"}  // have the app's WHOLE source searched and read for you, then answer with what was found. A reader with search tools goes through every file and reports where the relevant code is, what it does, and the likely cause. Use it to diagnose something the owner reports about an app (it misbehaves, a feature is missing, "why does it…") whenever the source shown below is cut off or is not the app in question. Ask a precise question. Do not guess from a partial source. Nothing else in the same reply.`,
     ],
     validate: readSource,
+  },
+  {
+    name: "browse",
+    group: "core",
+    doc: () => [
+      `  {"tool":"browse","task":"<what to do on the web, complete and standalone: the site, what to look for or fill in, what to report back>","start_url":"<optional: the address to start at>"}  // use a REAL web browser for the owner: your own browser profile (signed in only where the owner signed it in), driven by a browser agent that reads pages, clicks and fills forms. Use it when the job needs a website itself, not just facts: a page behind a sign-in (an order, a booking, an account), a site to click through or search, a form to fill, prices on a given shop. For plain facts use research. Nothing runs until the owner presses Start on the card; they can watch and stop it. It never types passwords, cards or codes and stops before anything that buys, sends, posts or deletes, handing that step to the owner. Its report comes back in the chat. Nothing else in the same reply.`,
+    ],
+    validate: browse,
   },
   {
     name: "open_app",

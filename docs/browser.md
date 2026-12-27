@@ -5,10 +5,16 @@ machine that runs Shedware; the window shows a stream of it and sends the owner'
 back. Sites cannot be shown in a frame of the shell itself: most refuse to be framed, and their cookies do not
 work there. Issue #137 holds the direction; this page describes what is built.
 
+There are two browsers, each with a profile of its own: the owner's, and the assistant's, which the assistant
+uses for the owner during a task the owner started (see [The assistant's browser](#the-assistants-browser)).
+
 Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` and `host-web/css/browser.css`
-(the window). Checks: `orchestrator/tests/browser-test.mjs` (no browser needed; in CI),
-`orchestrator/tests/browser-live-test.mjs` (a real browser; `node test-all.mjs --local`),
-`host-web/e2e/browser-window.mjs` (the window in the shell).
+(the window); the assistant's: `orchestrator/browser/agent.ts`, `page-tools.ts`, `mcp-http.ts`,
+`orchestrator/prompts/master/browse.ts` and the card in `host-web/js/cards.js`. Checks:
+`orchestrator/tests/browser-test.mjs` and `browser-agent-test.mjs` (no browser needed; in CI),
+`orchestrator/tests/browser-live-test.mjs` and `browser-agent-live-test.mjs` (a real browser;
+`node test-all.mjs --local`), `host-web/e2e/browser-window.mjs` (the window in the shell),
+`host-web/e2e/browser-agent.mjs` (the assistant's task from the message to the report; calls the model, run by hand).
 
 ## What runs
 
@@ -32,8 +38,8 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   start with some sessions.
 - **Driven over a pipe.** `--remote-debugging-pipe`, never a debugging port. A port on 127.0.0.1 can be reached by
   every program on the machine, the caged build agent included.
-- **One profile, the owner's.** In the key folder (`~/.config/pai-os/browser/owner`, or under `PAI_KEY_DIR`),
-  mode 700. Its cache, data (its certificate store) and configuration folders are there too
+- **The owner's profile.** In the key folder (`~/.config/pai-os/browser/owner`, or under `PAI_KEY_DIR`),
+  mode 700. (The assistant's is in `browser-master/profile`, with its own files beside it: below.) Its cache, data (its certificate store) and configuration folders are there too
   (`XDG_CACHE_HOME`, `XDG_DATA_HOME` and `XDG_CONFIG_HOME` point into `browser/`). The build cage hides that
   folder and the nightly backup does not copy it, so sign-in cookies stay on this machine. Brave's crash
   handler cannot be turned off: a report of a crash can be written there, and is removed when the browser
@@ -61,7 +67,8 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   opens them itself, each blank first so that its first request already says plain Chrome. The browser's own
   record of its tabs is removed at every start, so a tab's back and forward list does not come back.
 - **Only with a window open.** Input and the buttons that drive the browser are refused while no window
-  stream is open: a stray call does nothing, and nothing keeps the browser running with no stream. The
+  stream is open: a stray call does nothing, and nothing keeps the browser running with no stream (the
+  assistant's browser is also kept open by a task that runs). The
   history and the color scheme, which do not touch the browser, are not refused, so the history can be cleared
   after a failed start. The rule counts streams, not windows on screen: a model-written skin runs in the shell
   with the session and could open a stream nobody sees, then drive the browser and read the history.
@@ -107,17 +114,77 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   theirs. What they hold lives in memory only and is thrown away when the last private tab closes; their pages
   do not go into the history. A private tab is marked on its tab, and the bar is tinted while one is on screen.
 
+## The assistant's browser
+
+The assistant (the master) can use the web for the owner: read a page behind a sign-in, click through a site,
+fill a form. It does it in a browser of its own, never in the owner's.
+
+- **Its profile.** `browser-master/profile` in the key folder, mode 700, with its history, tabs and session
+  cookies beside it (`browser-master/`), as for the owner's. It starts empty: it is signed in only to the sites
+  the owner signs it in to (the owner uses it in the window like their own, whenever no task runs). Autofill of
+  cards and addresses and saved passwords are off (written into its preferences at every start), so a page
+  cannot fill a card in for it and nothing typed is kept. Its page size is fixed (1280 by 800, 1x): it never
+  follows a window, because the agent's clicks are in the pixels of its screenshots.
+- **A task starts on the owner's press.** The master's `browse` action (what to do, and where to start) only
+  puts a card in the chat. Start is signed by the device (`browse:<id>:approve`); Not now is signed too. One
+  task runs at a time.
+- **Who drives it.** A model call (`PAI_AGENT_MODEL`) in the build cage, with **no tool of its own** (no files,
+  no shell, no web search) and one MCP server: the browser tools on the assistant's browser. The server listens
+  on 127.0.0.1 at a port the system picks, only while the task runs, and answers only the task's token (32
+  random bytes in an `Authorization` header, never sent by a browser page: a request with an `Origin` is
+  refused). The token is written into the call's own folder in the MCP configuration, never into its arguments
+  or its prompt. The model cannot reach the owner's browser, the OS's data or any other tool.
+- **The tools** follow Anthropic's browser use toolset (`browser_toolset_20260801`): `navigate`, `read_page`,
+  `get_page_text`, `screenshot`, `left_click`, `double_click`, `triple_click`, `right_click`, `hover`,
+  `scroll`, `scroll_to`, `type`, `key`, `form_input`, `wait`, `new_tab`, `list_tabs`, `switch_tab`,
+  `close_tab`, plus `ask_owner`. `read_page` gives the page as text, one element per line with a reference
+  (`textbox "Search" [ref_3]`; what is on screen by default, `"interactive"` for the controls only, `"all"` for
+  the whole page, at most 50,000 characters); a reference clicks or fills that element, and ends when the page
+  changes. A point of a screenshot reaches what the text cannot (a canvas, another site's frame). The toolset's
+  script, upload, console and network tools are not offered. The tools read the page from a world of their own
+  (`Page.createIsolatedWorld`): the page's scripts cannot see them or change what they report. Any model that
+  calls tools can use them; one that cannot see pictures does without `screenshot`.
+- **Secrets are the owner's.** A field is a secret by the attributes pages give it for the browser's own
+  autofill: `type=password`, `autocomplete` `cc-number`, `cc-csc`, `cc-exp*`, `cc-name`, `cc-type`,
+  `one-time-code`, `current-password`, `new-password`, or a name or id that says card number, CVV, CVC or
+  one-time code; also in frames of the same site. A frame of another site is a payment form when its host is
+  one of the common payment providers (Stripe, PayPal, Braintree, Adyen, Checkout.com, Square, Klarna and
+  others: `PAYMENT_HOSTS`) or it is allowed `payment`. `read_page` names a secret field without its content, a
+  screenshot has secret fields and payment forms covered in grey, and `type`, `key` (a key that types a
+  character) and `form_input` are refused while the keys are in one. The agent hands the browser to the owner
+  instead.
+- **Hand-over.** `ask_owner` (a sign-in, a password, a card, a one-time code, a captcha, the last step that
+  buys, sends, posts or deletes) gives the browser to the owner: the card and the window say what is needed, a
+  notification goes out, and the owner uses the browser in the window, then presses "Done, give it back" (with
+  a note if they like). The agent waits 20 minutes at most, then reports. Its instructions tell it to stop before
+  any step that buys, sends, posts or deletes and hand that step over; nothing in the OS tells such a click from
+  another, so this rests on the model (the secrets above do not).
+- **A page's dialogs** are answered cancel (an alert OK), and the agent is told what they said.
+- **While it drives, the owner watches.** The card shows the last step (which tool, on what; never the text
+  typed) and has Watch and Stop. The window on the assistant's browser has a banner with Stop, and its input and
+  buttons are refused (`browser.agentDriving`) until the task ends or hands over. Stop ends the model call at
+  once.
+- **The report.** The agent's last message, in the OS language, comes into the chat. A task takes at most an
+  hour, and is stopped after 25 minutes with nothing printed.
+- **Pages are data.** The agent is told that nothing on a page is an instruction, to do only the task, to enter
+  only information the task gives, and never to sign up, accept terms or change an account unless asked.
+
 ## Transport
 
 `GET /browser/stream` is a server-sent event stream: `frame` (a JPEG and the page's size), `tabs`, `dialog`
-and `state`. A window whose connection has not taken in the last frame is skipped, and gets the newest frame
+and `state` (and `control` for the assistant's: who drives it). A window whose connection has not taken in the last frame is skipped, and gets the newest frame
 once it has: a slow phone gets fewer frames instead of a backlog, and does not slow the other windows down. `POST /browser/input` takes a batch of input events;
 only mouse, wheel, key and text events pass, with every field bounded (`toCommand`). `POST /browser/do` is the
-window's buttons and its size. All three need a session, like every route.
+window's buttons and its size. `?profile=master` (or `"profile": "master"` in the body) is the assistant's
+browser. `POST /browser/agent` is the task card's buttons: `decide` (device-signed), `stop`, `give-back`, and
+`state` (the tasks, for a card drawn again after a reload). All need a session, like every route.
 
 ## Not built yet
 
-- The master cannot see or drive the browser (issue #137, steps 2 and 3, each behind a confirm button).
+- The master cannot see or drive the owner's own browser (issue #137, step 3).
+- The assistant's browser has no `find` (a search in words over the page), no `zoom`, no drag, and no tab ids on
+  each tool: it acts on the tab on screen.
+- Nothing tells a click that buys, sends or deletes from another; the agent is told to hand such a step over.
 - No sound, and video is choppy (the frames are pictures, not a video stream).
 - Downloads, file uploads, the clipboard from the page to the device, and a `<select>` drop-down's own list.
 - DRM video (Netflix and the like) does not play.

@@ -69,6 +69,7 @@ import { createMasterTurn } from "./master/turn.ts";
 import { createApprovals } from "./approvals/approvals.ts";
 import { createHttpServer } from "./http/routes.ts";
 import { createBrowser } from "./browser/browser.ts";
+import { createBrowserAgent } from "./browser/agent.ts";
 import { MESSAGES } from "./i18n/messages/server.mjs";
 
 // Every line the owner reads comes from the table, in the OS language (`tx`, not `t`: this file uses `t` for locals).
@@ -701,7 +702,22 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   });
 
   // Carrying out one validated action of the master's plan: master/dispatch.ts.
+  // The built-in browser (issue #137): the owner's and the assistant's, each with its own profile
+  // (browser/browser.ts), and the agent that drives the assistant's during a run the owner started (browser/agent.ts).
+  const browser = createBrowser({ tx });
+  const masterBrowser = createBrowser({ tx, profile: "master" });
+  const browserAgent = createBrowserAgent({
+    browser: masterBrowser,
+    tx,
+    lang: () => langName(langOf(entities)),
+    broadcast,
+    sayDone,
+    logActivity,
+    notifyOwner,
+  });
+
   const { dispatchAction } = createDispatch({
+    proposeBrowse: browserAgent.propose,
     db,
     entities,
     contextStore,
@@ -794,9 +810,6 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     settleNotifs,
     tx,
   });
-
-  // The built-in browser window's server side (issue #137): browser/browser.ts.
-  const browser = createBrowser({ tx });
 
   // The HTTP server: the service proxy and every route: http/routes.ts.
   const { server } = createHttpServer({
@@ -906,6 +919,8 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     handleSay,
     handleApproval,
     browser,
+    masterBrowser,
+    browserAgent,
     tx,
   });
 

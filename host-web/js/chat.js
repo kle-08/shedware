@@ -13,6 +13,7 @@ import {
   approvalCard,
   connectorCard,
   connectorToolsCard,
+  browseCard,
   secretsCard,
   serviceApprovalCard,
   showFileCard,
@@ -646,6 +647,8 @@ export const handleResult = async (r) => {
     connectorCard(r);
   } else if (r.status === "connector_tools_proposal") {
     connectorToolsCard(r);
+  } else if (r.status === "browse_proposal") {
+    browseCard(r.run);
   } else if (r.status === "need_secrets") {
     secretsCard(r);
   } else if (r.status === "remembered") {

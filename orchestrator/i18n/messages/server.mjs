@@ -36,6 +36,25 @@ export const MESSAGES = {
     vi: "Chỉ mở được địa chỉ web (http hoặc https).",
     en: "Only web addresses (http or https) can be opened.",
   },
+  "browser.agentDriving": {
+    vi: "Trợ lý đang dùng trình duyệt này. Bấm Dừng trên thẻ của nó, hoặc chờ nó giao lại cho bạn.",
+    en: "The assistant is using this browser. Press Stop on its card, or wait until it hands the browser to you.",
+  },
+
+  // ── the browser agent (browser/agent.ts) ──
+  "browse.ask.title": { vi: "Trợ lý cần bạn trong trình duyệt", en: "The assistant needs you in the browser" },
+  "browse.started": { vi: "Trợ lý bắt đầu dùng trình duyệt: {task}", en: "The assistant started using the browser: {task}" },
+  "browse.done.log": { vi: "Trợ lý dùng xong trình duyệt ({n} bước)", en: "The assistant finished in the browser ({n} steps)" },
+  "browse.done.empty": { vi: "Trợ lý đã xong việc trong trình duyệt.", en: "The assistant has finished in the browser." },
+  "browse.stopped": { vi: "Đã dừng việc trong trình duyệt.", en: "The browser task was stopped." },
+  "browse.failed": { vi: "Việc trong trình duyệt không xong được: {error}", en: "The browser task could not be finished: {error}" },
+  "browse.unknown": { vi: "Không còn việc trình duyệt này nữa.", en: "This browser task is no longer here." },
+  "browse.notWaiting": { vi: "Việc này không chờ bạn nữa.", en: "This task is not waiting for you any more." },
+  "browse.notRunning": { vi: "Việc này không còn chạy.", en: "This task is not running." },
+  "browse.busy": {
+    vi: "Trợ lý đang làm một việc khác trong trình duyệt. Dừng việc đó trước, hoặc chờ nó xong.",
+    en: "The assistant is doing another task in the browser. Stop it first, or wait until it is done.",
+  },
 
   // ── settings ──
   "picture.noKey": {

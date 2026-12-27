@@ -1,0 +1,226 @@
+// The assistant's browser and the browser agent's tools (browser/browser.ts profile "master", browser/page-tools.ts,
+// browser/mcp-http.ts; issue #137 step 2) with a real Chromium-based browser, on a throwaway key folder. What the
+// docs and the security-claims rows promise, each checked here: the assistant's profile is its own, mode 700,
+// with autofill and saved passwords off; the page is read as text with references that click and fill; a secret
+// field (password, card, one-time code, also in a frame of the same site) is listed without its content, is
+// covered in a screenshot and refuses typing; a payment frame of another site is named and its keys refused; the
+// page cannot see the tools' world; a page's dialog is cancelled, not accepted; while the agent drives, the
+// owner's window only watches; the size never follows a window. No model is called. In the --local set: it
+// needs a browser on this machine. Skips (and says so) without one.
+import { cleanupTestDirs } from "./test-env.mjs"; // FIRST: throwaway folders + the write guard
+import { EventEmitter } from "node:events";
+import { createServer } from "node:http";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { createBrowser, findBrowser } from "../browser/browser.ts";
+import { createPageTools } from "../browser/page-tools.ts";
+import { startMcpServer } from "../browser/mcp-http.ts";
+import { paths } from "../config/paths.ts";
+
+let pass = 0,
+  total = 0;
+const ok = (cond, name, extra = "") => {
+  total++;
+  if (cond) pass++;
+  console.log(`${cond ? "ok  " : "FAIL"}  ${name}${cond || !extra ? "" : "  — " + extra}`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+if (!findBrowser()) {
+  console.log("skip  no Chromium-based browser on this machine: nothing ran");
+  process.exit(0);
+}
+
+// Two origins of this machine: 127.0.0.1 serves the pages, localhost is "another site" for the frames.
+const PAGE = `<!doctype html><html><head><title>Checkout</title></head><body>
+<h1>Checkout</h1><p>Fill in your details.</p>
+<form id=f onsubmit="event.preventDefault();document.getElementById('out').textContent='sent '+this.name.value+' '+this.size.value">
+<label>Name <input name=name></label>
+<label>Password <input type=password name=pw id=pw></label>
+<label>Card number <input name=cc autocomplete="cc-number" id=cc></label>
+<label>Code <input name=otp autocomplete="one-time-code"></label>
+<select name=size aria-label=Size><option>S</option><option>M</option></select>
+<label><input type=checkbox name=agree> Agree</label>
+<button>Send</button></form>
+<div id=out></div>
+<div style="cursor:pointer" onclick="this.textContent='div clicked'">Open details</div>
+<button onclick="document.getElementById('ans').textContent='confirm said '+confirm('Leave?')">Ask</button><div id=ans></div>
+<iframe src="/inner" width=300 height=80 title="Same site frame"></iframe>
+<iframe src="http://localhost:PORT/pay" allow="payment" width=300 height=80 title="Payment"></iframe>
+<script>document.getElementById('pw').value='hunter2';document.getElementById('cc').value='4242424242424242';</script>
+</body></html>`;
+const INNER = `<!doctype html><body><label>Frame password <input type=password value="framesecret"></label></body>`;
+const PAY = `<!doctype html><body><label>Card <input name=card></label></body>`;
+let port = 0;
+const srv = createServer((q, s) => {
+  s.writeHead(200, { "content-type": "text/html" });
+  s.end(
+    q.url === "/inner"
+      ? INNER
+      : q.url === "/pay"
+        ? PAY
+        : q.url === "/two"
+          ? "<title>Two</title><h1>Second page</h1>"
+          : PAGE.replace("PORT", String(port)),
+  );
+});
+await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+port = srv.address().port;
+const url = `http://127.0.0.1:${port}/`;
+
+const b = createBrowser({ tx: (k) => k, profile: "master" });
+const pt = createPageTools({ driver: b.driver, askOwner: async () => "", settleMs: 200 });
+const textOf = (r) =>
+  r.content
+    .filter((c) => c.type === "text")
+    .map((c) => c.text)
+    .join("\n");
+const refOf = (page, start) => (page.split("\n").find((l) => l.startsWith(start)) || "").match(/\[(ref_\d+)\]/)?.[1];
+const mainWorld = async (expr) => {
+  const s = await b.driver.session();
+  return (await b.driver.send("Runtime.evaluate", { expression: expr, returnByValue: true }, s)).result?.value;
+};
+
+try {
+  // ── the profile ──
+  b.driver.hold();
+  await b.driver.start();
+  const dir = paths.keyDir("browser-master", "profile");
+  ok((statSync(dir).mode & 0o777) === 0o700, "the assistant's profile is in the key folder, mode 700");
+  ok(dir !== paths.keyDir("browser", "owner"), "it is not the owner's profile");
+  const prefs = JSON.parse(readFileSync(join(dir, "Default", "Preferences"), "utf8"));
+  ok(
+    prefs.autofill?.credit_card_enabled === false &&
+      prefs.autofill?.profile_enabled === false &&
+      prefs.credentials_enable_service === false &&
+      prefs.profile?.password_manager_enabled === false,
+    "autofill of cards and addresses, and saved passwords, are off",
+  );
+
+  // ── reading ──
+  ok(!textOf(await pt.call("navigate", { url })).startsWith("Error"), "navigate opens a page");
+  const page = textOf(await pt.call("read_page", {}));
+  ok(
+    page.includes('heading "Checkout" level=1') && /textbox "Name" \[ref_\d+\]/.test(page) && page.includes('checkbox "Agree"'),
+    "read_page lists controls and headings with references",
+  );
+  ok(
+    /textbox "Password" \(secret field/.test(page) &&
+      /textbox "Card number" \(secret field/.test(page) &&
+      /textbox "Code" \(secret field/.test(page),
+    "password, card and one-time code fields are marked secret",
+  );
+  ok(/textbox "Frame password" \(secret field/.test(page), "a secret field in a frame of the same site too");
+  ok(!page.includes("hunter2") && !page.includes("4242424242424242") && !page.includes("framesecret"), "no secret's content is listed");
+  ok(/iframe "Payment".*payment form of localhost/.test(page), "a payment frame of another site is named as one");
+  ok(/clickable "Open details"/.test(page), "an element made clickable by a script is listed");
+  const text = textOf(await pt.call("get_page_text", {}));
+  ok(text.includes("Fill in your details.") && !text.includes("hunter2"), "get_page_text gives the page's words, no field contents");
+  ok((await mainWorld("typeof window.__paiAgent")) === "undefined", "the page's own scripts cannot see the tools");
+
+  // ── acting ──
+  await pt.call("left_click", { target: { type: "ref", ref: refOf(page, 'textbox "Name"') } });
+  ok(!(await pt.call("type", { text: "Test Person" })).isError, "click a field by reference, then type");
+  await pt.call("form_input", { target: { type: "ref", ref: refOf(page, 'combobox "Size"') }, value: "M" });
+  await pt.call("form_input", { target: { type: "ref", ref: refOf(page, 'checkbox "Agree"') }, value: true });
+  ok(
+    (await mainWorld("[document.forms.f.size.value, document.forms.f.agree.checked].join()")) === "M,true",
+    "form_input sets a list and a checkbox",
+  );
+  await pt.call("left_click", { target: { type: "ref", ref: refOf(page, 'clickable "Open details"') } });
+  await pt.call("left_click", { target: { type: "ref", ref: refOf(page, 'button "Send"') } });
+  ok((await mainWorld("document.getElementById('out').textContent")) === "sent Test Person M", "a click by reference sends the form");
+  ok((await mainWorld("document.body.innerText")).includes("div clicked"), "a script's clickable element takes the click");
+
+  // ── secrets ──
+  await pt.call("left_click", { target: { type: "ref", ref: refOf(page, 'textbox "Password"') } });
+  const typed = await pt.call("type", { text: "x" });
+  ok(
+    typed.isError && (await mainWorld("document.getElementById('pw').value")) === "hunter2",
+    "typing into a password field is refused; the field is unchanged",
+  );
+  const filled = await pt.call("form_input", { target: { type: "ref", ref: refOf(page, 'textbox "Card number"') }, value: "4111" });
+  ok(
+    filled.isError && (await mainWorld("document.getElementById('cc').value")) === "4242424242424242",
+    "form_input of a card field is refused",
+  );
+  const shot = await pt.call("screenshot", {});
+  ok(shot.content[0].type === "image" && shot.content[0].data.length > 1000, "a screenshot comes as a picture");
+  ok(
+    (await mainWorld("!!document.getElementById('__pai_agent_mask')")) === false,
+    "the covers over secret fields are gone again after the screenshot",
+  );
+  // The payment frame: click into its field by its place on the page, then try to type.
+  const box = await mainWorld("JSON.stringify([...document.querySelectorAll('iframe')][1].getBoundingClientRect())");
+  const r = JSON.parse(box);
+  await pt.call("left_click", { target: { type: "coordinate", x: Math.round(r.left + 150), y: Math.round(r.top + 20) } });
+  const payTyped = await pt.call("type", { text: "4111" });
+  ok(payTyped.isError && /payment form/.test(textOf(payTyped)), "typing into another site's payment frame is refused", textOf(payTyped));
+
+  // ── a dialog is cancelled ──
+  const asked = await pt.call("left_click", { target: { type: "ref", ref: refOf(page, 'button "Ask"') } });
+  await sleep(300);
+  const after = textOf(await pt.call("read_page", { filter: "interactive" }));
+  ok(/confirm dialog, cancelled: "Leave\?"/.test(textOf(asked) + after), "a page's confirm is cancelled, and the agent is told");
+  ok((await mainWorld("document.getElementById('ans').textContent")) === "confirm said false", "the page got a no");
+
+  // ── references end with the page; addresses ──
+  const old = refOf(page, 'textbox "Name"');
+  await pt.call("navigate", { url: url + "two" });
+  ok(
+    /is stale or not found/.test(textOf(await pt.call("left_click", { target: { type: "ref", ref: old } }))),
+    "a reference from the last page is stale",
+  );
+  ok((await pt.call("navigate", { url: "file:///etc/hostname" })).isError, "file: addresses are refused");
+  ok(textOf(await pt.call("navigate", { url: "back" })).includes("Checkout"), "back goes to the last page");
+
+  // ── over MCP ──
+  const mcp = await startMcpServer(pt);
+  const res = await fetch(mcp.url, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${mcp.token}` },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "read_page", arguments: { filter: "interactive" } },
+    }),
+  }).then((x) => x.json());
+  ok(/textbox "Name"/.test(res.result.content[0].text), "the tools answer over the MCP server");
+  mcp.close();
+
+  // ── the owner's window while the agent drives ──
+  const req = new EventEmitter();
+  req.url = "/browser/stream?scale=2&profile=master";
+  const lines = [];
+  const resStub = { writeHead() {}, write: (l) => (lines.push(l), true), once() {} };
+  b.handleStream(req, resStub);
+  await sleep(500);
+  b.setControl({ by: "agent", run: { id: "r1", task: "look" } });
+  await sleep(100);
+  ok(
+    lines.some((l) => l.startsWith("event: control") && l.includes('"by":"agent"')),
+    "the window is told the agent drives",
+  );
+  ok(
+    b.handleInput({ events: [{ t: "text", text: "x" }] }).error === "browser.agentDriving",
+    "the owner's input waits while the agent drives",
+  );
+  ok((await b.handleDo({ op: "go", url: "https://example.com" })).error === "browser.agentDriving", "and so do the window's buttons");
+  await b.handleDo({ op: "view", width: 400, height: 300, scale: 2 });
+  ok(b.driver.view().width === 1280 && b.driver.view().height === 800, "a window's size does not change the assistant's page size");
+  b.setControl({ by: "owner", run: { id: "r1", task: "look", reason: "sign in" } });
+  ok(b.handleInput({ events: [] }).ok, "during a hand-over the owner drives");
+  b.setControl({ by: "owner", run: null });
+  req.emit("close");
+} finally {
+  b.driver.release();
+  b.stop();
+  srv.close();
+  for (let i = 0; i < 50 && b.running(); i++) await sleep(100);
+  await sleep(1500);
+  cleanupTestDirs();
+}
+
+console.log(`\n${pass}/${total} passed`);
+process.exit(pass === total ? 0 : 1);

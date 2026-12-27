@@ -50,6 +50,7 @@ const PROMPT_ORDER = [
   "organize_files",
   "research",
   "read_source",
+  "browse",
   "improve_app",
   "review_app",
   "rename_app",

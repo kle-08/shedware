@@ -25,6 +25,7 @@ import type { createServices } from "../services/services.ts";
 import type { createShellLayout } from "../shell/layout.ts";
 import type { createSkins } from "../skins/skins.ts";
 import type { createBrowser } from "../browser/browser.ts";
+import type { createBrowserAgent } from "../browser/agent.ts";
 import type { CoreDeps } from "../types/os.ts";
 import {
   authRequired,
@@ -163,6 +164,9 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   handleSay: ReturnType<typeof createMasterTurn>["handleSay"];
   handleApproval: ReturnType<typeof createApprovals>["handleApproval"];
   browser: ReturnType<typeof createBrowser>;
+  /** The assistant's browser and the agent that drives it (browser/agent.ts). */
+  masterBrowser: ReturnType<typeof createBrowser>;
+  browserAgent: ReturnType<typeof createBrowserAgent>;
 };
 
 const MB = 1024 * 1024;
@@ -336,6 +340,8 @@ export const createHttpServer = ({
   handleSay,
   handleApproval,
   browser,
+  masterBrowser,
+  browserAgent,
   tx,
 }: Deps) => {
   issueLocalToken(); // a new one at every start: what a script on this machine shows to POST /import
@@ -806,9 +812,19 @@ export const createHttpServer = ({
     },
     // The built-in browser window (browser/browser.ts, docs/browser.md): its frames as server-sent events, the
     // owner's input, and its buttons. Behind the session like every route; nothing else reaches the browser.
-    "GET /browser/stream": async ({ req, res }) => browser.handleStream(req, res),
-    "POST /browser/input": async ({ body, send }) => send(200, browser.handleInput(await body())),
-    "POST /browser/do": async ({ body, send }) => send(200, await browser.handleDo(await body())),
+    // ?profile=master (or "profile":"master" in the body) is the assistant's browser, the owner's otherwise.
+    "GET /browser/stream": async ({ req, res, url }) =>
+      (url.searchParams.get("profile") === "master" ? masterBrowser : browser).handleStream(req, res),
+    "POST /browser/input": async ({ body, send }) => {
+      const b = await body();
+      return send(200, (b.profile === "master" ? masterBrowser : browser).handleInput(b));
+    },
+    "POST /browser/do": async ({ body, send }) => {
+      const b = await body();
+      return send(200, await (b.profile === "master" ? masterBrowser : browser).handleDo(b));
+    },
+    // The browser agent's card: start (device-signed), stop, give the browser back, and the runs (browser/agent.ts).
+    "POST /browser/agent": async ({ body, send }) => send(200, browserAgent.handle(await body())),
     "GET /events": async ({ req, res }) => {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       res.write(": connected\n\n");

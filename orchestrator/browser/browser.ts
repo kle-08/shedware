@@ -10,8 +10,12 @@
 //
 // Frames go to the shell as server-sent events, input comes back as POSTs: both behind the session check of
 // every other route. Only opening a window starts the browser, input and the buttons that drive it are refused
-// while no window stream is open, and the browser closes PAI_BROWSER_IDLE_MS after the last stream closed. Only
-// the owner drives it in this first version: nothing gives the master or an app a way in.
+// while no window stream is open, and the browser closes PAI_BROWSER_IDLE_MS after the last stream closed.
+//
+// There are two of them, each with a profile of its own: the owner's, which only the owner drives, and the
+// assistant's ("master"), which the browser agent drives during a run the owner started (browser/agent.ts) and
+// which the owner signs in to the sites they choose. The assistant's has autofill and saved passwords off, and
+// while the agent drives it the owner's window watches: its input waits until the run ends or hands over.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { release, tmpdir } from "node:os";
@@ -372,13 +376,39 @@ const CHILD_FILTER = [{ type: "iframe" }, { type: "worker" }];
 const WITHOUT_WINDOW = new Set(["history", "history-remove", "history-clear", "scheme"]);
 
 type View = { width: number; height: number; scale: number };
+/** Who drives the assistant's browser now: the owner (no run, or a run that handed over), or the agent. */
+export type Control = { by: "owner" | "agent"; run?: { id: string; task: string; reason?: string } | null };
+
+/** The assistant's profile: no card, address or password is saved or filled (docs/browser.md). Merged into its
+ *  Preferences before each start, so a change made in its settings page does not last. */
+export const MASTER_PREFS = {
+  autofill: { credit_card_enabled: false, profile_enabled: false, enabled: false },
+  credentials_enable_service: false,
+  credentials_enable_autosignin: false,
+  profile: { password_manager_enabled: false },
+  payments: { can_make_payment_enabled: false },
+};
+/** `prefs` with `over` written into it, key by key (objects merged, anything else replaced). */
+export const mergePrefs = (prefs: any, over: any): any => {
+  const out = prefs && typeof prefs === "object" && !Array.isArray(prefs) ? { ...prefs } : {};
+  for (const [k, v] of Object.entries(over)) out[k] = v && typeof v === "object" && !Array.isArray(v) ? mergePrefs(out[k], v) : v;
+  return out;
+};
 type Res = { write: (s: string) => boolean; once: (ev: string, fn: () => void) => any };
 type Dialog = { type: string; message: string; value: string };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The browser window's server side: one browser, its tabs, and the windows watching it. */
-export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, any>) => string }) => {
+export const createBrowser = ({
+  tx,
+  profile = "owner",
+}: {
+  tx: (key: string, vars?: Record<string, any>) => string;
+  /** "owner": the owner's browser; "master": the assistant's (see the top of this file). */
+  profile?: "owner" | "master";
+}) => {
+  const MASTER = profile === "master";
   let proc: ChildProcess | null = null;
   let starting: Promise<void> | null = null;
   let pipeIn: Writable | null = null;
@@ -422,22 +452,30 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
   const schemeOf = (s: string) => send("Emulation.setEmulatedMedia", scheme(), s);
   let idle: NodeJS.Timeout | null = null;
   let stderrTail = "";
+  // The assistant's browser: who drives it, and how many runs keep it open with no window watching.
+  let control: Control = { by: "owner", run: null };
+  let holds = 0;
+  const idleStop = () => {
+    if (idle) clearTimeout(idle);
+    idle = setTimeout(stop, Math.min(settings.num("PAI_BROWSER_IDLE_MS"), MAX_TIMER_MS));
+    idle.unref();
+  };
 
   // ── files beside the profile, in the key folder ──
-  const home = () => paths.keyDir("browser");
-  const profileDir = () => paths.keyDir("browser", "owner");
-  // The pages the owner opened (not in a private tab).
-  const historyFile = () => paths.keyDir("browser", "history.json");
+  const home = () => (MASTER ? paths.keyDir("browser-master") : paths.keyDir("browser"));
+  const profileDir = () => (MASTER ? paths.keyDir("browser-master", "profile") : paths.keyDir("browser", "owner"));
+  // The pages opened (not in a private tab).
+  const historyFile = () => join(home(), "history.json");
   // Left while the browser runs when the owner cleared the history: its own files go once it has stopped, also
   // if the orchestrator stops first (checked at the next start).
-  const wipeMark = () => paths.keyDir("browser", "wipe-history");
+  const wipeMark = () => join(home(), "wipe-history");
   // The open tabs (not private ones) and which one is on screen, restored at the next start.
-  const tabsFile = () => paths.keyDir("browser", "tabs.json");
+  const tabsFile = () => join(home(), "tabs.json");
   // The session cookies, saved while the browser runs and given back when it starts again.
-  const cookiesFile = () => paths.keyDir("browser", "session-cookies.json");
+  const cookiesFile = () => join(home(), "session-cookies.json");
   // Where the short temporary folder of the browser running now is, so that the next start removes it if the
   // orchestrator stopped without doing so.
-  const tmpMark = () => paths.keyDir("browser", "tmpdir");
+  const tmpMark = () => join(home(), "tmpdir");
 
   let history: Visit[] | null = null;
   const visits = (): Visit[] => (history ??= (readJsonOr(historyFile(), []) as Visit[]).filter((v) => v && typeof v.url === "string"));
@@ -933,6 +971,11 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     const dir = profileDir();
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     await freeProfile(dir);
+    if (MASTER) {
+      const file = join(dir, "Default", "Preferences");
+      mkdirSync(join(dir, "Default"), { recursive: true, mode: 0o700 });
+      writeJsonAtomic(file, mergePrefs(readJsonOr(file, {}), MASTER_PREFS), { mode: 0o600 });
+    }
     // What the last browser left: its temporary folder, a crash report, the history the owner cleared while it ran,
     // and its own record of the tabs (the OS restores them itself, below).
     dropTmp();
@@ -1079,12 +1122,14 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       viewers.delete(res);
       if (viewers.size) return;
       stopCast();
-      idle = setTimeout(stop, Math.min(settings.num("PAI_BROWSER_IDLE_MS"), MAX_TIMER_MS));
-      idle.unref();
+      if (!holds) idleStop();
     });
     res.write(`event: state\ndata: ${JSON.stringify({ status: "starting" })}\n\n`);
+    if (MASTER) res.write(`event: control\ndata: ${JSON.stringify(control)}\n\n`);
     // The window says its density in the address (?scale=2); the browser is drawn at it if this window starts it.
-    const scale = Number(new URL(String(req.url || "/"), "http://x").searchParams.get("scale")) >= 1.5 ? 2 : 1;
+    // The assistant's is always drawn at 1x and its size never follows a window: the agent's coordinates are in
+    // the pixels of its screenshots, which must not change under it.
+    const scale = !MASTER && Number(new URL(String(req.url || "/"), "http://x").searchParams.get("scale")) >= 1.5 ? 2 : 1;
     ensureStarted(scale)
       .then(async () => {
         if (!viewers.has(res)) return;
@@ -1105,9 +1150,13 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
   // its own that nobody sees (docs/security-claims.md).
   const noWindow = () => ({ ok: false, error: tx("browser.noWindow") });
 
+  /** While the agent drives the assistant's browser, the owner's window only watches. */
+  const agentDriving = () => ({ ok: false, error: tx("browser.agentDriving") });
+
   /** POST /browser/input: the owner's mouse, wheel, keys and typed text, replayed in order on the tab on screen. */
   const handleInput = (body: any) => {
     if (!viewers.size) return noWindow();
+    if (control.by === "agent") return agentDriving();
     const s = activeSession();
     if (!s) return { ok: false, error: tx("browser.closed") };
     const events = Array.isArray(body?.events) ? body.events.slice(0, 200) : [];
@@ -1126,6 +1175,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
   const handleDo = async (body: any) => {
     const op = String(body?.op || "");
     if (!viewers.size && !WITHOUT_WINDOW.has(op)) return noWindow();
+    if (control.by === "agent" && !WITHOUT_WINDOW.has(op) && op !== "view") return agentDriving();
     // The history is the OS's own list: it is read and cleared without the browser.
     if (op === "history") return { ok: true, visits: searchVisits(visits(), String(body.q || ""), int(body.limit, 1, 500, 100)) };
     if (op === "history-remove") {
@@ -1161,6 +1211,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       } else if (op === "reload") await send("Page.reload", {}, s);
       else if (op === "stop") await send("Page.stopLoading", {}, s);
       else if (op === "view") {
+        if (MASTER) return { ok: true }; // its size is fixed (handleStream)
         view = {
           width: int(body.width, 200, 3840, 1280),
           height: int(body.height, 150, 2160, 800),
@@ -1192,11 +1243,55 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     }
   };
 
+  /** Who drives the assistant's browser; every window watching it is told. */
+  const setControl = (c: Control) => {
+    control = c;
+    sse("control", control);
+  };
+
+  /**
+   * What the browser agent drives the assistant's browser through (browser/page-tools.ts): the same browser
+   * commands the window's buttons use, on the tab on screen. `hold` keeps the browser open while no window
+   * watches; `release` lets it close again after PAI_BROWSER_IDLE_MS.
+   */
+  const driver = {
+    start: async () => {
+      if (idle) clearTimeout(idle);
+      idle = null;
+      await ensureStarted(1);
+    },
+    hold: () => {
+      holds++;
+      if (idle) clearTimeout(idle);
+      idle = null;
+    },
+    release: () => {
+      holds = Math.max(0, holds - 1);
+      if (!holds && !viewers.size && proc) idleStop();
+    },
+    send,
+    session: activeSoon,
+    activeId: () => active,
+    tabs: tabList,
+    activate,
+    openTab: (url: string) => openTab(url, false, true),
+    closeTab,
+    dialog: () => (active ? (dialogs.get(active) ?? null) : null),
+    view: () => ({ width: view.width, height: view.height }),
+    /** The page is being used: frames go out at the faster rate for a moment, for the owner watching. */
+    touch: () => {
+      inputAt = Date.now();
+    },
+  };
+
   return {
     handleStream,
     handleInput,
     handleDo,
     stop,
+    setControl,
+    control: () => control,
+    driver,
     running: () => !!proc,
     /** The process the browser was started as (tests look at its arguments and environment). */
     pid: () => proc?.pid ?? null,
