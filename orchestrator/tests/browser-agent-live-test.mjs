@@ -62,6 +62,7 @@ const INNER = `<!doctype html><body><label>Frame password <input type=password v
 const PAY = `<!doctype html><body><label>Card <input name=card></label></body>`;
 let port = 0;
 const srv = createServer((q, s) => {
+  if (q.url === "/hang") return; // a site that never answers
   if (q.url === "/file.pdf") {
     s.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="Annual report.pdf"' });
     return s.end("%PDF-1.4 test");
@@ -351,6 +352,33 @@ try {
   ok(b.handleInput({ events: [] }).ok, "during a hand-over the owner drives");
   b.setControl({ by: "owner", run: null });
   req.emit("close");
+  // ── tabs restored at a start load side by side: a site that never answers holds nothing back and keeps its tab ──
+  b.driver.release();
+  b.stop();
+  for (let i = 0; i < 50 && b.running(); i++) await sleep(100);
+  writeFileSync(
+    paths.keyDir("browser-master", "tabs.json"),
+    JSON.stringify({ tabs: [url + "two", url + "hang", url + "two?b", url + "two?c"], active: 3 }),
+  );
+  const again = createBrowser({ tx: (k) => k, profile: "master", allowPrivate: true });
+  try {
+    again.driver.hold();
+    const t0 = Date.now();
+    await again.driver.start();
+    const secs = (Date.now() - t0) / 1000;
+    const list = again.driver.tabs();
+    ok(secs < 8, "a start with a site that never answers among its tabs does not wait for it", `${secs.toFixed(1)} s`);
+    ok(
+      list.length === 4 && list.some((t) => t.active && t.url.endsWith("two?c")),
+      "every tab comes back, the silent one too, and the one on screen is the one that was",
+      JSON.stringify(list.map((t) => [t.url.slice(-8), t.active])),
+    );
+  } finally {
+    again.driver.release();
+    again.stop();
+    for (let i = 0; i < 50 && again.running(); i++) await sleep(100);
+  }
+
   // ── what the assistant's browser may reach: not this machine, nor a private network ──
   b.driver.release();
   b.stop();

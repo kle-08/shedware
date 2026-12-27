@@ -64,7 +64,8 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   window sees the tabs the desktop left).
 - **Its tabs come back.** The open tabs that are not private come back when it starts again, in their order,
   with the one that was on screen: the OS keeps the list (`browser/tabs.json` in the key folder, mode 600) and
-  opens them itself, each blank first so that its first request already says plain Chrome. The browser's own
+  opens them itself, each blank first so that its first request already says plain Chrome, one after the
+  other but each left to load by itself: a slow or silent site neither holds the start back nor loses its tab. The browser's own
   record of its tabs is removed at every start, so a tab's back and forward list does not come back.
 - **Only with a window open.** Input and the buttons that drive the browser are refused while no window
   stream is open: a stray call does nothing, and nothing keeps the browser running with no stream (the

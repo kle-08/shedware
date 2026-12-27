@@ -724,7 +724,8 @@ export const createBrowser = ({
     if (viewers.size && active === id) await startCast();
   };
   /** Open a tab at `url`: blank first, so that its first request already carries the user agent, then the address. */
-  const openTab = async (url: string, priv: boolean, show: boolean) => {
+  /** `wait`: answer once the page has started to come; else as soon as it was asked for (the tabs restored at a start load side by side). */
+  const openTab = async (url: string, priv: boolean, show: boolean, wait = true) => {
     const ctx = priv ? await privateCtx() : null;
     const { targetId } = await send("Target.createTarget", {
       url: "about:blank",
@@ -735,7 +736,11 @@ export const createBrowser = ({
     tabs.set(targetId, { id: targetId, url: known?.url ?? "about:blank", title: known?.title ?? "", ...(priv ? { private: true } : {}) });
     if (show) await activate(targetId);
     const s = show ? sessions.get(targetId) : await attached(targetId);
-    if (url !== "about:blank" && s) await send("Page.navigate", { url }, s);
+    if (url !== "about:blank" && s) {
+      const going = send("Page.navigate", { url }, s);
+      if (wait) await going;
+      else going.catch((e) => log.warn("browser", "a restored tab did not open its page", e));
+    }
     return targetId;
   };
 
@@ -1103,7 +1108,9 @@ export const createBrowser = ({
     const saved = readJsonOr(tabsFile(), {});
     const urls: string[] = (Array.isArray(saved.tabs) ? saved.tabs : []).filter((u: any) => typeof u === "string" && toAddress(u) === u);
     const opened: string[] = [];
-    for (const u of urls) opened.push(await openTab(u, false, false).catch(() => ""));
+    // Made one after the other (their order is kept), each left to load by itself: a slow or silent site neither
+    // holds the others back nor loses its tab.
+    for (const u of urls) opened.push(await openTab(u, false, false, false).catch(() => ""));
     // The blank page of the command line goes when there is anything else; one blank tab stays when there is not.
     const real = [...tabs.values()].filter((t) => !BLANK.test(t.url) || opened.includes(t.id));
     const blanks = [...tabs.values()].filter((t) => !real.includes(t));
