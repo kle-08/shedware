@@ -12,7 +12,7 @@ import { onceArgs } from "../llm/claude-once.ts";
 import { createBrowserAgent, FILE_TOOLS, HANDOVER_MAX_MS } from "../browser/agent.ts";
 import { listTasks, mimeOf, openWorkspace, pruneTasks, readTask, runEnv, safeName, workRoot, writeTask } from "../browser/workspace.ts";
 import { browsePrompt } from "../prompts/master/browse.ts";
-import { blobType } from "../http/routes.ts";
+import { blobHeaders, blobType } from "../http/routes.ts";
 
 let pass = 0,
   total = 0;
@@ -571,6 +571,32 @@ ok(
     blobType("") === "application/octet-stream",
   "a given charset and binary types are left as they are",
 );
+
+// ── a stored file cannot run a script on the orchestrator's address (a page the agent saved, opened from Files) ──
+{
+  const html = blobHeaders("text/html", "report.html");
+  ok(
+    /^attachment/.test(html["content-disposition"] || "") && html["content-type"] === "application/octet-stream",
+    "an HTML file is only downloaded, never shown",
+  );
+  ok(
+    /^attachment/.test(blobHeaders("image/svg+xml", "a.svg")["content-disposition"] || "") &&
+      /^attachment/.test(blobHeaders("application/xhtml+xml", "a")["content-disposition"] || ""),
+    "so are SVG and XHTML",
+  );
+  const txt = blobHeaders("text/plain", "book.txt");
+  ok(
+    txt["x-content-type-options"] === "nosniff" && /^sandbox/.test(txt["content-security-policy"] || "") && !txt["content-disposition"],
+    "a text file is shown, in a sandbox, never sniffed into another type",
+  );
+  ok(/^sandbox/.test(blobHeaders("image/png", "p.png")["content-security-policy"] || ""), "a picture too");
+  const pdf = blobHeaders("application/pdf", "a.pdf");
+  ok(
+    !pdf["content-security-policy"] && pdf["x-content-type-options"] === "nosniff" && pdf["content-type"] === "application/pdf",
+    "a PDF is shown by the browser's viewer (no sandbox: it would not show)",
+  );
+  ok(/filename\*=UTF-8''%C4%90%E1%BA%A1i/.test(blobHeaders("text/html", "Đại.html")["content-disposition"]), "the download keeps its name");
+}
 
 // ── the prompt ──
 {

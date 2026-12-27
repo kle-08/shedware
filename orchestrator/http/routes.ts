@@ -235,6 +235,33 @@ export const blobType = (mime: unknown): string => {
   return textual && !/;\s*charset=/i.test(m) ? `${m}; charset=utf-8` : m;
 };
 
+/**
+ * The headers a stored file is served with at /file/blob/. The file may come from anywhere: the owner's upload,
+ * or a page the browser agent saved. Served from the orchestrator's own address, a page or a picture that runs a
+ * script would run it there, with the owner's cookie. So nothing is sniffed into another type; a type that can
+ * run a script in a browser (HTML, XHTML, SVG, XML) is only downloaded, never shown; and everything else shown
+ * runs in a sandbox with no script and an origin of its own, except a PDF (a browser does not show a PDF in a
+ * sandbox; its viewer runs no page script).
+ */
+export const blobHeaders = (mime: unknown, name: unknown): Record<string, string> => {
+  const type = blobType(mime);
+  const bare = type.split(";")[0].trim().toLowerCase();
+  const active =
+    /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|text\/javascript|application\/javascript)$/.test(
+      bare,
+    ) || /\+xml$/.test(bare);
+  const h: Record<string, string> = {
+    "content-type": active ? "application/octet-stream" : type,
+    "cache-control": "private, max-age=3600",
+    "x-content-type-options": "nosniff",
+  };
+  if (active) h["content-disposition"] = `attachment; filename*=UTF-8''${encodeURIComponent(String(name || "file").slice(0, 200))}`;
+  if (bare !== "application/pdf")
+    h["content-security-policy"] =
+      "sandbox; default-src 'none'; img-src data: blob:; media-src 'self' data: blob:; style-src 'unsafe-inline'";
+  return h;
+};
+
 /** An error that is the caller's: it carries the HTTP status to answer with. */
 const httpError = (status: number, message: string): Error & { status: number } => Object.assign(new Error(message), { status });
 
@@ -1063,7 +1090,7 @@ export const createHttpServer = ({
         if (!cfg) return send(503, { error: tx("err.r2.short") });
         const r = await r2getBytes(cfg, ent.data.r2key);
         if (!r.ok) return send(502, { error: `r2 ${r.status}` });
-        res.writeHead(200, { "content-type": blobType(ent.data.mime), "cache-control": "private, max-age=3600" });
+        res.writeHead(200, blobHeaders(ent.data.mime, ent.data.name));
         res.end(r.bytes);
         return;
       }
