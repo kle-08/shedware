@@ -1,7 +1,8 @@
 // The built-in browser window (host-web/js/browser-pane.js + orchestrator/browser/browser.ts, issue #137), in
 // the shell: the top-bar button opens it, the page's frames show at the window's size, an address opens a page,
 // a click lands where it is made, typed text and keys reach the page, tabs open and close from the tab row, the
-// window is not one of the assistant's app windows, and on a phone a tap clicks. Throwaway orchestrator; the
+// window is not one of the assistant's app windows, a drag let go past the frame still lets go on the page, the
+// history panel scrolls with the wheel, a hidden window shows no error, and on a phone a tap clicks. Throwaway orchestrator; the
 // page is served by this script on 127.0.0.1. Needs a Chromium-based browser for the server side (skips without).
 //   node host-web/e2e/browser-window.mjs
 import { ISO_ENV } from "./iso.mjs";
@@ -40,12 +41,19 @@ const got = [];
 const PAGE = `<!doctype html><meta charset="utf-8"><title>Test page</title><body style="margin:0;height:3000px">
 <input id="i" style="position:absolute;left:10px;top:10px;width:300px;height:40px;font-size:20px">
 <script>i.addEventListener("keydown",e=>{if(e.key==="Enter")fetch("/enter?v="+encodeURIComponent(i.value))});
-i.addEventListener("focus",()=>fetch("/focus"));
+i.addEventListener("focus",()=>fetch("/focus"));addEventListener("mouseup",()=>fetch("/up"));
 addEventListener("scroll",()=>{if(scrollY>100&&!window.s){window.s=1;fetch("/scrolled")}});</script>`;
 const site = createServer((req, res) => {
   got.push(req.url);
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-  res.end(req.url.split("?")[0] === "/" ? PAGE : "");
+  const path = req.url.split("?")[0];
+  res.end(
+    path === "/"
+      ? PAGE
+      : path === "/scheme"
+        ? `<script>fetch("/is?dark="+matchMedia("(prefers-color-scheme: dark)").matches)</script>`
+        : "",
+  );
 });
 await new Promise((r) => site.listen(0, "127.0.0.1", r));
 const SITE = `127.0.0.1:${site.address().port}`;
@@ -166,17 +174,41 @@ try {
       .slice(-2)
       .join(" "),
   );
+  // A drag let go past the frame (over the address bar): the page still gets the button let go.
+  const ups = got.filter((u) => u === "/up").length;
+  await page.mouse.move(stage.x + 400, stage.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(stage.x + 400, stage.y - 60, { steps: 5 });
+  await page.mouse.up();
+  ok(await until(() => got.filter((u) => u === "/up").length > ups), "a drag let go past the frame still lets go on the page");
   await page.mouse.move(stage.x + 300, stage.y + 300);
   await page.mouse.wheel(0, 600);
   ok(await until(() => got.includes("/scrolled")), "the mouse wheel scrolls the page");
   await page.click(".br-tab-new");
   ok(await until(async () => (await page.locator(".br-tab").count()) === 2), "the + button opens a second tab");
+  ok(
+    await until(() => page.evaluate(() => document.activeElement?.classList.contains("br-addr") && !document.activeElement.value)),
+    "with the address bar empty and ready to type in",
+  );
   await page.locator(".br-tab.active .br-tab-x").click();
   ok(await until(async () => (await page.locator(".br-tab").count()) === 1), "its ✕ closes it");
   // History: the panel lists the page, searches it, and the address bar suggests it.
   await page.click(".br-hist-btn");
   ok(await until(async () => (await page.locator(".br-hist-row").count()) > 0), "the history button shows the pages opened");
   ok((await page.locator(".br-hist-name").first().textContent()) === "Test page", "with their titles");
+  // The wheel over the panel scrolls the panel, not the page behind it.
+  await page.evaluate(() => {
+    const list = document.querySelector(".br-hist-list");
+    for (let i = 0; i < 80; i++)
+      list.append(Object.assign(document.createElement("div"), { className: "br-hist-row", textContent: "row " + i }));
+  });
+  const hb = await page.locator(".br-hist-list").boundingBox();
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.wheel(0, 400);
+  ok(
+    await until(async () => (await page.locator(".br-hist-list").evaluate((l) => l.scrollTop)) > 0, 3000),
+    "the mouse wheel scrolls the history panel",
+  );
   await page.fill(".br-hist-search", "no-such-page-xyz");
   ok(await until(async () => (await page.locator(".br-hist-empty").count()) === 1), "a search with no match says so");
   await page.locator(".br-hist-head .icon-btn").click();
@@ -208,6 +240,18 @@ try {
   });
   await page.waitForTimeout(600);
   ok(await page.locator(".browser-pane").isHidden(), "in another workspace the browser window is hidden");
+  // The shell hands its theme to every window after many changes: a hidden one says nothing about it.
+  await page.evaluate(async () => {
+    document.querySelectorAll("#toasts .toast").forEach((t) => t.remove());
+    const { pushThemeToApps } = await import("/js/shell-state.js");
+    pushThemeToApps();
+  });
+  await page.waitForTimeout(800);
+  ok(
+    (await page.locator("#toasts .toast").count()) === 0,
+    "a hidden browser window shows no error when the shell changes",
+    await page.locator("#toasts").textContent(),
+  );
   await page.click("#browser-btn");
   ok(await until(() => page.locator(".browser-pane").isVisible()), "the globe button brings it to the workspace on screen");
   ok(await until(async () => (await streams()) > s0), "and its stream, stopped while it was hidden, opens again");
@@ -230,6 +274,26 @@ try {
     "after the orchestrator restarts, the window reconnects on its own and shows the browser again",
     await page.locator(".br-note-text").textContent(),
   );
+  // The OS's light mode reaches the pages (the shell hands its theme to every open window).
+  const schemeAfter = async (theme) => {
+    await page.evaluate(async (th) => {
+      const { S } = await import("/js/state.js");
+      const { pushThemeToApps } = await import("/js/shell-state.js");
+      S.shell.theme = th;
+      pushThemeToApps();
+    }, theme);
+    await page.waitForTimeout(300);
+    const n = got.length;
+    await page.fill(".br-addr", SITE + "/scheme");
+    await page.press(".br-addr", "Enter");
+    await until(() => got.slice(n).some((u) => u.startsWith("/is?")));
+    return got.slice(n).find((u) => u.startsWith("/is?"));
+  };
+  ok((await schemeAfter("light")) === "/is?dark=false", "with the OS in light mode, the pages are told light");
+  ok((await schemeAfter("dark")) === "/is?dark=true", "and dark again with the OS dark");
+  await page.fill(".br-addr", SITE);
+  await page.press(".br-addr", "Enter");
+  await until(async () => (await page.locator(".br-tab.active .br-tab-name").textContent()) === "Test page");
   const listed = await page.evaluate(async () => (await import("/js/windows.js")).openWindows().map((w) => w.id));
   ok(!listed.includes("__browser__"), "the browser window is not one of the app windows told to the assistant");
   await pane.locator(".pane-head .icon-btn").last().click();
@@ -266,7 +330,13 @@ try {
   ok(false, "the check ran to the end", String(e?.stack || e));
 } finally {
   await browser?.close().catch(() => {});
-  orch?.kill();
+  // The orchestrator and the browser it started end before their folders go: else they write into them again.
+  if (orch && orch.exitCode === null) {
+    const gone = new Promise((r) => orch.once("exit", r));
+    orch.kill();
+    await Promise.race([gone, new Promise((r) => setTimeout(r, 5000))]);
+  }
+  await new Promise((r) => setTimeout(r, 2000)); // the browser stops a moment after its pipe closed
   web?.kill();
   site.close();
   rmSync(DIR, { recursive: true, force: true });

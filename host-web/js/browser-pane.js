@@ -14,20 +14,23 @@ export const BROWSER_ID = "__browser__";
 
 const BUTTON = ["left", "middle", "right"];
 const touchScreen = () => window.matchMedia("(pointer: coarse)").matches;
-// The browser runs on Linux, where Cmd means nothing: on a Mac, Cmd is sent as Ctrl (Cmd+C copies there too).
+// The server's browser runs on Linux (the server is Linux), where Cmd means nothing: on a Mac, Cmd is sent as Ctrl
+// (Cmd+C copies there too).
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || "");
 /** Modifiers as the browser counts them: Alt 1, Ctrl 2, Meta 4, Shift 8. */
 const mods = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey || (MAC && e.metaKey) ? 2 : 0) | (!MAC && e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 
 /**
  * Where a point on the shown frame is on the page, or null in the bands beside it (the frame is drawn whole,
- * object-fit: contain).
+ * object-fit: contain). With `clamp`, a point outside is brought to the page's edge instead: a drag that ends
+ * past the edge still lets the button go on the page.
  * @param {DOMRect} r the picture's box
  * @param {{w:number,h:number}} f the page's size in CSS pixels, as the last frame said
  * @param {number} cx
  * @param {number} cy
+ * @param {boolean} [clamp]
  */
-export const pagePoint = (r, f, cx, cy) => {
+export const pagePoint = (r, f, cx, cy, clamp = false) => {
   const aspect = f.w / f.h;
   const cw = r.width / r.height > aspect ? r.height * aspect : r.width;
   const ch = cw / aspect;
@@ -35,7 +38,7 @@ export const pagePoint = (r, f, cx, cy) => {
     oy = (r.height - ch) / 2;
   const x = ((cx - r.left - ox) * f.w) / cw,
     y = ((cy - r.top - oy) * f.h) / ch;
-  if (x < -1 || y < -1 || x > f.w + 1 || y > f.h + 1) return null;
+  if (!clamp && (x < -1 || y < -1 || x > f.w + 1 || y > f.h + 1)) return null;
   return { x: Math.max(0, Math.min(f.w, x)), y: Math.max(0, Math.min(f.h, y)) };
 };
 
@@ -128,6 +131,7 @@ export const openBrowser = () => {
   retry.hidden = true;
   retry.onclick = () => {
     retry.hidden = true;
+    crashes = 0;
     restart(0);
   };
   note.append(noteText, retry);
@@ -152,7 +156,8 @@ export const openBrowser = () => {
   const win = {
     id: BROWSER_ID,
     manifest: { id: BROWSER_ID, name: { vi: t("br.title"), en: t("br.title") } },
-    handle: { destroy: () => stop() },
+    // The OS's dark or light mode follows into the pages (shell-state.js pushThemeToApps calls setTheme).
+    handle: { destroy: () => stop(), setTheme: () => sendScheme() },
     body,
     panel,
     recent: [],
@@ -169,17 +174,19 @@ export const openBrowser = () => {
   focusWin(win);
   if (S.tileMode) relayout();
 
-  /** One of the window's buttons, on the server; a refusal is shown. Resolves to the answer (null on failure). */
-  const act = async (b) => {
+  /** One of the window's buttons, on the server; a refusal is shown unless `quiet`. Resolves to the answer (null on failure). */
+  const act = async (b, quiet = false) => {
     try {
       const r = await api("/browser/do", b);
-      if (r && !r.ok && r.error) toast(t("br.title"), r.error);
+      if (r && !r.ok && r.error && !quiet) toast(t("br.title"), r.error);
       return r && r.ok ? r : null;
     } catch (e) {
-      toast(t("br.title"), String((e && e.message) || e));
+      if (!quiet) toast(t("br.title"), String((e && e.message) || e));
       return null;
     }
   };
+  // Also while the window is hidden (the server takes it without a window): the pages follow at once when it is back.
+  const sendScheme = () => act({ op: "scheme", dark: S.shell?.theme !== "light" }, true);
 
   // ── history: suggestions in the address bar, and a panel to search, open, remove and clear ──
   let suggTimer = null;
@@ -187,7 +194,7 @@ export const openBrowser = () => {
     clearTimeout(suggTimer);
     const q = addr.value.trim();
     suggTimer = setTimeout(async () => {
-      const r = q ? await act({ op: "history", q, limit: 8 }) : null;
+      const r = q ? await act({ op: "history", q, limit: 8 }, true) : null;
       sugg.replaceChildren(
         ...(r?.visits || []).map((v) => {
           const o = document.createElement("option");
@@ -222,9 +229,11 @@ export const openBrowser = () => {
         clear.textContent = t("br.history.confirm");
         return;
       }
-      await act({ op: "history-clear" });
+      armed = false;
+      clear.textContent = t("br.history.clear");
+      if (!(await act({ op: "history-clear" }))) return;
       toast(t("br.history"), t("br.history.cleared"));
-      fill("");
+      fill(search.value);
     };
     const x = el("button", "icon-btn");
     x.type = "button";
@@ -260,8 +269,7 @@ export const openBrowser = () => {
         rm.title = t("br.history.remove");
         rm.setAttribute("aria-label", t("br.history.remove"));
         rm.onclick = async () => {
-          await act({ op: "history-remove", id: v.id });
-          row.remove();
+          if (await act({ op: "history-remove", id: v.id })) row.remove();
         };
         row.append(open, rm);
         list.append(row);
@@ -293,11 +301,17 @@ export const openBrowser = () => {
     else queue.push(ev);
     flush();
   };
-  const at = (e) => (frame ? pagePoint(img.getBoundingClientRect(), frame, e.clientX, e.clientY) : null);
+  const at = (e, clamp = false) => (frame ? pagePoint(img.getBoundingClientRect(), frame, e.clientX, e.clientY, clamp) : null);
 
   let lastDown = { time: 0, x: 0, y: 0, count: 0 };
   let touch = null; // a finger on the page: a tap clicks, a drag scrolls
   stage.addEventListener("contextmenu", (e) => e.preventDefault());
+  // The side buttons are the page's: the device's own browser must not take the shell back or forward on release.
+  const side = (e) => {
+    if (e.button === 3 || e.button === 4) e.preventDefault();
+  };
+  img.addEventListener("mouseup", side);
+  img.addEventListener("auxclick", side);
   img.addEventListener("pointerdown", (e) => {
     // A mouse's side buttons go back and forward, as in a browser.
     if (e.button === 3 || e.button === 4) {
@@ -314,6 +328,12 @@ export const openBrowser = () => {
     if (!p) return;
     e.preventDefault();
     img.setPointerCapture(e.pointerId);
+    // A word still being composed ends here: what the input method takes back later must not reach the field
+    // clicked now.
+    if (composed) {
+      keys.blur();
+      composed = "";
+    }
     // A finger does not take the keys: a phone would open its keyboard at every tap. The keyboard button does.
     if (e.pointerType !== "touch") keys.focus({ preventScroll: true });
     if (e.pointerType === "touch") {
@@ -347,11 +367,11 @@ export const openBrowser = () => {
       return;
     }
     if (e.pointerType === "touch") return;
-    const p = at(e);
+    const p = at(e, e.buttons !== 0); // a drag goes on past the edge, held at it
     if (p) push({ t: "mouse", type: "mouseMoved", ...p, button: e.buttons & 1 ? "left" : "none", buttons: e.buttons, modifiers: mods(e) });
   });
   img.addEventListener("pointerup", (e) => {
-    if (e.button === 3 || e.button === 4) return;
+    if (e.button === 3 || e.button === 4) return e.preventDefault();
     if (e.pointerType === "touch" && (!touch || e.pointerId !== touch.id)) return;
     if (touch && e.pointerId === touch.id) {
       const tap = !touch.scrolling;
@@ -363,7 +383,7 @@ export const openBrowser = () => {
       }
       return;
     }
-    const p = at(e);
+    const p = at(e, true); // let go past the edge: the page still gets it, or its button stays held
     if (p)
       push({
         t: "mouse",
@@ -381,6 +401,7 @@ export const openBrowser = () => {
   stage.addEventListener(
     "wheel",
     (e) => {
+      if (e.target !== img) return; // the history panel and a dialog scroll as themselves
       const p = at(e);
       if (!p) return;
       e.preventDefault();
@@ -397,10 +418,13 @@ export const openBrowser = () => {
   const down = new Set();
   keys.addEventListener("keydown", (e) => {
     if (e.isComposing || e.keyCode === 229) return; // the input method has it
+    if (e.key === "Dead") return; // an accent key: the device composes the letter, sent as text when it is made
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return; // paste: the box's paste event sends the text
     e.preventDefault();
     down.add(e.code);
-    const m = mods(e);
+    // AltGr (Windows reports it as Ctrl+Alt) types a character ("@", "€" on many layouts): text, not a shortcut.
+    const altGr = e.key.length === 1 && (e.getModifierState?.("AltGraph") || (!MAC && e.ctrlKey && e.altKey));
+    const m = altGr ? mods(e) & ~3 : mods(e);
     push({
       t: "key",
       type: "down",
@@ -484,6 +508,12 @@ export const openBrowser = () => {
     dialog.append(el("p", "br-dialog-msg", d.message), ...(field ? [field] : []), row);
   };
 
+  // A new tab is for typing an address, as in a browser: the bar is emptied and takes the keys.
+  const newTabAndType = async (b) => {
+    if (!(await act(b))) return;
+    addr.value = "";
+    addr.focus({ preventScroll: true });
+  };
   const renderTabs = (list) => {
     tabsRow.replaceChildren();
     for (const tab of list) {
@@ -513,13 +543,13 @@ export const openBrowser = () => {
     plus.append(glyph("plus"));
     plus.title = t("br.newtab");
     plus.setAttribute("aria-label", t("br.newtab"));
-    plus.onclick = () => act({ op: "tab-new" });
+    plus.onclick = () => newTabAndType({ op: "tab-new" });
     const priv = el("button", "icon-btn br-tab-new br-tab-private");
     priv.type = "button";
     priv.append(glyph("incognito"));
     priv.title = t("br.newprivate");
     priv.setAttribute("aria-label", t("br.newprivate"));
-    priv.onclick = () => act({ op: "tab-new", private: true });
+    priv.onclick = () => newTabAndType({ op: "tab-new", private: true });
     tabsRow.append(plus, priv);
   };
 
@@ -536,9 +566,13 @@ export const openBrowser = () => {
   };
   let closed = false;
   let failures = 0;
+  let readyAt = 0;
+  let crashes = 0; // the browser stopped soon after it came up, this many times in a row
   const start = () => {
     if (es || closed) return;
-    es = new EventSource(`${ORCH_URL}/browser/stream`, { withCredentials: true }); // carries the session cookie
+    // Its density in the address: if this window starts the browser, it draws at it (1x or 2x).
+    const scale = Math.min(2, Math.round(window.devicePixelRatio || 1));
+    es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}`, { withCredentials: true }); // carries the session cookie
     es.addEventListener("frame", (e) => {
       const f = JSON.parse(e.data);
       frame = { w: f.w, h: f.h };
@@ -551,24 +585,32 @@ export const openBrowser = () => {
     es.addEventListener("state", (e) => {
       const s = JSON.parse(e.data);
       if (s.status === "ready") {
+        readyAt = Date.now();
         lastView = "";
         sendView(true);
+        sendScheme();
       } else if (s.status === "starting") say(t("br.starting"));
       else if (s.status === "error") {
         // The browser could not start: said, and started again only when the owner asks.
         stopStream();
         say(s.error || t("br.closed"), true);
       } else if (s.status === "closed") {
-        // It stopped (it crashed, or closed while nobody watched): start it again.
+        // It stopped (it crashed, or closed while nobody watched): start it again, waiting longer each time it
+        // stops soon after it came up, and after three such times only when the owner asks.
         stopStream();
+        crashes = Date.now() - readyAt < 15000 ? crashes + 1 : 1;
+        if (crashes >= 3) return say(t("br.closed"), true);
         say(t("br.closed"));
-        restart(1000);
+        restart(1000 * 2 ** (crashes - 1));
       }
     });
     // A refused or broken connection (the orchestrator restarted, the session ended): the shell opens a new
     // session on its own; try again after a pause that grows, and say so.
     es.onerror = () => {
-      if (!es || es.readyState !== EventSource.CLOSED) return;
+      if (!es) return;
+      say(t("br.reconnecting"));
+      // Unreachable: the stream tries again by itself. Refused: it gave up, and is opened again here.
+      if (es.readyState !== EventSource.CLOSED) return;
       stopStream();
       failures++;
       say(t("br.reconnecting"));

@@ -5,9 +5,15 @@ import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
 import {
   BROWSER_CANDIDATES,
   HISTORY_MAX,
+  MAX_TIMER_MS,
+  TITLE_MAX,
+  URL_MAX,
   addVisit,
   browserEnv,
+  chromeUserAgent,
+  clientHints,
   findBrowser,
+  greaseBrands,
   searchVisits,
   toAddress,
   toCommand,
@@ -48,6 +54,17 @@ ok(
 ok(toAddress("file:///etc/passwd") === null, "file: is refused");
 ok(toAddress("javascript:alert(1)") === null, "javascript: is refused");
 ok(toAddress("chrome://settings") === null, "chrome: is refused");
+ok(
+  [
+    "data:text/html,<b>x</b>",
+    "view-source:https://a.example/",
+    "brave://settings",
+    "FILE:///etc/passwd",
+    "JavaScript:alert(1)",
+    "blob:https://a.example/x",
+  ].every((a) => toAddress(a) === null),
+  "only http and https open: every other scheme is refused, in any case (an allowlist, not a blocklist)",
+);
 ok(toAddress("about:blank") === "about:blank" && toAddress("  ") === null, "about:blank opens; nothing typed opens nothing");
 
 // ── input events ──
@@ -110,9 +127,13 @@ ok(
 let many = [];
 for (let i = 0; i < HISTORY_MAX + 5; i++) many = addVisit(many, "https://x.example/" + i, "", i);
 ok(many.length === HISTORY_MAX && many[0].url.endsWith("/" + (HISTORY_MAX + 4)), "the history keeps only the newest pages");
+ok(searchVisits(h, "alpha cart", 10).length === 0, "words found only in different pages match none");
+const long = addVisit(h, "https://a.example/?" + "x".repeat(URL_MAX), "T".repeat(5000), 9);
+ok(long === h, "a page whose address is longer than URL_MAX is not kept");
+ok(addVisit(h, "https://c.example/", "T".repeat(5000), 9)[0].title.length === TITLE_MAX, "a title is cut to TITLE_MAX");
 
 // ── the browser's environment ──
-const env = browserEnv("/k/browser", {
+const env = browserEnv("/k/browser", "/tmp/pai-browser-x", {
   PATH: "/usr/bin",
   HOME: "/home/x",
   LC_ALL: "en_US.UTF-8",
@@ -131,9 +152,48 @@ ok(
   "and no key, token or setting of the orchestrator's",
 );
 ok(
-  env.XDG_CONFIG_HOME === "/k/browser/config" && env.XDG_CACHE_HOME === "/k/browser/cache",
-  "its configuration and cache folders are in its own folder",
+  env.XDG_CONFIG_HOME === "/k/browser/config" && env.XDG_CACHE_HOME === "/k/browser/cache" && env.XDG_DATA_HOME === "/k/browser/data",
+  "its configuration, cache and data folders are in its own folder (not ~/.local/share and its certificate store)",
 );
+ok(env.TMPDIR === "/tmp/pai-browser-x", "its temporary folder is the short one it is given (its socket path must stay short)");
+ok(MAX_TIMER_MS === 2 ** 31 - 1, "the idle timer is capped where Node would fire it at once");
+
+// ── user agent and client hints ──
+ok(
+  chromeUserAgent(150, "x64") === "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36" &&
+    chromeUserAgent(150, "arm64").includes("Linux aarch64"),
+  "the user agent is a desktop Chrome's of the browser's version, for this machine's architecture",
+);
+// As Brave 150 sends them (seen on a real request): "Not;A=Brand";v="8", "Chromium";v="150", "Brave";v="150".
+ok(
+  greaseBrands(150, "Brave")
+    .map((b) => `${b.brand}/${b.version}`)
+    .join("|") === "Not;A=Brand/8|Chromium/150|Brave/150",
+  "the brands are made as Chromium makes them (Brave 150, as seen on a real request)",
+);
+ok(
+  greaseBrands(151, "Google Chrome")
+    .map((b) => b.brand)
+    .join("|") === "Not=A?Brand|Google Chrome|Chromium" && greaseBrands(151, null).length === 2,
+  "and change with the version, in spelling and order",
+);
+const brave = clientHints("/usr/bin/brave-browser", "HeadlessChrome/150.0.7871.128", "x64", "6.8.0-38-generic");
+ok(
+  brave.brands.some((b) => b.brand === "Brave" && b.version === "150") &&
+    brave.fullVersionList.find((b) => b.brand === "Chromium").version === "150.0.7871.128" &&
+    brave.fullVersionList.find((b) => b.brand.startsWith("Not")).version === "8.0.0.0",
+  "Brave's client hints name Brave, with the browser's own version",
+);
+ok(
+  brave.platform === "Linux" && brave.architecture === "x86" && brave.platformVersion === "6.8.0" && brave.bitness === "64",
+  "the platform, its version and architecture are this machine's",
+);
+ok(clientHints("/usr/bin/brave-browser", "HeadlessChrome/150.0.1.2", "arm64").architecture === "arm", "an arm machine says arm");
+ok(
+  clientHints("/usr/bin/google-chrome", "HeadlessChrome/150.0.1.2").brands.some((b) => b.brand === "Google Chrome"),
+  "Chrome's name Google Chrome",
+);
+ok(!JSON.stringify(brave).includes("Headless"), "no client hint says headless");
 
 console.log(`\n${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);
