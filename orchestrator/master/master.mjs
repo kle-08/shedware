@@ -161,6 +161,7 @@ export const planActions = async ({
   now = "",
   designOpen = null,
   designs = [],
+  browserTasks = [],
   extraContext = "",
   images = [],
 }) => {
@@ -199,6 +200,7 @@ export const planActions = async ({
             now,
             designOpen,
             designs,
+            browserTasks,
             extra,
           }),
           images,

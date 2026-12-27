@@ -5,7 +5,9 @@
 // field (password, card, one-time code, also in a frame of the same site) is listed without its content, is
 // covered in a screenshot and refuses typing; a payment frame of another site is named and its keys refused; the
 // page cannot see the tools' world; a page's dialog is cancelled, not accepted; while the agent drives, the
-// owner's window only watches; the size never follows a window. No model is called. In the --local set: it
+// owner's window only watches; the size never follows a window; a download lands in the task's folder with its
+// own name; a command of `run` has no network and cannot see the profile, yet drives the browser through the
+// folder's socket. No model is called. In the --local set: it
 // needs a browser on this machine. Skips (and says so) without one.
 import { cleanupTestDirs } from "./test-env.mjs"; // FIRST: throwaway folders + the write guard
 import { EventEmitter } from "node:events";
@@ -15,6 +17,8 @@ import { join } from "node:path";
 import { createBrowser, findBrowser } from "../browser/browser.ts";
 import { createPageTools } from "../browser/page-tools.ts";
 import { startMcpServer } from "../browser/mcp-http.ts";
+import { openWorkspace } from "../browser/workspace.ts";
+import { existsSync, writeFileSync } from "node:fs";
 import { paths } from "../config/paths.ts";
 
 let pass = 0,
@@ -53,6 +57,14 @@ const INNER = `<!doctype html><body><label>Frame password <input type=password v
 const PAY = `<!doctype html><body><label>Card <input name=card></label></body>`;
 let port = 0;
 const srv = createServer((q, s) => {
+  if (q.url === "/file.pdf") {
+    s.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="Annual report.pdf"' });
+    return s.end("%PDF-1.4 test");
+  }
+  if (q.url === "/dl") {
+    s.writeHead(200, { "content-type": "text/html" });
+    return s.end('<title>Docs</title><a href="/file.pdf">The report</a>');
+  }
   s.writeHead(200, { "content-type": "text/html" });
   s.end(
     q.url === "/inner"
@@ -188,6 +200,42 @@ try {
   }).then((x) => x.json());
   ok(/textbox "Name"/.test(res.result.content[0].text), "the tools answer over the MCP server");
   mcp.close();
+
+  // ── the task folder ──
+  const ws = await openWorkspace({ id: "cccccccccc01", driver: b.driver, pageCall: pt.call, save: async () => ({ ok: true }) });
+  const dlPage = textOf(await pt.call("read_page", {})) + textOf(await pt.call("navigate", { url: url + "dl" }));
+  const links = textOf(await pt.call("read_page", {}));
+  await pt.call("left_click", { target: { type: "ref", ref: refOf(links, 'link "The report"') } });
+  const pdf = join(ws.dir, "downloads", "Annual report.pdf");
+  for (let i = 0; i < 50 && !existsSync(pdf); i++) await sleep(100);
+  ok(
+    existsSync(pdf) && readFileSync(pdf, "utf8") === "%PDF-1.4 test",
+    "a download lands in the task's folder, with its own name",
+    dlPage.slice(0, 0),
+  );
+  ok(
+    /Downloaded downloads\/Annual report\.pdf/.test(textOf(await pt.call("list_tabs", {})) + ws.takeNotes().join()),
+    "and the agent is told",
+  );
+  const net = await ws.call("run", {
+    command: `node -e "fetch('http://127.0.0.1:${port}/').then(()=>console.log('REACHED'),()=>console.log('BLOCKED'))"`,
+  });
+  ok(
+    textOf(net).includes("BLOCKED") && !textOf(net).includes("REACHED"),
+    "a command of run has no network, not even this machine's",
+    textOf(net),
+  );
+  const prof = await ws.call("run", { command: `test -e '${dir}' && echo SEEN || echo HIDDEN` });
+  ok(textOf(prof).includes("HIDDEN"), "nor the assistant's profile", textOf(prof));
+  if (Buffer.byteLength(join(ws.dir, ".pai", "browser.sock")) < 104) {
+    writeFileSync(
+      join(ws.dir, "probe.mjs"),
+      `import { browser } from "./.pai/browser.mjs";\nawait browser("navigate", { url: "${url}" });\nconst t = await browser("get_page_text");\nconsole.log(t.includes("Fill in your details.") ? "SAW" : "NO");\n`,
+    );
+    const viaScript = await ws.call("run", { command: "node probe.mjs" });
+    ok(textOf(viaScript).includes("SAW"), "yet a script drives the browser through the folder's socket", textOf(viaScript));
+  } else ok(true, "the socket path is too long on this machine: not tried");
+  await ws.close();
 
   // ── the owner's window while the agent drives ──
   const req = new EventEmitter();

@@ -553,13 +553,14 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   scheduler.register("notify-flush", 60 * 1000, () => flushHeld());
 
   // Owner uploads (single-shot and chunked) into the file store or an app's namespace: files/uploads.ts.
-  const { handleUpload, handleUploadToApp, handleUploadInit, handleUploadPart, handleUploadComplete, handleUploadAbort } = createUploads({
-    db,
-    entities,
-    broadcast,
-    logActivity,
-    tx,
-  });
+  const { handleUpload, storeOwnerFile, handleUploadToApp, handleUploadInit, handleUploadPart, handleUploadComplete, handleUploadAbort } =
+    createUploads({
+      db,
+      entities,
+      broadcast,
+      logActivity,
+      tx,
+    });
 
   // The media capability (signed streaming URLs for an app's own large files): files/app-media.ts.
   const { mediaSecret, safeKey, handleAppMediaUrl, handleAppMedia } = createAppMedia({ db, tx });
@@ -714,6 +715,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     sayDone,
     logActivity,
     notifyOwner,
+    saveFile: (bytes, name, mime) => storeOwnerFile(bytes, name, mime, "browse.saved.log"),
   });
 
   const { dispatchAction } = createDispatch({
@@ -774,6 +776,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
 
   // One chat turn: gather what the master needs to know, ask it for a plan, carry the plan out: master/turn.ts.
   const { handleSay } = createMasterTurn({
+    browserTasks: browserAgent.recent,
     db,
     entities,
     reviewStore,

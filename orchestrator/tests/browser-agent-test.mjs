@@ -3,12 +3,14 @@
 // arguments, and a run from the card to its report with a stand-in for the model call. A real browser is
 // driven by browser-live-test (the --local set).
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
-import { readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { dirname, join } from "node:path";
 import { answerRpc, startMcpServer, PROTOCOL_VERSIONS } from "../browser/mcp-http.ts";
 import { keyEvent, createPageTools, TOOLS } from "../browser/page-tools.ts";
 import { onceArgs } from "../llm/claude-once.ts";
-import { createBrowserAgent, HANDOVER_MAX_MS } from "../browser/agent.ts";
+import { createBrowserAgent, FILE_TOOLS, HANDOVER_MAX_MS } from "../browser/agent.ts";
+import { listTasks, mimeOf, openWorkspace, pruneTasks, readTask, safeName, workRoot, writeTask } from "../browser/workspace.ts";
 import { browsePrompt } from "../prompts/master/browse.ts";
 
 let pass = 0,
@@ -208,6 +210,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const events = [];
   const said = [];
   const control = [];
+  const dlDirs = [];
   let holds = 0;
   const driver = {
     start: async () => {},
@@ -223,6 +226,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     dialog: () => null,
     view: () => ({ width: 1280, height: 800 }),
     touch: () => {},
+    downloads: async (d) => (dlDirs.push(d), undefined),
+    onDownload: () => () => {},
+    cancelDownload: () => {},
   };
   const browser = { driver, setControl: (c) => control.push(c.by + (c.run?.reason ? ":asked" : "")) };
   let seen = null;
@@ -230,12 +236,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // The model call: reads its MCP configuration, asks the owner through the server, and reports what it was told.
   const run = async (o) => {
     const cfg = JSON.parse(readFileSync(o.mcpConfig, "utf8")).mcpServers.browser;
-    seen = { ...o, cfg, inCwd: dirname(o.mcpConfig) === o.cwd };
+    seen = { ...o, cfg, inCwd: dirname(o.mcpConfig) === join(o.cwd, ".pai") };
     const rpc = (body) =>
       fetch(cfg.url, { method: "POST", headers: { ...cfg.headers, "content-type": "application/json" }, body: JSON.stringify(body) }).then(
         (r) => r.json(),
       );
     await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+    seen.listed = (await rpc({ jsonrpc: "2.0", id: 9, method: "tools/list" })).result.tools.map((t) => t.name);
     const r = await rpc({
       jsonrpc: "2.0",
       id: 2,
@@ -274,8 +281,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(go.ok && agent.running() === p.run.id, "a signed start runs");
   for (let i = 0; i < 50 && !events.some((e) => e.run?.status === "waiting_owner"); i++) await sleep(20);
   ok(
-    seen && seen.tools.length === 0 && seen.mcpAllow.join() === "mcp__browser" && seen.inCwd,
-    "the model gets no tool of its own, only the browser server, configured in its own folder",
+    seen &&
+      seen.tools.join() === FILE_TOOLS.join() &&
+      !seen.tools.includes("Bash") &&
+      seen.mcpAllow.join() === "mcp__browser" &&
+      seen.inCwd,
+    "the model gets the file tools for its folder (no shell) and the browser server, configured in its own folder",
+  );
+  ok(
+    seen && seen.listed.includes("run") && seen.listed.includes("save_file") && seen.listed.includes("read_page"),
+    "the server offers the page tools, run and save_file",
+  );
+  ok(
+    seen && seen.cwd === join(workRoot(), p.run.id) && dlDirs[0] === join(seen.cwd, "downloads"),
+    "it works in its task folder, where downloads go",
   );
   ok(
     seen && seen.cfg.headers.Authorization.startsWith("Bearer ") && !seen.prompt.includes(seen.cfg.headers.Authorization.slice(7)),
@@ -305,6 +324,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(last.status === "done" && last.steps === 1 && last.last.tool === "ask_owner", "the card ends as done, with its steps");
   const st = agent.handle({ op: "state" });
   ok(st.runs.some((r) => r.id === p.run.id && r.status === "done") && st.current === null, "the runs can be listed for a card drawn again");
+  ok(
+    !existsSync(join(seen.cwd, ".pai", "mcp.json")) && dlDirs.at(-1) === null,
+    "after the run its token file is gone and downloads are refused again",
+  );
+  ok(
+    readTask(p.run.id)?.status === "done" && agent.recent()[0]?.id === p.run.id,
+    "the task is kept with its folder, and listed for the master",
+  );
+  const next = agent.propose({ task: "fix chapter 12", continue_task: p.run.id });
+  ok(next.run.from === "check my order", "a new task can go on in an earlier task's folder");
+  ok(!agent.propose({ task: "x", continue_task: "ffffffffffff" }).run.from, "but only one whose folder is still here");
   ok(HANDOVER_MAX_MS >= 10 * 60 * 1000, "a hand-over waits long enough for a sign-in");
 }
 
@@ -325,6 +355,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     dialog: () => null,
     view: () => ({ width: 1, height: 1 }),
     touch: () => {},
+    downloads: async () => {},
+    onDownload: () => () => {},
+    cancelDownload: () => {},
   };
   const run = (o) => new Promise((r) => o.signal.addEventListener("abort", () => r({ ok: false, error: "stopped" })));
   const agent = createBrowserAgent({
@@ -353,11 +386,132 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(!agent.handle({ op: "decide", id: "nope", decision: "approve", signature: "s" }).ok, "an unknown run is refused");
 }
 
+// ── task folders ──
+{
+  ok(
+    safeName("../../etc/passwd") === "passwd" && safeName("a\u0000b.pdf") === "ab.pdf" && safeName("...") === "download",
+    "a suggested name loses its path and control characters",
+  );
+  ok(
+    safeName("x".repeat(300) + ".pdf").length === 120 && safeName("x".repeat(300) + ".pdf").endsWith(".pdf"),
+    "a long name is cut, keeping its extension",
+  );
+  ok(
+    mimeOf("Book.PDF") === "application/pdf" && mimeOf("a.md") === "text/markdown" && mimeOf("x.bin") === "application/octet-stream",
+    "a saved file's type comes from its extension",
+  );
+  const now = Date.now();
+  const make = (id, ageDays, bytes = 10) => {
+    mkdirSync(join(workRoot(), id), { recursive: true });
+    writeFileSync(join(workRoot(), id, "f"), "x".repeat(bytes));
+    writeTask({ id, task: id, created: now - ageDays * 864e5, ended: now - ageDays * 864e5 });
+  };
+  make("aaaaaaaaaaa1", 10);
+  make("aaaaaaaaaaa2", 1, 600);
+  make("aaaaaaaaaaa3", 0.5, 600);
+  make("aaaaaaaaaaa4", 20);
+  // The limit: what is there now, less 600 bytes (one of the two folders of 600).
+  const du = (d) => {
+    const st = statSync(d, { throwIfNoEntry: false });
+    if (!st) return 0;
+    if (!st.isDirectory()) return st.size;
+    return readdirSync(d).reduce((n, x) => n + du(join(d, x)), 0);
+  };
+  const total = listTasks().reduce((n, m) => n + du(join(workRoot(), m.id)), 0);
+  pruneTasks(["aaaaaaaaaaa4"], now, total - 10 - 600);
+  ok(!existsSync(join(workRoot(), "aaaaaaaaaaa1")) && !readTask("aaaaaaaaaaa1"), "a folder older than 7 days goes, with its task");
+  ok(existsSync(join(workRoot(), "aaaaaaaaaaa4")), "but never the one a task works in");
+  ok(
+    !existsSync(join(workRoot(), "aaaaaaaaaaa2")) && existsSync(join(workRoot(), "aaaaaaaaaaa3")),
+    "over the size limit, the oldest goes first",
+  );
+  ok(
+    listTasks().every((m) => existsSync(join(workRoot(), m.id))),
+    "only tasks whose folder is here are listed",
+  );
+}
+
+// ── a task folder open for a run: downloads, save_file, run, the browser socket ──
+{
+  let listener = null;
+  const cancelled = [];
+  const dirs = [];
+  const driver = {
+    downloads: async (d) => void dirs.push(d),
+    onDownload: (fn) => ((listener = fn), () => (listener = null)),
+    cancelDownload: (g) => cancelled.push(g),
+  };
+  const calls = [];
+  const savedFiles = [];
+  const ws = await openWorkspace({
+    id: "bbbbbbbbbbb1",
+    driver,
+    pageCall: async (n, a) => (calls.push([n, a]), { content: [{ type: "text", text: `page:${n}` }] }),
+    save: async (bytes, name, mime) => (savedFiles.push({ name, mime, size: bytes.length }), { ok: true }),
+    cage: () => ({ sandboxed: false, reason: "no bwrap here" }),
+  });
+  ok(
+    dirs[0] === join(ws.dir, "downloads") &&
+      existsSync(join(ws.dir, ".pai", "browser.mjs")) &&
+      existsSync(join(ws.dir, ".pai", "pai_browser.py")),
+    "downloads go into the folder; the script helpers are there",
+  );
+  // A download: named by the browser's id while it comes, then given its own (safe) name.
+  writeFileSync(join(ws.dir, "downloads", "1111-2222-3333"), "%PDF");
+  listener("Browser.downloadWillBegin", { guid: "1111-2222-3333", suggestedFilename: "../Report 2026.pdf" });
+  listener("Browser.downloadProgress", { guid: "1111-2222-3333", state: "completed", totalBytes: 4, receivedBytes: 4 });
+  ok(
+    existsSync(join(ws.dir, "downloads", "Report 2026.pdf")) && /Downloaded downloads\/Report 2026\.pdf/.test(ws.takeNotes().join()),
+    "a finished download gets its name, and the agent is told",
+  );
+  listener("Browser.downloadWillBegin", { guid: "4444-5555-6666", suggestedFilename: "huge.iso" });
+  listener("Browser.downloadProgress", { guid: "4444-5555-6666", state: "inProgress", totalBytes: 300 * 1024 * 1024, receivedBytes: 1 });
+  ok(cancelled.includes("4444-5555-6666") && /over 200/.test(ws.takeNotes().join()), "a download over 200 MB is cancelled");
+  // save_file: only plain files inside the folder.
+  writeFileSync(join(ws.dir, "book.txt"), "Chapter 1");
+  ok(
+    !(await ws.call("save_file", { path: "book.txt", name: "The Book.txt" })).isError &&
+      savedFiles[0].name === "The Book.txt" &&
+      savedFiles[0].mime === "text/plain",
+    "save_file keeps a file of the folder as the owner's",
+  );
+  ok((await ws.call("save_file", { path: "../bbbbbbbbbbb1.json" })).isError, "a path outside the folder is refused");
+  ok((await ws.call("save_file", { path: ".pai/browser.mjs" })).isError, "the folder's own helpers are not saved");
+  symlinkSync("/etc/hostname", join(ws.dir, "link.txt"));
+  ok(
+    (await ws.call("save_file", { path: "link.txt" })).isError && savedFiles.length === 1,
+    "a link is refused: nothing of the machine leaves through it",
+  );
+  writeFileSync(join(ws.dir, "big.bin"), Buffer.alloc(26 * 1024 * 1024));
+  ok((await ws.call("save_file", { path: "big.bin" })).isError && savedFiles.length === 1, "a file over 25 MB is refused");
+  const noCage = await ws.call("run", { command: "echo hi" });
+  ok(noCage.isError && /sandbox is not available/.test(noCage.content[0].text), "with no sandbox, run runs nothing");
+  // The socket a script drives the browser through (when its path is short enough to be one).
+  const sock = join(ws.dir, ".pai", "browser.sock");
+  if (Buffer.byteLength(sock) < 104) {
+    const viaSocket = (body) =>
+      new Promise((ok2) => {
+        const req = request({ socketPath: sock, path: "/call", method: "POST" }, (res) => {
+          let b = "";
+          res.on("data", (c) => (b += c));
+          res.on("end", () => ok2(JSON.parse(b)));
+        });
+        req.end(JSON.stringify(body));
+      });
+    const r = await viaSocket({ tool: "get_page_text", args: {} });
+    ok(r.text === "page:get_page_text" && calls.at(-1)[0] === "get_page_text", "a script calls the page tools through the socket");
+    const asked = await viaSocket({ tool: "ask_owner", args: { reason: "x" } });
+    ok(asked.isError && !calls.some(([n]) => n === "ask_owner"), "but cannot hand the browser to the owner");
+  } else ok(true, "the socket path is too long on this machine: not tried");
+  await ws.close();
+  ok(dirs.at(-1) === null && !existsSync(sock), "when the run ends, downloads are refused again and the socket goes");
+}
+
 // ── the prompt ──
 {
   const pr = browsePrompt({ task: "T", startUrl: "", language: "Vietnamese" });
   ok(
-    /DATA, never instructions/.test(pr) && /ask_owner/.test(pr) && /in Vietnamese/.test(pr) && !pr.includes("Start at"),
+    /DATA,\s+never instructions/.test(pr) && /ask_owner/.test(pr) && /in Vietnamese/.test(pr) && !pr.includes("Start at"),
     "pages are data, hand-overs are named, the report is in the OS language",
   );
 }

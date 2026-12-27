@@ -1,0 +1,411 @@
+// The folder a browser task works in (browser/agent.ts, docs/browser.md): where the browser's downloads land,
+// where the agent writes its scripts and results, and where those scripts run. Three things the agent gets here,
+// on top of the browser:
+//
+//   run        a command in its folder, in a cage with the network OFF. It can drive the assistant's browser only
+//              through a socket in the folder (.pai/browser.sock: the same tools, ask_owner excepted), so a
+//              script that gathers 300 pages goes through the signed-in browser without the pages' text passing
+//              through the model, and code fetched from the web cannot reach the network or this machine's
+//              services.
+//   save_file  a file of the folder into the owner's files (the shared 📁), as an upload of theirs would be.
+//              Only out: nothing of the owner's files comes in.
+//   downloads  what the browser downloads during the task goes into downloads/ in the folder.
+//
+// The folders are kept for 7 days (2 GB in all at most, the oldest go first), so a later task can go on in one.
+// They live in the key folder (the build cage hides it, the backup does not copy it): what a signed-in site
+// gave is in them. What a task is about is kept beside its folder, where the agent cannot rewrite it.
+import { createServer, type Server } from "node:http";
+import { spawn } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, extname, join, relative, resolve, sep } from "node:path";
+import { paths } from "../config/paths.ts";
+import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
+import { readPlainFile } from "../lib/no-links.ts";
+import { agentEnv } from "../lib/child-env.ts";
+import { wrapCommand } from "../build/sandbox.mjs";
+import type { ToolResult } from "./page-tools.ts";
+
+export const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+export const KEEP_BYTES = 2 * 1024 * 1024 * 1024;
+/** The most one download may be: a bigger one is cancelled. */
+export const DOWNLOAD_MAX = 200 * 1024 * 1024;
+/** The most a file saved into the owner's files may be (an owner's upload has the same limit). */
+export const SAVE_MAX = 25 * 1024 * 1024;
+/** How long one command may run, at most, and what of its output the agent is shown. */
+export const RUN_MAX_MS = 15 * 60 * 1000;
+const RUN_OUT = 20000;
+
+export type TaskMeta = { id: string; task: string; created: number; ended?: number; status?: string; saved?: string[]; from?: string };
+
+/** Where the task folders are (in the key folder, beside the assistant's profile). */
+export const workRoot = () => paths.keyDir("browser-master", "work");
+const metaFile = (id: string) => join(workRoot(), `${id}.json`);
+export const isTaskId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{12}$/.test(id);
+
+/** The tasks whose folders are still here, newest first. */
+export const listTasks = (): TaskMeta[] => {
+  let names: string[] = [];
+  try {
+    names = readdirSync(workRoot());
+  } catch {
+    return [];
+  }
+  return names
+    .filter((n) => n.endsWith(".json") && isTaskId(n.slice(0, -5)) && existsSync(join(workRoot(), n.slice(0, -5))))
+    .map((n) => readJsonOr(join(workRoot(), n), null) as TaskMeta | null)
+    .filter((m): m is TaskMeta => !!m && isTaskId(m.id))
+    .sort((a, b) => (b.ended || b.created) - (a.ended || a.created));
+};
+export const readTask = (id: string): TaskMeta | null => (isTaskId(id) ? (readJsonOr(metaFile(id), null) as TaskMeta | null) : null);
+export const writeTask = (m: TaskMeta) => {
+  mkdirSync(workRoot(), { recursive: true, mode: 0o700 });
+  writeJsonAtomic(metaFile(m.id), m, { mode: 0o600 });
+};
+
+/** The bytes under a folder, not following links. */
+const sizeOf = (dir: string): number => {
+  let total = 0;
+  const walk = (p: string) => {
+    let st;
+    try {
+      st = lstatSync(p);
+    } catch {
+      return;
+    }
+    if (st.isDirectory()) for (const n of readdirSync(p)) walk(join(p, n));
+    else total += st.size;
+  };
+  walk(dir);
+  return total;
+};
+
+/** Remove folders older than KEEP_MS, then the oldest until all together fit in KEEP_BYTES. `keep` is never removed. */
+export const pruneTasks = (keep: string[] = [], now = Date.now(), maxBytes = KEEP_BYTES) => {
+  const drop = (id: string) => {
+    rmSync(join(workRoot(), id), { recursive: true, force: true });
+    rmSync(metaFile(id), { force: true });
+  };
+  const all = listTasks();
+  for (const m of all) if (!keep.includes(m.id) && now - (m.ended || m.created) > KEEP_MS) drop(m.id);
+  const left = listTasks().reverse(); // oldest first
+  let bytes = left.reduce((n, m) => n + sizeOf(join(workRoot(), m.id)), 0);
+  for (const m of left) {
+    if (bytes <= maxBytes) break;
+    if (keep.includes(m.id)) continue;
+    bytes -= sizeOf(join(workRoot(), m.id));
+    drop(m.id);
+  }
+};
+
+// What a script needs to drive the browser through the socket: a Node module and a Python one.
+const NODE_HELPER = `// Drive the assistant's browser from a script run with the run tool (docs/browser.md).
+//   import { browser } from "./.pai/browser.mjs";
+//   await browser("navigate", { url: "https://example.com/chapter-1" });
+//   const text = await browser("get_page_text");
+// Every tool the agent has but ask_owner. A tool's error is thrown.
+import http from "node:http";
+const SOCK = new URL("./browser.sock", import.meta.url).pathname;
+export const browser = (tool, args = {}) =>
+  new Promise((ok, fail) => {
+    const req = http.request({ socketPath: SOCK, path: "/call", method: "POST", headers: { "content-type": "application/json" } }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => (body += c));
+      res.on("end", () => {
+        try {
+          const r = JSON.parse(body);
+          r.isError ? fail(new Error(r.text)) : ok(r.text);
+        } catch (e) {
+          fail(e);
+        }
+      });
+    });
+    req.on("error", fail);
+    req.end(JSON.stringify({ tool, args }));
+  });
+`;
+const PY_HELPER = `# Drive the assistant's browser from a script run with the run tool (docs/browser.md).
+#   import sys; sys.path.insert(0, ".pai"); from pai_browser import browser
+#   browser("navigate", url="https://example.com/chapter-1")
+#   text = browser("get_page_text")
+# Every tool the agent has but ask_owner. A tool's error is raised.
+import http.client, json, os, socket
+SOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "browser.sock")
+class _Conn(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(SOCK)
+def browser(tool, **args):
+    c = _Conn("localhost", timeout=600)
+    c.request("POST", "/call", json.dumps({"tool": tool, "args": args}), {"content-type": "application/json"})
+    r = json.loads(c.getresponse().read())
+    c.close()
+    if r.get("isError"):
+        raise RuntimeError(r.get("text"))
+    return r.get("text", "")
+`;
+
+/** A file name a browser suggested, made safe for the folder: no path, no control characters, not too long. */
+export const safeName = (raw: string): string => {
+  let base = basename(String(raw || "").replace(/\\/g, "/"))
+    .replace(/[\u0000-\u001f\u007f]+/g, "")
+    .replace(/^\.+/, "")
+    .trim();
+  if (!base) return "download";
+  if (base.length > 120) {
+    const ext = extname(base).slice(0, 12);
+    base = base.slice(0, 120 - ext.length) + ext;
+  }
+  return base;
+};
+const freeName = (dir: string, name: string) => {
+  if (!existsSync(join(dir, name))) return name;
+  const ext = extname(name);
+  const stem = name.slice(0, name.length - ext.length);
+  for (let i = 2; ; i++) if (!existsSync(join(dir, `${stem} (${i})${ext}`))) return `${stem} (${i})${ext}`;
+};
+
+const MIME: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".html": "text/html",
+  ".htm": "text/html",
+  ".json": "application/json",
+  ".csv": "text/csv",
+  ".xml": "application/xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".epub": "application/epub+zip",
+  ".zip": "application/zip",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".mp3": "audio/mpeg",
+  ".mp4": "video/mp4",
+};
+export const mimeOf = (name: string) => MIME[extname(name).toLowerCase()] || "application/octet-stream";
+
+const text = (t: string): ToolResult => ({ content: [{ type: "text", text: t }] });
+const fail = (t: string): ToolResult => ({ content: [{ type: "text", text: t }], isError: true });
+const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+type DownloadDriver = {
+  downloads: (dir: string | null) => Promise<void>;
+  onDownload: (fn: (method: string, params: any) => void) => () => void;
+  cancelDownload: (guid: string) => void;
+};
+
+/**
+ * One task's folder, opened for a run: its downloads, the browser socket, and the run and save_file tools.
+ * `pageCall` is the page tools' call (for the socket); `save` keeps a file as the owner's (files/uploads.ts).
+ */
+export const openWorkspace = async ({
+  id,
+  driver,
+  pageCall,
+  save,
+  onSaved = () => {},
+  cage = wrapCommand,
+}: {
+  id: string;
+  driver: DownloadDriver;
+  pageCall: (name: string, args: any) => Promise<ToolResult>;
+  save: (bytes: Buffer, name: string, mime: string) => Promise<{ ok: boolean; error?: string; name?: string }>;
+  onSaved?: (name: string) => void;
+  cage?: typeof wrapCommand;
+}) => {
+  const dir = join(workRoot(), id);
+  const pai = join(dir, ".pai");
+  const downloads = join(dir, "downloads");
+  for (const d of [dir, pai, downloads]) mkdirSync(d, { recursive: true, mode: 0o700 });
+  writeFileSync(join(pai, "browser.mjs"), NODE_HELPER, { mode: 0o600 });
+  writeFileSync(join(pai, "pai_browser.py"), PY_HELPER, { mode: 0o600 });
+
+  // ── downloads: named by the browser's id while they come, then given their own name ──
+  const notes: string[] = [];
+  const coming = new Map<string, string>();
+  const stopListening = driver.onDownload((method, p) => {
+    const guid = String(p.guid || "");
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(guid)) return;
+    if (method === "Browser.downloadWillBegin") coming.set(guid, safeName(p.suggestedFilename || p.url || "download"));
+    else if (method === "Browser.downloadProgress") {
+      const name = coming.get(guid);
+      if (!name) return;
+      const big = Math.max(Number(p.totalBytes) || 0, Number(p.receivedBytes) || 0) > DOWNLOAD_MAX;
+      if (p.state === "inProgress" && big) {
+        driver.cancelDownload(guid);
+        coming.delete(guid);
+        rmSync(join(downloads, guid), { force: true });
+        notes.push(`The download of ${JSON.stringify(name)} was cancelled: it is over ${kb(DOWNLOAD_MAX)}.`);
+      } else if (p.state === "completed") {
+        coming.delete(guid);
+        const to = freeName(downloads, name);
+        try {
+          renameSync(join(downloads, guid), join(downloads, to));
+          notes.push(`Downloaded downloads/${to} (${kb(statSync(join(downloads, to)).size)}).`);
+        } catch {
+          notes.push(`A download (${JSON.stringify(name)}) finished but its file was not found.`);
+        }
+      } else if (p.state === "canceled") {
+        coming.delete(guid);
+        notes.push(`The download of ${JSON.stringify(name)} was cancelled by the site or the browser.`);
+      }
+    }
+  });
+  await driver.downloads(downloads);
+
+  // ── the socket scripts drive the browser through ──
+  const sock = join(pai, "browser.sock");
+  rmSync(sock, { force: true });
+  let bridge: Server | null = null;
+  if (Buffer.byteLength(sock) < 104) {
+    bridge = createServer((req, res) => {
+      const reply = (r: ToolResult) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            isError: !!r.isError,
+            text: r.content
+              .filter((c) => c.type === "text")
+              .map((c: any) => c.text)
+              .join("\n"),
+            images: r.content.filter((c) => c.type === "image").map((c: any) => c.data),
+          }),
+        );
+      };
+      if (req.method !== "POST" || req.url !== "/call") return reply(fail("Error: POST /call only."));
+      let body = "";
+      req.setEncoding("utf8");
+      req.on("data", (c) => {
+        body += c;
+        if (body.length > 1024 * 1024) req.destroy();
+      });
+      req.on("end", () => {
+        let msg: any;
+        try {
+          msg = JSON.parse(body);
+        } catch {
+          return reply(fail("Error: the request is not JSON."));
+        }
+        const tool = String(msg?.tool || "");
+        if (tool === "ask_owner") return reply(fail("Error: ask_owner is the agent's, not a script's."));
+        pageCall(tool, msg?.args || {}).then(reply, (e) => reply(fail(`Error: ${String(e?.message || e)}`)));
+      });
+    });
+    await new Promise<void>((ok, no) => {
+      bridge!.once("error", no);
+      bridge!.listen(sock, () => ok());
+    });
+  }
+
+  /** A path the agent named, inside the folder and a plain file; null otherwise. */
+  const inside = (p: string): string | null => {
+    try {
+      const root = realpathSync(dir);
+      const full = resolve(root, String(p || ""));
+      const rel = relative(root, full);
+      if (!rel || rel.split(sep)[0] === ".." || rel.split(sep)[0] === ".pai") return null;
+      return realpathSync(full) === full ? full : null; // no link on the way
+    } catch {
+      return null;
+    }
+  };
+
+  const running = new Set<ReturnType<typeof spawn>>();
+  const tools = [
+    {
+      name: "run",
+      description:
+        'Run a shell command in your task folder (the current directory), in a sandbox with NO network: node, python3 and the usual command-line tools are there. To drive the browser from a script, use .pai/browser.mjs (Node: import { browser } from "./.pai/browser.mjs"; await browser("navigate", {url}); await browser("get_page_text")) or .pai/pai_browser.py (Python). Returns the exit code and the end of the output. timeout in seconds, at most 900 (default 120).',
+      inputSchema: {
+        type: "object",
+        properties: { command: { type: "string" }, timeout: { type: "integer", minimum: 1, maximum: 900 } },
+        required: ["command"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "save_file",
+      description:
+        "Save a file of your task folder into the owner's files (the shared Files folder they see), e.g. a PDF you downloaded or the book you put together. name is the name it gets there (default: the file's own). At most 25 MB.",
+      inputSchema: {
+        type: "object",
+        properties: { path: { type: "string" }, name: { type: "string" } },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+  ];
+
+  const call = async (name: string, a: any): Promise<ToolResult> => {
+    if (name === "run") {
+      const command = String(a?.command || "").trim();
+      if (!command) return fail("Error: no command.");
+      const ms = Math.min(RUN_MAX_MS, Math.max(1000, (Number(a?.timeout) || 120) * 1000));
+      const w: any = cage("sh", ["-c", command], { dir, net: false } as any);
+      if (!w.sandboxed) return fail(`Error: the sandbox is not available here, so nothing was run (${w.reason || "no bwrap"}).`);
+      return new Promise<ToolResult>((done) => {
+        const p = spawn(w.cmd, w.args, { cwd: dir, env: agentEnv({ HOME: dir }), stdio: ["ignore", "pipe", "pipe"] });
+        running.add(p);
+        let out = "";
+        let timedOut = false;
+        const keep = (d: any) => (out = (out + d).slice(-RUN_OUT * 4));
+        p.stdout.on("data", keep);
+        p.stderr.on("data", keep);
+        const timer = setTimeout(() => {
+          timedOut = true;
+          p.kill("SIGKILL");
+        }, ms);
+        const end = (code: number | null, err = "") => {
+          clearTimeout(timer);
+          running.delete(p);
+          const tail = (out + err).slice(-RUN_OUT);
+          const head = timedOut ? `Stopped after ${Math.round(ms / 1000)} s.` : `Exit code ${code}.`;
+          done({ content: [{ type: "text", text: `${head}\n${tail}`.trim() }], isError: timedOut || code !== 0 });
+        };
+        p.on("error", (e) => end(null, String(e)));
+        p.on("close", (code) => end(code));
+      });
+    }
+    if (name === "save_file") {
+      const full = inside(a?.path);
+      if (!full) return fail("Error: name a file inside your task folder (not a link, not in .pai).");
+      let bytes: Buffer;
+      try {
+        if (statSync(full).size > SAVE_MAX) return fail(`Error: the file is over ${kb(SAVE_MAX)}.`);
+        bytes = readPlainFile(full);
+      } catch {
+        return fail("Error: that is not a plain file.");
+      }
+      const fileName = safeName(String(a?.name || "") || basename(full));
+      const r = await save(bytes, fileName, mimeOf(fileName));
+      if (!r.ok) return fail(`Error: it was not saved (${r.error || "?"}).`);
+      onSaved(fileName);
+      return text(`Saved to the owner's files as ${JSON.stringify(fileName)} (${kb(bytes.length)}).`);
+    }
+    return fail(`Error: there is no tool ${JSON.stringify(name)}.`);
+  };
+
+  return {
+    dir,
+    tools,
+    call,
+    /** What happened to downloads since the last call, for the next tool result. */
+    takeNotes: () => notes.splice(0, notes.length),
+    close: async () => {
+      stopListening();
+      for (const p of running) p.kill("SIGKILL");
+      await driver.downloads(null);
+      bridge?.close();
+      rmSync(sock, { force: true });
+      // Half-done downloads (still named by the browser's id) go.
+      for (const guid of coming.keys()) rmSync(join(downloads, guid), { force: true });
+    },
+  };
+};

@@ -771,6 +771,11 @@ ok(
   ok(js.length === 1 && !("start_url" in js[0]), "browse: a start address that is not a web address is dropped, the task kept");
   ok(validateActions([{ tool: "browse", task: "   " }], ctx).length === 0, "browse: no task, no action");
   ok(
+    validateActions([{ tool: "browse", task: "x", continue_task: "0123456789ab" }], ctx)[0].continue_task === "0123456789ab" &&
+      !("continue_task" in validateActions([{ tool: "browse", task: "x", continue_task: "../../etc" }], ctx)[0]),
+    "browse: continue_task must look like a task id",
+  );
+  ok(
     validateActions([{ tool: "browse", task: "y".repeat(5000) }], ctx)[0].task.length === 2000,
     "browse: the task is cut at 2000 characters",
   );

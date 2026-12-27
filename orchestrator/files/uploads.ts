@@ -35,11 +35,20 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     if (!isPaired()) return { ok: false, error: "no paired device" };
     const hash = createHash("sha256").update(bytes).digest("hex");
     if (!verifyDevice(`upload:${hash}`, q.get("sig"))) return { ok: false, error: "bad device signature" };
+    return storeOwnerFile(bytes, q.get("name") || "file", q.get("mime") || "application/octet-stream");
+  };
+
+  /**
+   * Keep bytes as one of the owner's files (the shared 📁): stored in R2 under uploads/<entityId>, recorded as a
+   * `file` entity, then summarised in the background so it is found by meaning. The owner's own uploads come
+   * here after their signature; so do the files the assistant's browser agent saves (browser/workspace.ts).
+   */
+  const storeOwnerFile = async (bytes: Buffer, rawName: string, rawMime: string, logKey = "upload.received") => {
     if (bytes.length > UPLOAD_MAX) return { ok: false, error: tx("err.file.tooBig", { max: UPLOAD_MAX }) };
     const cfg = loadR2();
     if (!cfg) return { ok: false, error: tx("err.r2") };
-    const name = (q.get("name") || "file").slice(0, 200);
-    const mime = (q.get("mime") || "application/octet-stream").slice(0, 100);
+    const name = String(rawName || "file").slice(0, 200);
+    const mime = String(rawMime || "application/octet-stream").slice(0, 100);
     const id = "ent_" + entities.ulid();
     const r2key = `uploads/${id}`;
     const res = await r2put(cfg, r2key, bytes);
@@ -50,7 +59,7 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
       ops: [{ kind: "create", type: "file", id, data: { name, mime, size: bytes.length, r2key } }],
     });
     if (!cr.ok) return { ok: false, error: cr.error };
-    logActivity("upload", tx("upload.received", { name, kb: Math.round(bytes.length / 1024) }));
+    logActivity("upload", tx(logKey, { name, kb: Math.round(bytes.length / 1024) }));
     broadcast({ type: "data-change", kinds: ["file"] }); // file-only → client refreshes the files view, NOT a full home re-render
     // Background: look at the file and store a content summary + tags on the entity, so
     // it's findable by MEANING even with a meaningless name. Doesn't block the upload.
@@ -194,5 +203,5 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     }
     return { ok: true };
   };
-  return { handleUpload, handleUploadToApp, handleUploadInit, handleUploadPart, handleUploadComplete, handleUploadAbort };
+  return { handleUpload, storeOwnerFile, handleUploadToApp, handleUploadInit, handleUploadPart, handleUploadComplete, handleUploadAbort };
 };

@@ -51,6 +51,7 @@ export const MESSAGES = {
   "browse.unknown": { vi: "Không còn việc trình duyệt này nữa.", en: "This browser task is no longer here." },
   "browse.notWaiting": { vi: "Việc này không chờ bạn nữa.", en: "This task is not waiting for you any more." },
   "browse.notRunning": { vi: "Việc này không còn chạy.", en: "This task is not running." },
+  "browse.saved.log": { vi: "Trợ lý lưu vào Tệp: {name} ({kb}KB)", en: "The assistant saved to Files: {name} ({kb}KB)" },
   "browse.busy": {
     vi: "Trợ lý đang làm một việc khác trong trình duyệt. Dừng việc đó trước, hoặc chờ nó xong.",
     en: "The assistant is doing another task in the browser. Stop it first, or wait until it is done.",

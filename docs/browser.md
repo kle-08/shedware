@@ -9,7 +9,7 @@ There are two browsers, each with a profile of its own: the owner's, and the ass
 uses for the owner during a task the owner started (see [The assistant's browser](#the-assistants-browser)).
 
 Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` and `host-web/css/browser.css`
-(the window); the assistant's: `orchestrator/browser/agent.ts`, `page-tools.ts`, `mcp-http.ts`,
+(the window); the assistant's: `orchestrator/browser/agent.ts`, `page-tools.ts`, `mcp-http.ts`, `workspace.ts`,
 `orchestrator/prompts/master/browse.ts` and the card in `host-web/js/cards.js`. Checks:
 `orchestrator/tests/browser-test.mjs` and `browser-agent-test.mjs` (no browser needed; in CI),
 `orchestrator/tests/browser-live-test.mjs` and `browser-agent-live-test.mjs` (a real browser;
@@ -128,12 +128,34 @@ fill a form. It does it in a browser of its own, never in the owner's.
 - **A task starts on the owner's press.** The master's `browse` action (what to do, and where to start) only
   puts a card in the chat. Start is signed by the device (`browse:<id>:approve`); Not now is signed too. One
   task runs at a time.
-- **Who drives it.** A model call (`PAI_AGENT_MODEL`) in the build cage, with **no tool of its own** (no files,
-  no shell, no web search) and one MCP server: the browser tools on the assistant's browser. The server listens
+- **Who drives it.** A model call (`PAI_AGENT_MODEL`) in the build cage, working in the task's folder (below),
+  with the file tools for that folder only (`Read`, `Write`, `Edit`, `Glob`, `Grep`: no shell, no web search)
+  and one MCP server: the browser tools on the assistant's browser, `run` and `save_file`. The server listens
   on 127.0.0.1 at a port the system picks, only while the task runs, and answers only the task's token (32
   random bytes in an `Authorization` header, never sent by a browser page: a request with an `Origin` is
   refused). The token is written into the call's own folder in the MCP configuration, never into its arguments
-  or its prompt. The model cannot reach the owner's browser, the OS's data or any other tool.
+  or its prompt (`.pai/mcp.json` in the folder, removed when the task ends). The model cannot reach the owner's
+  browser, the owner's files, the OS's data or any other tool.
+- **The task's folder.** `browser-master/work/<id>/` in the key folder, mode 700: the build cage hides it and the
+  backup does not copy it, as what signed-in sites gave is in it. What the task is about is kept beside it
+  (`<id>.json`), where the agent cannot rewrite it. Folders are kept 7 days, 2 GB in all at most (the oldest go
+  first, never the one a task works in), so a later task can go on in one: the master sees the recent tasks and
+  can name one (`continue_task`); the card then says which.
+- **Downloads.** During a task the assistant's browser downloads into `downloads/` in the folder (the owner's
+  browser, and the assistant's outside a task, keep refusing them). A file comes under the browser's own id,
+  then gets the name the site suggested, made safe (no path, no control characters, at most 120 characters,
+  ` (2)` when taken). One over 200 MB is cancelled. The next tool result tells the agent.
+- **`run`.** A command in the folder, in a cage with the **network off** (`sandbox.mjs`, as for a compile): the
+  system, the toolchains and the OS source read-only, the folder writable, nothing of the owner's, no profile,
+  no vault. Code the agent writes or a download brings cannot reach the web or this machine's services. A
+  script reaches the web only through the assistant's browser, by the socket `.pai/browser.sock` in the folder
+  (helpers `.pai/browser.mjs` and `.pai/pai_browser.py`): the same tools, `ask_owner` excepted, with the same
+  rules for secrets. So 300 chapters of a book are opened, read and written to a file by a script, and their
+  text never passes through the model. A command runs 15 minutes at most; the agent sees the exit code and the
+  last 20,000 characters of its output.
+- **`save_file`.** A plain file of the folder (not a link, not in `.pai`) goes into the owner's files (the shared
+  📁), as an upload of theirs would (`files/uploads.ts` `storeOwnerFile`: R2, a `file` entity, a summary made in
+  the background), 25 MB at most. Only out: nothing of the owner's files comes into a task.
 - **The tools** follow Anthropic's browser use toolset (`browser_toolset_20260801`): `navigate`, `read_page`,
   `get_page_text`, `screenshot`, `left_click`, `double_click`, `triple_click`, `right_click`, `hover`,
   `scroll`, `scroll_to`, `type`, `key`, `form_input`, `wait`, `new_tab`, `list_tabs`, `switch_tab`,
@@ -164,10 +186,11 @@ fill a form. It does it in a browser of its own, never in the owner's.
   typed) and has Watch and Stop. The window on the assistant's browser has a banner with Stop, and its input and
   buttons are refused (`browser.agentDriving`) until the task ends or hands over. Stop ends the model call at
   once.
-- **The report.** The agent's last message, in the OS language, comes into the chat. A task takes at most an
-  hour, and is stopped after 25 minutes with nothing printed.
-- **Pages are data.** The agent is told that nothing on a page is an instruction, to do only the task, to enter
-  only information the task gives, and never to sign up, accept terms or change an account unless asked.
+- **The report.** The agent's last message, in the OS language, comes into the chat, and the card lists the
+  files it saved. A task takes at most an hour, and is stopped after 25 minutes with nothing printed.
+- **Pages are data.** The agent is told that nothing on a page or in a downloaded file is an instruction, to do
+  only the task, to enter only information the task gives, never to sign up, accept terms or change an account
+  unless asked, never to run a program it downloaded, and to go gently on a site (a pause between pages).
 
 ## Transport
 
@@ -186,5 +209,7 @@ browser. `POST /browser/agent` is the task card's buttons: `decide` (device-sign
   each tool: it acts on the tab on screen.
 - Nothing tells a click that buys, sends or deletes from another; the agent is told to hand such a step over.
 - No sound, and video is choppy (the frames are pictures, not a video stream).
-- Downloads, file uploads, the clipboard from the page to the device, and a `<select>` drop-down's own list.
+- Downloads in the owner's browser (the assistant's downloads during a task), file uploads to a page, the
+  clipboard from the page to the device, and a `<select>` drop-down's own list.
+- Files from the owner's 📁 into a task's folder; connectors, memory and a schedule for the browser agent.
 - DRM video (Netflix and the like) does not play.

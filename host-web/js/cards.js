@@ -410,6 +410,8 @@ export const browseCard = (run) => {
     card.classList.add("browse-card");
     card.dataset.browse = run.id;
     const note = el("div", "a-body muted", t("browse.note"));
+    // Going on with an earlier task, in its folder.
+    if (run.from) card.append(el("div", "a-body browse-from", t("browse.continues", { task: run.from })));
     const status = el("div", "a-body browse-status");
     const row = el("div", "a-btns");
     card.append(note, status, row);
@@ -428,6 +430,7 @@ const updateBrowseCard = (rec, run) => {
     status.append(el("b", "", t(`browse.s.${state}`)));
     if (run.steps) status.append(document.createTextNode(` · ${t("browse.steps", { n: run.steps })}`));
     if (state === "waiting_owner" && run.reason) status.append(el("div", "browse-reason", run.reason));
+    if (run.saved?.length) status.append(el("div", "browse-step", t("browse.saved", { list: run.saved.join(", ") })));
     else if (state === "running" && run.last) status.append(el("div", "browse-step", stepLine(run.last)));
   }
   if (rec.state === state) return;

@@ -629,11 +629,14 @@ export const createPageTools = ({
   askOwner,
   step = () => {},
   settleMs = 500,
+  notes: extraNotes = () => [],
 }: {
   driver: Driver;
   askOwner: (reason: string) => Promise<string>;
   step?: (tool: string, summary: string) => void;
   settleMs?: number;
+  /** What happened meanwhile that the model should know (a download finished), added to the next result. */
+  notes?: () => string[];
 }) => {
   // The isolated world of each tab's session, made again when its document changes (a new page).
   const worlds = new Map<string, number>();
@@ -983,7 +986,12 @@ export const createPageTools = ({
         const before = await clearDialog();
         const r = await fn(args && typeof args === "object" ? args : {});
         const after = await clearDialog();
-        const notes = before + after;
+        const notes =
+          before +
+          after +
+          extraNotes()
+            .map((n) => n + "\n")
+            .join("");
         const out = name === "ask_owner" || name === "wait" ? r : withWhere(r);
         return notes ? { ...out, content: [{ type: "text", text: notes.trim() }, ...out.content] } : out;
       } catch (e: any) {

@@ -53,7 +53,8 @@ const browse: Validate = (a, _ctx) => {
       /* not an address: started from a blank page */
     }
   }
-  return [{ tool: "browse", task, ...(start ? { start_url: start } : {}) }];
+  const cont = typeof a.continue_task === "string" && /^[0-9a-f]{12}$/.test(a.continue_task) ? a.continue_task : "";
+  return [{ tool: "browse", task, ...(start ? { start_url: start } : {}), ...(cont ? { continue_task: cont } : {}) }];
 };
 
 const openApp: Validate = (a, { openApp, known }) => {
@@ -105,7 +106,7 @@ export const coreTools: ToolDef[] = [
     name: "browse",
     group: "core",
     doc: () => [
-      `  {"tool":"browse","task":"<what to do on the web, complete and standalone: the site, what to look for or fill in, what to report back>","start_url":"<optional: the address to start at>"}  // use a REAL web browser for the owner: your own browser profile (signed in only where the owner signed it in), driven by a browser agent that reads pages, clicks and fills forms. Use it when the job needs a website itself, not just facts: a page behind a sign-in (an order, a booking, an account), a site to click through or search, a form to fill, prices on a given shop. For plain facts use research. Nothing runs until the owner presses Start on the card; they can watch and stop it. It never types passwords, cards or codes and stops before anything that buys, sends, posts or deletes, handing that step to the owner. Its report comes back in the chat. Nothing else in the same reply.`,
+      `  {"tool":"browse","task":"<what to do on the web, complete and standalone: the site, what to look for, fill in, download or put together, what to report back>","start_url":"<optional: the address to start at>","continue_task":"<optional: the id of a BROWSER TASK below to go on with in its folder>"}  // use a REAL web browser for the owner: your own browser profile (signed in only where the owner signed it in), driven by a browser agent that reads pages, clicks, fills forms, downloads files, and runs scripts in a folder of its own (no network there but the browser) to gather many pages, clean and join them. It saves what it makes into the owner's Files. Use it when the job needs a website itself, not just facts: a page behind a sign-in (an order, a booking, an account), a site to click through or search, a form to fill, a PDF to download, a book in chapters to put into one file. For plain facts use research. Nothing runs until the owner presses Start on the card; they can watch and stop it. It never types passwords, cards or codes and stops before anything that buys, sends, posts or deletes, handing that step to the owner. Its report comes back in the chat. Nothing else in the same reply.`,
     ],
     validate: browse,
   },

@@ -3,19 +3,20 @@
 //
 //   1. The master emits `browse` with what to do. Nothing runs: the chat shows a card with the task.
 //   2. The owner presses Start; the device signs "browse:<id>:approve". Only a signed start runs.
-//   3. A model call runs in the cage with NO tools of its own (no files, no shell, no web search) and one MCP
-//      server: the page tools on the assistant's browser (browser/page-tools.ts, browser/mcp-http.ts). It cannot
-//      reach the owner's browser, the OS's data or anything else.
+//   3. A model call runs in the cage, in the task's folder (browser/workspace.ts), with the file tools for that
+//      folder (no shell, no web search) and one MCP server: the page tools on the assistant's browser
+//      (browser/page-tools.ts, browser/mcp-http.ts), `run` (a command in the folder, in a cage with the network
+//      off, which can drive the browser only through a socket) and `save_file` (a file into the owner's files).
+//      It cannot reach the owner's browser, the owner's files, the OS's data or anything else.
 //   4. The owner's window on the assistant's browser watches while it runs. When the agent needs the owner (a
 //      sign-in, a card, a code, a captcha, the last step of a purchase) it hands the browser over (ask_owner)
 //      and waits until the owner gives it back. Stop ends the run at any time.
 //   5. Its final message is the report, said in the chat.
 //
 // One run at a time. What it did (which tool, on what; never the text it typed) is kept with the run and shown
-// on the card as it goes.
+// on the card as it goes. A later task may go on in an earlier task's folder (its downloads, its scripts).
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runClaudeOnce } from "../llm/claude-once.ts";
 import { settings } from "../config/settings.ts";
@@ -24,6 +25,7 @@ import { log } from "../lib/log.ts";
 import { cleanFindings } from "../master/code-reader.ts";
 import { createPageTools, type Driver } from "./page-tools.ts";
 import { startMcpServer } from "./mcp-http.ts";
+import { isTaskId, listTasks, openWorkspace, pruneTasks, readTask, writeTask } from "./workspace.ts";
 import { browsePrompt } from "../prompts/master/browse.ts";
 
 export type RunStatus = "proposed" | "running" | "waiting_owner" | "done" | "failed" | "stopped" | "dismissed";
@@ -39,6 +41,12 @@ export type Run = {
   steps: Step[];
   result?: string;
   error?: string;
+  /** The folder it works in: its own id, or that of the earlier task it goes on with. */
+  folder: string;
+  /** The earlier task it goes on with. */
+  from?: string;
+  /** The files it saved into the owner's files. */
+  saved: string[];
 };
 
 /** The longest a run may take, and how long a hand-over waits for the owner before the agent is told to stop. */
@@ -52,7 +60,13 @@ export const TASK_MAX = 2000;
 export const RESULT_MAX = 6000;
 
 type Browser = {
-  driver: Driver & { hold: () => void; release: () => void };
+  driver: Driver & {
+    hold: () => void;
+    release: () => void;
+    downloads: (dir: string | null) => Promise<void>;
+    onDownload: (fn: (method: string, params: any) => void) => () => void;
+    cancelDownload: (guid: string) => void;
+  };
   setControl: (c: { by: "owner" | "agent"; run?: { id: string; task: string; reason?: string } | null }) => void;
 };
 
@@ -66,7 +80,12 @@ export const runView = (r: Run) => ({
   ...(r.steps.length ? { last: r.steps.at(-1) } : {}),
   ...(r.result ? { result: r.result } : {}),
   ...(r.error ? { error: r.error } : {}),
+  ...(r.from ? { from: r.from } : {}),
+  ...(r.saved.length ? { saved: r.saved } : {}),
 });
+
+/** The file tools the model gets for its folder; the cage keeps its writes there. */
+export const FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
 
 export const createBrowserAgent = ({
   browser,
@@ -78,6 +97,7 @@ export const createBrowserAgent = ({
   notifyOwner = () => {},
   run = runClaudeOnce,
   verify = (msg: string, sig: string) => isPaired() && verifyDevice(msg, sig),
+  saveFile = async () => ({ ok: false, error: "files are not set up" }),
 }: {
   browser: Browser;
   tx: (key: string, vars?: Record<string, any>) => string;
@@ -91,6 +111,8 @@ export const createBrowserAgent = ({
   run?: typeof runClaudeOnce;
   /** Checks the device's signature of a start; a test passes its own. */
   verify?: (msg: string, sig: string) => boolean;
+  /** Keeps bytes as one of the owner's files (files/uploads.ts storeOwnerFile). */
+  saveFile?: (bytes: Buffer, name: string, mime: string) => Promise<{ ok: boolean; error?: string }>;
 }) => {
   const runs = new Map<string, Run>();
   let current: { run: Run; abort: AbortController; handBack: ((said: string) => void) | null } | null = null;
@@ -116,18 +138,24 @@ export const createBrowserAgent = ({
   };
 
   /** The master asked to use the browser: a card, nothing more. */
-  const propose = (action: { task?: string; start_url?: string }) => {
+  const propose = (action: { task?: string; start_url?: string; continue_task?: string }) => {
     const task = String(action.task || "")
       .trim()
       .slice(0, TASK_MAX);
     if (!task) return { tool: "browse", status: "answer", error: "no task" };
+    const id = randomBytes(6).toString("hex");
+    // Going on with an earlier task: only one whose folder is still here.
+    const earlier = isTaskId(action.continue_task) ? readTask(action.continue_task) : null;
     const r: Run = {
-      id: randomBytes(6).toString("hex"),
+      id,
       task,
       ...(action.start_url ? { start_url: String(action.start_url).slice(0, 2000) } : {}),
       status: "proposed",
       created: Date.now(),
       steps: [],
+      folder: earlier ? earlier.id : id,
+      ...(earlier ? { from: earlier.task } : {}),
+      saved: [],
     };
     keep(r);
     return { tool: "browse", status: "browse_proposal", run: runView(r) };
@@ -176,23 +204,43 @@ export const createBrowserAgent = ({
     r.status = "running";
     emit(r, true);
     logActivity("browser", tx("browse.started", { task: r.task.slice(0, 80) }));
-    const dir = mkdtempSync(join(tmpdir(), "pai-browse-"));
     let mcp: Awaited<ReturnType<typeof startMcpServer>> | null = null;
+    let ws: Awaited<ReturnType<typeof openWorkspace>> | null = null;
+    const earlier = readTask(r.folder);
     browser.driver.hold();
     try {
+      // Old folders go first (never the one this task works in); what the task is about is kept beside its folder.
+      pruneTasks([r.folder]);
+      writeTask({ id: r.folder, task: r.task, created: earlier?.created ?? r.created, status: "running", saved: earlier?.saved ?? [] });
       await browser.driver.start();
       browser.setControl({ by: "agent", run: { id: r.id, task: r.task } });
-      const tools = createPageTools({
+      const step = (tool: string, summary: string) => {
+        r.steps.push({ at: Date.now(), tool, summary: summary.slice(0, 200) });
+        if (r.steps.length > STEPS_KEPT) r.steps.splice(0, r.steps.length - STEPS_KEPT);
+        emit(r);
+      };
+      let notes: () => string[] = () => [];
+      const page = createPageTools({ driver: browser.driver, askOwner: askOwner(r), step, notes: () => notes() });
+      ws = await openWorkspace({
+        id: r.folder,
         driver: browser.driver,
-        askOwner: askOwner(r),
-        step: (tool, summary) => {
-          r.steps.push({ at: Date.now(), tool, summary: summary.slice(0, 200) });
-          if (r.steps.length > STEPS_KEPT) r.steps.splice(0, r.steps.length - STEPS_KEPT);
-          emit(r);
+        pageCall: page.call,
+        save: saveFile,
+        onSaved: (name) => r.saved.push(name),
+      });
+      notes = ws.takeNotes;
+      const own = new Set(ws.tools.map((t) => t.name));
+      const folder = ws;
+      mcp = await startMcpServer({
+        tools: [...page.tools, ...ws.tools],
+        call: async (name, args) => {
+          if (!own.has(name)) return page.call(name, args);
+          step(name, name === "run" ? String(args?.command || "").slice(0, 120) : String(args?.name || args?.path || ""));
+          return folder.call(name, args);
         },
       });
-      mcp = await startMcpServer(tools);
-      const config = join(dir, "mcp.json");
+      const dir = ws.dir;
+      const config = join(dir, ".pai", "mcp.json");
       writeFileSync(
         config,
         JSON.stringify({ mcpServers: { browser: { type: "http", url: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } } } }),
@@ -200,9 +248,9 @@ export const createBrowserAgent = ({
       );
       const res = await run({
         tag: "browse",
-        prompt: browsePrompt({ task: r.task, startUrl: r.start_url || "", language: lang() }),
+        prompt: browsePrompt({ task: r.task, startUrl: r.start_url || "", language: lang(), from: r.from || "" }),
         model: settings.str("PAI_AGENT_MODEL"),
-        tools: [],
+        tools: FILE_TOOLS,
         mcpConfig: config,
         mcpAllow: ["mcp__browser"],
         cwd: dir,
@@ -233,8 +281,20 @@ export const createBrowserAgent = ({
       current?.handBack?.("");
       current = null;
       browser.setControl({ by: "owner", run: null });
+      if (ws) {
+        await ws.close().catch((e) => log.warn("browser/agent", "could not close the task's folder", e));
+        rmSync(join(ws.dir, ".pai", "mcp.json"), { force: true });
+      }
       browser.driver.release();
-      rmSync(dir, { recursive: true, force: true });
+      writeTask({
+        id: r.folder,
+        task: r.task,
+        created: earlier?.created ?? r.created,
+        ended: Date.now(),
+        status: r.status,
+        saved: [...(earlier?.saved ?? []), ...r.saved].slice(-50),
+        ...(r.from ? { from: r.from } : {}),
+      });
     }
   };
 
@@ -275,5 +335,17 @@ export const createBrowserAgent = ({
     return { ok: false, error: tx("browser.failed") };
   };
 
-  return { propose, handle, running: () => current?.run.id ?? null };
+  /** The tasks whose folders are still here, for the master (it may go on with one: continue_task). */
+  const recent = () =>
+    listTasks()
+      .slice(0, 5)
+      .map((m) => ({
+        id: m.id,
+        task: m.task.slice(0, 200),
+        status: m.status || "",
+        ended: m.ended || 0,
+        saved: (m.saved || []).slice(-5),
+      }));
+
+  return { propose, handle, recent, running: () => current?.run.id ?? null };
 };

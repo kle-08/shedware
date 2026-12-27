@@ -455,6 +455,14 @@ export const createBrowser = ({
   // The assistant's browser: who drives it, and how many runs keep it open with no window watching.
   let control: Control = { by: "owner", run: null };
   let holds = 0;
+  // The assistant's browser during a task: where its downloads go (null: refused), and who hears its download events.
+  let downloadDir: string | null = null;
+  const listeners = new Set<(method: string, params: any) => void>();
+  const allowDownloads = () =>
+    send(
+      "Browser.setDownloadBehavior",
+      downloadDir ? { behavior: "allowAndName", downloadPath: downloadDir, eventsEnabled: true } : { behavior: "deny" },
+    );
   const idleStop = () => {
     if (idle) clearTimeout(idle);
     idle = setTimeout(stop, Math.min(settings.num("PAI_BROWSER_IDLE_MS"), MAX_TIMER_MS));
@@ -904,7 +912,17 @@ export const createBrowser = ({
       clearTimeout(p.timer);
       if (msg.error) p.fail(new Error(String(msg.error.message || "browser error")));
       else p.ok(msg.result || {});
-    } else if (msg.method) onEvent(msg.method, msg.params || {}, msg.sessionId);
+    } else if (msg.method) {
+      if (msg.method.startsWith("Browser.download"))
+        for (const fn of listeners) {
+          try {
+            fn(msg.method, msg.params || {});
+          } catch (e) {
+            log.warn("browser", "a download listener failed", e);
+          }
+        }
+      onEvent(msg.method, msg.params || {}, msg.sessionId);
+    }
   };
 
   /** End the browser and every process it started: Brave's command is a script that runs the browser as a child. */
@@ -1042,8 +1060,9 @@ export const createBrowser = ({
     const version = await send("Browser.getVersion");
     userAgent = String(version.userAgent || "").replace(/HeadlessChrome/g, "Chrome");
     userAgentMetadata = clientHints(bin, String(version.product || ""));
-    // Downloads have nowhere to go yet (docs/browser.md): refused, rather than written to a folder on this machine.
-    sendQuiet("Browser.setDownloadBehavior", { behavior: "deny" });
+    // Downloads are refused, rather than written to a folder on this machine (docs/browser.md); the assistant's
+    // browser, during a task, writes them into the task's folder (driver.downloads).
+    allowDownloads().catch(() => {});
     // The session cookies saved while the last browser ran (saveCookies).
     const kept = readJsonOr(cookiesFile(), []);
     if (Array.isArray(kept) && kept.length) await send("Storage.setCookies", { cookies: kept.map(cookieParam) }).catch(() => {});
@@ -1278,6 +1297,21 @@ export const createBrowser = ({
     closeTab,
     dialog: () => (active ? (dialogs.get(active) ?? null) : null),
     view: () => ({ width: view.width, height: view.height }),
+    /**
+     * Downloads go into `dir` (the task's folder, named by the browser's id for each), or are refused again (null).
+     * Only the assistant's browser takes a folder. The browser's own private context keeps refusing them.
+     */
+    downloads: async (dir: string | null) => {
+      if (!MASTER) return;
+      downloadDir = dir;
+      if (pipeIn) await allowDownloads().catch(() => {});
+    },
+    /** Hear the browser's download events (Browser.downloadWillBegin, Browser.downloadProgress); returns the way to stop. */
+    onDownload: (fn: (method: string, params: any) => void) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    cancelDownload: (guid: string) => sendQuiet("Browser.cancelDownload", { guid }),
     /** The page is being used: frames go out at the faster rate for a moment, for the owner watching. */
     touch: () => {
       inputAt = Date.now();

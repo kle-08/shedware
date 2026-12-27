@@ -21,6 +21,7 @@ export const state = ({
   diagnostics,
   designOpen,
   designs,
+  browserTasks,
   region,
   now,
 }: SectionContext): string[] => {
@@ -110,6 +111,18 @@ export const state = ({
     `for these — they finish on their own; to change or stop one use amend_build / cancel_build):`,
     building.length ? building.map((b) => `- ${b}`).join("\n") : "(none)",
     ``,
+    ...(browserTasks.length
+      ? [
+          `BROWSER TASKS you did lately, whose folders are kept 7 days (a new browse may go on in one: continue_task):`,
+          browserTasks
+            .map(
+              (b) =>
+                `- ${b.id} — "${b.task.slice(0, 160)}"${b.status ? `: ${b.status}` : ""}${b.saved.length ? ` · saved to Files: ${b.saved.join(", ")}` : ""}`,
+            )
+            .join("\n"),
+          ``,
+        ]
+      : []),
     `RECURRING TASKS AND REMINDERS. A task is an instruction YOU run on a schedule for the owner (a web lookup`,
     `each time; they are told only when the finding is worth it); "proposed" = waiting for the owner to approve`,
     `the card. A reminder is a text told to the owner at its time, as it is:`,
