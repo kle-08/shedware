@@ -100,7 +100,11 @@ try {
   );
   const card = page.locator(".browse-card").last();
   ok(await until(() => card.isVisible(), 120000), "the assistant offers a browser card");
-  ok((await card.innerText()).includes(SITE.replace(/\/$/, "")), "the card says what it will do", await card.innerText());
+  ok(
+    (await card.innerText()).includes(SITE.replace(/\/$/, "")),
+    "the card says what it will do",
+    (await page.locator(".browse-card").count()) + " cards: " + (await card.innerHTML()).slice(0, 400),
+  );
   await page.waitForTimeout(1500);
   ok(!got.length, "nothing is opened before the owner starts it", got.join(" "));
 
