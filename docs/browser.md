@@ -173,8 +173,10 @@ fill a form. It does it in a browser of its own, never in the owner's.
   one of the common payment providers (Stripe, PayPal, Braintree, Adyen, Checkout.com, Square, Klarna and
   others: `PAYMENT_HOSTS`) or it is allowed `payment`. `read_page` names a secret field without its content, a
   screenshot has secret fields and payment forms covered in grey, and `type`, `key` (a key that types a
-  character) and `form_input` are refused while the keys are in one. The agent hands the browser to the owner
-  instead.
+  character, or a shortcut such as ctrl+c) and `form_input` are refused while the keys are in one, checked
+  before each key; fields inside web components (shadow DOM) count, the covers sit in the top layer (above a
+  modal dialog), and when the check or the covers fail the keys or the screenshot are refused. The agent hands
+  the browser to the owner instead.
 - **Hand-over.** `ask_owner` (a sign-in, a password, a card, a one-time code, a captcha, the last step that
   buys, sends, posts or deletes) gives the browser to the owner: the card and the window say what is needed, a
   notification goes out, and the owner uses the browser in the window, then presses "Done, give it back" (with

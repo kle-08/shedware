@@ -194,6 +194,37 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(nope.isError, "a tool that does not exist is an error");
 }
 
+// ── a page whose state cannot be read gets no keys and no screenshot (fail closed) ──
+{
+  const sent = [];
+  const driver = {
+    start: async () => {},
+    send: async (method, params) => {
+      sent.push(method);
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "f" } } };
+      if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+      if (method === "Runtime.evaluate" && /__paiAgent\.(focus|mask)/.test(params.expression))
+        return { exceptionDetails: { text: "the page broke it" } };
+      if (method === "Runtime.evaluate" && params.expression === "document.readyState") return { result: { value: "complete" } };
+      return { result: { value: "ready" } };
+    },
+    session: async () => "s",
+    activeId: () => "t",
+    tabs: () => [{ id: "t", url: "https://x.example/", title: "X", active: true }],
+    activate: async () => {},
+    openTab: async () => "t",
+    closeTab: async () => {},
+    dialog: () => null,
+    view: () => ({ width: 1280, height: 800 }),
+    touch: () => {},
+  };
+  const pt = createPageTools({ driver, askOwner: async () => "", settleMs: 0 });
+  const typed = await pt.call("type", { text: "hello" });
+  ok(typed.isError && !sent.includes("Input.insertText"), "when the field with the keys cannot be checked, nothing is typed");
+  const shot = await pt.call("screenshot", {});
+  ok(shot.isError && !sent.includes("Page.captureScreenshot"), "when the secret fields cannot be covered, no screenshot is taken");
+}
+
 // ── the CLI's arguments ──
 {
   const a = onceArgs({ model: "m", tools: [], mcpConfig: "/tmp/x/mcp.json", mcpAllow: ["mcp__browser"] });

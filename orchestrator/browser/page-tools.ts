@@ -324,17 +324,29 @@ export const PAGE_SCRIPT = String.raw`(() => {
       let covered = null;
       if (el.ownerDocument === document) {
         const hit = document.elementFromPoint(x, y);
-        if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) covered = describe(hit);
+        // An ancestor across shadow roots (a hit on a web component's host is the element's own).
+        let up = el;
+        while (up && up !== hit) up = up.parentNode || up.host;
+        if (hit && !up && !el.contains(hit)) covered = describe(hit);
       }
       return { x, y, what: describe(el), secret: isSecret(el), covered };
     },
     // What has the keys now: a secret field, a payment frame, a frame of another site.
     focus: () => {
+      // Down through shadow roots (a field inside a web component) and frames of this site.
       let a = document.activeElement;
-      while (a && (tag(a) === "iframe" || tag(a) === "frame")) {
-        const cf = crossFrame(a);
-        if (cf) return { secret: false, frame: cf, what: describe(a) };
-        a = a.contentDocument.activeElement;
+      for (let i = 0; i < 30 && a; i++) {
+        if (a.shadowRoot && a.shadowRoot.activeElement) {
+          a = a.shadowRoot.activeElement;
+          continue;
+        }
+        if (tag(a) === "iframe" || tag(a) === "frame") {
+          const cf = crossFrame(a);
+          if (cf) return { secret: false, frame: cf, what: describe(a) };
+          a = a.contentDocument.activeElement;
+          continue;
+        }
+        break;
       }
       if (!a || a === document.body) return { none: true };
       return { secret: isSecret(a), what: describe(a), editable: a.isContentEditable || ["input", "textarea", "select"].includes(tag(a)) };
@@ -385,7 +397,10 @@ export const PAGE_SCRIPT = String.raw`(() => {
       if (!on) return 0;
       const layer = document.createElement("div");
       layer.id = "__pai_agent_mask";
-      layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647";
+      // In the top layer, shown last: above a modal dialog or a popover the page put there.
+      layer.setAttribute("popover", "manual");
+      layer.style.cssText =
+        "position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:transparent;overflow:visible;pointer-events:none;z-index:2147483647";
       let n = 0;
       const cover = (el) => {
         const r = el.getBoundingClientRect();
@@ -397,22 +412,32 @@ export const PAGE_SCRIPT = String.raw`(() => {
         layer.appendChild(b);
         n++;
       };
-      const scan = (doc) => {
-        for (const el of doc.querySelectorAll("input,textarea,select")) if (isSecret(el)) cover(el);
-        for (const f of doc.querySelectorAll("iframe,frame")) {
-          const cf = crossFrame(f);
-          if (cf && cf.payment) cover(f);
-          else if (!cf) {
-            try {
-              scan(f.contentDocument);
-            } catch {
-              /* a frame that went away meanwhile: nothing to cover */
+      // Every element, inside shadow roots too, and the frames of this site.
+      const scan = (root) => {
+        for (const el of root.querySelectorAll("*")) {
+          const t = tag(el);
+          if ((t === "input" || t === "textarea" || t === "select") && isSecret(el)) cover(el);
+          else if (t === "iframe" || t === "frame") {
+            const cf = crossFrame(el);
+            if (cf && cf.payment) cover(el);
+            else if (!cf) {
+              try {
+                scan(el.contentDocument);
+              } catch {
+                /* a frame that went away meanwhile: nothing to cover */
+              }
             }
           }
+          if (el.shadowRoot) scan(el.shadowRoot);
         }
       };
       scan(document);
       document.documentElement.appendChild(layer);
+      try {
+        layer.showPopover();
+      } catch {
+        /* no popover in this browser: the layer stays above everything but the top layer */
+      }
       return n;
     },
   };
@@ -761,7 +786,9 @@ export const createPageTools = ({
 
   /** Keys typed or pressed go nowhere secret: the field that has the keys is checked first. */
   const keysAllowed = async (): Promise<ToolResult | null> => {
-    const f = await inPage("focus()").catch(() => null);
+    // Not known is not allowed: a page whose state cannot be read gets no keys.
+    const f = await inPage("focus()").catch(() => undefined);
+    if (f === undefined) return fail("Refused: it could not be checked which field has the keys. Read the page again, then try once more.");
     if (f?.secret)
       return fail(`Refused: ${f.what} is a secret field (a password, a card or a one-time code). Ask the owner to type it: use ask_owner.`);
     if (f?.frame?.payment)
@@ -822,7 +849,12 @@ export const createPageTools = ({
     screenshot: async () => {
       step("screenshot", "");
       const s = await driver.session();
-      await inPage("mask(true)").catch(() => 0);
+      // A screenshot is taken only with the secret fields covered.
+      const covered = await inPage("mask(true)").then(
+        () => true,
+        () => false,
+      );
+      if (!covered) return fail("Error: the secret fields of this page could not be covered, so no screenshot was taken. Use read_page.");
       try {
         const { data } = await driver.send("Page.captureScreenshot", { format: "jpeg", quality: 70 }, s);
         const v = driver.view();
@@ -881,6 +913,11 @@ export const createPageTools = ({
       const s = await driver.session();
       const lines = t.split("\n");
       for (let i = 0; i < lines.length; i++) {
+        // After an Enter the keys may be somewhere else (a form that moved on): checked again.
+        if (i > 0) {
+          const again = await keysAllowed();
+          if (again) return again;
+        }
         if (lines[i]) await driver.send("Input.insertText", { text: lines[i] }, s);
         if (i < lines.length - 1) await pressKey(keyEvent("Enter") as NonNullable<ReturnType<typeof keyEvent>>);
       }
@@ -894,14 +931,18 @@ export const createPageTools = ({
         .map((k) => [k, keyEvent(k)] as const);
       const bad = keys.find(([, k]) => !k);
       if (!keys.length || bad) return fail(`Error: ${quoted(bad ? bad[0] : a.text)} is not a key this tool knows.`);
-      // A key that types a character is typing: not into a secret field.
-      if (keys.some(([, k]) => k?.text)) {
-        const no = await keysAllowed();
-        if (no) return no;
-      }
       const repeat = Math.min(100, Math.max(1, Math.round(Number(a.repeat) || 1)));
       step("key", String(a.text).slice(0, 60));
-      for (let i = 0; i < repeat; i++) for (const [, k] of keys) await pressKey(k as NonNullable<ReturnType<typeof keyEvent>>);
+      // A key that types a character, or a shortcut (ctrl+c, ctrl+v), never reaches a secret field: the field
+      // that has the keys is checked before each one, as a Tab before it may have moved into one.
+      for (let i = 0; i < repeat; i++)
+        for (const [, k] of keys) {
+          if (k?.text || (k?.modifiers ?? 0) & 7) {
+            const no = await keysAllowed();
+            if (no) return no;
+          }
+          await pressKey(k as NonNullable<ReturnType<typeof keyEvent>>);
+        }
       await settle(3000);
       return text("Pressed.");
     },

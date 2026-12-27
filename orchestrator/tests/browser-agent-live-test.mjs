@@ -15,7 +15,7 @@ import { createServer } from "node:http";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createBrowser, findBrowser } from "../browser/browser.ts";
-import { createPageTools } from "../browser/page-tools.ts";
+import { createPageTools, PAGE_SCRIPT } from "../browser/page-tools.ts";
 import { startMcpServer } from "../browser/mcp-http.ts";
 import { openWorkspace } from "../browser/workspace.ts";
 import { existsSync, writeFileSync } from "node:fs";
@@ -51,7 +51,12 @@ const PAGE = `<!doctype html><html><head><title>Checkout</title></head><body>
 <button onclick="document.getElementById('ans').textContent='confirm said '+confirm('Leave?')">Ask</button><div id=ans></div>
 <iframe src="/inner" width=300 height=80 title="Same site frame"></iframe>
 <iframe src="http://localhost:PORT/pay" allow="payment" width=300 height=80 title="Payment"></iframe>
-<script>document.getElementById('pw').value='hunter2';document.getElementById('cc').value='4242424242424242';</script>
+<x-login></x-login>
+<button onclick="document.getElementById('dlg').showModal()">Pay now</button>
+<dialog id=dlg><label>Dialog card <input autocomplete="cc-number" value="5555444433331111"></label></dialog>
+<script>document.getElementById('pw').value='hunter2';document.getElementById('cc').value='4242424242424242';
+customElements.define('x-login', class extends HTMLElement { connectedCallback() { const r = this.attachShadow({ mode: 'open' });
+r.innerHTML = '<label>Shadow password <input type=password value="shadowsecret"></label>'; } });</script>
 </body></html>`;
 const INNER = `<!doctype html><body><label>Frame password <input type=password value="framesecret"></label></body>`;
 const PAY = `<!doctype html><body><label>Card <input name=card></label></body>`;
@@ -168,6 +173,54 @@ try {
   await pt.call("left_click", { target: { type: "coordinate", x: Math.round(r.left + 150), y: Math.round(r.top + 20) } });
   const payTyped = await pt.call("type", { text: "4111" });
   ok(payTyped.isError && /payment form/.test(textOf(payTyped)), "typing into another site's payment frame is refused", textOf(payTyped));
+
+  // ── secrets in a web component, a modal dialog, after a Tab, through a shortcut ──
+  const deep = textOf(await pt.call("read_page", {}));
+  ok(
+    /textbox "Shadow password" \(secret field/.test(deep) && !deep.includes("shadowsecret"),
+    "a secret field inside a web component (shadow DOM) is marked, its content not listed",
+  );
+  await pt.call("left_click", { target: { type: "ref", ref: refOf(deep, 'textbox "Shadow password"') } });
+  ok((await pt.call("type", { text: "x" })).isError, "typing into it is refused");
+  await pt.call("left_click", { target: { type: "ref", ref: refOf(deep, 'textbox "Name"') } });
+  const tabbed = await pt.call("key", { text: "Tab x" });
+  ok(
+    tabbed.isError && (await mainWorld("document.getElementById('pw').value")) === "hunter2",
+    "a Tab into a password field, then a letter: the letter is refused",
+    textOf(tabbed),
+  );
+  await pt.call("left_click", { target: { type: "ref", ref: refOf(deep, 'textbox "Password"') } });
+  ok(
+    (await pt.call("key", { text: "ctrl+a" })).isError && (await pt.call("key", { text: "ctrl+c" })).isError,
+    "a shortcut (select all, copy) in a secret field is refused",
+  );
+  await pt.call("left_click", { target: { type: "ref", ref: refOf(deep, 'button "Pay now"') } });
+  // The covers, laid as the screenshot lays them: above the modal dialog's card field (the top layer).
+  {
+    const s = await b.driver.session();
+    const { frameTree } = await b.driver.send("Page.getFrameTree", {}, s);
+    const { executionContextId } = await b.driver.send(
+      "Page.createIsolatedWorld",
+      { frameId: frameTree.frame.id, worldName: "pai-test" },
+      s,
+    );
+    await b.driver.send("Runtime.evaluate", { expression: PAGE_SCRIPT, contextId: executionContextId }, s);
+    const n = (
+      await b.driver.send(
+        "Runtime.evaluate",
+        { expression: "window.__paiAgent.mask(true)", contextId: executionContextId, returnByValue: true },
+        s,
+      )
+    ).result.value;
+    const top = await mainWorld("document.getElementById('__pai_agent_mask').matches(':popover-open')");
+    await b.driver.send("Runtime.evaluate", { expression: "window.__paiAgent.mask(false)", contextId: executionContextId }, s);
+    ok(
+      n >= 5 && top === true,
+      "the covers are in the top layer, above a modal dialog, and cover its card field and the web component's",
+      `covers ${n}, top layer ${top}`,
+    );
+  }
+  await mainWorld("document.getElementById('dlg').close()");
 
   // ── a dialog is cancelled ──
   const asked = await pt.call("left_click", { target: { type: "ref", ref: refOf(page, 'button "Ask"') } });
