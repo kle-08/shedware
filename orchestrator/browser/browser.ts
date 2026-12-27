@@ -464,6 +464,8 @@ export const MASTER_PREFS = {
   credentials_enable_autosignin: false,
   profile: { password_manager_enabled: false },
   payments: { can_make_payment_enabled: false },
+  // A PDF is downloaded, into the task's folder, and not opened in the viewer, from which no tool can save it.
+  plugins: { always_open_pdf_externally: true },
 };
 /** `prefs` with `over` written into it, key by key (objects merged, anything else replaced). */
 export const mergePrefs = (prefs: any, over: any): any => {

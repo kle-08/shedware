@@ -744,6 +744,8 @@ export const openBrowser = (which) => {
     masterBtn.setAttribute("aria-pressed", String(p === "master"));
     panel.classList.toggle("br-master", p === "master");
     if (p === profile) return;
+    queue = []; // what waits to be sent was meant for the other browser
+    down.clear();
     profile = p;
     stopStream();
     clearTimeout(restartTimer);

@@ -36,9 +36,9 @@ import {
 } from "../browser/workspace.ts";
 import { browsePrompt } from "../prompts/master/browse.ts";
 import { blobHeaders, blobType } from "../http/routes.ts";
-import { startEgressProxy } from "../browser/egress-proxy.ts";
+import { isOwnAddress, startEgressProxy } from "../browser/egress-proxy.ts";
 import { createServer } from "node:http";
-import { connect } from "node:net";
+import { connect, createServer as createTcpServer } from "node:net";
 
 let pass = 0,
   total = 0;
@@ -644,6 +644,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   };
   const calls = [];
   const savedFiles = [];
+  let caged = false; // save_file reads through the cage: a plain command stands in for it here
   // A folder a script left with links where the OS writes: .pai and downloads point outside.
   const outside = join(workRoot(), "..", "outside-target");
   mkdirSync(outside, { recursive: true });
@@ -655,7 +656,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     driver,
     pageCall: async (n, a) => (calls.push([n, a]), { content: [{ type: "text", text: `page:${n}` }] }),
     save: async (bytes, name, mime) => (savedFiles.push({ name, mime, size: bytes.length }), { ok: true }),
-    cage: () => ({ sandboxed: false, reason: "no bwrap here" }),
+    cage: (cmd, args) => (caged ? { sandboxed: true, cmd, args } : { sandboxed: false, reason: "no bwrap here" }),
   });
   ok(
     dirs[0] === join(workRoot(), "bbbbbbbbbbb1.dl") &&
@@ -698,6 +699,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   listener("Browser.downloadProgress", { guid: "4444-5555-6666", state: "inProgress", totalBytes: 300 * 1024 * 1024, receivedBytes: 1 });
   ok(cancelled.includes("4444-5555-6666") && /over 200/.test(ws.takeNotes().join()), "a download over 200 MB is cancelled");
   // save_file: only plain files inside the folder.
+  caged = true;
   writeFileSync(join(ws.dir, "book.txt"), "Chapter 1");
   ok(
     !(await ws.call("save_file", { path: "book.txt", name: "The Book.txt" })).isError &&
@@ -714,6 +716,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   );
   writeFileSync(join(ws.dir, "big.bin"), Buffer.alloc(26 * 1024 * 1024));
   ok((await ws.call("save_file", { path: "big.bin" })).isError && savedFiles.length === 1, "a file over 25 MB is refused");
+  caged = false;
   const noCage = await ws.call("run", { command: "echo hi" });
   ok(noCage.isError && /sandbox is not available/.test(noCage.content[0].text), "with no sandbox, run runs nothing");
   // The socket a script drives the browser through (when its path is short enough to be one).
@@ -786,6 +789,15 @@ ok(
     /^image\/svg\+xml/.test(svg["content-type"]) && !svg["content-disposition"] && /^sandbox;/.test(svg["content-security-policy"]),
     "an SVG keeps its type (an <img> draws it), in the sandbox when opened by itself",
   );
+  const two = blobHeaders("application/pdf;,text/html", "a");
+  ok(
+    two["content-type"] === "application/octet-stream" && /^sandbox;/.test(two["content-security-policy"]),
+    "a type that is two types is no type",
+  );
+  ok(
+    !blobHeaders("audio/mpeg", "a.mp3")["content-security-policy"] && !blobHeaders("video/mp4", "a.mp4")["content-security-policy"],
+    "sound and video are not in a sandbox, where their player gets no cookie",
+  );
   const txt = blobHeaders("text/plain", "book.txt");
   ok(
     txt["x-content-type-options"] === "nosniff" && /^sandbox/.test(txt["content-security-policy"] || "") && !txt["content-disposition"],
@@ -838,8 +850,46 @@ ok(
   px.close();
   const open = await startEgressProxy({ allowPrivate: true });
   ok((await viaProxy(open.port, `http://127.0.0.1:${port}/`)).body === "local page", "allowed for tests, it reaches the page");
+  // An answer Node will not pass on as it is.
+  const odd = createTcpServer((s) => {
+    s.on("error", () => {});
+    s.once("data", (d) =>
+      s.end(
+        /status/.test(String(d))
+          ? "HTTP/1.1 099 Odd\r\ncontent-length: 2\r\n\r\nhi"
+          : "HTTP/1.1 200 OK\r\ntrailer: x\r\ncontent-length: 2\r\n\r\nhi",
+      ),
+    );
+  });
+  await new Promise((r) => odd.listen(0, "127.0.0.1", r));
+  let thrown = 0;
+  const count = () => thrown++;
+  process.on("uncaughtException", count);
+  const quick = (path) =>
+    Promise.race([viaProxy(open.port, `http://127.0.0.1:${odd.address().port}${path}`), sleep(3000).then(() => ({ status: "no answer" }))]);
+  const trailer = await quick("/trailer");
+  const status = await quick("/status");
+  process.off("uncaughtException", count);
+  ok(
+    trailer.status === 200 && status.status === 502 && !thrown,
+    "a site's invalid answer is answered, not thrown",
+    `${trailer.status} ${status.status} ${thrown}`,
+  );
+  odd.close();
   open.close();
   site.close();
+  // Public by their range, yet this machine or its network.
+  const net = {
+    eth0: [
+      { address: "2001:db8:1:2::10", cidr: "2001:db8:1:2::10/64" },
+      { address: "203.0.113.7", cidr: "203.0.113.7/24" },
+    ],
+  };
+  ok(
+    ["2001:db8:1:2::10", "2001:db8:1:2:9::1", "203.0.113.7", "::ffff:203.0.113.7"].every((a) => isOwnAddress(a, net)) &&
+      !["2001:db8:1:3::1", "203.0.113.8", "example.com"].some((a) => isOwnAddress(a, net)),
+    "the machine's own public addresses and its IPv6 network are its own, others are not",
+  );
 }
 
 // ── more from review: a half-opened folder, a restart, a big download, a tool that throws, Stop in a hand-over ──

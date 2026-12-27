@@ -62,11 +62,16 @@ r.innerHTML = '<label>Shadow password <input type=password value="shadowsecret">
 const INNER = `<!doctype html><body><label>Frame password <input type=password value="framesecret"></label></body>`;
 const PAY = `<!doctype html><body><label>Card <input name=card></label></body>`;
 let port = 0;
-const srv = createServer((q, s) => {
+let port2 = 0;
+const site = (q, s) => {
   if (q.url === "/hang") return; // a site that never answers
   if (q.url === "/file.pdf") {
     s.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="Annual report.pdf"' });
     return s.end("%PDF-1.4 test");
+  }
+  if (q.url === "/shown.pdf") {
+    s.writeHead(200, { "content-type": "application/pdf" }); // only shown, as most sites do
+    return s.end("%PDF-1.4 shown");
   }
   if (q.url === "/dl") {
     s.writeHead(200, { "content-type": "text/html" });
@@ -78,29 +83,41 @@ const srv = createServer((q, s) => {
       ? INNER
       : q.url === "/pay"
         ? PAY
-        : q.url === "/closed"
-          ? `<title>Closed</title><body style="margin:0"><script>customElements.define('x-c', class extends HTMLElement { constructor() { super();
+        : q.url === "/hard"
+          ? `<title>Hard</title><style>div:empty{display:none}</style><body style="margin:0"><input id=cc autocomplete=cc-number value="4111222233334444" style="position:absolute;left:10px;top:10px;width:200px;height:30px">
+<input id=pw type=password value=hunter2 style="position:absolute;left:10px;top:60px;width:200px;height:30px"><button style="position:absolute;left:10px;top:110px;width:80px;height:30px" onclick="pw.type='text'">Show</button>
+<input id=plain style="position:absolute;left:10px;top:160px;width:200px;height:30px"><button style="position:absolute;left:10px;top:210px;width:80px;height:30px" onclick="const n = document.createElement('input'); n.id = 'swap'; n.value = pw.value; pw.replaceWith(n)">Swap</button></body>`
+          : q.url === "/leave"
+            ? `<title>Leave</title><textarea style="position:absolute;left:10px;top:10px;width:200px;height:60px"></textarea><script>onbeforeunload = (e) => { e.preventDefault(); e.returnValue = "x"; }</script>`
+            : q.url === "/sibling"
+              ? `<title>Sibling</title><iframe src="http://127.0.0.1:${port2}/closedframe" style="width:300px;height:80px"></iframe>`
+              : q.url === "/closed"
+                ? `<title>Closed</title><body style="margin:0"><script>customElements.define('x-c', class extends HTMLElement { constructor() { super();
 const r = this.attachShadow({ mode: 'closed', delegatesFocus: true }); r.innerHTML = this.hasAttribute('deep') ? '<x-c id=inner></x-c>' : '<input type=password value="" style="width:200px;height:30px">';
 (window.fields ||= []).push(() => r.querySelector('input')?.value); } });</script>
 <x-c id=one style="position:absolute;left:10px;top:10px"></x-c><div id=two style="position:absolute;left:10px;top:100px"></div>
 <input id=plain style="position:absolute;left:10px;top:200px;width:200px;height:30px"><div id=edit contenteditable style="position:absolute;left:10px;top:300px;width:200px;height:30px"></div>
 <iframe src="/closedframe" style="position:absolute;left:10px;top:400px;width:300px;height:80px"></iframe>
 <script>two.innerHTML = '<x-c deep></x-c>';</script></body>`
-          : q.url === "/closedframe"
-            ? `<body style="margin:0"><script>customElements.define('x-f', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'closed' }).innerHTML = '<input type=password style="width:200px;height:30px">'; } });</script><x-f></x-f></body>`
-            : q.url === "/cursor"
-              ? `<title>Cursor</title><body style="margin:0"><a href="/two" style="position:absolute;left:10px;top:10px;font-size:30px">A link</a>
+                : q.url === "/closedframe"
+                  ? `<body style="margin:0"><script>customElements.define('x-f', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'closed' }).innerHTML = '<input type=password style="width:200px;height:30px">'; } });</script><x-f></x-f></body>`
+                  : q.url === "/cursor"
+                    ? `<title>Cursor</title><body style="margin:0"><a href="/two" style="position:absolute;left:10px;top:10px;font-size:30px">A link</a>
 <input style="position:absolute;left:10px;top:100px;width:300px;height:40px"><p style="position:absolute;left:10px;top:200px;font-size:30px;margin:0">Plain words</p>
 <div style="position:absolute;left:10px;top:300px;width:200px;height:60px;cursor:grab"></div></body>`
-              : q.url === "/two"
-                ? "<title>Two</title><h1>Second page</h1>"
-                : q.url === "/long"
-                  ? `<meta charset=utf-8><title>Dài</title><p>${"Đại Việt thông sử, Hậu phi truyện. ".repeat(1400)}</p>`
-                  : q.url === "/spoof"
-                    ? `<title>Spoof</title><input type=password value="spoofed"><script>window.__paiAgent = { focus: () => ({ secret: false }), mask: () => 0, read: () => ({ text: "fake" }), text: () => "fake" }; window.__paiAgentKey = "guess";</script>`
-                    : PAGE.replace("PORT", String(port)),
+                    : q.url === "/two"
+                      ? "<title>Two</title><h1>Second page</h1>"
+                      : q.url === "/long"
+                        ? `<meta charset=utf-8><title>Dài</title><p>${"Đại Việt thông sử, Hậu phi truyện. ".repeat(1400)}</p>`
+                        : q.url === "/spoof"
+                          ? `<title>Spoof</title><input type=password value="spoofed"><script>window.__paiAgent = { focus: () => ({ secret: false }), mask: () => 0, read: () => ({ text: "fake" }), text: () => "fake" }; window.__paiAgentKey = "guess";</script>`
+                          : PAGE.replace("PORT", String(port)),
   );
-});
+};
+const srv = createServer(site);
+const srv2 = createServer(site); // another origin of the same site
+await new Promise((r) => srv2.listen(0, "127.0.0.1", r));
+port2 = srv2.address().port;
 await new Promise((r) => srv.listen(0, "127.0.0.1", r));
 port = srv.address().port;
 const url = `http://127.0.0.1:${port}/`;
@@ -324,12 +341,53 @@ try {
     ok(shot2.content[0].type === "image" && covers === 3, "a screenshot covers all three", `${covers} covers`);
   }
 
+  // ── from review: other ways to a secret, a cover a page's style hides, leaving a page ──
+  await pt.call("navigate", { url: url + "hard" });
+  await mainWorld(
+    "window.seen = []; new MutationObserver((l) => l.forEach((m) => m.addedNodes.forEach((n) => { if (n.id === '__pai_agent_mask') window.seen = [...n.children].map((c) => Math.round(c.getBoundingClientRect().width)); }))).observe(document.documentElement, { childList: true })",
+  );
+  await pt.call("screenshot", {});
+  const wide = await mainWorld("window.seen.join()");
+  ok(wide.split(",").length === 2 && wide.split(",").every((w) => Number(w) >= 200), "a page's own style cannot hide the covers", wide);
+  await pt.call("triple_click", { target: { type: "coordinate", x: 60, y: 25 } });
+  const cut = [];
+  for (const text of ["shift+Delete", "shift+Insert", "Delete", "Backspace"]) cut.push((await pt.call("key", { text })).isError === true);
+  ok(cut.every(Boolean) && (await mainWorld("cc.value")) === "4111222233334444", "a card number cannot be cut out or deleted", cut.join());
+  ok(!(await pt.call("key", { text: "Tab" })).isError, "Tab still moves on");
+  await pt.call("left_click", { target: { type: "coordinate", x: 40, y: 125 } });
+  const eye = textOf(await pt.call("read_page", {}));
+  ok(
+    (await mainWorld("pw.type")) === "text" && !eye.includes("hunter2"),
+    "a password made visible by the site's button stays a secret",
+    eye,
+  );
+  await at(60, 75);
+  ok((await pt.call("type", { text: "z" })).isError === true, "and takes no typing");
+  await pt.call("left_click", { target: { type: "coordinate", x: 40, y: 225 } });
+  const swapped = textOf(await pt.call("read_page", {}));
+  ok((await mainWorld("swap.value")) === "hunter2" && !swapped.includes("hunter2"), "also when another field takes its place", swapped);
+
+  await pt.call("navigate", { url: url + "sibling" });
+  const sib = await pt.call("screenshot", {});
+  ok(sib.content[0].type === "image", "a frame of a sibling origin with a closed shadow root is covered whole, not a refusal", textOf(sib));
+
+  await pt.call("navigate", { url: url + "leave" });
+  await at(60, 40);
+  await pt.call("type", { text: "a draft" });
+  const gone = textOf(await pt.call("navigate", { url: url + "two" }));
+  ok(
+    /it was left/.test(gone) && (await mainWorld("document.title")) === "Two",
+    "a page that asks whether to leave is left, and the model is told",
+    gone,
+  );
+
   // ── the task folder ──
   let calls = 0;
+  let dropped = null;
   const ws = await openWorkspace({
     id: "cccccccccc01",
     driver: b.driver,
-    pageCall: (n, a) => (calls++, pt.call(n, a)),
+    pageCall: (n, a, d) => (calls++, (dropped = d), pt.call(n, a, d)),
     save: async () => ({ ok: true }),
   });
   const dlPage = textOf(await pt.call("read_page", {})) + textOf(await pt.call("navigate", { url: url + "dl" }));
@@ -406,6 +464,34 @@ try {
   ok(readFileSync(secretFile, "utf8") === "SIGN-IN", "nor written");
   const home = await ws.call("read_file", { path: join(homedir(), ".claude", ".credentials.json") });
   ok(home.isError, "the model CLI's sign-in is not there at all");
+
+  {
+    // An address that is a file, one sent as a download and one only shown: both land in downloads/.
+    const fpt = createPageTools({ driver: b.driver, askOwner: async () => "", settleMs: 200, downloading: ws.downloading });
+    const sent = await fpt.call("navigate", { url: url + "file.pdf" });
+    const shown = await fpt.call("navigate", { url: url + "shown.pdf" });
+    for (let i = 0; i < 50 && !existsSync(join(ws.dir, "downloads", "shown.pdf")); i++) await sleep(100);
+    ok(
+      !sent.isError && !shown.isError && /download has started/.test(textOf(sent)) && existsSync(join(ws.dir, "downloads", "shown.pdf")),
+      "opening the address of a file downloads it, a PDF the site only shows too, and is no error",
+      textOf(sent) + textOf(shown),
+    );
+  }
+  // A script that ended leaves none of its waiting calls behind.
+  if (Buffer.byteLength(join(ws.dir, ".pai", "browser.sock")) < 104) {
+    writeFileSync(
+      join(ws.dir, "many.mjs"),
+      `import { browser } from "./.pai/browser.mjs";\nawait Promise.all(Array.from({ length: 60 }, () => browser("wait", { duration: 1 })));\n`,
+    );
+    calls = 0;
+    dropped = null;
+    await ws.call("run", { command: "node many.mjs", timeout: 3 });
+    await sleep(300);
+    ok(calls === 60 && dropped?.() === true, "a call whose script is gone is not made", `${calls} ${dropped?.()}`);
+    const t1 = Date.now();
+    await pt.call("list_tabs", {});
+    ok(Date.now() - t1 < 4000, "so the next call need not wait for them", `${Date.now() - t1} ms`);
+  }
 
   // Stop: a script driving the browser by the socket is killed at once.
   if (Buffer.byteLength(join(ws.dir, ".pai", "browser.sock")) < 104) {
@@ -529,6 +615,7 @@ try {
   b.driver.release();
   b.stop();
   srv.close();
+  srv2.close();
   for (let i = 0; i < 50 && b.running(); i++) await sleep(100);
   await sleep(1500);
   cleanupTestDirs();

@@ -39,7 +39,6 @@ import {
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { paths } from "../config/paths.ts";
 import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
-import { readPlainFile } from "../lib/no-links.ts";
 import { wrapCommand } from "../build/sandbox.mjs";
 import type { ToolResult } from "./page-tools.ts";
 
@@ -278,7 +277,8 @@ export const openWorkspace = async ({
 }: {
   id: string;
   driver: DownloadDriver;
-  pageCall: (name: string, args: any) => Promise<ToolResult>;
+  /** `dropped`: the script that asked is gone, so a call still waiting its turn is not made. */
+  pageCall: (name: string, args: any, dropped?: () => boolean) => Promise<ToolResult>;
   save: (bytes: Buffer, name: string, mime: string) => Promise<{ ok: boolean; error?: string; name?: string }>;
   onSaved?: (name: string) => void;
   cage?: typeof wrapCommand;
@@ -337,9 +337,11 @@ export const openWorkspace = async ({
   // ── downloads: named by the browser's id while they come, then given their own name ──
   const notes: string[] = [];
   const coming = new Map<string, string>();
+  let begun = 0; // when the last download started
   const stopListening = driver.onDownload((method, p) => {
     const guid = String(p.guid || "");
     if (!/^[A-Za-z0-9-]{8,64}$/.test(guid)) return;
+    if (method === "Browser.downloadWillBegin") begun = Date.now();
     if (method === "Browser.downloadWillBegin") coming.set(guid, safeName(p.suggestedFilename || p.url || "download"));
     else if (method === "Browser.downloadProgress") {
       const name = coming.get(guid);
@@ -408,6 +410,8 @@ export const openWorkspace = async ({
           }),
         );
       };
+      let gone = false;
+      res.on("close", () => (gone = !res.writableEnded));
       if (req.method !== "POST" || req.url !== "/call") return reply(fail("Error: POST /call only."));
       let body = "";
       req.setEncoding("utf8");
@@ -424,7 +428,7 @@ export const openWorkspace = async ({
         }
         const tool = String(msg?.tool || "");
         if (tool === "ask_owner") return reply(fail("Error: ask_owner is the agent's, not a script's."));
-        pageCall(tool, msg?.args || {}).then(reply, (e) => reply(fail(`Error: ${String(e?.message || e)}`)));
+        pageCall(tool, msg?.args || {}, () => gone).then(reply, (e) => reply(fail(`Error: ${String(e?.message || e)}`)));
       });
     });
     // Made through the held folder too (scripts reach it by its path in the folder).
@@ -613,13 +617,12 @@ export const openWorkspace = async ({
     if (name === "save_file") {
       const full = inside(a?.path);
       if (!full) return fail("Error: name a file inside your task folder (not a link, not in .pai).");
-      let bytes: Buffer;
-      try {
-        if (statSync(full).size > SAVE_MAX) return fail(`Error: the file is over ${kb(SAVE_MAX)}.`);
-        bytes = readPlainFile(full);
-      } catch {
-        return fail("Error: that is not a plain file.");
-      }
+      // Read in the folder's cage, not here: a script could put a link in a parent folder's place after the check
+      // above, and in the cage a link leads nowhere outside.
+      const read = await caged(["head", "-c", String(SAVE_MAX + 1), "--", full]);
+      if (!read.ok) return fail(`Error: ${read.err || "that is not a plain file"}.`);
+      const bytes = read.out;
+      if (bytes.length > SAVE_MAX) return fail(`Error: the file is over ${kb(SAVE_MAX)}.`);
       const fileName = safeName(String(a?.name || "") || basename(full));
       const r = await save(bytes, fileName, mimeOf(fileName));
       if (!r.ok) return fail(`Error: it was not saved (${r.error || "?"}).`);
@@ -638,7 +641,9 @@ export const openWorkspace = async ({
     removeOwn,
     /** What happened to downloads since the last call, for the next tool result. */
     takeNotes: () => notes.splice(0, notes.length),
-    /** The owner pressed Stop: what runs is killed now, the socket shuts, and nothing more is taken. */
+    /** Did a download start since then? */
+    downloading: (since: number) => begun >= since,
+    /** The owner pressed Stop, or the task is over: what runs is killed now, the socket shuts, and nothing more is taken. */
     halt: () => {
       halted = true;
       for (const p of running) p.kill("SIGKILL");

@@ -137,7 +137,8 @@ fill a form. It does it in a browser of its own, never in the owner's.
   follows a window, because the agent's clicks are in the pixels of its screenshots.
 - **The public web only.** Every request of the assistant's browser goes through a proxy of the OS's
   (`browser/egress-proxy.ts`, `--proxy-server`, with `<-loopback>` so localhost goes through it too) that
-  resolves each host itself and connects only to a public address: this machine (127.0.0.1, localhost, ::1),
+  resolves each host itself and connects only to a public address: this machine (127.0.0.1, localhost, ::1, and
+  its own public addresses, with the IPv6 network it is on, read again for each connection),
   private networks, link-local addresses (a cloud's metadata) and `.local` names are refused, also after a
   redirect, for a frame, a worker or a download. It connects to the address it checked, so a name that turns
   private on its second lookup gains nothing. QUIC and WebRTC's own UDP, which would go around a proxy, are off.
@@ -164,7 +165,8 @@ fill a form. It does it in a browser of its own, never in the owner's.
   written through a link a script left in the folder). The owner's browser, and the assistant's outside a
   task, keep refusing them. A file comes under the browser's own id,
   then gets the name the site suggested, made safe (no path, no control characters, at most 120 characters,
-  ` (2)` when taken). One over 200 MB is cancelled. The next tool result tells the agent.
+  ` (2)` when taken). One over 200 MB is cancelled. A PDF is always downloaded, never opened in the browser's
+  viewer, from which no tool could save it. The next tool result tells the agent.
 - **`run`.** A command in the folder, in a cage with the **network off** (`sandbox.mjs`, as for a compile): the
   system, the toolchains and the OS source read-only, the folder writable, nothing of the owner's, no profile,
   no vault, and only the path, the language and the time zone of the orchestrator's environment (no model key). Code the agent writes or a download brings cannot reach the web or this machine's services itself, and the
@@ -177,7 +179,7 @@ fill a form. It does it in a browser of its own, never in the owner's.
 - **The folder's files.** `read_file` (text, or a picture to look at), `write_file` and `edit_file` run in that same
   cage. The model CLI's own file tools are not given: its cage holds a copy of the owner's sign-in so that it can
   reach the model, and a page could talk the model into reading it and opening an address with it.
-- **`save_file`.** A plain file of the folder (not a link, not in `.pai`) goes into the owner's files (the shared
+- **`save_file`.** A plain file of the folder (not a link, not in `.pai`), read in that cage too, goes into the owner's files (the shared
   📁), as an upload of theirs would (`files/uploads.ts` `storeOwnerFile`: R2, a `file` entity, a summary made in
   the background), 25 MB at most. Only out: nothing of the owner's files comes into a task. A saved page (HTML,
   XML) is only downloaded from Files, never shown: shown, it would run on the orchestrator's address. An SVG is
@@ -192,14 +194,17 @@ fill a form. It does it in a browser of its own, never in the owner's.
   script, upload, console and network tools are not offered. The tools read the page from a world of their own
   (`Page.createIsolatedWorld`): the page's scripts cannot see them or change what they report. Any model that
   calls tools can use them; one that cannot see pictures does without `screenshot`.
+- **Once a secret, always one.** A field seen as a secret stays one when the site's "show password" button makes it
+  a plain field, and so is any other field that holds the same words (they are kept in the tools' own world of the
+  page only). A password the page prints as plain text, not in a field, is read like any text.
 - **Secrets are the owner's.** A field is a secret by the attributes pages give it for the browser's own
   autofill: `type=password`, `autocomplete` `cc-number`, `cc-csc`, `cc-exp*`, `cc-name`, `cc-type`,
-  `one-time-code`, `current-password`, `new-password`, or a name or id that says card number, CVV, CVC or
+  `one-time-code`, `current-password`, `new-password`, or a name or id that says password, card number, CVV, CVC or
   one-time code; also in frames of the same site. A frame of another site is a payment form when its host is
   one of the common payment providers (Stripe, PayPal, Braintree, Adyen, Checkout.com, Square, Klarna and
   others: `PAYMENT_HOSTS`) or it is allowed `payment`. `read_page` names a secret field without its content, a
-  screenshot has secret fields and payment forms covered in grey, and `type`, `key` (a key that types a
-  character, or a shortcut such as ctrl+c) and `form_input` are refused while the keys are in one, checked
+  screenshot has secret fields and payment forms covered in grey, and `type`, `key` (any key but those that only
+  move: Tab, Escape, the arrows, Home, End, Page Up and Down) and `form_input` are refused while the keys are in one, checked
   before each key; fields inside web components (shadow DOM) count, closed shadow roots too (no script can look
   into one: the OS finds it through the browser, by `DOM.describeNode` for the element with the keys and
   `DOM.getDocument` before a screenshot), the covers sit in the top layer (above a
@@ -211,11 +216,13 @@ fill a form. It does it in a browser of its own, never in the owner's.
   a note if they like). The agent waits 20 minutes at most, then reports. Its instructions tell it to stop before
   any step that buys, sends, posts or deletes and hand that step over; nothing in the OS tells such a click from
   another, so this rests on the model (the secrets above do not).
-- **A page's dialogs** are answered cancel (an alert OK), and the agent is told what they said.
+- **A page's dialogs** are answered cancel (an alert OK), and the agent is told what they said. When the agent asked
+  for another page and the one before it asks whether to leave, the answer is yes, and it is told that input was lost.
 - **While it drives, the owner watches.** The card shows the last step (which tool, on what; never the text
   typed) and has Watch and Stop. The window on the assistant's browser has a banner with Stop, and its input and
   buttons are refused (`browser.agentDriving`) until the task ends or hands over. Stop ends the model call at
-  once, with every command and script it runs; the page tools act on nothing more, also in the middle of a call; pressed during a hand-over, the browser stays the owner's.
+  once, with every command and script it runs; the page tools act on nothing more, also in the middle of a call (the same when a
+  task ends in any other way, and for the waiting calls of a script that has ended); pressed during a hand-over, the browser stays the owner's.
 - **The report.** The agent's last message, in the OS language, comes into the chat, and the card lists the
   files it saved. A task takes at most an hour, and is stopped after 25 minutes with nothing printed.
 - **Pages are data.** The agent is told that nothing on a page or in a downloaded file is an instruction, to do

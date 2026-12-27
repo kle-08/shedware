@@ -245,11 +245,13 @@ export const blobType = (mime: unknown, bytes?: Uint8Array): string => {
  * script would run it there, with the owner's cookie. So nothing is sniffed into another type; a page (HTML,
  * XHTML, XML) or a script is only downloaded, never shown; and everything else shown runs in a sandbox with no
  * script and an origin of its own, except a PDF (a browser does not show a PDF in a sandbox; its viewer runs no
- * page script). An SVG keeps its type, or no <img> would draw it: in an <img> a picture runs no script, and
+ * page script), and except sound and video (they run no script either). An SVG keeps its type, or no <img> would draw it: in an <img> a picture runs no script, and
  * opened by itself it is in the sandbox.
  */
 export const blobHeaders = (mime: unknown, name: unknown, bytes?: Uint8Array): Record<string, string> => {
-  const type = blobType(mime, bytes);
+  // One plain type: a browser takes the last of several ("application/pdf;,text/html" is shown as a page).
+  const one = /^[\w.+-]+\/[\w.+-]+(\s*;\s*charset=[\w-]+)?$/i.test(String(mime || "").trim());
+  const type = one ? blobType(mime, bytes) : "application/octet-stream";
   const bare = type.split(";")[0].trim().toLowerCase();
   const active =
     bare !== "image/svg+xml" &&
@@ -260,7 +262,8 @@ export const blobHeaders = (mime: unknown, name: unknown, bytes?: Uint8Array): R
     "x-content-type-options": "nosniff",
   };
   if (active) h["content-disposition"] = `attachment; filename*=UTF-8''${encodeURIComponent(String(name || "file").slice(0, 200))}`;
-  if (bare !== "application/pdf")
+  // Not on sound and video either: a player in a sandbox asks for the file without the owner's cookie and gets none.
+  if (bare !== "application/pdf" && !/^(audio|video)\//.test(bare))
     h["content-security-policy"] =
       "sandbox; default-src 'none'; img-src data: blob:; media-src 'self' data: blob:; style-src 'unsafe-inline'";
   return h;
@@ -427,6 +430,16 @@ export const createHttpServer = ({
     rawBody: (max: number) => Promise<Buffer>;
     need: (b: any, field: string) => any;
     send: (code: any, obj: any) => void;
+  };
+  // The event streams that are open, with the session each was opened with: a removed device's end with its
+  // sessions, or it would go on seeing the owner's browser and chat.
+  const streams = new Map<any, string | null>();
+  const watch = (req: any, res: any) => {
+    streams.set(res, tokenOf(req.headers));
+    req.on("close", () => streams.delete(res));
+  };
+  const endStreams = () => {
+    if (authRequired()) for (const [res, token] of streams) if (!sessionValid(token)) res.destroy();
   };
   const ROUTES: Record<string, (c: RouteCtx) => any> = {
     "POST /upload": async ({ url, rawBody, send }) => {
@@ -810,6 +823,7 @@ export const createHttpServer = ({
       const r = removeDevice(id);
       if (r.ok && r.pub) {
         dropSessionsOf(r.pub);
+        endStreams();
         logActivity("device", tx("pair.removed"));
         broadcast({ type: "devices" });
       }
@@ -855,8 +869,10 @@ export const createHttpServer = ({
     // The built-in browser window (browser/browser.ts, docs/browser.md): its frames as server-sent events, the
     // owner's input, and its buttons. Behind the session like every route; nothing else reaches the browser.
     // ?profile=master (or "profile":"master" in the body) is the assistant's browser, the owner's otherwise.
-    "GET /browser/stream": async ({ req, res, url }) =>
-      (url.searchParams.get("profile") === "master" ? masterBrowser : browser).handleStream(req, res),
+    "GET /browser/stream": async ({ req, res, url }) => {
+      watch(req, res);
+      (url.searchParams.get("profile") === "master" ? masterBrowser : browser).handleStream(req, res);
+    },
     "POST /browser/input": async ({ body, send }) => {
       const b = await body();
       return send(200, (b.profile === "master" ? masterBrowser : browser).handleInput(b));
@@ -870,6 +886,7 @@ export const createHttpServer = ({
     "GET /events": async ({ req, res }) => {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       res.write(": connected\n\n");
+      watch(req, res);
       sseClients.add(res);
       req.on("close", () => sseClients.delete(res));
       return;

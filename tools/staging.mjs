@@ -18,6 +18,7 @@
 // What the copy leaves out or turns off, so the second instance does nothing a second time and cannot reach
 // what is not on this machine:
 //   - paired devices: the first browser that opens staging pairs itself, no code needed;
+//   - the built-in browsers' profiles: both start empty, signed in nowhere;
 //   - the cloud file store's credentials: files are looked for in a local folder (and not found);
 //   - background jobs (PAI_NO_JOBS), container services (PAI_NO_SERVICES), notifications to devices.
 // What it does NOT isolate: model and image requests are real and cost real money (the copy has its own
@@ -109,7 +110,10 @@ const start = async () => {
   if (existsSync(join(live, "orchestrator.db"))) await copyDatabase(join(live, "orchestrator.db"), join(STAGE, "data", "orchestrator.db"));
   for (const part of ["apps", "keys", "system"])
     if (existsSync(join(from, "host-web", part))) cpSync(join(from, "host-web", part), join(STAGE, "web", part), { recursive: true });
-  if (existsSync(keys)) cpSync(keys, join(STAGE, "keys"), { recursive: true });
+  // Not the built-in browsers' folders: the first browser that opens staging pairs with no code, and would find the
+  // owner signed in to their real accounts.
+  const signedIn = [join(keys, "browser"), join(keys, "browser-master")];
+  if (existsSync(keys)) cpSync(keys, join(STAGE, "keys"), { recursive: true, filter: (src) => !signedIn.includes(src) });
   else mkdirSync(join(STAGE, "keys"), { recursive: true });
   // No device is paired in the copy: the first browser to open it becomes its device.
   for (const f of ["device.pub", "devices.json"]) rmSync(join(STAGE, "data", "registry", f), { force: true });

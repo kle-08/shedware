@@ -218,6 +218,7 @@ export const createBrowserAgent = ({
     };
     current = { run: r, abort, handBack: null, halt };
     /** Stop may come while the start is still waiting for something: it goes no further. */
+    let over = false; // however the task ends: from then on its page tools act on nothing
     const goOn = () => {
       if (abort.signal.aborted) throw new Error("stopped");
     };
@@ -246,7 +247,8 @@ export const createBrowserAgent = ({
         askOwner: askOwner(r),
         step,
         notes: () => notes(),
-        stopped: () => abort.signal.aborted,
+        stopped: () => over || abort.signal.aborted,
+        downloading: (since) => !!ws?.downloading(since),
       });
       ws = await openWorkspace({
         id: r.folder,
@@ -312,7 +314,8 @@ export const createBrowserAgent = ({
         finish(r, "failed", tx("browse.failed", { error: r.error }));
       }
     } finally {
-      mcp?.close();
+      over = true;
+      halt();
       current?.handBack?.("");
       current = null;
       browser.setControl({ by: "owner", run: null });

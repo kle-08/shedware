@@ -73,7 +73,9 @@ export const PAGE_SCRIPT = String.raw`(() => {
   if (window.__paiAgent) return "ready";
   const PAYMENT = ${JSON.stringify(PAYMENT_HOSTS)};
   const SECRET_AC = /\b(cc-number|cc-csc|cc-exp|cc-exp-month|cc-exp-year|cc-name|cc-type|one-time-code|current-password|new-password)\b/i;
-  const SECRET_NAME = /(card.?num|cardnumber|ccnum|cc-?num|cvv|cvc|csc|security.?code|one.?time.?(code|pass)|otp)/i;
+  const SECRET_NAME = /(card.?num|cardnumber|ccnum|cc-?num|cvv|cvc|csc|security.?code|one.?time.?(code|pass)|otp|passw|passcode|passphrase|pwd)/i;
+  // Kinds of input that hold no typed text ("show password" is a checkbox, whatever its name says).
+  const NO_TEXT = new Set(["checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color", "hidden"]);
   let next = 1;
   const refOf = new WeakMap();
   const byRef = new Map();
@@ -104,9 +106,16 @@ export const PAGE_SCRIPT = String.raw`(() => {
   };
   const paymentHost = (h) => !!h && PAYMENT.some((p) => h === p || h.endsWith("." + p));
   const tag = (el) => el.tagName.toLowerCase();
+  // Once a secret, always one: a "show password" button turns the field into a plain one, or puts another in its
+  // place. The fields seen as secret are remembered, and so is what they held (in this world only: neither the page
+  // nor the OS is given it), so that the same words in any other field are a secret too.
+  const wasSecret = new WeakSet();
+  const secretWords = new Set();
   const isSecret = (el) => {
     const t = tag(el);
     if (t !== "input" && t !== "textarea" && t !== "select") return false;
+    if (t === "input" && NO_TEXT.has(String(el.type).toLowerCase())) return false;
+    if (wasSecret.has(el) || (el.value && secretWords.has(el.value))) return true;
     if (t === "input" && String(el.type).toLowerCase() === "password") return true;
     return SECRET_AC.test(el.getAttribute("autocomplete") || "") || SECRET_NAME.test((el.name || "") + " " + (el.id || ""));
   };
@@ -294,6 +303,7 @@ export const PAGE_SCRIPT = String.raw`(() => {
   // A closed shadow root is hidden from scripts, this one included (el.shadowRoot is null). The OS finds it through
   // the browser and hands it over (learn), and it then counts like an open one.
   const closedRoots = new WeakMap();
+  const coverWhole = new WeakSet();
   const rootOf = (el) => el.shadowRoot || closedRoots.get(el) || null;
   // The element with the keys: down through shadow roots (a field inside a web component) and frames of this site.
   const focused = () => {
@@ -312,6 +322,31 @@ export const PAGE_SCRIPT = String.raw`(() => {
     }
     return a;
   };
+  /** Each element under a root, inside shadow roots and the frames of this site too. */
+  const everyElement = (root, fn) => {
+    for (const el of root.querySelectorAll("*")) {
+      fn(el);
+      const t = tag(el);
+      if ((t === "iframe" || t === "frame") && !crossFrame(el)) {
+        try {
+          everyElement(el.contentDocument, fn);
+        } catch {
+          /* a frame that went away meanwhile */
+        }
+      }
+      if (rootOf(el)) everyElement(rootOf(el), fn);
+    }
+  };
+  const remember = () =>
+    everyElement(document, (el) => {
+      if (!isSecret(el)) return;
+      wasSecret.add(el);
+      if (tag(el) !== "select" && el.value && el.value.length >= 3) secretWords.add(el.value);
+    });
+  // A field made plain between two calls (the owner pressed the eye during a hand-over).
+  new MutationObserver((list) => {
+    for (const m of list) if (String(m.oldValue).toLowerCase() === "password") wasSecret.add(m.target);
+  }).observe(document, { subtree: true, attributes: true, attributeFilter: ["type"], attributeOldValue: true });
   const describe = (el) => {
     const role = roleOf(el) || (clickable(el) ? "clickable" : tag(el));
     return role + " " + q(nameOf(el, role));
@@ -368,8 +403,13 @@ export const PAGE_SCRIPT = String.raw`(() => {
       return { secret: isSecret(a), maybeHost, what: describe(a), editable: a.isContentEditable || ["input", "textarea", "select"].includes(tag(a)) };
     },
     focused,
+    remember,
     learn: (root) => {
       closedRoots.set(root.host, root);
+    },
+    // A frame that holds a closed root this world cannot be handed: covered whole.
+    coverFrame: (el) => {
+      coverWhole.add(el);
     },
     // form_input: a choice is set here; a text field is focused and selected, and the OS then types the value.
     set: (ref, value) => {
@@ -419,44 +459,41 @@ export const PAGE_SCRIPT = String.raw`(() => {
       layer.id = "__pai_agent_mask";
       // In the top layer, shown last: above a modal dialog or a popover the page put there.
       layer.setAttribute("popover", "manual");
-      layer.style.cssText =
-        "position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:transparent;overflow:visible;pointer-events:none;z-index:2147483647";
+      // Every property set here and important, so that no rule of the page's ("div:empty { display: none }") has a say.
+      const dress = (el, css) => {
+        el.style.setProperty("all", "initial", "important");
+        const all = { display: "block", visibility: "visible", opacity: "1", position: "fixed", "pointer-events": "none", ...css };
+        for (const k in all) el.style.setProperty(k, all[k], "important");
+      };
+      dress(layer, { inset: "0", width: "100vw", height: "100vh", overflow: "visible", "z-index": "2147483647" });
       let n = 0;
+      const laid = [];
       const cover = (el) => {
         const r = el.getBoundingClientRect();
         if (r.width < 1 || r.height < 1) return;
         const off = frameOffset(el);
         const b = document.createElement("div");
-        b.style.cssText = "position:fixed;background:#444;border-radius:3px;left:" + (off.x + r.left) + "px;top:" + (off.y + r.top) +
-          "px;width:" + r.width + "px;height:" + r.height + "px";
+        const box = { left: off.x + r.left, top: off.y + r.top, width: r.width, height: r.height };
+        dress(b, { background: "#444", left: box.left + "px", top: box.top + "px", width: box.width + "px", height: box.height + "px" });
         layer.appendChild(b);
+        laid.push([b, box]);
         n++;
       };
-      // Every element, inside shadow roots too, and the frames of this site.
-      const scan = (root) => {
-        for (const el of root.querySelectorAll("*")) {
-          const t = tag(el);
-          if ((t === "input" || t === "textarea" || t === "select") && isSecret(el)) cover(el);
-          else if (t === "iframe" || t === "frame") {
-            const cf = crossFrame(el);
-            if (cf && cf.payment) cover(el);
-            else if (!cf) {
-              try {
-                scan(el.contentDocument);
-              } catch {
-                /* a frame that went away meanwhile: nothing to cover */
-              }
-            }
-          }
-          if (rootOf(el)) scan(rootOf(el));
-        }
-      };
-      scan(document);
+      everyElement(document, (el) => {
+        if (isSecret(el) || coverWhole.has(el)) return cover(el);
+        const cf = crossFrame(el);
+        if (cf && cf.payment) cover(el);
+      });
       document.documentElement.appendChild(layer);
       try {
         layer.showPopover();
       } catch {
         /* no popover in this browser: the layer stays above everything but the top layer */
+      }
+      // Laid is not enough: each must be where its field is, or there is no screenshot.
+      for (const [b, box] of laid) {
+        const r = b.getBoundingClientRect();
+        if (["left", "top", "width", "height"].some((k) => Math.abs(r[k] - box[k]) > 1)) throw new Error("a cover is not over its field");
       }
       return n;
     },
@@ -676,6 +713,7 @@ export const createPageTools = ({
   settleMs = 500,
   notes: extraNotes = () => [],
   stopped = () => false,
+  downloading = () => false,
 }: {
   driver: Driver;
   askOwner: (reason: string) => Promise<string>;
@@ -686,6 +724,8 @@ export const createPageTools = ({
   notes?: () => string[];
   /** The owner pressed Stop: from then on nothing here acts on the page, also in the middle of a call. */
   stopped?: () => boolean;
+  /** Did the browser start a download since then? */
+  downloading?: (since: number) => boolean;
 }) => {
   const live = () => {
     if (stopped()) throw new Error("the owner stopped the task");
@@ -736,7 +776,7 @@ export const createPageTools = ({
     for (let attempt = 0; ; attempt++) {
       try {
         const w = await world(s, attempt > 0);
-        const expression = `(window.__paiAgentKey === ${JSON.stringify(w.key)} ? window.__paiAgent.${call} : (() => { throw new Error("not the agent's world") })())`;
+        const expression = `(window.__paiAgentKey === ${JSON.stringify(w.key)} ? (window.__paiAgent.remember(), window.__paiAgent.${call}) : (() => { throw new Error("not the agent's world") })())`;
         const r = await driver.send("Runtime.evaluate", { expression, contextId: w.id, returnByValue: true }, s);
         if (r.exceptionDetails)
           throw new Error(String(r.exceptionDetails.exception?.description || r.exceptionDetails.text || "page error"));
@@ -748,16 +788,16 @@ export const createPageTools = ({
   };
 
   /** Hand closed shadow roots (by the browser's node ids) to the page script, in the tools' own world. */
-  const learn = async (roots: number[]) => {
+  const learn = async (nodes: number[], as = "learn") => {
     const s = (await driver.session()) as string;
     const w = await world(s);
-    for (const backendNodeId of roots) {
+    for (const backendNodeId of nodes) {
       const { object } = await send("DOM.resolveNode", { backendNodeId, executionContextId: w.id }, s);
       const r = await send(
         "Runtime.callFunctionOn",
         {
           objectId: object.objectId,
-          functionDeclaration: `function () { if (window.__paiAgentKey !== ${JSON.stringify(w.key)}) throw new Error("not the agent's world"); window.__paiAgent.learn(this); }`,
+          functionDeclaration: `function () { if (window.__paiAgentKey !== ${JSON.stringify(w.key)}) throw new Error("not the agent's world"); window.__paiAgent.${as}(this); }`,
         },
         s,
       );
@@ -786,14 +826,29 @@ export const createPageTools = ({
     await inPage("focus()"); // the tools' world is there, for this page
     const s = (await driver.session()) as string;
     const { root } = await send("DOM.getDocument", { depth: -1, pierce: true }, s);
-    const found: number[] = [];
-    const todo = [root];
+    // Each node with the frames it is in, the innermost first.
+    const todo: { n: any; frames: number[] }[] = [{ n: root, frames: [] }];
     while (todo.length) {
-      const n = todo.pop();
-      found.push(...closedOf(n));
-      todo.push(...(n.children || []), ...(n.shadowRoots || []), ...(n.contentDocument ? [n.contentDocument] : []));
+      const { n, frames } = todo.pop()!;
+      for (const r of closedOf(n)) {
+        // A root in a frame of another origin (a sibling host of the same site) cannot be handed to this world:
+        // the frame is covered whole, or the one around it.
+        let done = await learn([r]).then(
+          () => true,
+          () => false,
+        );
+        for (const f of frames) {
+          if (done) break;
+          done = await learn([f], "coverFrame").then(
+            () => true,
+            () => false,
+          );
+        }
+        if (!done) throw new Error("a closed shadow root could not be looked into");
+      }
+      for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) todo.push({ n: c, frames });
+      if (n.contentDocument) todo.push({ n: n.contentDocument, frames: [n.backendNodeId, ...frames] });
     }
-    await learn(found);
   };
 
   // Tab ids the model reads: tab-1, tab-2, … for the browser's long target ids.
@@ -822,16 +877,40 @@ export const createPageTools = ({
     return `The page showed a ${d.type} dialog, ${d.type === "alert" ? "closed" : "cancelled"}: ${quoted(d.message.slice(0, 500))}\n`;
   };
 
+  const LEFT = " The page before it asked whether to leave, as it had unsaved input: it was left, and that input is gone.";
+  let left = "";
   /** Wait for the page to settle after an action: a moment, then until the document has loaded (at most `ms`). */
-  const settle = async (ms = 8000) => {
+  const settle = async (ms = 8000, leaving = false) => {
     await sleep(settleMs);
     const end = Date.now() + ms;
     while (Date.now() < end && !stopped()) {
       const s = await driver.session();
+      if (leaving && driver.dialog()?.type === "beforeunload") {
+        await send("Page.handleJavaScriptDialog", { accept: true }, s).catch(() => {});
+        left = LEFT;
+      }
       const r = s ? await send("Runtime.evaluate", { expression: "document.readyState", returnByValue: true }, s).catch(() => null) : null;
       if (r?.result?.value === "complete") return;
       await sleep(200);
     }
+  };
+
+  /**
+   * A move to another page the tool was asked for. A page that asks "Leave site?" holds it until that is answered:
+   * the answer is yes, and the model is told what was left behind.
+   */
+  const leave = async (method: string, params: Record<string, any>, s?: string) => {
+    let over = false;
+    const going = send(method, params, s).finally(() => (over = true));
+    going.catch(() => {});
+    while (!over && !stopped()) {
+      if (driver.dialog()?.type === "beforeunload") {
+        await send("Page.handleJavaScriptDialog", { accept: true }, s).catch(() => {});
+        left = LEFT;
+      }
+      await Promise.race([going.catch(() => {}), sleep(100)]);
+    }
+    return going;
   };
 
   const mouse = async (type: string, x: number, y: number, extra: Record<string, any> = {}) => {
@@ -911,6 +990,7 @@ export const createPageTools = ({
 
   const RUN: Record<string, (a: any) => Promise<ToolResult>> = {
     navigate: async (a) => {
+      left = "";
       const s = await driver.session();
       const raw = String(a.url || "").trim();
       if (/^(back|forward)$/i.test(raw)) {
@@ -918,19 +998,24 @@ export const createPageTools = ({
         const h = await send("Page.getNavigationHistory", {}, s);
         const entry = h.entries?.[h.currentIndex + (/^back$/i.test(raw) ? -1 : 1)];
         if (!entry) return fail(`Error: there is no page to go ${raw.toLowerCase()} to.`);
-        await send("Page.navigateToHistoryEntry", { entryId: entry.id }, s);
+        await leave("Page.navigateToHistoryEntry", { entryId: entry.id }, s);
       } else if (/^reload$/i.test(raw)) {
         step("navigate", { action: "reload" });
-        await send("Page.reload", {}, s);
+        await leave("Page.reload", {}, s);
       } else {
         const url = /^https?:\/\//i.test(raw) ? toAddress(raw) : /^[^\s:/]+\.[a-z]{2,}([/?#:]|$)/i.test(raw) ? toAddress(raw) : null;
         if (!url) return fail("Error: only http and https addresses can be opened (or back, forward, reload).");
         step("navigate", { url });
-        const r = await send("Page.navigate", { url }, s);
+        const asked = Date.now();
+        const r = await leave("Page.navigate", { url }, s);
+        if (r?.isDownload || (r?.errorText === "net::ERR_ABORTED" && downloading(asked)))
+          return text(
+            "That address is a file: its download has started, and a later result names it in downloads/. The page is as it was.",
+          );
         if (r?.errorText) return fail(`Error: the page could not be opened (${r.errorText}).`);
       }
-      await settle(15000);
-      return text("Opened.");
+      await settle(15000, true); // back and reload answer before the page asks: the same yes
+      return text(`Opened.${left}`);
     },
     read_page: async (a) => {
       const filter = a.filter === "interactive" || a.filter === "all" ? a.filter : "";
@@ -1038,11 +1123,12 @@ export const createPageTools = ({
       if (!keys.length || bad) return fail(`Error: ${quoted(bad ? bad[0] : a.text)} is not a key this tool knows.`);
       const repeat = Math.min(100, Math.max(1, Math.round(Number(a.repeat) || 1)));
       step("key", { keys: String(a.text).slice(0, 60) });
-      // A key that types a character, or a shortcut (ctrl+c, ctrl+v), never reaches a secret field: the field
-      // that has the keys is checked before each one, as a Tab before it may have moved into one.
+      // No key reaches a secret field but those that only move (Tab, Escape, the arrows): not one that types, nor a
+      // shortcut (ctrl+c; shift+Delete cuts, shift+Insert pastes). The field that has the keys is checked before each
+      // one, as a Tab before it may have moved into one.
       for (let i = 0; i < repeat; i++)
         for (const [, k] of keys) {
-          if (k?.text || (k?.modifiers ?? 0) & 7) {
+          if ((k?.modifiers ?? 0) & 7 || !/^(Tab|Escape|Arrow(Up|Down|Left|Right)|Home|End|Page(Up|Down))$/.test(k?.key || "")) {
             const no = await keysAllowed();
             if (no) return no;
           }
@@ -1123,8 +1209,9 @@ export const createPageTools = ({
 
   let chain: Promise<any> = Promise.resolve();
   /** Run one tool call; an error is the tool's answer (isError), never a thrown error. */
-  const call = (name: string, args: any): Promise<ToolResult> => {
+  const call = (name: string, args: any, dropped: () => boolean = () => false): Promise<ToolResult> => {
     const run = async (): Promise<ToolResult> => {
+      if (dropped()) return fail("Error: the caller is gone."); // a script that ended while its calls waited
       const fn = Object.hasOwn(RUN, name) ? RUN[name] : null;
       if (!fn) return fail(`Error: there is no tool ${quoted(name)}.`);
       try {

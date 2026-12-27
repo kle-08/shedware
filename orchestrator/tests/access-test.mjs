@@ -398,10 +398,32 @@ try {
     await withToken("/devices/remove", s1.json.token, { id: phoneId, signature: stranger.sign(`device-remove:${phoneId}`) })
   ).json();
   ok(rm.ok === false, "removing a device needs a paired device's signature");
+  // What the phone has open: the browser's frames and the events.
+  const open = await Promise.all(["/events", "/browser/stream"].map((p) => withToken(p, s2.json.token)));
+  const mine = await withToken("/events", s1.json.token);
+  const ends = (r, ms) =>
+    Promise.race([
+      (async () => {
+        const rd = r.body.getReader();
+        try {
+          while (!(await rd.read()).done);
+        } catch {
+          /* cut: ended all the same */
+        }
+        return true;
+      })(),
+      new Promise((done) => setTimeout(() => done(false), ms)),
+    ]);
   rm = await (
     await withToken("/devices/remove", s1.json.token, { id: phoneId, signature: laptop.sign(`device-remove:${phoneId}`) })
   ).json();
   ok(rm.ok === true && (await withToken("/builds", s2.json.token)).status === 401, "a removed device's session ends at once");
+  const over = await Promise.all([...open.map((r) => ends(r, 2000)), ends(mine, 500)]);
+  ok(
+    open.every((r) => r.status === 200) && over.join() === "true,true,false",
+    "and so do its open streams, the other device's do not",
+    over.join(),
+  );
   ok((await login(phone)).json.ok === false, "…and it cannot open a new one");
   dv = await (await withToken("/devices", s1.json.token)).json();
   rm = await (

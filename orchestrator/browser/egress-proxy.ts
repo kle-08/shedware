@@ -12,17 +12,58 @@
 // It listens on 127.0.0.1 at a port the system picks, only while the browser runs. Another program on this
 // machine could use it too; it reaches nothing that program could not reach itself.
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
-import { connect, type Socket } from "node:net";
+import { BlockList, connect, isIP, type Socket } from "node:net";
+import { networkInterfaces } from "node:os";
 import { isPublicAddress, isPublicHost, safeLookup } from "../integrations/net.mjs";
 
 const REFUSED = "This address is on this machine or a private network: the assistant's browser does not open it.";
 
-/** May the proxy go to this host at all, before it is resolved? A literal address must be public, a name not local. */
-const hostAllowed = (host: string) => isPublicHost(host);
+/**
+ * This machine's own addresses and the IPv6 networks it is on, read for each connection (they change). A home
+ * connection gives every device a global IPv6 address, and a server has a public IPv4: public by their range, yet
+ * this machine and its neighbours.
+ */
+export const isOwnAddress = (ip: string, interfaces = networkInterfaces()): boolean => {
+  const own = new BlockList();
+  for (const a of Object.values(interfaces).flat()) {
+    if (!a) continue;
+    const v6 = isIP(a.address) === 6;
+    own.addAddress(a.address, v6 ? "ipv6" : "ipv4");
+    const prefix = Number(a.cidr?.split("/")[1]);
+    if (v6 && prefix >= 32 && prefix < 128) own.addSubnet(a.address, prefix, "ipv6");
+  }
+  const kind = isIP(ip);
+  return !!kind && own.check(ip, kind === 6 ? "ipv6" : "ipv4");
+};
+/** May the proxy go to this host at all, before it is resolved? A literal address must be public and not our own, a name not local. */
+const hostAllowed = (host: string) => isPublicHost(host) && !isOwnAddress(host.replace(/^\[|\]$/g, ""));
+/** safeLookup, which also refuses a name that leads to this machine or its networks. */
+const publicLookup = (hostname: string, options: any, cb: any) => {
+  const done = typeof options === "function" ? options : cb;
+  safeLookup()(hostname, options, (err: any, addrs: any, family: any) => {
+    const list = Array.isArray(addrs) ? addrs.map((a) => a.address) : [addrs];
+    if (!err && list.some((a) => isOwnAddress(String(a))))
+      return done(Object.assign(new Error(`host not allowed: ${hostname} is this machine or its network`), { code: "EPRIVATE" }));
+    done(err, addrs, family);
+  });
+};
+/** Headers about one connection only, never passed on. */
+const HOP = [
+  "connection",
+  "keep-alive",
+  "proxy-connection",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+];
+const passedOn = (headers: Record<string, any>) => Object.fromEntries(Object.entries(headers).filter(([k]) => !HOP.includes(k)));
 
 /** Start the proxy. `allowPrivate` is for tests that serve their pages on 127.0.0.1. */
 export const startEgressProxy = async ({ allowPrivate = false }: { allowPrivate?: boolean } = {}) => {
-  const lookup = allowPrivate ? undefined : (safeLookup() as any);
+  const lookup = allowPrivate ? undefined : (publicLookup as any);
   const sockets = new Set<Socket>();
   const track = (s: Socket) => {
     sockets.add(s);
@@ -41,14 +82,20 @@ export const startEgressProxy = async ({ allowPrivate = false }: { allowPrivate?
       res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
       return res.end(REFUSED);
     }
-    const headers = { ...req.headers };
-    delete headers["proxy-connection"];
-    delete headers["proxy-authorization"];
+    const headers = passedOn(req.headers);
     const up = httpRequest(
       { host: url.hostname, port: url.port || 80, path: url.pathname + url.search, method: req.method, headers, lookup },
       (r) => {
-        res.writeHead(r.statusCode || 502, r.headers);
-        r.pipe(res);
+        // A site may answer what Node will not write (status 099): said as a bad answer, not thrown.
+        try {
+          res.writeHead(r.statusCode || 502, passedOn(r.headers));
+          r.pipe(res);
+          r.on("error", () => res.destroy());
+        } catch {
+          r.destroy();
+          if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+          res.end("the site's answer is not valid");
+        }
       },
     );
     up.on("error", (e: any) => {
@@ -56,6 +103,7 @@ export const startEgressProxy = async ({ allowPrivate = false }: { allowPrivate?
       res.writeHead(e?.code === "EPRIVATE" ? 403 : 502, { "content-type": "text/plain; charset=utf-8" });
       res.end(e?.code === "EPRIVATE" ? REFUSED : "the site could not be reached");
     });
+    res.on("close", () => up.destroy());
     req.pipe(up);
   });
   // https:// (and WebSockets): a tunnel to host:port, to a checked public address only.
