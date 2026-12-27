@@ -13,6 +13,9 @@ import { createBrowserAgent, FILE_TOOLS, HANDOVER_MAX_MS } from "../browser/agen
 import { listTasks, mimeOf, openWorkspace, pruneTasks, readTask, runEnv, safeName, workRoot, writeTask } from "../browser/workspace.ts";
 import { browsePrompt } from "../prompts/master/browse.ts";
 import { blobHeaders, blobType } from "../http/routes.ts";
+import { startEgressProxy } from "../browser/egress-proxy.ts";
+import { createServer } from "node:http";
+import { connect } from "node:net";
 
 let pass = 0,
   total = 0;
@@ -625,6 +628,48 @@ ok(
     "a PDF is shown by the browser's viewer (no sandbox: it would not show)",
   );
   ok(/filename\*=UTF-8''%C4%90%E1%BA%A1i/.test(blobHeaders("text/html", "Đại.html")["content-disposition"]), "the download keeps its name");
+}
+
+// ── the assistant's browser's proxy: the public web only ──
+{
+  const site = createServer((q, r) => r.end("local page"));
+  await new Promise((r) => site.listen(0, "127.0.0.1", r));
+  const port = site.address().port;
+  const viaProxy = (proxyPort, target) =>
+    new Promise((done) => {
+      const req = request({ host: "127.0.0.1", port: proxyPort, path: target, method: "GET" }, (res) => {
+        let b = "";
+        res.on("data", (c) => (b += c));
+        res.on("end", () => done({ status: res.statusCode, body: b }));
+      });
+      req.on("error", (e) => done({ status: 0, body: String(e) }));
+      req.end();
+    });
+  const tunnel = (proxyPort, target) =>
+    new Promise((done) => {
+      const s = connect(proxyPort, "127.0.0.1", () => s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`));
+      s.once("data", (d) => {
+        done(Number(/HTTP\/1\.1 (\d+)/.exec(String(d))?.[1] || 0));
+        s.destroy();
+      });
+      s.on("error", () => done(0));
+    });
+  const px = await startEgressProxy();
+  const plain = await viaProxy(px.port, `http://127.0.0.1:${port}/`);
+  ok(plain.status === 403 && !plain.body.includes("local page"), "a page on 127.0.0.1 is refused through the proxy");
+  ok((await viaProxy(px.port, `http://localhost:${port}/`)).status === 403, "and on localhost");
+  ok(
+    (await tunnel(px.port, `127.0.0.1:${port}`)) === 403 &&
+      (await tunnel(px.port, "10.0.0.1:443")) === 403 &&
+      (await tunnel(px.port, "169.254.169.254:80")) === 403,
+    "a tunnel to this machine, a private network or a metadata address is refused",
+  );
+  ok((await tunnel(px.port, "[::1]:443")) === 403, "and to IPv6 loopback");
+  px.close();
+  const open = await startEgressProxy({ allowPrivate: true });
+  ok((await viaProxy(open.port, `http://127.0.0.1:${port}/`)).body === "local page", "allowed for tests, it reaches the page");
+  open.close();
+  site.close();
 }
 
 // ── the prompt ──

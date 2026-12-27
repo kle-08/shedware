@@ -85,7 +85,8 @@ await new Promise((r) => srv.listen(0, "127.0.0.1", r));
 port = srv.address().port;
 const url = `http://127.0.0.1:${port}/`;
 
-const b = createBrowser({ tx: (k) => k, profile: "master" });
+// The pages are on 127.0.0.1, which the assistant's browser refuses: allowed here, and the refusal is checked at the end.
+const b = createBrowser({ tx: (k) => k, profile: "master", allowPrivate: true });
 const pt = createPageTools({ driver: b.driver, askOwner: async () => "", settleMs: 200 });
 const textOf = (r) =>
   r.content
@@ -324,6 +325,30 @@ try {
   ok(b.handleInput({ events: [] }).ok, "during a hand-over the owner drives");
   b.setControl({ by: "owner", run: null });
   req.emit("close");
+  // ── what the assistant's browser may reach: not this machine, nor a private network ──
+  b.driver.release();
+  b.stop();
+  for (let i = 0; i < 50 && b.running(); i++) await sleep(100);
+  const shut = createBrowser({ tx: (k) => k, profile: "master" });
+  const spt = createPageTools({ driver: shut.driver, askOwner: async () => "", settleMs: 200 });
+  try {
+    shut.driver.hold();
+    await spt.call("navigate", { url });
+    const local = textOf(await spt.call("get_page_text", {}));
+    ok(
+      !local.includes("Fill in your details.") && /private network|not.*open/i.test(local),
+      "a page on 127.0.0.1 is refused",
+      local.slice(0, 200),
+    );
+    await spt.call("navigate", { url: url.replace("127.0.0.1", "localhost") });
+    ok(!textOf(await spt.call("get_page_text", {})).includes("Fill in your details."), "and on localhost");
+    await spt.call("navigate", { url: "http://169.254.169.254/latest/meta-data/" });
+    ok(/private network|not.*open/i.test(textOf(await spt.call("get_page_text", {}))), "and a link-local address (a cloud's metadata)");
+  } finally {
+    shut.driver.release();
+    shut.stop();
+    for (let i = 0; i < 50 && shut.running(); i++) await sleep(100);
+  }
 } finally {
   b.driver.release();
   b.stop();

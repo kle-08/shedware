@@ -125,6 +125,13 @@ fill a form. It does it in a browser of its own, never in the owner's.
   cards and addresses and saved passwords are off (written into its preferences at every start), so a page
   cannot fill a card in for it and nothing typed is kept. Its page size is fixed (1280 by 800, 1x): it never
   follows a window, because the agent's clicks are in the pixels of its screenshots.
+- **The public web only.** Every request of the assistant's browser goes through a proxy of the OS's
+  (`browser/egress-proxy.ts`, `--proxy-server`, with `<-loopback>` so localhost goes through it too) that
+  resolves each host itself and connects only to a public address: this machine (127.0.0.1, localhost, ::1),
+  private networks, link-local addresses (a cloud's metadata) and `.local` names are refused, also after a
+  redirect, for a frame, a worker or a download. It connects to the address it checked, so a name that turns
+  private on its second lookup gains nothing. QUIC and WebRTC's own UDP, which would go around a proxy, are off.
+  `PAI_AGENT_BROWSER_LOCAL=1` lifts this, for tests that serve their pages on 127.0.0.1.
 - **A task starts on the owner's press.** The master's `browse` action (what to do, and where to start) only
   puts a card in the chat. Start is signed by the device (`browse:<id>:approve`); Not now is signed too. One
   task runs at a time.
@@ -149,7 +156,8 @@ fill a form. It does it in a browser of its own, never in the owner's.
   ` (2)` when taken). One over 200 MB is cancelled. The next tool result tells the agent.
 - **`run`.** A command in the folder, in a cage with the **network off** (`sandbox.mjs`, as for a compile): the
   system, the toolchains and the OS source read-only, the folder writable, nothing of the owner's, no profile,
-  no vault, and only the path, the language and the time zone of the orchestrator's environment (no model key). Code the agent writes or a download brings cannot reach the web or this machine's services. A
+  no vault, and only the path, the language and the time zone of the orchestrator's environment (no model key). Code the agent writes or a download brings cannot reach the web or this machine's services itself, and the
+  browser it can drive reaches only the public web (above). A
   script reaches the web only through the assistant's browser, by the socket `.pai/browser.sock` in the folder
   (helpers `.pai/browser.mjs` and `.pai/pai_browser.py`): the same tools, `ask_owner` excepted, with the same
   rules for secrets. So 300 chapters of a book are opened, read and written to a file by a script, and their

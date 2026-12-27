@@ -66,6 +66,7 @@ try {
       PAI_DB: join(DIR, "t.db"),
       PAI_DEVICE_PUB: join(DIR, "device.pub"),
       PAI_NO_JOBS: "1",
+      PAI_AGENT_BROWSER_LOCAL: "1", // the page is served on 127.0.0.1, which the assistant's browser refuses otherwise
       PATH: `${NODE_PREFIX}/bin:${process.env.PATH}`,
     },
   });

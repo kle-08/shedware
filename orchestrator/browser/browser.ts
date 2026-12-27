@@ -25,6 +25,7 @@ import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
 import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
 import { log } from "../lib/log.ts";
+import { startEgressProxy } from "./egress-proxy.ts";
 
 /** Where a Chromium-based browser is looked for, in this order: Brave (it blocks ads and trackers), Chrome, Chromium.
  *  The server is Linux (docs/install.md): the keys, the user agent and the process checks assume it. */
@@ -403,12 +404,21 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const createBrowser = ({
   tx,
   profile = "owner",
+  allowPrivate = settings.str("PAI_AGENT_BROWSER_LOCAL") === "1",
 }: {
   tx: (key: string, vars?: Record<string, any>) => string;
   /** "owner": the owner's browser; "master": the assistant's (see the top of this file). */
   profile?: "owner" | "master";
+  /** The assistant's browser may open this machine and private networks (tests only; browser/egress-proxy.ts). */
+  allowPrivate?: boolean;
 }) => {
   const MASTER = profile === "master";
+  // The assistant's browser reaches only the public web, through this proxy (browser/egress-proxy.ts).
+  let proxy: Awaited<ReturnType<typeof startEgressProxy>> | null = null;
+  const dropProxy = () => {
+    proxy?.close();
+    proxy = null;
+  };
   let proc: ChildProcess | null = null;
   let starting: Promise<void> | null = null;
   let pipeIn: Writable | null = null;
@@ -1004,6 +1014,10 @@ export const createBrowser = ({
     writeFileSync(tmpMark(), tmp, { mode: 0o600 });
     const env = browserEnv(home(), tmp);
     const major = majorVersion(bin, env);
+    if (MASTER) {
+      dropProxy();
+      proxy = await startEgressProxy({ allowPrivate });
+    }
     const args = [
       `--user-data-dir=${dir}`,
       "--remote-debugging-pipe",
@@ -1018,6 +1032,16 @@ export const createBrowser = ({
       // it is never narrower than about 500 px, and a bar it shows above the page shrinks it — so a phone's view
       // cannot be matched and clicks land off. The new headless mode is the same browser, drawn off screen.
       "--headless=new",
+      // The assistant's: every request through the proxy that refuses this machine and private networks, localhost
+      // included (<-loopback>); QUIC and WebRTC's own UDP, which would go around it, off.
+      ...(MASTER && proxy
+        ? [
+            `--proxy-server=http://127.0.0.1:${proxy.port}`,
+            "--proxy-bypass-list=<-loopback>",
+            "--disable-quic",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+          ]
+        : []),
       `--force-device-scale-factor=${renderScale}`, // a size override alone does not change the frames' density
       "--window-size=1280,800",
       "about:blank",
@@ -1046,6 +1070,7 @@ export const createBrowser = ({
       const wasUp = up;
       killAll(p); // what it started, if it is still there
       reset();
+      dropProxy();
       if (existsSync(wipeMark())) wipeBrowserHistory();
       dropTmp();
       dropCrashReports();
@@ -1100,6 +1125,7 @@ export const createBrowser = ({
           const p = proc;
           reset();
           killAll(p);
+          dropProxy();
           dropTmp();
           if (stderrTail) log.warn("browser", `start failed; its last words: ${stderrTail.slice(-400)}`);
           sse("state", { status: "error", error: String(e?.message || e) });
