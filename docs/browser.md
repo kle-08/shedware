@@ -80,6 +80,8 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   opens as it is, a host name gets `https://`, anything else is a Google search. Only `http`, `https` and
   `about:blank` open; `file:`, `chrome:` and `javascript:` are refused.
 - The page is drawn at the window's own size, and at the pixel density of the window that started the browser.
+- **The assistant manages the window** like an app's, by the name `browser` (`manage_windows`: minimize,
+  restore, close, bring to front, move to a workspace, tile): only the window, nothing inside the browser.
 - **Minimize** puts the window in the top bar's dock, like an app's; hidden, it stops its stream, and its chip
   brings it back. The browser itself closes `PAI_BROWSER_IDLE_MS` after, as for a closed window.
 - **Dark or light.** The OS's dark or light mode is given to every page as `prefers-color-scheme`, and follows

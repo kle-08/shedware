@@ -350,12 +350,21 @@ const renderRunningDock = () => {
   dock.hidden = mins.length === 0;
 };
 
-/** An app window, not one of the shell's own (a design preview, the browser): only these are the assistant's to manage. */
-const isAppWindow = (w) => !isPaneId(w.id);
+/** The built-in browser's window, as the assistant names it ("browser"); its id in the shell is "__browser__". */
+const BROWSER_WIN = "__browser__";
+export const BROWSER_NAME = "browser";
+/**
+ * A window the assistant may manage: an app's, or the built-in browser's (only the window: nothing inside the
+ * browser is reached this way). Never a design preview.
+ */
+const isAppWindow = (w) => !isPaneId(w.id) || w.id === BROWSER_WIN;
+/** The id the assistant uses for a window, and back. */
+const assistantId = (w) => (w.id === BROWSER_WIN ? BROWSER_NAME : w.id);
 
 /**
  * What the assistant asked for one or more windows (issue #135): what the owner could do with a window's buttons,
- * the tile button and a drag to a workspace. Nothing inside an app, and never a design preview.
+ * the tile button and a drag to a workspace. Nothing inside an app, and never a design preview. The built-in
+ * browser's window is one of them, named "browser".
  * @param {string} op close | minimize | restore | maximize | unmaximize | focus | move | tile | untile
  * @param {string} [target] an app id, "all" (the app windows of the workspace on screen) or "others" (those but the one in front)
  * @param {string} [workspace] with "move": the workspace's name
@@ -371,7 +380,8 @@ export const windowAction = (op, target, workspace) => {
   }
   const front = S.focusedId;
   const here = winsHere().filter(isAppWindow);
-  const one = appWins.get(target);
+  // An app whose id is "browser" comes first; else the name is the built-in browser's window.
+  const one = appWins.get(target) || (target === BROWSER_NAME ? appWins.get(BROWSER_WIN) : undefined);
   const wins = target === "all" ? here : target === "others" ? here.filter((w) => w.id !== front) : one && isAppWindow(one) ? [one] : [];
   /** A window in another workspace is shown where it lives: that workspace comes on screen first, as opening the app does. */
   const goTo = (win) => {
@@ -409,7 +419,7 @@ export const windowAction = (op, target, workspace) => {
 /** The app windows of this device, as the assistant is told them with every message (manage_windows). */
 export const openWindows = () =>
   [...appWins.values()].filter(isAppWindow).map((w) => ({
-    id: w.id,
+    id: assistantId(w),
     ...(w.minimized ? { minimized: true } : {}),
     ...(w.panel.classList.contains("maximized") ? { maximized: true } : {}),
     ...(S.focusedId === w.id ? { front: true } : {}),

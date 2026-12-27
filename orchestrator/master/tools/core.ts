@@ -19,7 +19,9 @@ const manageWindows: Validate = (a, { openApp, known, workspaces }) => {
   if (!WINDOW_OPS.includes(op)) return [];
   if (op === "tile" || op === "untile") return [{ tool: "manage_windows", op }];
   const raw = typeof a.app_id === "string" ? a.app_id.trim() : "";
-  const target = raw === "all" || raw === "others" ? raw : known.has(raw) ? raw : raw === openApp && openApp ? openApp : "";
+  // "browser": the built-in browser's window (an installed app with that id comes first, in the shell).
+  const target =
+    raw === "all" || raw === "others" || raw === "browser" ? raw : known.has(raw) ? raw : raw === openApp && openApp ? openApp : "";
   if (!target) return [];
   if (op === "move") {
     // Only a workspace that exists (by name, any case): a made-up one would move nothing.
@@ -120,7 +122,7 @@ export const coreTools: ToolDef[] = [
     name: "manage_windows",
     group: "core",
     doc: () => [
-      `  {"tool":"manage_windows","op":"close|minimize|restore|maximize|unmaximize|focus|move|tile|untile","app_id":"<an app id from OPEN WINDOWS, or \"all\", or \"others\" (all but the one in front)>","workspace":"<ONLY with op move: the workspace's name>"}  // the app WINDOWS on this device's screen, as the owner would with a window's buttons: close it, put it away to the dock (minimize) or bring it back (restore), fill the screen with it or not, bring it to the front, move it to another workspace. tile/untile: all windows side by side, or free again (no app_id). "all" and "others" mean the windows of the workspace on screen. Only the window: never anything inside an app. ONLY when the owner asks for it in this message. "Dọn màn hình / cất hết đi" → minimize all (the apps keep running); close only when they say close ("đóng hết app" → close all); "để mỗi cái này thôi" → focus that app, then close others.`,
+      `  {"tool":"manage_windows","op":"close|minimize|restore|maximize|unmaximize|focus|move|tile|untile","app_id":"<an app id from OPEN WINDOWS (\"browser\" is the built-in browser's window), or \"all\", or \"others\" (all but the one in front)>","workspace":"<ONLY with op move: the workspace's name>"}  // the app WINDOWS on this device's screen, as the owner would with a window's buttons: close it, put it away to the dock (minimize) or bring it back (restore), fill the screen with it or not, bring it to the front, move it to another workspace. tile/untile: all windows side by side, or free again (no app_id). "all" and "others" mean the windows of the workspace on screen. Only the window: never anything inside an app. ONLY when the owner asks for it in this message. "Dọn màn hình / cất hết đi" → minimize all (the apps keep running); close only when they say close ("đóng hết app" → close all); "để mỗi cái này thôi" → focus that app, then close others.`,
     ],
     validate: manageWindows,
   },

@@ -760,6 +760,12 @@ ok(
   );
 }
 
+// manage_windows on the built-in browser's window, by its name "browser"
+ok(
+  validateActions([{ tool: "manage_windows", op: "minimize", app_id: "browser" }], ctx)[0]?.app_id === "browser",
+  'manage_windows: the browser\'s window can be named "browser"',
+);
+
 // browse (issue #137 step 2): a task passes, trimmed; a start address must be a web address; no task, no action.
 {
   const one = validateActions([{ tool: "browse", task: "  check my order on shop.example  ", start_url: "shop.example/orders" }], ctx);
