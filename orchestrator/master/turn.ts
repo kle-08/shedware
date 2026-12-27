@@ -267,6 +267,7 @@ export const createMasterTurn = ({
       browserTasks: browserTasks(),
     };
     const plan = await planActions(planCtx);
+    if (plan.model) broadcast({ type: "model-status", model: plan.model });
     log.info("say", `plan: ${JSON.stringify(plan.actions)}`);
     broadcast({ type: "reply", text: plan.reply });
     const recordOs: any = (text: any, actions: any, appId: any, extra: any) =>

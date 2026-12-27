@@ -14,7 +14,7 @@ a paired device. **open** — reachable without a session: pairing a device, ope
 **local token** — for a script on the orchestrator's own machine, never a device: the request carries the
 token the orchestrator writes to its key folder at every start (`local-token`, readable by its owner only).
 
-132 routes: 105 need a session, 18 a session and a device signature, 3 carry their own signed token, 1 takes the local token, 5 are open.
+133 routes: 106 need a session, 18 a session and a device signature, 3 carry their own signed token, 1 takes the local token, 5 are open.
 
 | Method | Path | Checks |
 |---|---|---|
@@ -91,6 +91,7 @@ token the orchestrator writes to its key folder at every start (`local-token`, r
 | POST | `/net/post` | session |
 | POST | `/net/request` | session |
 | POST | `/schedule/run` | session |
+| GET | `/model/status` | session |
 | GET | `/settings/models` | session |
 | POST | `/settings/models` | session |
 | GET | `/settings/pictures` | session |

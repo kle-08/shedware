@@ -96,6 +96,7 @@ import { openAppById, renderTasks } from "./tasks-ui.js";
 import { clearWidgetApps, layoutBoard, resolveWants, widgetApps, withBoard } from "./widgets.js";
 import { appsForChange } from "./data-refresh.js";
 import { appWins, isPaneId, renderCtxChip, restoreSession, syncWsWindows, sysCard } from "./windows.js";
+import { checkModel, showModelStatus } from "./model-notice.js";
 import { setupVoice, stopVoice, voiceWay } from "./voice.js";
 import { setupChatButton } from "./chat-button.js";
 import { setupKeyboard } from "./keyboard.js";
@@ -524,6 +525,8 @@ export const subscribe = () => {
       } else openDesignPreview(fresh);
     } else if (d.type === "design-failed") {
       clearDesignProgressCard(); // the mock failed (the assistant's line says why): the "designing…" card goes
+    } else if (d.type === "model-status") {
+      showModelStatus(d.model); // a message could not be answered: no model is set up
     } else if (d.type === "browse") {
       browseCard(d.run); // the assistant's browser task moved on (a step, a hand-over, its end)
     } else if (d.type === "design-ready") {
@@ -1146,7 +1149,7 @@ export const boot = async () => {
   $("#apps-btn").addEventListener("click", toggleLauncher);
   $("#files-btn").addEventListener("click", toggleFiles);
   $("#browser-btn")?.addEventListener("click", openBrowser);
-  $("#settings-btn").addEventListener("click", openSettings); // shown on a phone only, where the rail (and its Settings button) is hidden
+  $("#settings-btn").addEventListener("click", () => openSettings()); // shown on a phone only, where the rail (and its Settings button) is hidden
   $("#activity-chip").addEventListener("click", toggleActivity);
   // Máy panel tabs + status + conversation search (chat-frame mockup).
   $("#tab-chat")?.addEventListener("click", () => showMayTab("chat"));
@@ -1213,6 +1216,7 @@ export const boot = async () => {
     markNotifsRead().then(renderNotifs);
   });
   loadNotifs();
+  checkModel();
   $("#may-hide").addEventListener("click", () => {
     stopVoice({ discard: true, where: "box" }); // the stop control is hidden with the chat: nothing may go on listening behind it
     if (isPhone()) {

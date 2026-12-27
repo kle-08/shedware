@@ -623,6 +623,25 @@ export const I18N = {
     en: "the connection dropped while waiting — asking for the answer again…",
   },
   "chat.waiting": { vi: "tin đã tới nơi — đang chờ trả lời…", en: "the message arrived — waiting for the answer…" },
+  "nomodel.title": { vi: "OS chưa có mô hình AI", en: "The OS has no AI model yet" },
+  "nomodel.signed-out": {
+    vi: "Trợ lý chưa trả lời được vì Claude CLI chưa đăng nhập. Trên máy đang chạy OS, bạn mở terminal và chạy:",
+    en: "The assistant cannot answer: the Claude CLI is not signed in. On the machine the OS runs on, open a terminal and run:",
+  },
+  "nomodel.cli-missing": {
+    vi: "Trợ lý chưa trả lời được vì máy đang chạy OS chưa cài Claude CLI. Bạn mở terminal trên máy đó, chạy lệnh dưới đây, rồi đăng nhập bằng claude auth login:",
+    en: "The assistant cannot answer: the Claude CLI is not installed on the machine the OS runs on. Open a terminal there, run this, then sign in with claude auth login:",
+  },
+  "nomodel.no-key": {
+    vi: "Trợ lý chưa trả lời được vì nhà cung cấp mô hình đã chọn chưa có khoá.",
+    en: "The assistant cannot answer: the chosen model provider has no key.",
+  },
+  "nomodel.unknown-provider": {
+    vi: "Trợ lý chưa trả lời được vì OS không biết nhà cung cấp đã cấu hình. Bạn kiểm lại PAI_LLM_PROVIDER hoặc providers.json: claude-cli, anthropic hoặc openai.",
+    en: "The assistant cannot answer: the OS does not know the provider it is configured with. Check PAI_LLM_PROVIDER or providers.json: claude-cli, anthropic or openai.",
+  },
+  "nomodel.keys": { vi: "Thêm khoá", en: "Add the key" },
+  "nomodel.again": { vi: "Kiểm tra lại", en: "Check again" },
   "chat.unreachable": { vi: "Không gọi được máy: {err}", en: "Could not reach the assistant: {err}" },
   "may.search": { vi: "Tìm trong hội thoại", en: "Search the conversation" },
   "may.search.ph": { vi: "Tìm trong hội thoại…", en: "Search the conversation…" },

@@ -124,3 +124,11 @@
 .set-row[data-row="picture-model"] { grid-template-columns: minmax(0, 1fr); }
 .set-row[data-row="picture-model"] .set-row-side { flex-wrap: wrap; }
 .set-row[data-row="picture-model"] select.set-input { max-width: 220px; }
+
+/* No model is set up (js/model-notice.js): over the windows and the chat, under a dialog. A skin does not hide it. */
+.model-notice { position: fixed !important; top: calc(env(safe-area-inset-top) + 56px); left: 50%; transform: translateX(-50%); z-index: 9550 !important; box-sizing: border-box; width: min(440px, calc(100vw - 24px)); padding: 14px 16px; background: var(--surface); color: var(--fg); border: 1px solid var(--accent); border-radius: 12px; box-shadow: 0 18px 50px rgba(0,0,0,.42); font-size: .9rem; line-height: 1.45; }
+.model-notice-h { margin: 0 32px 4px 0; font-size: 1rem; font-weight: 600; }
+.model-notice p { margin: 0 0 10px; color: var(--muted); }
+.model-notice code { display: block; margin: 0 0 10px; padding: 8px 10px; background: var(--surface-2); color: var(--fg); border-radius: 8px; font-size: .85rem; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.model-notice-row { display: flex; gap: 8px; }
+.model-notice-x { position: absolute; top: 8px; right: 8px; }

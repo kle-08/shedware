@@ -107,6 +107,11 @@ message, a 90-second limit and the model named by `PAI_MASTER_MODEL`.
   (`callAnthropic`, `callOpenAI`) are sent no tool definitions. This call does not run in the build cage.
 - **Retry.** A failed call is made once more. Two failures become a plain sentence for the owner
   (`failureReply`): sign in again, try later, or nothing was done.
+- **No model at all.** When the call failed, `modelStatus` (`llm/model-status.ts`) is asked whether a model is set
+  up: is the `claude` program there and signed in (`claude auth status`), or is the API provider's key in the vault.
+  If not, the reply says what to do, and the shell shows a notice (`host-web/js/model-notice.js`), as it does at its
+  start (`GET /model/status`). The notice asks again every 10 seconds and goes away by itself. No model is called for
+  this, and an answer that cannot be read counts as set up. An expired sign-in shows only when a call fails.
 - **Reading the answer.** `parsePlan` takes the first complete JSON object in the text. Text with no object
   is taken as the reply. Text that starts like the object and does not parse (usually a cut-off answer) gives
   no plan, and the owner is told the message was not understood.
