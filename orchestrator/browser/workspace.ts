@@ -21,7 +21,6 @@ import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { paths } from "../config/paths.ts";
 import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
 import { readPlainFile } from "../lib/no-links.ts";
-import { agentEnv } from "../lib/child-env.ts";
 import { wrapCommand } from "../build/sandbox.mjs";
 import type { ToolResult } from "./page-tools.ts";
 
@@ -34,6 +33,22 @@ export const SAVE_MAX = 25 * 1024 * 1024;
 /** How long one command may run, at most, and what of its output the agent is shown. */
 export const RUN_MAX_MS = 15 * 60 * 1000;
 const RUN_OUT = 20000;
+
+/** What of the orchestrator's environment a command of `run` sees: what a shell needs, nothing else. */
+const RUN_ENV_NAMES = new Set(["PATH", "LANG", "LANGUAGE", "TZ", "TERM"]);
+
+/**
+ * The whole environment of a command of `run`: the path, the language and the time zone, its home and its
+ * temporary folder in the task's folder. Not the model CLI's settings or sign-in (CLAUDE*, ANTHROPIC_*), nor any
+ * other setting of the orchestrator's: a script could hand them to the browser, the one way out it has.
+ */
+export const runEnv = (dir: string, base: NodeJS.ProcessEnv = process.env): Record<string, string> => {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) if (v !== undefined && (RUN_ENV_NAMES.has(k) || k.startsWith("LC_"))) env[k] = v;
+  env.HOME = dir;
+  env.TMPDIR = "/tmp";
+  return env;
+};
 
 export type TaskMeta = { id: string; task: string; created: number; ended?: number; status?: string; saved?: string[]; from?: string };
 
@@ -353,7 +368,7 @@ export const openWorkspace = async ({
       const w: any = cage(nice[0] as string, nice[1] as string[], { dir, net: false } as any);
       if (!w.sandboxed) return fail(`Error: the sandbox is not available here, so nothing was run (${w.reason || "no bwrap"}).`);
       return new Promise<ToolResult>((done) => {
-        const p = spawn(w.cmd, w.args, { cwd: dir, env: agentEnv({ HOME: dir }), stdio: ["ignore", "pipe", "pipe"] });
+        const p = spawn(w.cmd, w.args, { cwd: dir, env: runEnv(dir), stdio: ["ignore", "pipe", "pipe"] });
         running.add(p);
         let out = "";
         let timedOut = false;

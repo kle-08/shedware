@@ -10,7 +10,7 @@ import { answerRpc, startMcpServer, PROTOCOL_VERSIONS } from "../browser/mcp-htt
 import { keyEvent, createPageTools, TOOLS } from "../browser/page-tools.ts";
 import { onceArgs } from "../llm/claude-once.ts";
 import { createBrowserAgent, FILE_TOOLS, HANDOVER_MAX_MS } from "../browser/agent.ts";
-import { listTasks, mimeOf, openWorkspace, pruneTasks, readTask, safeName, workRoot, writeTask } from "../browser/workspace.ts";
+import { listTasks, mimeOf, openWorkspace, pruneTasks, readTask, runEnv, safeName, workRoot, writeTask } from "../browser/workspace.ts";
 import { browsePrompt } from "../prompts/master/browse.ts";
 import { blobType } from "../http/routes.ts";
 
@@ -430,6 +430,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     listTasks().every((m) => existsSync(join(workRoot(), m.id))),
     "only tasks whose folder is here are listed",
   );
+}
+
+// ── what a command of run sees of the environment ──
+{
+  const env = runEnv("/w", {
+    PATH: "/usr/bin",
+    LANG: "vi_VN.UTF-8",
+    LC_ALL: "C",
+    CLAUDE_CODE_OAUTH_TOKEN: "sk-x",
+    ANTHROPIC_API_KEY: "sk-y",
+    PAI_KEY_DIR: "/k",
+    HOME: "/home/o",
+    OPENAI_API_KEY: "z",
+  });
+  ok(
+    env.PATH === "/usr/bin" && env.LANG === "vi_VN.UTF-8" && env.LC_ALL === "C" && env.HOME === "/w",
+    "a command gets the path, the language and its own home",
+  );
+  ok(!Object.keys(env).some((k) => /CLAUDE|ANTHROPIC|OPENAI|PAI_/.test(k)), "and none of the model's keys or the OS's settings");
 }
 
 // ── a task folder open for a run: downloads, save_file, run, the browser socket ──

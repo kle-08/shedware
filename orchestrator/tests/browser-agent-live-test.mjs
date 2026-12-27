@@ -225,6 +225,14 @@ try {
     "a command of run has no network, not even this machine's",
     textOf(net),
   );
+  process.env.ANTHROPIC_API_KEY = "sk-ant-test-not-for-scripts";
+  const envOut = textOf(await ws.call("run", { command: "env" }));
+  delete process.env.ANTHROPIC_API_KEY;
+  ok(
+    !envOut.includes("sk-ant-test-not-for-scripts") && !/^(CLAUDE|ANTHROPIC)/m.test(envOut),
+    "a command sees none of the model's keys",
+    envOut.slice(0, 300),
+  );
   const niceness = await ws.call("run", { command: "nice" });
   ok(/^Exit code 0\.\n10$/.test(textOf(niceness).trim()), "a command runs at a low priority (nice 10)", textOf(niceness));
   const prof = await ws.call("run", { command: `test -e '${dir}' && echo SEEN || echo HIDDEN` });

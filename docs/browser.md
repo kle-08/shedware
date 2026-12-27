@@ -147,7 +147,7 @@ fill a form. It does it in a browser of its own, never in the owner's.
   ` (2)` when taken). One over 200 MB is cancelled. The next tool result tells the agent.
 - **`run`.** A command in the folder, in a cage with the **network off** (`sandbox.mjs`, as for a compile): the
   system, the toolchains and the OS source read-only, the folder writable, nothing of the owner's, no profile,
-  no vault. Code the agent writes or a download brings cannot reach the web or this machine's services. A
+  no vault, and only the path, the language and the time zone of the orchestrator's environment (no model key). Code the agent writes or a download brings cannot reach the web or this machine's services. A
   script reaches the web only through the assistant's browser, by the socket `.pai/browser.sock` in the folder
   (helpers `.pai/browser.mjs` and `.pai/pai_browser.py`): the same tools, `ask_owner` excepted, with the same
   rules for secrets. So 300 chapters of a book are opened, read and written to a file by a script, and their
