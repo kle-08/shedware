@@ -7,6 +7,11 @@
 //              script that gathers 300 pages goes through the signed-in browser without the pages' text passing
 //              through the model, and code fetched from the web cannot reach the network or this machine's
 //              services.
+//   read_file, write_file, edit_file
+//              the files of the folder, for the model. They run in the same cage as run, so a path or a link
+//              leads nowhere outside it: the model has no file tool of the model CLI's own, whose cage holds a
+//              copy of the owner's sign-in (a page could talk the model into reading that and opening an address
+//              with it).
 //   save_file  a file of the folder into the owner's files (the shared 📁), as an upload of theirs would be.
 //              Only out: nothing of the owner's files comes in.
 //   downloads  what the browser downloads during the task goes into downloads/ in the folder.
@@ -16,6 +21,7 @@
 // gave is in them. What a task is about is kept beside its folder, where the agent cannot rewrite it.
 import { createServer, type Server } from "node:http";
 import { spawn } from "node:child_process";
+import { isUtf8 } from "node:buffer";
 import {
   closeSync,
   constants,
@@ -46,6 +52,10 @@ export const SAVE_MAX = 25 * 1024 * 1024;
 /** How long one command may run, at most, and what of its output the agent is shown. */
 export const RUN_MAX_MS = 15 * 60 * 1000;
 const RUN_OUT = 20000;
+/** The most of a file read_file and edit_file take in, the most text one answer holds, and the largest picture. */
+const FILE_MAX = 4 * 1024 * 1024;
+const TEXT_MAX = 50000;
+const PICTURE_MAX = 3.5 * 1024 * 1024;
 
 /** What of the orchestrator's environment a command of `run` sees: what a shell needs, nothing else. */
 const RUN_ENV_NAMES = new Set(["PATH", "LANG", "LANGUAGE", "TZ", "TERM"]);
@@ -235,6 +245,17 @@ export const mimeOf = (name: string) => MIME[extname(name).toLowerCase()] || "ap
 
 const text = (t: string): ToolResult => ({ content: [{ type: "text", text: t }] });
 const fail = (t: string): ToolResult => ({ content: [{ type: "text", text: t }], isError: true });
+/** A picture's type by its first bytes (the four a model can be shown), or "". */
+const pictureType = (b: Buffer) =>
+  b.subarray(0, 4).toString("hex") === "89504e47"
+    ? "image/png"
+    : b.subarray(0, 3).toString("hex") === "ffd8ff"
+      ? "image/jpeg"
+      : b.subarray(0, 4).toString("latin1") === "GIF8"
+        ? "image/gif"
+        : b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP"
+          ? "image/webp"
+          : "";
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 type DownloadDriver = {
@@ -433,7 +454,69 @@ export const openWorkspace = async ({
   };
 
   const running = new Set<ReturnType<typeof spawn>>();
+  let halted = false;
+  /** One small command in the folder's cage, its output as bytes: how the model's files are read and written. */
+  const caged = (argv: string[], input?: string): Promise<{ ok: boolean; out: Buffer; err: string }> =>
+    new Promise((done) => {
+      const w: any = cage(argv[0], argv.slice(1), { dir, net: false } as any);
+      if (!w.sandboxed)
+        return done({ ok: false, out: Buffer.alloc(0), err: `the sandbox is not available here (${w.reason || "no bwrap"})` });
+      const p = spawn(w.cmd, w.args, { cwd: dir, env: runEnv(dir), stdio: ["pipe", "pipe", "pipe"] });
+      running.add(p);
+      const chunks: Buffer[] = [];
+      let err = "";
+      const timer = setTimeout(() => p.kill("SIGKILL"), 30000);
+      p.stdout.on("data", (d: Buffer) => chunks.push(d));
+      p.stderr.setEncoding("utf8");
+      p.stderr.on("data", (d) => (err = (err + d).slice(-500)));
+      const end = (ok: boolean) => {
+        clearTimeout(timer);
+        running.delete(p);
+        done({ ok, out: Buffer.concat(chunks), err: err.trim() });
+      };
+      p.on("error", (e) => ((err = String(e)), end(false)));
+      p.on("close", (code) => end(code === 0));
+      p.stdin.on("error", () => {});
+      p.stdin.end(input ?? "");
+    });
+  const readBytes = (path: string) => caged(["head", "-c", String(FILE_MAX + 1), "--", path]);
+  const writeText = (path: string, content: string) =>
+    caged(["sh", "-c", 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"', "sh", path.startsWith("-") ? `./${path}` : path], content);
+  const PATH_ARG = { type: "string", description: "A path in your task folder." };
   const tools = [
+    {
+      name: "read_file",
+      description:
+        "Read a file of your task folder: text (with offset, the first line, and limit, how many lines, for a long one), or a picture (PNG, JPEG, GIF, WebP) to look at. For a PDF or another kind, turn it into text or pictures with run first (pdftotext, pdftoppm). To list or search files use run (ls, grep).",
+      inputSchema: {
+        type: "object",
+        properties: { path: PATH_ARG, offset: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1 } },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "write_file",
+      description:
+        "Write a text file in your task folder (a script, notes, a result). It replaces a file that is there; folders are made as needed.",
+      inputSchema: {
+        type: "object",
+        properties: { path: PATH_ARG, content: { type: "string" } },
+        required: ["path", "content"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "edit_file",
+      description:
+        "Replace old_text by new_text in a text file of your task folder. old_text must be there exactly once, or give all: true to replace each.",
+      inputSchema: {
+        type: "object",
+        properties: { path: PATH_ARG, old_text: { type: "string" }, new_text: { type: "string" }, all: { type: "boolean" } },
+        required: ["path", "old_text", "new_text"],
+        additionalProperties: false,
+      },
+    },
     {
       name: "run",
       description:
@@ -459,6 +542,41 @@ export const openWorkspace = async ({
   ];
 
   const call = async (name: string, a: any): Promise<ToolResult> => {
+    if (halted) return fail("Error: the owner stopped the task.");
+    const path = String(a?.path || "");
+    if (["read_file", "write_file", "edit_file"].includes(name) && (!path || path.includes("\0"))) return fail("Error: name a file.");
+    if (name === "read_file" || name === "edit_file") {
+      const r = await readBytes(path);
+      if (!r.ok) return fail(`Error: ${r.err || "the file could not be read"}.`);
+      const picture = name === "read_file" ? pictureType(r.out) : "";
+      if (picture) {
+        if (r.out.length > PICTURE_MAX) return fail(`Error: the picture is over ${kb(PICTURE_MAX)}: make a smaller copy with run first.`);
+        return { content: [{ type: "image", data: r.out.toString("base64"), mimeType: picture }] };
+      }
+      if (r.out.length > FILE_MAX) return fail(`Error: the file is over ${kb(FILE_MAX)}: work on it with run (sed, head, a script).`);
+      if (r.out.includes(0) || !isUtf8(r.out)) return fail("Error: that is not a text file (UTF-8). Turn it into text with run first.");
+      const content = r.out.toString("utf8");
+      if (name === "read_file") {
+        const lines = content.split("\n");
+        const from = Math.max(1, Math.round(Number(a?.offset) || 1));
+        const part = lines.slice(from - 1, a?.limit ? from - 1 + Math.round(Number(a.limit)) : undefined).join("\n");
+        return text(
+          part.length > TEXT_MAX
+            ? `${part.slice(0, TEXT_MAX)}\n… cut at ${TEXT_MAX} characters (the file has ${lines.length} lines): read on with offset and limit.`
+            : part || "(empty)",
+        );
+      }
+      const old = String(a?.old_text ?? "");
+      const times = old ? content.split(old).length - 1 : 0;
+      if (!times) return fail("Error: old_text is not in the file.");
+      if (times > 1 && a?.all !== true) return fail(`Error: old_text is there ${times} times: give more of it, or all: true.`);
+      const w = await writeText(path, content.split(old).join(String(a?.new_text ?? "")));
+      return w.ok ? text(`Edited ${path} (${times} place(s)).`) : fail(`Error: ${w.err || "the file could not be written"}.`);
+    }
+    if (name === "write_file") {
+      const w = await writeText(path, String(a?.content ?? ""));
+      return w.ok ? text(`Wrote ${path}.`) : fail(`Error: ${w.err || "the file could not be written"}.`);
+    }
     if (name === "run") {
       const command = String(a?.command || "").trim();
       if (!command) return fail("Error: no command.");
@@ -520,6 +638,13 @@ export const openWorkspace = async ({
     removeOwn,
     /** What happened to downloads since the last call, for the next tool result. */
     takeNotes: () => notes.splice(0, notes.length),
+    /** The owner pressed Stop: what runs is killed now, the socket shuts, and nothing more is taken. */
+    halt: () => {
+      halted = true;
+      for (const p of running) p.kill("SIGKILL");
+      bridge?.close();
+      bridge?.closeAllConnections?.();
+    },
     close: async () => {
       stopListening();
       for (const p of running) p.kill("SIGKILL");

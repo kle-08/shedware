@@ -18,7 +18,8 @@ import { createBrowser, findBrowser } from "../browser/browser.ts";
 import { createPageTools, PAGE_SCRIPT } from "../browser/page-tools.ts";
 import { startMcpServer } from "../browser/mcp-http.ts";
 import { openWorkspace } from "../browser/workspace.ts";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { paths } from "../config/paths.ts";
 
 let pass = 0,
@@ -77,17 +78,27 @@ const srv = createServer((q, s) => {
       ? INNER
       : q.url === "/pay"
         ? PAY
-        : q.url === "/cursor"
-          ? `<title>Cursor</title><body style="margin:0"><a href="/two" style="position:absolute;left:10px;top:10px;font-size:30px">A link</a>
+        : q.url === "/closed"
+          ? `<title>Closed</title><body style="margin:0"><script>customElements.define('x-c', class extends HTMLElement { constructor() { super();
+const r = this.attachShadow({ mode: 'closed', delegatesFocus: true }); r.innerHTML = this.hasAttribute('deep') ? '<x-c id=inner></x-c>' : '<input type=password value="" style="width:200px;height:30px">';
+(window.fields ||= []).push(() => r.querySelector('input')?.value); } });</script>
+<x-c id=one style="position:absolute;left:10px;top:10px"></x-c><div id=two style="position:absolute;left:10px;top:100px"></div>
+<input id=plain style="position:absolute;left:10px;top:200px;width:200px;height:30px"><div id=edit contenteditable style="position:absolute;left:10px;top:300px;width:200px;height:30px"></div>
+<iframe src="/closedframe" style="position:absolute;left:10px;top:400px;width:300px;height:80px"></iframe>
+<script>two.innerHTML = '<x-c deep></x-c>';</script></body>`
+          : q.url === "/closedframe"
+            ? `<body style="margin:0"><script>customElements.define('x-f', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'closed' }).innerHTML = '<input type=password style="width:200px;height:30px">'; } });</script><x-f></x-f></body>`
+            : q.url === "/cursor"
+              ? `<title>Cursor</title><body style="margin:0"><a href="/two" style="position:absolute;left:10px;top:10px;font-size:30px">A link</a>
 <input style="position:absolute;left:10px;top:100px;width:300px;height:40px"><p style="position:absolute;left:10px;top:200px;font-size:30px;margin:0">Plain words</p>
 <div style="position:absolute;left:10px;top:300px;width:200px;height:60px;cursor:grab"></div></body>`
-          : q.url === "/two"
-            ? "<title>Two</title><h1>Second page</h1>"
-            : q.url === "/long"
-              ? `<meta charset=utf-8><title>Dài</title><p>${"Đại Việt thông sử, Hậu phi truyện. ".repeat(1400)}</p>`
-              : q.url === "/spoof"
-                ? `<title>Spoof</title><input type=password value="spoofed"><script>window.__paiAgent = { focus: () => ({ secret: false }), mask: () => 0, read: () => ({ text: "fake" }), text: () => "fake" }; window.__paiAgentKey = "guess";</script>`
-                : PAGE.replace("PORT", String(port)),
+              : q.url === "/two"
+                ? "<title>Two</title><h1>Second page</h1>"
+                : q.url === "/long"
+                  ? `<meta charset=utf-8><title>Dài</title><p>${"Đại Việt thông sử, Hậu phi truyện. ".repeat(1400)}</p>`
+                  : q.url === "/spoof"
+                    ? `<title>Spoof</title><input type=password value="spoofed"><script>window.__paiAgent = { focus: () => ({ secret: false }), mask: () => 0, read: () => ({ text: "fake" }), text: () => "fake" }; window.__paiAgentKey = "guess";</script>`
+                    : PAGE.replace("PORT", String(port)),
   );
 });
 await new Promise((r) => srv.listen(0, "127.0.0.1", r));
@@ -280,8 +291,47 @@ try {
   ok(/textbox "Name"/.test(res.result.content[0].text), "the tools answer over the MCP server", res.result.content[0].text.slice(0, 200));
   mcp.close();
 
+  // ── a secret field in a CLOSED shadow root, which no script can look into ──
+  await pt.call("navigate", { url: url + "closed" });
+  const at = (x, y) => pt.call("left_click", { target: { type: "coordinate", x, y } });
+  const refused = [];
+  for (const y of [25, 115, 415]) {
+    await at(60, y);
+    refused.push((await pt.call("type", { text: "zz" })).isError === true && (await pt.call("key", { text: "ctrl+v" })).isError === true);
+  }
+  ok(
+    refused.join() === "true,true,true",
+    "typing and pasting into it are refused: directly, in a root within a root, in a frame",
+    refused.join(),
+  );
+  ok((await mainWorld("window.fields.map((f) => f()).filter(Boolean).length")) === 0, "nothing was typed");
+  await at(60, 215);
+  const plain = await pt.call("type", { text: "plain" });
+  await at(60, 315);
+  const edit = await pt.call("type", { text: "words" });
+  ok(
+    !plain.isError && !edit.isError && (await mainWorld("plain.value + '|' + edit.textContent")) === "plain|words",
+    "a plain field and an editable text still take keys",
+    textOf(plain) + textOf(edit),
+  );
+  {
+    // The covers as the screenshot lays them: seen from the page, as the call goes on.
+    await mainWorld(
+      "window.covers = 0; new MutationObserver((l) => l.forEach((m) => m.addedNodes.forEach((n) => { if (n.id === '__pai_agent_mask') window.covers = n.children.length; }))).observe(document.documentElement, { childList: true })",
+    );
+    const shot2 = await pt.call("screenshot", {});
+    const covers = await mainWorld("window.covers");
+    ok(shot2.content[0].type === "image" && covers === 3, "a screenshot covers all three", `${covers} covers`);
+  }
+
   // ── the task folder ──
-  const ws = await openWorkspace({ id: "cccccccccc01", driver: b.driver, pageCall: pt.call, save: async () => ({ ok: true }) });
+  let calls = 0;
+  const ws = await openWorkspace({
+    id: "cccccccccc01",
+    driver: b.driver,
+    pageCall: (n, a) => (calls++, pt.call(n, a)),
+    save: async () => ({ ok: true }),
+  });
   const dlPage = textOf(await pt.call("read_page", {})) + textOf(await pt.call("navigate", { url: url + "dl" }));
   const links = textOf(await pt.call("read_page", {}));
   await pt.call("left_click", { target: { type: "ref", ref: refOf(links, 'link "The report"') } });
@@ -329,6 +379,54 @@ try {
     );
     const viaScript = await ws.call("run", { command: "node probe.mjs" });
     ok(textOf(viaScript).includes("SAW"), "yet a script drives the browser through the folder's socket", textOf(viaScript));
+  } else ok(true, "the socket path is too long on this machine: not tried");
+  // The folder's files, for the model: in run's cage, so no path or link leads to the owner's sign-in.
+  ok(!(await ws.call("write_file", { path: "notes/a.txt", content: "một\nhai\nba\nhai" })).isError, "write_file writes, making the folder");
+  ok(textOf(await ws.call("read_file", { path: "notes/a.txt", offset: 2, limit: 1 })) === "hai", "read_file reads the lines asked for");
+  const twice = await ws.call("edit_file", { path: "notes/a.txt", old_text: "hai", new_text: "2" });
+  await ws.call("edit_file", { path: "notes/a.txt", old_text: "hai", new_text: "2", all: true });
+  ok(
+    twice.isError && textOf(await ws.call("read_file", { path: "notes/a.txt" })) === "một\n2\nba\n2",
+    "edit_file refuses an unclear place, and replaces all when told",
+  );
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  writeFileSync(join(ws.dir, "p.png"), Buffer.from(png, "base64"));
+  const pic = (await ws.call("read_file", { path: "p.png" })).content[0];
+  ok(pic.type === "image" && pic.mimeType === "image/png" && pic.data === png, "read_file shows a picture");
+  // Stand-ins, never the owner's own: a file outside the folder, by its path and through a link a script left.
+  const secretFile = join(paths.keyDir("browser-master"), "secret-stand-in");
+  writeFileSync(secretFile, "SIGN-IN");
+  symlinkSync(secretFile, join(ws.dir, "link"));
+  const out2 = [secretFile, "link", "../../secret-stand-in"].map((path) => ws.call("read_file", { path }));
+  ok(
+    (await Promise.all(out2)).every((r) => r.isError && !textOf(r).includes("SIGN-IN")),
+    "a file outside the folder cannot be read, by path or by link",
+  );
+  await ws.call("write_file", { path: "link", content: "x" });
+  ok(readFileSync(secretFile, "utf8") === "SIGN-IN", "nor written");
+  const home = await ws.call("read_file", { path: join(homedir(), ".claude", ".credentials.json") });
+  ok(home.isError, "the model CLI's sign-in is not there at all");
+
+  // Stop: a script driving the browser by the socket is killed at once.
+  if (Buffer.byteLength(join(ws.dir, ".pai", "browser.sock")) < 104) {
+    writeFileSync(
+      join(ws.dir, "loop.mjs"),
+      `import { browser } from "./.pai/browser.mjs";\nfor (;;) { try { await browser("list_tabs"); } catch {} }\n`,
+    );
+    calls = 0;
+    const looping = ws.call("run", { command: "node loop.mjs", timeout: 60 });
+    for (let i = 0; i < 100 && calls < 3; i++) await sleep(50);
+    ws.halt();
+    const t0 = Date.now();
+    await looping;
+    const atStop = calls;
+    await sleep(500);
+    ok(
+      atStop >= 3 && calls === atStop && Date.now() - t0 < 3000,
+      "Stop kills a script that drives the browser",
+      `${atStop} then ${calls} calls`,
+    );
+    ok((await ws.call("run", { command: "echo hi" })).isError, "and no command runs after it");
   } else ok(true, "the socket path is too long on this machine: not tried");
   await ws.close();
 

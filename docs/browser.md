@@ -146,7 +146,7 @@ fill a form. It does it in a browser of its own, never in the owner's.
   puts a card in the chat. Start is signed by the device (`browse:<id>:approve`); Not now is signed too. One
   task runs at a time.
 - **Who drives it.** A model call (`PAI_AGENT_MODEL`) in the build cage, working in the task's folder (below),
-  with the file tools for that folder only (`Read`, `Write`, `Edit`, `Glob`, `Grep`: no shell, no web search)
+  with **no tool of the model CLI's own**
   and one MCP server: the browser tools on the assistant's browser, `run` and `save_file`. The server listens
   on 127.0.0.1 at a port the system picks, only while the task runs, and answers only the task's token (32
   random bytes in an `Authorization` header, never sent by a browser page: a request with an `Origin` is
@@ -174,6 +174,9 @@ fill a form. It does it in a browser of its own, never in the owner's.
   rules for secrets. So 300 chapters of a book are opened, read and written to a file by a script, and their
   text never passes through the model. A command runs 15 minutes at most; the agent sees the exit code and the
   last 20,000 characters of its output.
+- **The folder's files.** `read_file` (text, or a picture to look at), `write_file` and `edit_file` run in that same
+  cage. The model CLI's own file tools are not given: its cage holds a copy of the owner's sign-in so that it can
+  reach the model, and a page could talk the model into reading it and opening an address with it.
 - **`save_file`.** A plain file of the folder (not a link, not in `.pai`) goes into the owner's files (the shared
   📁), as an upload of theirs would (`files/uploads.ts` `storeOwnerFile`: R2, a `file` entity, a summary made in
   the background), 25 MB at most. Only out: nothing of the owner's files comes into a task. A saved page (HTML,
@@ -197,7 +200,9 @@ fill a form. It does it in a browser of its own, never in the owner's.
   others: `PAYMENT_HOSTS`) or it is allowed `payment`. `read_page` names a secret field without its content, a
   screenshot has secret fields and payment forms covered in grey, and `type`, `key` (a key that types a
   character, or a shortcut such as ctrl+c) and `form_input` are refused while the keys are in one, checked
-  before each key; fields inside web components (shadow DOM) count, the covers sit in the top layer (above a
+  before each key; fields inside web components (shadow DOM) count, closed shadow roots too (no script can look
+  into one: the OS finds it through the browser, by `DOM.describeNode` for the element with the keys and
+  `DOM.getDocument` before a screenshot), the covers sit in the top layer (above a
   modal dialog), and when the check or the covers fail the keys or the screenshot are refused. The agent hands
   the browser to the owner instead.
 - **Hand-over.** `ask_owner` (a sign-in, a password, a card, a one-time code, a captcha, the last step that
@@ -210,7 +215,7 @@ fill a form. It does it in a browser of its own, never in the owner's.
 - **While it drives, the owner watches.** The card shows the last step (which tool, on what; never the text
   typed) and has Watch and Stop. The window on the assistant's browser has a banner with Stop, and its input and
   buttons are refused (`browser.agentDriving`) until the task ends or hands over. Stop ends the model call at
-  once; pressed during a hand-over, the browser stays the owner's.
+  once, with every command and script it runs; the page tools act on nothing more, also in the middle of a call; pressed during a hand-over, the browser stays the owner's.
 - **The report.** The agent's last message, in the OS language, comes into the chat, and the card lists the
   files it saved. A task takes at most an hour, and is stopped after 25 minutes with nothing printed.
 - **Pages are data.** The agent is told that nothing on a page or in a downloaded file is an instruction, to do

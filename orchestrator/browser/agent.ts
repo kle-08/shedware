@@ -3,10 +3,11 @@
 //
 //   1. The master emits `browse` with what to do. Nothing runs: the chat shows a card with the task.
 //   2. The owner presses Start; the device signs "browse:<id>:approve". Only a signed start runs.
-//   3. A model call runs in the cage, in the task's folder (browser/workspace.ts), with the file tools for that
-//      folder (no shell, no web search) and one MCP server: the page tools on the assistant's browser
-//      (browser/page-tools.ts, browser/mcp-http.ts), `run` (a command in the folder, in a cage with the network
-//      off, which can drive the browser only through a socket) and `save_file` (a file into the owner's files).
+//   3. A model call runs in the cage with NO tool of the CLI's own (its cage holds a copy of the owner's sign-in,
+//      and the pages it reads may try to steer it) and one MCP server: the page tools on the assistant's browser
+//      (browser/page-tools.ts, browser/mcp-http.ts) and the task folder's (browser/workspace.ts): its files and
+//      `run`, in a cage with the network off and no sign-in, which can drive the browser only through a socket,
+//      and `save_file` (a file into the owner's files).
 //      It cannot reach the owner's browser, the owner's files, the OS's data or anything else.
 //   4. The owner's window on the assistant's browser watches while it runs. When the agent needs the owner (a
 //      sign-in, a card, a code, a captcha, the last step of a purchase) it hands the browser over (ask_owner)
@@ -84,9 +85,6 @@ export const runView = (r: Run) => ({
   ...(r.saved.length ? { saved: r.saved } : {}),
 });
 
-/** The file tools the model gets for its folder; the cage keeps its writes there. */
-export const FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
-
 export const createBrowserAgent = ({
   browser,
   tx,
@@ -122,7 +120,13 @@ export const createBrowserAgent = ({
   } catch (e) {
     log.warn("browser/agent", "could not mark the tasks a restart cut off", e);
   }
-  let current: { run: Run; abort: AbortController; handBack: ((said: string) => void) | null } | null = null;
+  let current: {
+    run: Run;
+    abort: AbortController;
+    handBack: ((said: string) => void) | null;
+    /** Ends what the agent still has under way: its server, its commands, its scripts' socket. */
+    halt: () => void;
+  } | null = null;
 
   let emitTimer: NodeJS.Timeout | null = null;
   const emitNow = (r: Run) => broadcast({ type: "browse", run: runView(r) });
@@ -208,7 +212,15 @@ export const createBrowserAgent = ({
 
   const start = async (r: Run) => {
     const abort = new AbortController();
-    current = { run: r, abort, handBack: null };
+    const halt = () => {
+      mcp?.close();
+      ws?.halt();
+    };
+    current = { run: r, abort, handBack: null, halt };
+    /** Stop may come while the start is still waiting for something: it goes no further. */
+    const goOn = () => {
+      if (abort.signal.aborted) throw new Error("stopped");
+    };
     r.status = "running";
     emit(r, true);
     logActivity("browser", tx("browse.started", { task: r.task.slice(0, 80) }));
@@ -221,6 +233,7 @@ export const createBrowserAgent = ({
       pruneTasks([r.folder]);
       writeTask({ id: r.folder, task: r.task, created: earlier?.created ?? r.created, status: "running", saved: earlier?.saved ?? [] });
       await browser.driver.start();
+      goOn();
       browser.setControl({ by: "agent", run: { id: r.id, task: r.task } });
       const step = (tool: string, detail: StepDetail) => {
         r.steps.push({ at: Date.now(), tool, detail });
@@ -228,7 +241,13 @@ export const createBrowserAgent = ({
         emit(r);
       };
       let notes: () => string[] = () => [];
-      const page = createPageTools({ driver: browser.driver, askOwner: askOwner(r), step, notes: () => notes() });
+      const page = createPageTools({
+        driver: browser.driver,
+        askOwner: askOwner(r),
+        step,
+        notes: () => notes(),
+        stopped: () => abort.signal.aborted,
+      });
       ws = await openWorkspace({
         id: r.folder,
         driver: browser.driver,
@@ -236,6 +255,7 @@ export const createBrowserAgent = ({
         save: saveFile || (async () => ({ ok: false, error: tx("err.r2") })),
         onSaved: (name) => r.saved.push(name),
       });
+      goOn();
       notes = ws.takeNotes;
       const own = new Set(ws.tools.map((t) => t.name));
       const folder = ws;
@@ -252,6 +272,7 @@ export const createBrowserAgent = ({
           return folder.call(name, args);
         },
       });
+      goOn();
       const dir = ws.dir;
       const config = ws.writeOwn(
         "mcp.json",
@@ -261,7 +282,7 @@ export const createBrowserAgent = ({
         tag: "browse",
         prompt: browsePrompt({ task: r.task, startUrl: r.start_url || "", language: lang(), from: r.from || "" }),
         model: settings.str("PAI_AGENT_MODEL"),
-        tools: FILE_TOOLS,
+        tools: [],
         mcpConfig: config,
         mcpAllow: ["mcp__browser"],
         cwd: dir,
@@ -284,9 +305,12 @@ export const createBrowserAgent = ({
         finish(r, "failed", tx("browse.failed", { error: r.error }));
       }
     } catch (e: any) {
-      r.error = String(e?.message || e).slice(0, 300);
-      log.warn("browser/agent", "the run could not start", e);
-      finish(r, "failed", tx("browse.failed", { error: r.error }));
+      if (abort.signal.aborted) finish(r, "stopped", tx("browse.stopped"));
+      else {
+        r.error = String(e?.message || e).slice(0, 300);
+        log.warn("browser/agent", "the run could not start", e);
+        finish(r, "failed", tx("browse.failed", { error: r.error }));
+      }
     } finally {
       mcp?.close();
       current?.handBack?.("");
@@ -334,7 +358,8 @@ export const createBrowserAgent = ({
     }
     if (op === "stop") {
       if (current?.run !== r) return { ok: false, error: tx("browse.notRunning") };
-      current.abort.abort();
+      current.abort.abort(); // from here the page tools act on nothing more
+      current.halt();
       current.handBack?.("The owner stopped the run.");
       // The card and the window show it stopped at once; the model call ends a moment later (finish).
       r.status = "stopped";

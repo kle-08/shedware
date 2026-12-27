@@ -291,6 +291,27 @@ export const PAGE_SCRIPT = String.raw`(() => {
     }
     return off;
   };
+  // A closed shadow root is hidden from scripts, this one included (el.shadowRoot is null). The OS finds it through
+  // the browser and hands it over (learn), and it then counts like an open one.
+  const closedRoots = new WeakMap();
+  const rootOf = (el) => el.shadowRoot || closedRoots.get(el) || null;
+  // The element with the keys: down through shadow roots (a field inside a web component) and frames of this site.
+  const focused = () => {
+    let a = document.activeElement;
+    for (let i = 0; i < 30 && a; i++) {
+      const inner = rootOf(a) && rootOf(a).activeElement;
+      if (inner) {
+        a = inner;
+        continue;
+      }
+      if ((tag(a) === "iframe" || tag(a) === "frame") && !crossFrame(a)) {
+        a = a.contentDocument.activeElement;
+        continue;
+      }
+      break;
+    }
+    return a;
+  };
   const describe = (el) => {
     const role = roleOf(el) || (clickable(el) ? "clickable" : tag(el));
     return role + " " + q(nameOf(el, role));
@@ -337,23 +358,18 @@ export const PAGE_SCRIPT = String.raw`(() => {
     },
     // What has the keys now: a secret field, a payment frame, a frame of another site.
     focus: () => {
-      // Down through shadow roots (a field inside a web component) and frames of this site.
-      let a = document.activeElement;
-      for (let i = 0; i < 30 && a; i++) {
-        if (a.shadowRoot && a.shadowRoot.activeElement) {
-          a = a.shadowRoot.activeElement;
-          continue;
-        }
-        if (tag(a) === "iframe" || tag(a) === "frame") {
-          const cf = crossFrame(a);
-          if (cf) return { secret: false, frame: cf, what: describe(a) };
-          a = a.contentDocument.activeElement;
-          continue;
-        }
-        break;
-      }
-      if (!a || a === document.body) return { none: true };
-      return { secret: isSecret(a), what: describe(a), editable: a.isContentEditable || ["input", "textarea", "select"].includes(tag(a)) };
+      const a = focused();
+      if (!a) return { none: true };
+      const cf = crossFrame(a);
+      if (cf) return { secret: false, frame: cf, what: describe(a) };
+      // Anything but a plain field may be the host of a closed shadow root with the real field in it: the OS asks.
+      const maybeHost = !["input", "textarea", "select"].includes(tag(a)) && !rootOf(a);
+      if (a === document.body) return { none: true, maybeHost };
+      return { secret: isSecret(a), maybeHost, what: describe(a), editable: a.isContentEditable || ["input", "textarea", "select"].includes(tag(a)) };
+    },
+    focused,
+    learn: (root) => {
+      closedRoots.set(root.host, root);
     },
     // form_input: a choice is set here; a text field is focused and selected, and the OS then types the value.
     set: (ref, value) => {
@@ -432,7 +448,7 @@ export const PAGE_SCRIPT = String.raw`(() => {
               }
             }
           }
-          if (el.shadowRoot) scan(el.shadowRoot);
+          if (rootOf(el)) scan(rootOf(el));
         }
       };
       scan(document);
@@ -659,6 +675,7 @@ export const createPageTools = ({
   step = () => {},
   settleMs = 500,
   notes: extraNotes = () => [],
+  stopped = () => false,
 }: {
   driver: Driver;
   askOwner: (reason: string) => Promise<string>;
@@ -667,7 +684,20 @@ export const createPageTools = ({
   settleMs?: number;
   /** What happened meanwhile that the model should know (a download finished), added to the next result. */
   notes?: () => string[];
+  /** The owner pressed Stop: from then on nothing here acts on the page, also in the middle of a call. */
+  stopped?: () => boolean;
 }) => {
+  const live = () => {
+    if (stopped()) throw new Error("the owner stopped the task");
+  };
+  /**
+   * A command that acts on the browser: refused once stopped, whatever call it is part of. Only a button or a key
+   * already down is still let go, or the owner would get the browser with it held.
+   */
+  const send: Driver["send"] = async (method, params, session) => {
+    if (params?.type !== "mouseReleased" && params?.type !== "keyUp") live();
+    return driver.send(method, params, session);
+  };
   // The isolated world of each tab's session, made again when its document changes (a new page).
   // An execution context's id is unique within one renderer process only: after a move to another site, the
   // id kept here may name the new page's own world, where the page could have put a __paiAgent of its own that
@@ -700,6 +730,7 @@ export const createPageTools = ({
   };
   /** Call the page script: `call` is an expression on `__paiAgent`. A world that is gone (a new page) is made again once. */
   const inPage = async (call: string): Promise<any> => {
+    if (call !== "mask(false)") live(); // the covers of a screenshot are taken off all the same
     const s = await driver.session();
     if (!s) throw new Error("the browser has no tab");
     for (let attempt = 0; ; attempt++) {
@@ -714,6 +745,55 @@ export const createPageTools = ({
         if (attempt >= 1 || !/context|__paiAgent|undefined|agent's world/i.test(String(e?.message || e))) throw e;
       }
     }
+  };
+
+  /** Hand closed shadow roots (by the browser's node ids) to the page script, in the tools' own world. */
+  const learn = async (roots: number[]) => {
+    const s = (await driver.session()) as string;
+    const w = await world(s);
+    for (const backendNodeId of roots) {
+      const { object } = await send("DOM.resolveNode", { backendNodeId, executionContextId: w.id }, s);
+      const r = await send(
+        "Runtime.callFunctionOn",
+        {
+          objectId: object.objectId,
+          functionDeclaration: `function () { if (window.__paiAgentKey !== ${JSON.stringify(w.key)}) throw new Error("not the agent's world"); window.__paiAgent.learn(this); }`,
+        },
+        s,
+      );
+      if (r?.exceptionDetails) throw new Error("a closed shadow root could not be looked into");
+    }
+  };
+  const closedOf = (node: any): number[] =>
+    (node?.shadowRoots || []).filter((r: any) => r.shadowRootType === "closed").map((r: any) => r.backendNodeId);
+  /** What has the keys, a field inside closed shadow roots included. Throws when it cannot be told. */
+  const focusNow = async (): Promise<any> => {
+    for (let depth = 0; depth < 20; depth++) {
+      const f = await inPage("focus()");
+      if (!f?.maybeHost) return f;
+      const s = (await driver.session()) as string;
+      const w = await world(s);
+      const el = await send("Runtime.evaluate", { expression: "window.__paiAgent.focused()", contextId: w.id }, s);
+      const { node } = await send("DOM.describeNode", { objectId: el.result.objectId, depth: 0 }, s);
+      const closed = closedOf(node);
+      if (!closed.length) return f;
+      await learn(closed);
+    }
+    throw new Error("the field with the keys is too deep to tell");
+  };
+  /** Find every closed shadow root of the page (frames of this site too), for the covers of a screenshot. */
+  const learnAll = async () => {
+    await inPage("focus()"); // the tools' world is there, for this page
+    const s = (await driver.session()) as string;
+    const { root } = await send("DOM.getDocument", { depth: -1, pierce: true }, s);
+    const found: number[] = [];
+    const todo = [root];
+    while (todo.length) {
+      const n = todo.pop();
+      found.push(...closedOf(n));
+      todo.push(...(n.children || []), ...(n.shadowRoots || []), ...(n.contentDocument ? [n.contentDocument] : []));
+    }
+    await learn(found);
   };
 
   // Tab ids the model reads: tab-1, tab-2, … for the browser's long target ids.
@@ -738,7 +818,7 @@ export const createPageTools = ({
     const d = driver.dialog();
     if (!d) return "";
     const s = await driver.session();
-    await driver.send("Page.handleJavaScriptDialog", { accept: d.type === "alert" }, s).catch(() => {});
+    await send("Page.handleJavaScriptDialog", { accept: d.type === "alert" }, s).catch(() => {});
     return `The page showed a ${d.type} dialog, ${d.type === "alert" ? "closed" : "cancelled"}: ${quoted(d.message.slice(0, 500))}\n`;
   };
 
@@ -746,11 +826,9 @@ export const createPageTools = ({
   const settle = async (ms = 8000) => {
     await sleep(settleMs);
     const end = Date.now() + ms;
-    while (Date.now() < end) {
+    while (Date.now() < end && !stopped()) {
       const s = await driver.session();
-      const r = s
-        ? await driver.send("Runtime.evaluate", { expression: "document.readyState", returnByValue: true }, s).catch(() => null)
-        : null;
+      const r = s ? await send("Runtime.evaluate", { expression: "document.readyState", returnByValue: true }, s).catch(() => null) : null;
       if (r?.result?.value === "complete") return;
       await sleep(200);
     }
@@ -758,7 +836,7 @@ export const createPageTools = ({
 
   const mouse = async (type: string, x: number, y: number, extra: Record<string, any> = {}) => {
     const s = await driver.session();
-    await driver.send("Input.dispatchMouseEvent", { type, x, y, ...extra }, s);
+    await send("Input.dispatchMouseEvent", { type, x, y, ...extra }, s);
   };
   const inside = (x: number, y: number) => {
     const v = driver.view();
@@ -811,7 +889,8 @@ export const createPageTools = ({
   /** Keys typed or pressed go nowhere secret: the field that has the keys is checked first. */
   const keysAllowed = async (): Promise<ToolResult | null> => {
     // Not known is not allowed: a page whose state cannot be read gets no keys.
-    const f = await inPage("focus()").catch(() => undefined);
+    const f = await focusNow().catch(() => undefined);
+    live();
     if (f === undefined) return fail("Refused: it could not be checked which field has the keys. Read the page again, then try once more.");
     if (f?.secret)
       return fail(`Refused: ${f.what} is a secret field (a password, a card or a one-time code). Ask the owner to type it: use ask_owner.`);
@@ -822,12 +901,12 @@ export const createPageTools = ({
   const pressKey = async (k: NonNullable<ReturnType<typeof keyEvent>>) => {
     const s = await driver.session();
     const common = { key: k.key, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode, modifiers: k.modifiers };
-    await driver.send(
+    await send(
       "Input.dispatchKeyEvent",
       { type: k.text ? "keyDown" : "rawKeyDown", ...common, ...(k.text ? { text: k.text, unmodifiedText: k.text } : {}) },
       s,
     );
-    await driver.send("Input.dispatchKeyEvent", { type: "keyUp", ...common }, s);
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...common }, s);
   };
 
   const RUN: Record<string, (a: any) => Promise<ToolResult>> = {
@@ -836,18 +915,18 @@ export const createPageTools = ({
       const raw = String(a.url || "").trim();
       if (/^(back|forward)$/i.test(raw)) {
         step("navigate", { action: raw.toLowerCase() });
-        const h = await driver.send("Page.getNavigationHistory", {}, s);
+        const h = await send("Page.getNavigationHistory", {}, s);
         const entry = h.entries?.[h.currentIndex + (/^back$/i.test(raw) ? -1 : 1)];
         if (!entry) return fail(`Error: there is no page to go ${raw.toLowerCase()} to.`);
-        await driver.send("Page.navigateToHistoryEntry", { entryId: entry.id }, s);
+        await send("Page.navigateToHistoryEntry", { entryId: entry.id }, s);
       } else if (/^reload$/i.test(raw)) {
         step("navigate", { action: "reload" });
-        await driver.send("Page.reload", {}, s);
+        await send("Page.reload", {}, s);
       } else {
         const url = /^https?:\/\//i.test(raw) ? toAddress(raw) : /^[^\s:/]+\.[a-z]{2,}([/?#:]|$)/i.test(raw) ? toAddress(raw) : null;
         if (!url) return fail("Error: only http and https addresses can be opened (or back, forward, reload).");
         step("navigate", { url });
-        const r = await driver.send("Page.navigate", { url }, s);
+        const r = await send("Page.navigate", { url }, s);
         if (r?.errorText) return fail(`Error: the page could not be opened (${r.errorText}).`);
       }
       await settle(15000);
@@ -874,13 +953,15 @@ export const createPageTools = ({
       step("screenshot", {});
       const s = await driver.session();
       // A screenshot is taken only with the secret fields covered.
-      const covered = await inPage("mask(true)").then(
-        () => true,
-        () => false,
-      );
+      const covered = await learnAll()
+        .then(() => inPage("mask(true)"))
+        .then(
+          () => true,
+          () => false,
+        );
       if (!covered) return fail("Error: the secret fields of this page could not be covered, so no screenshot was taken. Use read_page.");
       try {
-        const { data } = await driver.send("Page.captureScreenshot", { format: "jpeg", quality: 70 }, s);
+        const { data } = await send("Page.captureScreenshot", { format: "jpeg", quality: 70 }, s);
         const v = driver.view();
         return {
           content: [
@@ -942,7 +1023,7 @@ export const createPageTools = ({
           const again = await keysAllowed();
           if (again) return again;
         }
-        if (lines[i]) await driver.send("Input.insertText", { text: lines[i] }, s);
+        if (lines[i]) await send("Input.insertText", { text: lines[i] }, s);
         if (i < lines.length - 1) await pressKey(keyEvent("Enter") as NonNullable<ReturnType<typeof keyEvent>>);
       }
       await settle(3000);
@@ -984,7 +1065,7 @@ export const createPageTools = ({
       if (r.type) {
         const s = await driver.session();
         const v = String(a.value ?? "");
-        if (v) await driver.send("Input.insertText", { text: v }, s);
+        if (v) await send("Input.insertText", { text: v }, s);
         else await pressKey(keyEvent("Delete") as NonNullable<ReturnType<typeof keyEvent>>);
         await settle(3000);
         return text(`${r.what} [${ref}] filled in.`);
@@ -1003,6 +1084,7 @@ export const createPageTools = ({
       const url = raw ? toAddress(raw) : "about:blank";
       if (!url || (raw && !/^https?:/i.test(url))) return fail("Error: only http and https addresses can be opened.");
       step("new_tab", raw ? { url } : {});
+      live();
       const id = await driver.openTab(url);
       if (raw) await settle(15000);
       return text(`Created new tab with tab_id: ${tabIdOf(id)}, URL: ${url}. It is now the current tab.`);
@@ -1046,7 +1128,9 @@ export const createPageTools = ({
       const fn = Object.hasOwn(RUN, name) ? RUN[name] : null;
       if (!fn) return fail(`Error: there is no tool ${quoted(name)}.`);
       try {
+        live();
         await driver.start();
+        live();
         driver.touch();
         const before = await clearDialog();
         const r = await fn(args && typeof args === "object" ? args : {});

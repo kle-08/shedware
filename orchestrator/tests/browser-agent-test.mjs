@@ -21,7 +21,7 @@ import { dirname, join } from "node:path";
 import { answerRpc, startMcpServer, PROTOCOL_VERSIONS } from "../browser/mcp-http.ts";
 import { keyEvent, createPageTools, TOOLS } from "../browser/page-tools.ts";
 import { onceArgs, runClaudeOnce, OUT_KEEP } from "../llm/claude-once.ts";
-import { createBrowserAgent, FILE_TOOLS, HANDOVER_MAX_MS } from "../browser/agent.ts";
+import { createBrowserAgent, HANDOVER_MAX_MS } from "../browser/agent.ts";
 import {
   holdDir,
   listTasks,
@@ -442,16 +442,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(go.ok && agent.running() === p.run.id, "a signed start runs");
   for (let i = 0; i < 50 && !events.some((e) => e.run?.status === "waiting_owner"); i++) await sleep(20);
   ok(
-    seen &&
-      seen.tools.join() === FILE_TOOLS.join() &&
-      !seen.tools.includes("Bash") &&
-      seen.mcpAllow.join() === "mcp__browser" &&
-      seen.inCwd,
-    "the model gets the file tools for its folder (no shell) and the browser server, configured in its own folder",
+    seen && seen.tools.length === 0 && seen.mcpAllow.join() === "mcp__browser" && seen.inCwd,
+    "the model gets no tool of the CLI's own (its cage holds the owner's sign-in), only the task's server, configured in its folder",
   );
   ok(
-    seen && seen.listed.includes("run") && seen.listed.includes("save_file") && seen.listed.includes("read_page"),
-    "the server offers the page tools, run and save_file",
+    seen && ["read_page", "run", "save_file", "read_file", "write_file", "edit_file"].every((n) => seen.listed.includes(n)),
+    "the server offers the page tools and the folder's: its files, run and save_file",
   );
   ok(
     seen && seen.cwd === join(workRoot(), p.run.id) && dlDirs[0] === join(workRoot(), `${p.run.id}.dl`),
@@ -781,9 +777,14 @@ ok(
     "an HTML file is only downloaded, never shown",
   );
   ok(
-    /^attachment/.test(blobHeaders("image/svg+xml", "a.svg")["content-disposition"] || "") &&
-      /^attachment/.test(blobHeaders("application/xhtml+xml", "a")["content-disposition"] || ""),
-    "so are SVG and XHTML",
+    /^attachment/.test(blobHeaders("application/xhtml+xml", "a")["content-disposition"] || "") &&
+      /^attachment/.test(blobHeaders("text/xml", "a")["content-disposition"] || ""),
+    "so are XHTML and XML",
+  );
+  const svg = blobHeaders("image/svg+xml", "a.svg");
+  ok(
+    /^image\/svg\+xml/.test(svg["content-type"]) && !svg["content-disposition"] && /^sandbox;/.test(svg["content-security-policy"]),
+    "an SVG keeps its type (an <img> draws it), in the sandbox when opened by itself",
   );
   const txt = blobHeaders("text/plain", "book.txt");
   ok(
@@ -977,6 +978,85 @@ ok(
     control.at(-1) === "owner" && !control.slice(control.lastIndexOf("owner") - 1).includes("agent"),
     "and the browser stays the owner's",
     control.join(","),
+  );
+}
+
+// ── after Stop nothing acts on the page: not a call under way, not a start still waiting ──
+{
+  let stop = false;
+  const sent = [];
+  const driver = {
+    start: async () => {},
+    send: async (method, params) => {
+      sent.push(method + (params?.type ? ":" + params.type : ""));
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "f" } } };
+      if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+      if (method === "Runtime.evaluate" && /focus\(\)/.test(params.expression)) return { result: { value: { secret: false } } };
+      if (method === "Input.dispatchKeyEvent" && sent.filter((m) => /keyDown/i.test(m)).length === 3) stop = true;
+      return { result: { value: "complete" } };
+    },
+    session: async () => "s",
+    activeId: () => "t",
+    tabs: () => [],
+    activate: async () => void sent.push("activate"),
+    openTab: async () => (sent.push("openTab"), "t"),
+    closeTab: async () => {},
+    dialog: () => null,
+    view: () => ({ width: 1280, height: 800 }),
+    touch: () => {},
+  };
+  const pt = createPageTools({ driver, askOwner: async () => "", settleMs: 0, stopped: () => stop });
+  const long = await pt.call("key", { text: "a", repeat: 50 });
+  const downs = sent.filter((m) => /keyDown/i.test(m)).length;
+  ok(
+    long.isError && downs === 3 && sent.at(-1) === "Input.dispatchKeyEvent:keyUp",
+    "a call under way ends at Stop, the key it held let go",
+    `${downs} presses, last ${sent.at(-1)}`,
+  );
+  const n = sent.length;
+  const later = [
+    await pt.call("navigate", { url: "https://x.example" }),
+    await pt.call("new_tab", {}),
+    await pt.call("left_click", { target: { type: "coordinate", x: 1, y: 1 } }),
+  ];
+  ok(later.every((r) => r.isError) && sent.length === n, "and no later call does anything", sent.slice(n).join());
+
+  // Stop while the browser is still starting: the owner keeps it, and no model is called.
+  let started;
+  const control = [];
+  let called = false;
+  const said = [];
+  const agent = createBrowserAgent({
+    browser: {
+      driver: {
+        ...driver,
+        start: () => new Promise((r) => (started = r)),
+        hold: () => {},
+        release: () => {},
+        downloads: async () => {},
+        onDownload: () => () => {},
+        cancelDownload: () => {},
+      },
+      setControl: (c) => control.push(c.by),
+    },
+    tx: (k) => k,
+    lang: () => "English",
+    broadcast: () => {},
+    sayDone: (t) => said.push(t),
+    logActivity: () => {},
+    run: async () => ((called = true), { ok: true, text: "x" }),
+    verify: () => true,
+  });
+  const p = agent.propose({ task: "x" });
+  agent.handle({ op: "decide", id: p.run.id, decision: "approve", signature: "s" });
+  await sleep(20);
+  agent.handle({ op: "stop", id: p.run.id });
+  started();
+  for (let i = 0; i < 100 && agent.running(); i++) await sleep(20);
+  ok(
+    !control.includes("agent") && !called && said.join() === "browse.stopped",
+    "Stop while the browser starts: it is never given to the agent",
+    `${control.join()} ${said.join()}`,
   );
 }
 
