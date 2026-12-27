@@ -14,6 +14,7 @@
 //
 // The page runs this file's PAGE_SCRIPT in a world of its own (Page.createIsolatedWorld): the page's scripts
 // cannot see it or change what it reports, and it sees the page's elements as they are.
+import { randomBytes } from "node:crypto";
 import { toAddress } from "./browser.ts";
 
 /** The browser commands page-tools needs: the driver the assistant's browser gives (browser.ts createBrowser). */
@@ -664,8 +665,12 @@ export const createPageTools = ({
   notes?: () => string[];
 }) => {
   // The isolated world of each tab's session, made again when its document changes (a new page).
-  const worlds = new Map<string, number>();
-  const world = async (s: string, fresh = false): Promise<number> => {
+  // An execution context's id is unique within one renderer process only: after a move to another site, the
+  // id kept here may name the new page's own world, where the page could have put a __paiAgent of its own that
+  // says no field is secret. Each world is given a random key that only it holds; a call checks the key first,
+  // and a world without it is made again.
+  const worlds = new Map<string, { id: number; key: string }>();
+  const world = async (s: string, fresh = false): Promise<{ id: number; key: string }> => {
     const have = worlds.get(s);
     if (have && !fresh) return have;
     const { frameTree } = await driver.send("Page.getFrameTree", {}, s);
@@ -674,9 +679,20 @@ export const createPageTools = ({
       { frameId: frameTree.frame.id, worldName: "pai-agent" },
       s,
     );
-    await driver.send("Runtime.evaluate", { expression: PAGE_SCRIPT, contextId: executionContextId, returnByValue: true }, s);
-    worlds.set(s, executionContextId);
-    return executionContextId;
+    const key = randomBytes(16).toString("hex");
+    await driver.send(
+      "Runtime.evaluate",
+      {
+        // Assigned, not defined: a world brought back from the back-forward cache already has one, and is given the new one.
+        expression: `${PAGE_SCRIPT}; window.__paiAgentKey = ${JSON.stringify(key)}; true`,
+        contextId: executionContextId,
+        returnByValue: true,
+      },
+      s,
+    );
+    const w = { id: executionContextId, key };
+    worlds.set(s, w);
+    return w;
   };
   /** Call the page script: `call` is an expression on `__paiAgent`. A world that is gone (a new page) is made again once. */
   const inPage = async (call: string): Promise<any> => {
@@ -684,13 +700,14 @@ export const createPageTools = ({
     if (!s) throw new Error("the browser has no tab");
     for (let attempt = 0; ; attempt++) {
       try {
-        const contextId = await world(s, attempt > 0);
-        const r = await driver.send("Runtime.evaluate", { expression: `window.__paiAgent.${call}`, contextId, returnByValue: true }, s);
+        const w = await world(s, attempt > 0);
+        const expression = `(window.__paiAgentKey === ${JSON.stringify(w.key)} ? window.__paiAgent.${call} : (() => { throw new Error("not the agent's world") })())`;
+        const r = await driver.send("Runtime.evaluate", { expression, contextId: w.id, returnByValue: true }, s);
         if (r.exceptionDetails)
           throw new Error(String(r.exceptionDetails.exception?.description || r.exceptionDetails.text || "page error"));
         return r.result?.value;
       } catch (e: any) {
-        if (attempt >= 1 || !/context|__paiAgent|undefined/i.test(String(e?.message || e))) throw e;
+        if (attempt >= 1 || !/context|__paiAgent|undefined|agent's world/i.test(String(e?.message || e))) throw e;
       }
     }
   };

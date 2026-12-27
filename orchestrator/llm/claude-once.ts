@@ -101,6 +101,9 @@ export const onceArgs = (
   ];
 };
 
+/** The most of a call's output kept: the result line is the last one, and a few megabytes hold it. */
+export const OUT_KEEP = 8 * 1024 * 1024;
+
 /** How the error of a call that was stopped for its silence begins: a caller tells it from other failures by this. */
 export const WENT_SILENT = "stopped: it printed nothing";
 
@@ -189,8 +192,12 @@ export const runClaudeOnce = ({
       }, limits.idle as number);
     };
     heard();
+    p.stdout.setEncoding("utf8");
+    p.stderr.setEncoding("utf8");
     p.stdout.on("data", (d) => {
-      out += d;
+      // Printed as it works, a long call's lines (each chunk of its answer, the pages it read) add up to hundreds
+      // of megabytes in an hour: only the end is kept, where the result line is.
+      out = (out + d).length > OUT_KEEP ? (out + d).slice(-OUT_KEEP) : out + d;
       heard();
     });
     p.stderr.on("data", (d) => (err = (err + d).slice(-4000)));

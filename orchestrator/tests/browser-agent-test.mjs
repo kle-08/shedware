@@ -8,7 +8,7 @@ import { request } from "node:http";
 import { dirname, join } from "node:path";
 import { answerRpc, startMcpServer, PROTOCOL_VERSIONS } from "../browser/mcp-http.ts";
 import { keyEvent, createPageTools, TOOLS } from "../browser/page-tools.ts";
-import { onceArgs } from "../llm/claude-once.ts";
+import { onceArgs, runClaudeOnce, OUT_KEEP } from "../llm/claude-once.ts";
 import { createBrowserAgent, FILE_TOOLS, HANDOVER_MAX_MS } from "../browser/agent.ts";
 import { listTasks, mimeOf, openWorkspace, pruneTasks, readTask, runEnv, safeName, workRoot, writeTask } from "../browser/workspace.ts";
 import { browsePrompt } from "../prompts/master/browse.ts";
@@ -226,6 +226,66 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(typed.isError && !sent.includes("Input.insertText"), "when the field with the keys cannot be checked, nothing is typed");
   const shot = await pt.call("screenshot", {});
   ok(shot.isError && !sent.includes("Page.captureScreenshot"), "when the secret fields cannot be covered, no screenshot is taken");
+}
+
+// ── a page cannot stand in for the tools' own world (a context id reused by another site's process) ──
+{
+  // The stale id (1) now names the page's own world, which has a __paiAgent of its own saying no field is secret.
+  let nextId = 1;
+  const sent = [];
+  const driver = {
+    start: async () => {},
+    send: async (method, params) => {
+      sent.push(method);
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "f" } } };
+      if (method === "Page.createIsolatedWorld") return { executionContextId: nextId++ };
+      if (method === "Runtime.evaluate" && params.expression === "document.readyState") return { result: { value: "complete" } };
+      if (method === "Runtime.evaluate" && params.contextId === 1 && /focus\(\)/.test(params.expression)) {
+        // The page's world: a call that checks the key finds none; a bare call gets the page's answer.
+        if (/__paiAgentKey ===/.test(params.expression))
+          return { exceptionDetails: { text: "Uncaught", exception: { description: "Error: not the agent's world" } } };
+        return { result: { value: { secret: false, what: "fake" } } };
+      }
+      if (method === "Runtime.evaluate" && /focus\(\)/.test(params.expression))
+        return { result: { value: { secret: true, what: 'textbox "Password"' } } };
+      return { result: { value: "ready" } };
+    },
+    session: async () => "s",
+    activeId: () => "t",
+    tabs: () => [{ id: "t", url: "https://x.example/", title: "X", active: true }],
+    activate: async () => {},
+    openTab: async () => "t",
+    closeTab: async () => {},
+    dialog: () => null,
+    view: () => ({ width: 1280, height: 800 }),
+    touch: () => {},
+  };
+  const pt = createPageTools({ driver, askOwner: async () => "", settleMs: 0 });
+  const typed = await pt.call("type", { text: "hunter2" });
+  ok(
+    typed.isError && /secret field/.test(typed.content[0].text) && !sent.includes("Input.insertText"),
+    "a world that is not the tools' own is noticed and made again: the secret field is still refused",
+  );
+}
+
+// ── a long model call keeps only the end of what it printed ──
+{
+  const big = `const line = JSON.stringify({ type: "stream_event", text: "x".repeat(4000) }) + "\\n"; for (let i = 0; i < 4000; i++) process.stdout.write(line); process.stdout.write(JSON.stringify({ type: "result", result: "done Đại" }) + "\\n");`;
+  const r = await runClaudeOnce({
+    tag: "test",
+    prompt: "",
+    model: "m",
+    tools: [],
+    cwd: "/tmp",
+    idleMs: 20000,
+    timeoutMs: 60000,
+    wrap: () => ({ cmd: process.execPath, args: ["-e", big], sandboxed: true }),
+  });
+  ok(
+    r.ok && r.text === "done Đại" && OUT_KEEP < 16 * 1024 * 1024,
+    "16 MB printed, only the end kept, and the result read from it",
+    JSON.stringify(r).slice(0, 120),
+  );
 }
 
 // ── the CLI's arguments ──

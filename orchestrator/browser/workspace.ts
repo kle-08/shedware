@@ -420,6 +420,8 @@ export const openWorkspace = async ({
         let out = "";
         let timedOut = false;
         const keep = (d: any) => (out = (out + d).slice(-RUN_OUT * 4));
+        p.stdout.setEncoding("utf8");
+        p.stderr.setEncoding("utf8");
         p.stdout.on("data", keep);
         p.stderr.on("data", keep);
         const timer = setTimeout(() => {

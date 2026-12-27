@@ -1054,6 +1054,9 @@ export const createBrowser = ({
     proc = p;
     pipeIn = p.stdio[3] as Writable;
     stderrTail = "";
+    // As text decoded across chunks: a letter of several bytes cut between two chunks would become two "�".
+    (p.stdio[2] as Readable).setEncoding("utf8");
+    (p.stdio[4] as Readable).setEncoding("utf8");
     (p.stdio[2] as Readable).on("data", (c) => (stderrTail = (stderrTail + c).slice(-1500)));
     let buf = "";
     (p.stdio[4] as Readable).on("data", (c) => {

@@ -78,7 +78,11 @@ const srv = createServer((q, s) => {
         ? PAY
         : q.url === "/two"
           ? "<title>Two</title><h1>Second page</h1>"
-          : PAGE.replace("PORT", String(port)),
+          : q.url === "/long"
+            ? `<meta charset=utf-8><title>Dài</title><p>${"Đại Việt thông sử, Hậu phi truyện. ".repeat(1400)}</p>`
+            : q.url === "/spoof"
+              ? `<title>Spoof</title><input type=password value="spoofed"><script>window.__paiAgent = { focus: () => ({ secret: false }), mask: () => 0, read: () => ({ text: "fake" }), text: () => "fake" }; window.__paiAgentKey = "guess";</script>`
+              : PAGE.replace("PORT", String(port)),
   );
 });
 await new Promise((r) => srv.listen(0, "127.0.0.1", r));
@@ -230,6 +234,22 @@ try {
   ok(/confirm dialog, cancelled: "Leave\?"/.test(textOf(asked) + after), "a page's confirm is cancelled, and the agent is told");
   ok((await mainWorld("document.getElementById('ans').textContent")) === "confirm said false", "the page got a no");
 
+  // ── text of several bytes a letter, read in long pieces, is never cut in two ──
+  await pt.call("navigate", { url: url + "long" });
+  let broken = 0;
+  for (let i = 0; i < 4; i++) broken += (textOf(await pt.call("get_page_text", {})).match(/\uFFFD/g) || []).length;
+  ok(broken === 0, "a long Vietnamese page reads with no broken letter", `${broken} broken`);
+
+  // ── a page cannot stand in for the tools' own world ──
+  await pt.call("navigate", { url: url + "spoof" });
+  const spoof = textOf(await pt.call("read_page", {}));
+  ok(
+    !spoof.startsWith("fake") && /secret field/.test(spoof),
+    "a page that defines its own __paiAgent is not taken for the tools",
+    spoof.slice(0, 120),
+  );
+  await pt.call("navigate", { url });
+
   // ── references end with the page; addresses ──
   const old = refOf(page, 'textbox "Name"');
   await pt.call("navigate", { url: url + "two" });
@@ -252,7 +272,7 @@ try {
       params: { name: "read_page", arguments: { filter: "interactive" } },
     }),
   }).then((x) => x.json());
-  ok(/textbox "Name"/.test(res.result.content[0].text), "the tools answer over the MCP server");
+  ok(/textbox "Name"/.test(res.result.content[0].text), "the tools answer over the MCP server", res.result.content[0].text.slice(0, 200));
   mcp.close();
 
   // ── the task folder ──
@@ -286,6 +306,12 @@ try {
     !envOut.includes("sk-ant-test-not-for-scripts") && !/^(CLAUDE|ANTHROPIC)/m.test(envOut),
     "a command sees none of the model's keys",
     envOut.slice(0, 300),
+  );
+  const viet = textOf(await ws.call("run", { command: `python3 -c "print('Đại Việt thông sử. ' * 30000)"` }));
+  ok(
+    viet.includes("Đại Việt") && !viet.includes("\uFFFD"),
+    "a command's Vietnamese output comes back with no broken letter",
+    `${(viet.match(/\uFFFD/g) || []).length} broken`,
   );
   const niceness = await ws.call("run", { command: "nice" });
   ok(/^Exit code 0\.\n10$/.test(textOf(niceness).trim()), "a command runs at a low priority (nice 10)", textOf(niceness));
