@@ -74,6 +74,8 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sa
   restartService: ReturnType<typeof createServices>["restartService"];
   setServiceConfig: ReturnType<typeof createServices>["setServiceConfig"];
   startCatalogService: ReturnType<typeof createServices>["startCatalogService"];
+  /** The master asks to use the web in its own browser: a card for the owner (browser/agent.ts). */
+  proposeBrowse: (action: { task: string; start_url?: string }) => any;
 };
 
 export const createDispatch = ({
@@ -128,6 +130,7 @@ export const createDispatch = ({
   restartService,
   setServiceConfig,
   startCatalogService,
+  proposeBrowse,
   tx,
 }: Deps) => {
   const workspaceAction = async (action: any, dctx: any = {}) => {
@@ -324,6 +327,8 @@ export const createDispatch = ({
     // Self-review: screenshot + vision-critique in the background; the verdict goes
     // to the activity feed (and could feed a follow-up improve_app).
     review_app: async (action) => startReview(action.app_id),
+    // Nothing runs here: the owner starts it from the card (browser/agent.ts).
+    browse: async (action) => proposeBrowse(action),
     // read_source is answered in the turn itself (a second pass with the whole source): nothing to do here.
     read_source: async (action) => ({ tool: "read_source", status: "reading", app_id: action.app_id }),
     // Read/process an uploaded file with the AI (background; answer over SSE).

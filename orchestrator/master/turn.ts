@@ -54,6 +54,8 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   picturesOf?: typeof shownPictures;
   /** Reads an app's code for the master (read_source); a test passes its own. */
   readCode?: typeof readAppCode;
+  /** The browser tasks whose folders are kept (browser/agent.ts recent). */
+  browserTasks?: () => any[];
 };
 
 /** How much of the open app's source each turn carries; the rest on request (read_source). */
@@ -129,6 +131,7 @@ export const createMasterTurn = ({
   tx,
   picturesOf = shownPictures,
   readCode = readAppCode,
+  browserTasks = () => [],
 }: Deps) => {
   /** The stored bytes of an uploaded file, or null when it is not there. */
   const fileBytes = async (id: string): Promise<Buffer | null> => {
@@ -261,6 +264,7 @@ export const createMasterTurn = ({
       lang,
       designOpen: body.design_open || null,
       designs: waitingDesigns(),
+      browserTasks: browserTasks(),
     };
     const plan = await planActions(planCtx);
     log.info("say", `plan: ${JSON.stringify(plan.actions)}`);

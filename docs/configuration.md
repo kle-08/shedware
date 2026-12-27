@@ -90,6 +90,7 @@ Single files and folders inside the registry can also be moved one by one (used 
 | `PAI_SPEECH_MODEL` | `whisper-large-v3-turbo` | Speech model dictation asks at Groq (integrations/speech.ts). |
 | `PAI_BROWSER_PATH` | unset | The Chromium-based browser the built-in browser window runs (docs/browser.md). Unset: the first of Brave, Chrome and Chromium found on this machine. |
 | `PAI_BROWSER_IDLE_MS` | 600000 (10 min) | The built-in browser closes this long after its last window closed. |
+| `PAI_AGENT_BROWSER_LOCAL` | unset | `1` lets the assistant's browser open addresses on this machine and private networks, which it refuses otherwise (docs/browser.md). For tests that serve their pages on 127.0.0.1 only. |
 | `PAI_NIGHTLY_HOUR` | `3` | Local hour of the nightly improvement pass. 0 = midnight. |
 | `PAI_NIGHTLY_MAX` | `2` | Apps the nightly pass may improve. 0 = none. |
 | `PAI_DISTILL_HOUR` | `4` | Local hour of the nightly memory distillation. 0 = midnight. |

@@ -1,6 +1,10 @@
 // The built-in browser window (issue #137, docs/browser.md). The page runs in a browser on the server; this
 // window shows its frames and sends the owner's mouse, wheel, keys and touches back. One window in the OS, like
-// an app's. Part of the shell (CORE chrome): no app and no model drives it.
+// an app's. Part of the shell (CORE chrome): no app drives it.
+//
+// It shows one of two browsers, switched at its top: the owner's, and the assistant's own, which the assistant
+// drives during a task the owner started (its card in the chat). While the assistant drives, this window only
+// watches, with a Stop button; when it hands the browser over, the owner uses it here and gives it back.
 import { t } from "./i18n.js";
 import { glyph } from "./icons.js";
 import { S } from "./state.js";
@@ -8,7 +12,7 @@ import { api, ORCH_URL } from "./api.js";
 import { activeWs } from "./app.js";
 import { el, $, toast } from "./dom.js";
 import { relayout, setupAppWindow } from "./design-pane.js";
-import { appWins, closeWin, focusWin, inWs, restoreWin, syncWsWindows, winsHere, wsDragHooks } from "./windows.js";
+import { appWins, closeWin, focusWin, inWs, minimizeWin, restoreWin, syncWsWindows, winsHere, wsDragHooks } from "./windows.js";
 
 export const BROWSER_ID = "__browser__";
 
@@ -42,10 +46,15 @@ export const pagePoint = (r, f, cx, cy, clamp = false) => {
   return { x: Math.max(0, Math.min(f.w, x)), y: Math.max(0, Math.min(f.h, y)) };
 };
 
-/** Open the browser window, or bring it to the front. */
-export const openBrowser = () => {
+/**
+ * Open the browser window, or bring it to the front. `which` "master" shows the assistant's browser, "owner"
+ * the owner's; anything else (the dock button passes its click) keeps the one the window shows.
+ */
+export const openBrowser = (which) => {
+  const asked = which === "master" || which === "owner" ? which : null;
   const have = appWins.get(BROWSER_ID);
   if (have) {
+    if (asked) have.setProfile?.(asked);
     if (!inWs(have)) {
       have.ws = activeWs()?.id; // brought to this workspace…
       syncWsWindows(); // …and shown here
@@ -57,6 +66,26 @@ export const openBrowser = () => {
   const panel = el("section", "pane app-pane browser-pane");
   const head = el("div", "pane-head");
   head.append(el("span", "grip", "⠿"), el("span", "ttl", t("br.title")));
+  // Whose browser the window shows.
+  let profile = asked || "owner";
+  const profiles = el("div", "br-profiles");
+  profiles.setAttribute("role", "group");
+  profiles.setAttribute("aria-label", t("br.profile.label"));
+  const profBtn = (p, label) => {
+    const b = el("button", "br-profile", label);
+    b.type = "button";
+    b.onclick = () => setProfile(p);
+    profiles.append(b);
+    return b;
+  };
+  const mineBtn = profBtn("owner", t("br.profile.mine"));
+  const masterBtn = profBtn("master", t("br.profile.master"));
+  head.append(profiles);
+  // Put away to the top bar's dock, like an app's window: hidden, its stream stops (the page area is not seen).
+  const minBtn = el("button", "icon-btn");
+  minBtn.append(glyph("minus"));
+  minBtn.title = t("win.min");
+  minBtn.setAttribute("aria-label", t("win.min"));
   const maxBtn = el("button", "icon-btn max-btn");
   maxBtn.append(glyph("maximize"), glyph("restore"));
   maxBtn.title = t("win.maxonly");
@@ -64,7 +93,7 @@ export const openBrowser = () => {
   closeBtn.append(glyph("close"));
   closeBtn.title = t("common.close");
   const ctrl = el("span", "pane-ctrl");
-  ctrl.append(maxBtn, closeBtn);
+  ctrl.append(minBtn, maxBtn, closeBtn);
   head.append(ctrl);
 
   const body = el("div", "pane-body browser-body");
@@ -145,7 +174,10 @@ export const openBrowser = () => {
   const histPanel = el("div", "br-history");
   histPanel.hidden = true;
   stage.append(img, keys, note, dialog, histPanel);
-  body.append(tabsRow, bar, stage);
+  // The assistant's browser: what it is doing, or what it asks the owner to do.
+  const banner = el("div", "br-banner");
+  banner.hidden = true;
+  body.append(tabsRow, bar, banner, stage);
   panel.append(head, body);
   $("#windows").append(panel);
 
@@ -158,6 +190,8 @@ export const openBrowser = () => {
     manifest: { id: BROWSER_ID, name: { vi: t("br.title"), en: t("br.title") } },
     // The OS's dark or light mode follows into the pages (shell-state.js pushThemeToApps calls setTheme).
     handle: { destroy: () => stop(), setTheme: () => sendScheme() },
+    /** @param {"owner"|"master"} p */
+    setProfile: (p) => setProfile(p),
     body,
     panel,
     recent: [],
@@ -169,6 +203,7 @@ export const openBrowser = () => {
   win.state = w.getState;
   win.toggleMax = w.toggleMax;
   maxBtn.onclick = w.toggleMax;
+  minBtn.onclick = () => minimizeWin(win);
   closeBtn.onclick = () => closeWin(win, true);
   panel.addEventListener("pointerdown", () => focusWin(win), true);
   focusWin(win);
@@ -177,7 +212,7 @@ export const openBrowser = () => {
   /** One of the window's buttons, on the server; a refusal is shown unless `quiet`. Resolves to the answer (null on failure). */
   const act = async (b, quiet = false) => {
     try {
-      const r = await api("/browser/do", b);
+      const r = await api("/browser/do", { ...b, profile });
       if (r && !r.ok && r.error && !quiet) toast(t("br.title"), r.error);
       return r && r.ok ? r : null;
     } catch (e) {
@@ -186,7 +221,11 @@ export const openBrowser = () => {
     }
   };
   // Also while the window is hidden (the server takes it without a window): the pages follow at once when it is back.
-  const sendScheme = () => act({ op: "scheme", dark: S.shell?.theme !== "light" }, true);
+  // Both browsers: the one not shown follows too.
+  const sendScheme = () =>
+    Promise.all(
+      ["owner", "master"].map((p) => api("/browser/do", { op: "scheme", dark: S.shell?.theme !== "light", profile: p }).catch(() => null)),
+    );
 
   // ── history: suggestions in the address bar, and a panel to search, open, remove and clear ──
   let suggTimer = null;
@@ -288,7 +327,7 @@ export const openBrowser = () => {
     const events = queue;
     queue = [];
     try {
-      await api("/browser/input", { events });
+      await api("/browser/input", { events, profile });
     } catch {
       /* the server is unreachable: the next frame or a reconnect tells the owner */
     }
@@ -572,7 +611,13 @@ export const openBrowser = () => {
     if (es || closed) return;
     // Its density in the address: if this window starts the browser, it draws at it (1x or 2x).
     const scale = Math.min(2, Math.round(window.devicePixelRatio || 1));
-    es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}`, { withCredentials: true }); // carries the session cookie
+    es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}&profile=${profile}`, { withCredentials: true }); // carries the session cookie
+    es.addEventListener("control", (e) => showControl(JSON.parse(e.data)));
+    // The page's mouse pointer where the mouse is (the server looks it up; the picture itself carries none).
+    es.addEventListener("cursor", (e) => {
+      const c = String(JSON.parse(e.data)?.c || "default");
+      img.style.cursor = /^[a-z-]{1,20}$/.test(c) ? c : "default";
+    });
     es.addEventListener("frame", (e) => {
       const f = JSON.parse(e.data);
       frame = { w: f.w, h: f.h };
@@ -655,6 +700,71 @@ export const openBrowser = () => {
   });
   io.observe(stage);
   document.addEventListener("visibilitychange", sync);
+  // ── the assistant's browser: who drives it ──
+  /** @param {{by:string, run?:{id:string, task:string, reason?:string}|null}|null} c */
+  const showControl = (c) => {
+    const driving = profile === "master" && c?.by === "agent";
+    const handed = profile === "master" && c?.by === "owner" && !!c?.run;
+    panel.classList.toggle("br-watching", driving);
+    banner.replaceChildren();
+    banner.hidden = !driving && !handed;
+    if (!c?.run || banner.hidden) return;
+    const id = c.run.id;
+    const button = (label, cls, op) => {
+      const b = el("button", `btn ${cls} br-banner-btn`, label);
+      b.type = "button";
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          const r = await api("/browser/agent", { op, id });
+          if (r && !r.ok && r.error) toast(t("br.title"), r.error);
+        } catch (e) {
+          toast(t("br.title"), String((e && e.message) || e));
+        }
+        b.disabled = false;
+      };
+      return b;
+    };
+    if (driving)
+      banner.append(
+        el("span", "br-banner-text", t("br.agent.driving", { task: c.run.task })),
+        button(t("browse.stop"), "destructive", "stop"),
+      );
+    else
+      banner.append(
+        el("span", "br-banner-text", t("br.agent.yourTurn", { reason: c.run.reason || "" })),
+        button(t("browse.giveBack"), "primary", "give-back"),
+      );
+  };
+  /** Show the other browser: the stream starts over on it. */
+  const setProfile = (p) => {
+    mineBtn.classList.toggle("active", p === "owner");
+    masterBtn.classList.toggle("active", p === "master");
+    mineBtn.setAttribute("aria-pressed", String(p === "owner"));
+    masterBtn.setAttribute("aria-pressed", String(p === "master"));
+    panel.classList.toggle("br-master", p === "master");
+    if (p === profile) return;
+    queue = []; // what waits to be sent was meant for the other browser
+    down.clear();
+    profile = p;
+    stopStream();
+    clearTimeout(restartTimer);
+    restartTimer = null;
+    frame = null;
+    img.removeAttribute("src");
+    img.style.cursor = "";
+    renderTabs([]);
+    showControl(null);
+    showDialog(null);
+    histPanel.hidden = true;
+    addr.value = "";
+    crashes = 0;
+    failures = 0;
+    retry.hidden = true;
+    lastView = "";
+    say(t("br.starting"));
+    sync();
+  };
   const stop = () => {
     closed = true;
     stopStream();
@@ -664,6 +774,7 @@ export const openBrowser = () => {
     clearTimeout(restartTimer);
     document.removeEventListener("visibilitychange", sync);
   };
+  setProfile(profile); // marks the buttons; the stream starts below
   start();
   // Ready to type at once with a mouse; on a touch screen that would open the keyboard before it is wanted.
   if (!touchScreen()) keys.focus({ preventScroll: true });

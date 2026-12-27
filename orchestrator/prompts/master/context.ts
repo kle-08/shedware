@@ -24,6 +24,8 @@ export type TaskRef = {
   prompt?: string;
   nextRun?: string | null;
 };
+/** A browser task whose folder is still kept (browser/agent.ts recent). */
+export type BrowserTaskRef = { id: string; task: string; status: string; ended: number; saved: string[] };
 export type ConnectorRef = {
   id: string;
   kind: string;
@@ -71,6 +73,8 @@ export type MasterContext = {
   region: string;
   designOpen: string | null;
   designs: DesignRef[];
+  /** Recent browser tasks whose folders are kept (a new one may go on with one). */
+  browserTasks: BrowserTaskRef[];
   /** The time on the OS's clock, "2026-12-22T15:04, Tuesday", or "" when the caller did not give it. */
   now: string;
   /** Appended near the end: web research findings, or the retry nudge. */
@@ -107,6 +111,7 @@ export const withDefaults = (input: Partial<MasterContext>): SectionContext => {
     region: "",
     designOpen: null,
     designs: [],
+    browserTasks: [],
     now: "",
     extra: "",
     ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)),

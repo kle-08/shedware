@@ -17,7 +17,7 @@ const ok = (c, m) => {
 };
 const names = TOOL_DEFS.map((d) => d.name);
 
-ok(names.length === 61 && new Set(names).size === 61, `61 tools, each defined once (${names.length})`);
+ok(names.length === 62 && new Set(names).size === 62, `62 tools, each defined once (${names.length})`);
 const GROUPS = ["core", "apps", "design", "builds", "files", "data", "widgets", "appearance", "services", "notify"];
 ok(
   TOOL_DEFS.every((d) => GROUPS.includes(d.group) && typeof d.validate === "function" && typeof d.doc === "function"),
@@ -31,7 +31,7 @@ const badDoc = TOOL_DEFS.filter((d) => {
 }).map((d) => d.name);
 ok(badDoc.length === 0, "every doc line documents its own tool" + (badDoc.length ? ": " + badDoc.join(", ") : ""));
 const lines = toolDocLines();
-ok(lines.length === 67, `67 documented forms (${lines.length})`);
+ok(lines.length === 68, `68 documented forms (${lines.length})`);
 ok(
   promptFor({ apps: [], openApp: null, message: "x", recent: [] }).includes(lines.join("\n")),
   "the prompt contains the registry's tool block, in registry order",
@@ -757,6 +757,33 @@ ok(
   ok(
     validateActions([{ tool: "propose_context", app_id: "ghi-chu", pack: "   " }], ctx).length === 0,
     "propose_context: an empty pack is dropped",
+  );
+}
+
+// manage_windows on the built-in browser's window, by its name "browser"
+ok(
+  validateActions([{ tool: "manage_windows", op: "minimize", app_id: "browser" }], ctx)[0]?.app_id === "browser",
+  'manage_windows: the browser\'s window can be named "browser"',
+);
+
+// browse (issue #137 step 2): a task passes, trimmed; a start address must be a web address; no task, no action.
+{
+  const one = validateActions([{ tool: "browse", task: "  check my order on shop.example  ", start_url: "shop.example/orders" }], ctx);
+  ok(
+    one.length === 1 && one[0].task === "check my order on shop.example" && one[0].start_url === "https://shop.example/orders",
+    "browse: the task is kept, the start address is made a web address",
+  );
+  const js = validateActions([{ tool: "browse", task: "x", start_url: "javascript:alert(1)" }], ctx);
+  ok(js.length === 1 && !("start_url" in js[0]), "browse: a start address that is not a web address is dropped, the task kept");
+  ok(validateActions([{ tool: "browse", task: "   " }], ctx).length === 0, "browse: no task, no action");
+  ok(
+    validateActions([{ tool: "browse", task: "x", continue_task: "0123456789ab" }], ctx)[0].continue_task === "0123456789ab" &&
+      !("continue_task" in validateActions([{ tool: "browse", task: "x", continue_task: "../../etc" }], ctx)[0]),
+    "browse: continue_task must look like a task id",
+  );
+  ok(
+    validateActions([{ tool: "browse", task: "y".repeat(5000) }], ctx)[0].task.length === 2000,
+    "browse: the task is cut at 2000 characters",
   );
 }
 

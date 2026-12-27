@@ -136,6 +136,41 @@ try {
     `${ta.size} of ${a.size} bytes`,
   );
 
+  // An SVG is still drawn as a picture, and opened by itself its script does not run on the orchestrator's address.
+  const svg = await page.evaluate(async (O) => {
+    const { OS } = await import("/js/kernel.js");
+    const src =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="red"/><script>document.documentElement.setAttribute("data-ran","1")</` +
+      `script></svg>`;
+    const buf = new TextEncoder().encode(src);
+    const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const q = new URLSearchParams({ name: "logo.svg", mime: "image/svg+xml", sig: await OS.sign(`upload:${hash}`) });
+    const r = await (
+      await fetch(`${O}/upload?${q}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: buf })
+    ).json();
+    const img = new Image();
+    img.src = `${O}/file/blob/${r.file_id}`;
+    await img.decode().catch(() => {});
+    return { id: r.file_id, width: img.naturalWidth };
+  }, O);
+  ok(svg.width === 40, "an SVG file is drawn as a picture", JSON.stringify(svg));
+  const alone = await ctx.newPage();
+  await alone.goto(`${O}/file/blob/${svg.id}`);
+  const root = await alone.evaluate(() => [document.documentElement.nodeName, document.documentElement.getAttribute("data-ran")]);
+  ok(root[0] === "svg" && root[1] === null, "opened by itself, its script does not run", JSON.stringify(root));
+  await alone.close();
+  await page.evaluate(
+    async ({ id, O }) => {
+      const { OS } = await import("/js/kernel.js");
+      await fetch(`${O}/file/delete`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id, sig: await OS.sign(`delete:${id}`) }),
+      });
+    },
+    { id: svg.id, O },
+  );
+
   await page.locator("#files-btn").click();
   seen.length = 0;
   await showFolder();

@@ -10,8 +10,12 @@
 //
 // Frames go to the shell as server-sent events, input comes back as POSTs: both behind the session check of
 // every other route. Only opening a window starts the browser, input and the buttons that drive it are refused
-// while no window stream is open, and the browser closes PAI_BROWSER_IDLE_MS after the last stream closed. Only
-// the owner drives it in this first version: nothing gives the master or an app a way in.
+// while no window stream is open, and the browser closes PAI_BROWSER_IDLE_MS after the last stream closed.
+//
+// There are two of them, each with a profile of its own: the owner's, which only the owner drives, and the
+// assistant's ("master"), which the browser agent drives during a run the owner started (browser/agent.ts) and
+// which the owner signs in to the sites they choose. The assistant's has autofill and saved passwords off, and
+// while the agent drives it the owner's window watches: its input waits until the run ends or hands over.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { release, tmpdir } from "node:os";
@@ -21,6 +25,7 @@ import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
 import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
 import { log } from "../lib/log.ts";
+import { startEgressProxy } from "./egress-proxy.ts";
 
 /** Where a Chromium-based browser is looked for, in this order: Brave (it blocks ads and trackers), Chrome, Chromium.
  *  The server is Linux (docs/install.md): the keys, the user agent and the process checks assume it. */
@@ -138,6 +143,82 @@ export const toCommand = (e: any): { method: string; params: Record<string, any>
   }
   return null;
 };
+
+/**
+ * The mouse pointers the window may show (CSS cursor keywords). The page is a picture in the window, so the
+ * pointer the page asks for is looked up where the owner's mouse is and shown over the picture; anything else
+ * (a custom picture, a value a page made up) is shown as the default pointer.
+ */
+export const CURSORS = new Set([
+  "default",
+  "pointer",
+  "text",
+  "vertical-text",
+  "move",
+  "grab",
+  "grabbing",
+  "crosshair",
+  "not-allowed",
+  "no-drop",
+  "help",
+  "wait",
+  "progress",
+  "copy",
+  "alias",
+  "cell",
+  "context-menu",
+  "col-resize",
+  "row-resize",
+  "n-resize",
+  "e-resize",
+  "s-resize",
+  "w-resize",
+  "ne-resize",
+  "nw-resize",
+  "se-resize",
+  "sw-resize",
+  "ew-resize",
+  "ns-resize",
+  "nesw-resize",
+  "nwse-resize",
+  "zoom-in",
+  "zoom-out",
+  "all-scroll",
+  "none",
+]);
+/** The pointer for a computed cursor value: its last keyword ("url(hand.png), pointer" → "pointer"), else the default. */
+export const cursorKind = (value: unknown): string => {
+  const last =
+    String(value ?? "")
+      .split(",")
+      .pop()
+      ?.trim()
+      .toLowerCase() || "";
+  return CURSORS.has(last) ? last : "default";
+};
+/**
+ * What the page shows under (x, y): the element's computed cursor; for "auto" (the browser decides), a text
+ * pointer over a field or over text, the default elsewhere. Run in a world of its own: what the page could do to
+ * it changes only which pointer is shown, and that is checked against CURSORS.
+ */
+const cursorProbe = (x: number, y: number) => `(() => {
+  const x = ${x}, y = ${y};
+  const el = document.elementFromPoint(x, y);
+  if (!el) return "default";
+  const c = getComputedStyle(el).cursor;
+  if (c !== "auto") return c;
+  const t = el.tagName;
+  if (el.isContentEditable || t === "TEXTAREA" || (t === "INPUT" && !/^(button|submit|reset|checkbox|radio|range|color|file|image|hidden)$/i.test(el.type))) return "text";
+  const r = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
+  if (r && r.startContainer.nodeType === 3) {
+    const range = document.createRange();
+    range.selectNodeContents(r.startContainer);
+    for (const b of range.getClientRects()) if (x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) return "text";
+  }
+  return "default";
+})()`;
+/** How often, at most, the pointer under the mouse is looked up while the owner moves it. */
+const CURSOR_MS = 100;
 
 type Tab = { id: string; url: string; title: string; private?: boolean };
 type Visit = { id: number; url: string; title: string; at: number };
@@ -372,13 +453,50 @@ const CHILD_FILTER = [{ type: "iframe" }, { type: "worker" }];
 const WITHOUT_WINDOW = new Set(["history", "history-remove", "history-clear", "scheme"]);
 
 type View = { width: number; height: number; scale: number };
+/** Who drives the assistant's browser now: the owner (no run, or a run that handed over), or the agent. */
+export type Control = { by: "owner" | "agent"; run?: { id: string; task: string; reason?: string } | null };
+
+/** The assistant's profile: no card, address or password is saved or filled (docs/browser.md). Merged into its
+ *  Preferences before each start, so a change made in its settings page does not last. */
+export const MASTER_PREFS = {
+  autofill: { credit_card_enabled: false, profile_enabled: false, enabled: false },
+  credentials_enable_service: false,
+  credentials_enable_autosignin: false,
+  profile: { password_manager_enabled: false },
+  payments: { can_make_payment_enabled: false },
+  // A PDF is downloaded, into the task's folder, and not opened in the viewer, from which no tool can save it.
+  plugins: { always_open_pdf_externally: true },
+};
+/** `prefs` with `over` written into it, key by key (objects merged, anything else replaced). */
+export const mergePrefs = (prefs: any, over: any): any => {
+  const out = prefs && typeof prefs === "object" && !Array.isArray(prefs) ? { ...prefs } : {};
+  for (const [k, v] of Object.entries(over)) out[k] = v && typeof v === "object" && !Array.isArray(v) ? mergePrefs(out[k], v) : v;
+  return out;
+};
 type Res = { write: (s: string) => boolean; once: (ev: string, fn: () => void) => any };
 type Dialog = { type: string; message: string; value: string };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The browser window's server side: one browser, its tabs, and the windows watching it. */
-export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, any>) => string }) => {
+export const createBrowser = ({
+  tx,
+  profile = "owner",
+  allowPrivate = settings.str("PAI_AGENT_BROWSER_LOCAL") === "1",
+}: {
+  tx: (key: string, vars?: Record<string, any>) => string;
+  /** "owner": the owner's browser; "master": the assistant's (see the top of this file). */
+  profile?: "owner" | "master";
+  /** The assistant's browser may open this machine and private networks (tests only; browser/egress-proxy.ts). */
+  allowPrivate?: boolean;
+}) => {
+  const MASTER = profile === "master";
+  // The assistant's browser reaches only the public web, through this proxy (browser/egress-proxy.ts).
+  let proxy: Awaited<ReturnType<typeof startEgressProxy>> | null = null;
+  const dropProxy = () => {
+    proxy?.close();
+    proxy = null;
+  };
   let proc: ChildProcess | null = null;
   let starting: Promise<void> | null = null;
   let pipeIn: Writable | null = null;
@@ -422,22 +540,38 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
   const schemeOf = (s: string) => send("Emulation.setEmulatedMedia", scheme(), s);
   let idle: NodeJS.Timeout | null = null;
   let stderrTail = "";
+  // The assistant's browser: who drives it, and how many runs keep it open with no window watching.
+  let control: Control = { by: "owner", run: null };
+  let holds = 0;
+  // The assistant's browser during a task: where its downloads go (null: refused), and who hears its download events.
+  let downloadDir: string | null = null;
+  const listeners = new Set<(method: string, params: any) => void>();
+  const allowDownloads = () =>
+    send(
+      "Browser.setDownloadBehavior",
+      downloadDir ? { behavior: "allowAndName", downloadPath: downloadDir, eventsEnabled: true } : { behavior: "deny" },
+    );
+  const idleStop = () => {
+    if (idle) clearTimeout(idle);
+    idle = setTimeout(stop, Math.min(settings.num("PAI_BROWSER_IDLE_MS"), MAX_TIMER_MS));
+    idle.unref();
+  };
 
   // ── files beside the profile, in the key folder ──
-  const home = () => paths.keyDir("browser");
-  const profileDir = () => paths.keyDir("browser", "owner");
-  // The pages the owner opened (not in a private tab).
-  const historyFile = () => paths.keyDir("browser", "history.json");
+  const home = () => (MASTER ? paths.keyDir("browser-master") : paths.keyDir("browser"));
+  const profileDir = () => (MASTER ? paths.keyDir("browser-master", "profile") : paths.keyDir("browser", "owner"));
+  // The pages opened (not in a private tab).
+  const historyFile = () => join(home(), "history.json");
   // Left while the browser runs when the owner cleared the history: its own files go once it has stopped, also
   // if the orchestrator stops first (checked at the next start).
-  const wipeMark = () => paths.keyDir("browser", "wipe-history");
+  const wipeMark = () => join(home(), "wipe-history");
   // The open tabs (not private ones) and which one is on screen, restored at the next start.
-  const tabsFile = () => paths.keyDir("browser", "tabs.json");
+  const tabsFile = () => join(home(), "tabs.json");
   // The session cookies, saved while the browser runs and given back when it starts again.
-  const cookiesFile = () => paths.keyDir("browser", "session-cookies.json");
+  const cookiesFile = () => join(home(), "session-cookies.json");
   // Where the short temporary folder of the browser running now is, so that the next start removes it if the
   // orchestrator stopped without doing so.
-  const tmpMark = () => paths.keyDir("browser", "tmpdir");
+  const tmpMark = () => join(home(), "tmpdir");
 
   let history: Visit[] | null = null;
   const visits = (): Visit[] => (history ??= (readJsonOr(historyFile(), []) as Visit[]).filter((v) => v && typeof v.url === "string"));
@@ -668,7 +802,8 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     if (viewers.size && active === id) await startCast();
   };
   /** Open a tab at `url`: blank first, so that its first request already carries the user agent, then the address. */
-  const openTab = async (url: string, priv: boolean, show: boolean) => {
+  /** `wait`: answer once the page has started to come; else as soon as it was asked for (the tabs restored at a start load side by side). */
+  const openTab = async (url: string, priv: boolean, show: boolean, wait = true) => {
     const ctx = priv ? await privateCtx() : null;
     const { targetId } = await send("Target.createTarget", {
       url: "about:blank",
@@ -679,7 +814,11 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     tabs.set(targetId, { id: targetId, url: known?.url ?? "about:blank", title: known?.title ?? "", ...(priv ? { private: true } : {}) });
     if (show) await activate(targetId);
     const s = show ? sessions.get(targetId) : await attached(targetId);
-    if (url !== "about:blank" && s) await send("Page.navigate", { url }, s);
+    if (url !== "about:blank" && s) {
+      const going = send("Page.navigate", { url }, s);
+      if (wait) await going;
+      else going.catch((e) => log.warn("browser", "a restored tab did not open its page", e));
+    }
     return targetId;
   };
 
@@ -866,7 +1005,17 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       clearTimeout(p.timer);
       if (msg.error) p.fail(new Error(String(msg.error.message || "browser error")));
       else p.ok(msg.result || {});
-    } else if (msg.method) onEvent(msg.method, msg.params || {}, msg.sessionId);
+    } else if (msg.method) {
+      if (msg.method.startsWith("Browser.download"))
+        for (const fn of listeners) {
+          try {
+            fn(msg.method, msg.params || {});
+          } catch (e) {
+            log.warn("browser", "a download listener failed", e);
+          }
+        }
+      onEvent(msg.method, msg.params || {}, msg.sessionId);
+    }
   };
 
   /** End the browser and every process it started: Brave's command is a script that runs the browser as a child. */
@@ -909,6 +1058,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     prepared.clear();
     frames.clear();
     dialogs.clear();
+    cursorWorlds.clear();
     if (cookieTimer) clearInterval(cookieTimer);
     cookieTimer = null;
     cookiesSaved = "";
@@ -933,6 +1083,11 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     const dir = profileDir();
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     await freeProfile(dir);
+    if (MASTER) {
+      const file = join(dir, "Default", "Preferences");
+      mkdirSync(join(dir, "Default"), { recursive: true, mode: 0o700 });
+      writeJsonAtomic(file, mergePrefs(readJsonOr(file, {}), MASTER_PREFS), { mode: 0o600 });
+    }
     // What the last browser left: its temporary folder, a crash report, the history the owner cleared while it ran,
     // and its own record of the tabs (the OS restores them itself, below).
     dropTmp();
@@ -943,6 +1098,10 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     writeFileSync(tmpMark(), tmp, { mode: 0o600 });
     const env = browserEnv(home(), tmp);
     const major = majorVersion(bin, env);
+    if (MASTER) {
+      dropProxy();
+      proxy = await startEgressProxy({ allowPrivate });
+    }
     const args = [
       `--user-data-dir=${dir}`,
       "--remote-debugging-pipe",
@@ -957,6 +1116,16 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       // it is never narrower than about 500 px, and a bar it shows above the page shrinks it — so a phone's view
       // cannot be matched and clicks land off. The new headless mode is the same browser, drawn off screen.
       "--headless=new",
+      // The assistant's: every request through the proxy that refuses this machine and private networks, localhost
+      // included (<-loopback>); QUIC and WebRTC's own UDP, which would go around it, off.
+      ...(MASTER && proxy
+        ? [
+            `--proxy-server=http://127.0.0.1:${proxy.port}`,
+            "--proxy-bypass-list=<-loopback>",
+            "--disable-quic",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+          ]
+        : []),
       `--force-device-scale-factor=${renderScale}`, // a size override alone does not change the frames' density
       "--window-size=1280,800",
       "about:blank",
@@ -969,6 +1138,9 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     proc = p;
     pipeIn = p.stdio[3] as Writable;
     stderrTail = "";
+    // As text decoded across chunks: a letter of several bytes cut between two chunks would become two "�".
+    (p.stdio[2] as Readable).setEncoding("utf8");
+    (p.stdio[4] as Readable).setEncoding("utf8");
     (p.stdio[2] as Readable).on("data", (c) => (stderrTail = (stderrTail + c).slice(-1500)));
     let buf = "";
     (p.stdio[4] as Readable).on("data", (c) => {
@@ -985,6 +1157,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       const wasUp = up;
       killAll(p); // what it started, if it is still there
       reset();
+      dropProxy();
       if (existsSync(wipeMark())) wipeBrowserHistory();
       dropTmp();
       dropCrashReports();
@@ -999,8 +1172,9 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     const version = await send("Browser.getVersion");
     userAgent = String(version.userAgent || "").replace(/HeadlessChrome/g, "Chrome");
     userAgentMetadata = clientHints(bin, String(version.product || ""));
-    // Downloads have nowhere to go yet (docs/browser.md): refused, rather than written to a folder on this machine.
-    sendQuiet("Browser.setDownloadBehavior", { behavior: "deny" });
+    // Downloads are refused, rather than written to a folder on this machine (docs/browser.md); the assistant's
+    // browser, during a task, writes them into the task's folder (driver.downloads).
+    allowDownloads().catch(() => {});
     // The session cookies saved while the last browser ran (saveCookies).
     const kept = readJsonOr(cookiesFile(), []);
     if (Array.isArray(kept) && kept.length) await send("Storage.setCookies", { cookies: kept.map(cookieParam) }).catch(() => {});
@@ -1013,7 +1187,9 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     const saved = readJsonOr(tabsFile(), {});
     const urls: string[] = (Array.isArray(saved.tabs) ? saved.tabs : []).filter((u: any) => typeof u === "string" && toAddress(u) === u);
     const opened: string[] = [];
-    for (const u of urls) opened.push(await openTab(u, false, false).catch(() => ""));
+    // Made one after the other (their order is kept), each left to load by itself: a slow or silent site neither
+    // holds the others back nor loses its tab.
+    for (const u of urls) opened.push(await openTab(u, false, false, false).catch(() => ""));
     // The blank page of the command line goes when there is anything else; one blank tab stays when there is not.
     const real = [...tabs.values()].filter((t) => !BLANK.test(t.url) || opened.includes(t.id));
     const blanks = [...tabs.values()].filter((t) => !real.includes(t));
@@ -1021,7 +1197,8 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       tabs.delete(t.id);
       sendQuiet("Target.closeTarget", { targetId: t.id });
     }
-    const first = opened.filter(Boolean)[int(saved.active, 0, 1000, 0)] || real[0]?.id || blanks[0]?.id;
+    // `opened` keeps a place ("") for a tab that could not be opened, so the index still names the right one.
+    const first = opened[int(saved.active, 0, 1000, 0)] || opened.find(Boolean) || real[0]?.id || blanks[0]?.id;
     if (first) await activate(first);
     else await openTab("about:blank", false, true);
     up = true;
@@ -1038,6 +1215,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
           const p = proc;
           reset();
           killAll(p);
+          dropProxy();
           dropTmp();
           if (stderrTail) log.warn("browser", `start failed; its last words: ${stderrTail.slice(-400)}`);
           sse("state", { status: "error", error: String(e?.message || e) });
@@ -1079,12 +1257,15 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       viewers.delete(res);
       if (viewers.size) return;
       stopCast();
-      idle = setTimeout(stop, Math.min(settings.num("PAI_BROWSER_IDLE_MS"), MAX_TIMER_MS));
-      idle.unref();
+      if (!holds) idleStop();
     });
     res.write(`event: state\ndata: ${JSON.stringify({ status: "starting" })}\n\n`);
+    if (MASTER) res.write(`event: control\ndata: ${JSON.stringify(control)}\n\n`);
+    res.write(`event: cursor\ndata: ${JSON.stringify({ c: cursor })}\n\n`);
     // The window says its density in the address (?scale=2); the browser is drawn at it if this window starts it.
-    const scale = Number(new URL(String(req.url || "/"), "http://x").searchParams.get("scale")) >= 1.5 ? 2 : 1;
+    // The assistant's is always drawn at 1x and its size never follows a window: the agent's coordinates are in
+    // the pixels of its screenshots, which must not change under it.
+    const scale = !MASTER && Number(new URL(String(req.url || "/"), "http://x").searchParams.get("scale")) >= 1.5 ? 2 : 1;
     ensureStarted(scale)
       .then(async () => {
         if (!viewers.has(res)) return;
@@ -1105,20 +1286,72 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
   // its own that nobody sees (docs/security-claims.md).
   const noWindow = () => ({ ok: false, error: tx("browser.noWindow") });
 
+  // ── the page's mouse pointer, looked up where the owner's mouse is ──
+  let cursor = "default";
+  const cursorWorlds = new Map<string, number>(); // tab session → the isolated world the lookup runs in
+  let cursorAt = 0;
+  let cursorTimer: NodeJS.Timeout | null = null;
+  let cursorPoint: { x: number; y: number } | null = null;
+  const lookCursor = async () => {
+    cursorTimer = null;
+    cursorAt = Date.now();
+    const s = activeSession();
+    const p = cursorPoint;
+    if (!s || !p) return;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        let ctx = cursorWorlds.get(s);
+        if (!ctx || attempt) {
+          const { frameTree } = await send("Page.getFrameTree", {}, s);
+          ctx = (await send("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: "pai-cursor" }, s))
+            .executionContextId as number;
+          cursorWorlds.set(s, ctx);
+        }
+        const r = await send(
+          "Runtime.evaluate",
+          { expression: cursorProbe(Math.round(p.x), Math.round(p.y)), contextId: ctx, returnByValue: true },
+          s,
+        );
+        if (r.exceptionDetails) throw new Error("lookup failed");
+        const kind = cursorKind(r.result?.value);
+        if (kind !== cursor) {
+          cursor = kind;
+          sse("cursor", { c: cursor });
+        }
+        return;
+      } catch {
+        /* the world went with its page: made again once */
+      }
+    }
+  };
+  /** The owner moved the mouse to (x, y): its pointer is looked up, at most every CURSOR_MS, at the last place. */
+  const cursorAtPoint = (x: number, y: number) => {
+    cursorPoint = { x, y };
+    if (cursorTimer) return;
+    cursorTimer = setTimeout(() => lookCursor().catch(() => {}), Math.max(0, cursorAt + CURSOR_MS - Date.now()));
+  };
+
+  /** While the agent drives the assistant's browser, the owner's window only watches. */
+  const agentDriving = () => ({ ok: false, error: tx("browser.agentDriving") });
+
   /** POST /browser/input: the owner's mouse, wheel, keys and typed text, replayed in order on the tab on screen. */
   const handleInput = (body: any) => {
     if (!viewers.size) return noWindow();
+    if (control.by === "agent") return agentDriving();
     const s = activeSession();
     if (!s) return { ok: false, error: tx("browser.closed") };
     const events = Array.isArray(body?.events) ? body.events.slice(0, 200) : [];
     inputAt = Date.now();
     let sent = 0;
+    let mouse: { x: number; y: number } | null = null;
     for (const e of events) {
       const c = toCommand(e);
       if (!c) continue;
       sendQuiet(c.method, c.params, s);
+      if (c.method === "Input.dispatchMouseEvent" && c.params.type !== "mouseWheel") mouse = { x: c.params.x, y: c.params.y };
       sent++;
     }
+    if (mouse) cursorAtPoint(mouse.x, mouse.y);
     return { ok: true, sent };
   };
 
@@ -1126,6 +1359,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
   const handleDo = async (body: any) => {
     const op = String(body?.op || "");
     if (!viewers.size && !WITHOUT_WINDOW.has(op)) return noWindow();
+    if (control.by === "agent" && !WITHOUT_WINDOW.has(op) && op !== "view") return agentDriving();
     // The history is the OS's own list: it is read and cleared without the browser.
     if (op === "history") return { ok: true, visits: searchVisits(visits(), String(body.q || ""), int(body.limit, 1, 500, 100)) };
     if (op === "history-remove") {
@@ -1161,6 +1395,7 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
       } else if (op === "reload") await send("Page.reload", {}, s);
       else if (op === "stop") await send("Page.stopLoading", {}, s);
       else if (op === "view") {
+        if (MASTER) return { ok: true }; // its size is fixed (handleStream)
         view = {
           width: int(body.width, 200, 3840, 1280),
           height: int(body.height, 150, 2160, 800),
@@ -1192,11 +1427,70 @@ export const createBrowser = ({ tx }: { tx: (key: string, vars?: Record<string, 
     }
   };
 
+  /** Who drives the assistant's browser; every window watching it is told. */
+  const setControl = (c: Control) => {
+    control = c;
+    sse("control", control);
+  };
+
+  /**
+   * What the browser agent drives the assistant's browser through (browser/page-tools.ts): the same browser
+   * commands the window's buttons use, on the tab on screen. `hold` keeps the browser open while no window
+   * watches; `release` lets it close again after PAI_BROWSER_IDLE_MS.
+   */
+  const driver = {
+    start: async () => {
+      if (idle) clearTimeout(idle);
+      idle = null;
+      await ensureStarted(1);
+    },
+    hold: () => {
+      holds++;
+      if (idle) clearTimeout(idle);
+      idle = null;
+    },
+    release: () => {
+      holds = Math.max(0, holds - 1);
+      if (!holds && !viewers.size && proc) idleStop();
+    },
+    send,
+    session: activeSoon,
+    activeId: () => active,
+    tabs: tabList,
+    activate,
+    openTab: (url: string) => openTab(url, false, true),
+    closeTab,
+    dialog: () => (active ? (dialogs.get(active) ?? null) : null),
+    view: () => ({ width: view.width, height: view.height }),
+    /**
+     * Downloads go into `dir` (the task's folder, named by the browser's id for each), or are refused again (null).
+     * Only the assistant's browser takes a folder. The browser's own private context keeps refusing them.
+     */
+    downloads: async (dir: string | null) => {
+      if (!MASTER) return;
+      downloadDir = dir;
+      if (pipeIn) await allowDownloads().catch(() => {});
+    },
+    /** Hear the browser's download events (Browser.downloadWillBegin, Browser.downloadProgress); returns the way to stop. */
+    onDownload: (fn: (method: string, params: any) => void) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    cancelDownload: (guid: string) => sendQuiet("Browser.cancelDownload", { guid }),
+    /** The page is being used: frames go out at the faster rate for a moment, for the owner watching. */
+    touch: () => {
+      inputAt = Date.now();
+    },
+  };
+
   return {
     handleStream,
     handleInput,
     handleDo,
     stop,
+    setControl,
+    control: () => control,
+    driver,
     running: () => !!proc,
     /** The process the browser was started as (tests look at its arguments and environment). */
     pid: () => proc?.pid ?? null,

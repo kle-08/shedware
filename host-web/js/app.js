@@ -46,7 +46,7 @@ import {
 } from "./activity.js";
 import { ORCH_URL, api, openChatSettings, rePairDevice, showModelName } from "./api.js";
 import { findInstalled } from "./app-sheet.js";
-import { actionCard, surfacePending } from "./cards.js";
+import { actionCard, browseCard, surfacePending } from "./cards.js";
 import {
   afterActivityChange,
   afterDockChange,
@@ -524,6 +524,8 @@ export const subscribe = () => {
       } else openDesignPreview(fresh);
     } else if (d.type === "design-failed") {
       clearDesignProgressCard(); // the mock failed (the assistant's line says why): the "designing…" card goes
+    } else if (d.type === "browse") {
+      browseCard(d.run); // the assistant's browser task moved on (a step, a hand-over, its end)
     } else if (d.type === "design-ready") {
       clearDesignProgressCard(); // the mock finished → replace the in-progress card with the real design card
       // New design finished → drop a persistent card in the chat (it also lives in history via its utterance).

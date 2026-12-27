@@ -48,16 +48,33 @@ export type OnceOptions = {
   cage?: boolean;
   /** The jail wrapper; replaceable so a test can stand in for a machine without bwrap. */
   wrap?: typeof wrapCommand;
+  /**
+   * An MCP configuration file (inside `cwd`) whose servers the call may use, and the names those tools are
+   * allowed under (e.g. ["mcp__browser"]). Only these servers exist for it (--strict-mcp-config holds either way).
+   */
+  mcpConfig?: string;
+  mcpAllow?: string[];
+  /** Ends the call when aborted (the owner stopped it). */
+  signal?: AbortSignal;
+  /** More variables for the call's environment (agentEnv still decides what else it sees). */
+  env?: Record<string, string>;
 };
 
 export type OnceResult = { ok: true; text: string } | { ok: false; error: string };
 
 /** The CLI arguments for one tool-restricted, context-free call. */
 export const onceArgs = (
-  { model, tools, stream = false }: Pick<OnceOptions, "model" | "tools"> & { stream?: boolean },
+  {
+    model,
+    tools,
+    stream = false,
+    mcpConfig,
+    mcpAllow = [],
+  }: Pick<OnceOptions, "model" | "tools" | "mcpConfig" | "mcpAllow"> & { stream?: boolean },
   env: NodeJS.ProcessEnv = process.env,
 ): string[] => {
   const list = tools.join(",");
+  const allowed = [...tools, ...(mcpConfig ? mcpAllow : [])].join(",");
   // --no-session-persistence: a one-shot call is never resumed, and in the cage the CLI's own folder is
   // read-only. From CLI 2.1.34x a session that cannot be saved is an ERROR, not a silent skip — every caged
   // call (designer, file reader, critics) failed with "check that this system user can write to that folder".
@@ -73,7 +90,8 @@ export const onceArgs = (
     "--tools",
     list,
     "--allowedTools",
-    list,
+    allowed,
+    ...(mcpConfig ? ["--mcp-config", mcpConfig] : []),
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--setting-sources",
@@ -82,6 +100,9 @@ export const onceArgs = (
     SYSTEM,
   ];
 };
+
+/** The most of a call's output kept: the result line is the last one, and a few megabytes hold it. */
+export const OUT_KEEP = 8 * 1024 * 1024;
 
 /** How the error of a call that was stopped for its silence begins: a caller tells it from other failures by this. */
 export const WENT_SILENT = "stopped: it printed nothing";
@@ -125,11 +146,15 @@ export const runClaudeOnce = ({
   idleMs,
   cage = true,
   wrap = wrapCommand,
+  mcpConfig,
+  mcpAllow,
+  signal,
+  env: extraEnv = {},
 }: OnceOptions): Promise<OnceResult> =>
   new Promise<any>((resolve) => {
     const limits = onceLimits({ timeoutMs, idleMs });
     const stream = limits.idle !== null;
-    const args = onceArgs({ model, tools, stream });
+    const args = onceArgs({ model, tools, stream, mcpConfig, mcpAllow });
     // In the cage the CLI gets a private copy of its sign-in (lib/claude-home.ts): without it a caged call
     // fails wherever the login belongs to another user id (Docker), as "Not logged in".
     const home = cage ? seedClaudeHome() : null;
@@ -140,12 +165,22 @@ export const runClaudeOnce = ({
       dropClaudeHome(home);
       return resolve({ ok: false, error: "the sandbox (bwrap) is not available, so this call was not made" });
     }
-    const env = agentEnv();
+    const env = agentEnv(extraEnv);
+    if (signal?.aborted) {
+      dropClaudeHome(home);
+      return resolve({ ok: false, error: "stopped" });
+    }
     const p = spawn(wrapped.cmd, wrapped.args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     let out = "",
       err = "",
       timedOut = false,
-      silent = false;
+      silent = false,
+      aborted = false;
+    const onAbort = () => {
+      aborted = true;
+      p.kill("SIGKILL");
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     // Silence: every line the CLI prints starts the wait again.
     let idle: ReturnType<typeof setTimeout> | null = null;
     const heard = () => {
@@ -157,8 +192,12 @@ export const runClaudeOnce = ({
       }, limits.idle as number);
     };
     heard();
+    p.stdout.setEncoding("utf8");
+    p.stderr.setEncoding("utf8");
     p.stdout.on("data", (d) => {
-      out += d;
+      // Printed as it works, a long call's lines (each chunk of its answer, the pages it read) add up to hundreds
+      // of megabytes in an hour: only the end is kept, where the result line is.
+      out = (out + d).length > OUT_KEEP ? (out + d).slice(-OUT_KEEP) : out + d;
       heard();
     });
     p.stderr.on("data", (d) => (err = (err + d).slice(-4000)));
@@ -172,6 +211,7 @@ export const runClaudeOnce = ({
     const stopClocks = () => {
       if (timer) clearTimeout(timer);
       if (idle) clearTimeout(idle);
+      signal?.removeEventListener("abort", onAbort);
     };
     p.on("error", (e) => {
       stopClocks();
@@ -181,6 +221,7 @@ export const runClaudeOnce = ({
     p.on("close", (code) => {
       stopClocks();
       dropClaudeHome(home);
+      if (aborted) return resolve({ ok: false, error: "stopped" });
       if (timedOut) return resolve({ ok: false, error: `timed out after ${Math.round((limits.total as number) / 1000)}s` });
       if (silent) return resolve({ ok: false, error: `${WENT_SILENT} for ${Math.round((limits.idle as number) / 1000)}s` });
       if (code !== 0) return resolve({ ok: false, error: (err || out).slice(-300) || `exited ${code}` });

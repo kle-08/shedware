@@ -117,6 +117,10 @@ export const SETTINGS: Record<string, Setting> = {
     doc: "The Chromium-based browser the built-in browser window runs (docs/browser.md). Unset: the first of Brave, Chrome and Chromium found on this machine.",
   },
   PAI_BROWSER_IDLE_MS: { default: 10 * MIN, doc: "The built-in browser closes this long after its last window closed." },
+  PAI_AGENT_BROWSER_LOCAL: {
+    default: "",
+    doc: "`1` lets the assistant's browser open addresses on this machine and private networks, which it refuses otherwise (docs/browser.md). For tests that serve their pages on 127.0.0.1 only.",
+  },
 
   // ── schedule ──
   PAI_NIGHTLY_HOUR: { default: 3, doc: "Local hour of the nightly improvement pass. 0 = midnight.", zero: true },

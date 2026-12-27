@@ -43,6 +43,8 @@ const VAULT = JSON.stringify({
   GEMINI: "not-a-real-key",
 });
 put(join(keys, "secrets.json"), VAULT);
+put(join(keys, "browser", "Default", "Cookies"), "signed in");
+put(join(keys, "browser-master", "Default", "Cookies"), "signed in");
 const print = (dir) => {
   const h = createHash("sha256");
   const walk = (d) => {
@@ -114,6 +116,10 @@ try {
   ok(existsSync(join(stage, "data", "registry", "an-app", "0.1.0", "manifest.toml")), "the registry is copied");
   await new Promise((r) => setTimeout(r, 2500));
   ok(!existsSync(join(stage, "data", "registry", "scheduler.json")), "no background job ran (the scheduler wrote no state)");
+  ok(
+    !["browser", "browser-master"].some((d) => existsSync(join(stage, "keys", d, "Default", "Cookies"))),
+    "the built-in browsers' sign-ins are not copied",
+  );
   ok(print(install) + print(keys) === before, "the install and its keys are byte for byte as they were");
   ok(
     /already running/.test(tool("start", "--from", install, "--keys", keys, "--no-env-file", "--mock").stderr),

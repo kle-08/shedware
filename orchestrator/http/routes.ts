@@ -25,6 +25,7 @@ import type { createServices } from "../services/services.ts";
 import type { createShellLayout } from "../shell/layout.ts";
 import type { createSkins } from "../skins/skins.ts";
 import type { createBrowser } from "../browser/browser.ts";
+import type { createBrowserAgent } from "../browser/agent.ts";
 import type { CoreDeps } from "../types/os.ts";
 import {
   authRequired,
@@ -47,6 +48,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { isUtf8 } from "node:buffer";
 import { paths } from "../config/paths.ts";
 import { applyMemoryOps, currentMemory } from "../master/distill.mjs";
 import { ALL_GRANTS } from "../storage/entities.mjs";
@@ -163,6 +165,9 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   handleSay: ReturnType<typeof createMasterTurn>["handleSay"];
   handleApproval: ReturnType<typeof createApprovals>["handleApproval"];
   browser: ReturnType<typeof createBrowser>;
+  /** The assistant's browser and the agent that drives it (browser/agent.ts). */
+  masterBrowser: ReturnType<typeof createBrowser>;
+  browserAgent: ReturnType<typeof createBrowserAgent>;
 };
 
 const MB = 1024 * 1024;
@@ -218,6 +223,50 @@ export const forwardedHeaders = (headers: Record<string, any>, hostPort: number)
     else delete out.cookie;
   }
   return out;
+};
+
+/**
+ * The content type a stored file is served with. Text without a charset is said to be UTF-8, which is how the OS
+ * writes text: a browser left to guess reads it as Latin-1, and Vietnamese turns into "Ä\u0091áº¡i" (seen with a
+ * book the browser agent saved, opened from the Files folder).
+ */
+export const blobType = (mime: unknown, bytes?: Uint8Array): string => {
+  const m = String(mime || "").trim() || "application/octet-stream";
+  const textual = /^text\//i.test(m) || /^application\/(json|xml|javascript)\b/i.test(m) || /\+(json|xml)\b/i.test(m);
+  // Only text that IS UTF-8 is said to be: an older file in another encoding (Windows-1258, VNI) is left for the
+  // browser to guess, as before, rather than shown as "�".
+  if (bytes && !isUtf8(bytes)) return m;
+  return textual && !/;\s*charset=/i.test(m) ? `${m}; charset=utf-8` : m;
+};
+
+/**
+ * The headers a stored file is served with at /file/blob/. The file may come from anywhere: the owner's upload,
+ * or a page the browser agent saved. Served from the orchestrator's own address, a page or a picture that runs a
+ * script would run it there, with the owner's cookie. So nothing is sniffed into another type; a page (HTML,
+ * XHTML, XML) or a script is only downloaded, never shown; and everything else shown runs in a sandbox with no
+ * script and an origin of its own, except a PDF (a browser does not show a PDF in a sandbox; its viewer runs no
+ * page script), and except sound and video (they run no script either). An SVG keeps its type, or no <img> would draw it: in an <img> a picture runs no script, and
+ * opened by itself it is in the sandbox.
+ */
+export const blobHeaders = (mime: unknown, name: unknown, bytes?: Uint8Array): Record<string, string> => {
+  // One plain type: a browser takes the last of several ("application/pdf;,text/html" is shown as a page).
+  const one = /^[\w.+-]+\/[\w.+-]+(\s*;\s*charset=[\w-]+)?$/i.test(String(mime || "").trim());
+  const type = one ? blobType(mime, bytes) : "application/octet-stream";
+  const bare = type.split(";")[0].trim().toLowerCase();
+  const active =
+    bare !== "image/svg+xml" &&
+    (/^(text\/html|text\/xml|application\/xml|text\/javascript|application\/javascript)$/.test(bare) || /\+xml$/.test(bare));
+  const h: Record<string, string> = {
+    "content-type": active ? "application/octet-stream" : type,
+    "cache-control": "private, max-age=3600",
+    "x-content-type-options": "nosniff",
+  };
+  if (active) h["content-disposition"] = `attachment; filename*=UTF-8''${encodeURIComponent(String(name || "file").slice(0, 200))}`;
+  // Not on sound and video either: a player in a sandbox asks for the file without the owner's cookie and gets none.
+  if (bare !== "application/pdf" && !/^(audio|video)\//.test(bare))
+    h["content-security-policy"] =
+      "sandbox; default-src 'none'; img-src data: blob:; media-src 'self' data: blob:; style-src 'unsafe-inline'";
+  return h;
 };
 
 /** An error that is the caller's: it carries the HTTP status to answer with. */
@@ -336,6 +385,8 @@ export const createHttpServer = ({
   handleSay,
   handleApproval,
   browser,
+  masterBrowser,
+  browserAgent,
   tx,
 }: Deps) => {
   issueLocalToken(); // a new one at every start: what a script on this machine shows to POST /import
@@ -379,6 +430,16 @@ export const createHttpServer = ({
     rawBody: (max: number) => Promise<Buffer>;
     need: (b: any, field: string) => any;
     send: (code: any, obj: any) => void;
+  };
+  // The event streams that are open, with the session each was opened with: a removed device's end with its
+  // sessions, or it would go on seeing the owner's browser and chat.
+  const streams = new Map<any, string | null>();
+  const watch = (req: any, res: any) => {
+    streams.set(res, tokenOf(req.headers));
+    req.on("close", () => streams.delete(res));
+  };
+  const endStreams = () => {
+    if (authRequired()) for (const [res, token] of streams) if (!sessionValid(token)) res.destroy();
   };
   const ROUTES: Record<string, (c: RouteCtx) => any> = {
     "POST /upload": async ({ url, rawBody, send }) => {
@@ -762,6 +823,7 @@ export const createHttpServer = ({
       const r = removeDevice(id);
       if (r.ok && r.pub) {
         dropSessionsOf(r.pub);
+        endStreams();
         logActivity("device", tx("pair.removed"));
         broadcast({ type: "devices" });
       }
@@ -806,12 +868,25 @@ export const createHttpServer = ({
     },
     // The built-in browser window (browser/browser.ts, docs/browser.md): its frames as server-sent events, the
     // owner's input, and its buttons. Behind the session like every route; nothing else reaches the browser.
-    "GET /browser/stream": async ({ req, res }) => browser.handleStream(req, res),
-    "POST /browser/input": async ({ body, send }) => send(200, browser.handleInput(await body())),
-    "POST /browser/do": async ({ body, send }) => send(200, await browser.handleDo(await body())),
+    // ?profile=master (or "profile":"master" in the body) is the assistant's browser, the owner's otherwise.
+    "GET /browser/stream": async ({ req, res, url }) => {
+      watch(req, res);
+      (url.searchParams.get("profile") === "master" ? masterBrowser : browser).handleStream(req, res);
+    },
+    "POST /browser/input": async ({ body, send }) => {
+      const b = await body();
+      return send(200, (b.profile === "master" ? masterBrowser : browser).handleInput(b));
+    },
+    "POST /browser/do": async ({ body, send }) => {
+      const b = await body();
+      return send(200, await (b.profile === "master" ? masterBrowser : browser).handleDo(b));
+    },
+    // The browser agent's card: start (device-signed), stop, give the browser back, and the runs (browser/agent.ts).
+    "POST /browser/agent": async ({ body, send }) => send(200, browserAgent.handle(await body())),
     "GET /events": async ({ req, res }) => {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       res.write(": connected\n\n");
+      watch(req, res);
       sseClients.add(res);
       req.on("close", () => sseClients.delete(res));
       return;
@@ -1036,7 +1111,7 @@ export const createHttpServer = ({
         if (!cfg) return send(503, { error: tx("err.r2.short") });
         const r = await r2getBytes(cfg, ent.data.r2key);
         if (!r.ok) return send(502, { error: `r2 ${r.status}` });
-        res.writeHead(200, { "content-type": ent.data.mime || "application/octet-stream", "cache-control": "private, max-age=3600" });
+        res.writeHead(200, blobHeaders(ent.data.mime, ent.data.name, r.bytes));
         res.end(r.bytes);
         return;
       }

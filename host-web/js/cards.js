@@ -10,6 +10,7 @@ import { openDesignPreview } from "./design-pane.js";
 import { $, el, toast } from "./dom.js";
 import { blobUrl } from "./files-ui.js";
 import { openAppById, taskCard } from "./tasks-ui.js";
+import { openBrowser } from "./browser-pane.js";
 
 export const actionCard = (title, bodyText) => {
   const wrap = el("div", "turn os");
@@ -119,6 +120,13 @@ export const surfacePending = async () => {
   try {
     const r = await api("/tasks");
     for (const k of (r && r.tasks) || []) if (k.status === "proposed") taskCard(k, r.runCost);
+  } catch {
+    /* the orchestrator is unreachable or refused: what is on screen stays as it is */
+  }
+  try {
+    const r = await api("/browser/agent", { op: "state" });
+    // Every run: one that ended while the events were cut brings its card, if one is on screen, to its end.
+    for (const run of (r && r.runs) || []) browseCard(run);
   } catch {
     /* the orchestrator is unreachable or refused: what is on screen stays as it is */
   }
@@ -359,5 +367,121 @@ export const approve = async (res, decision) => {
     );
   } catch (e) {
     sysLine(t("appr.fail", { err: e }), "error");
+  }
+};
+
+// The assistant asks to use the web in its own browser (orchestrator browser/agent.ts). The card shows the task;
+// Start is signed by this device, and nothing runs before it. While the task runs, the card follows it (the last
+// step, a hand-over to the owner) from the "browse" events, and offers Watch and Stop.
+const browseCards = new Map();
+const LIVE = ["proposed", "running", "waiting_owner"];
+
+/**
+ * One step, as the card says it: what the assistant does (the tool) and on what. The orchestrator sends what it
+ * acted on as data (an element's own name, a count, an address); the words around it are the shell's, in the
+ * owner's language. A name, an address, keys or a command are shown as they are.
+ */
+const stepLine = (last) => {
+  if (!last) return "";
+  const key = `browse.step.${last.tool}`;
+  const verb = t(key) === key ? last.tool : t(key);
+  const d = last.detail || {};
+  const what =
+    d.name !== undefined
+      ? `"${d.name}"`
+      : d.x !== undefined
+        ? t("browse.d.point", { x: d.x, y: d.y })
+        : d.chars !== undefined
+          ? t("browse.d.chars", { n: d.chars })
+          : d.dir
+            ? t(`browse.d.scroll.${d.dir}`, { n: d.n })
+            : d.secs !== undefined
+              ? t("browse.d.secs", { n: d.secs })
+              : d.action
+                ? t(`browse.d.${d.action}`)
+                : d.filter
+                  ? t(`browse.d.filter.${d.filter}`)
+                  : String(d.url || d.keys || d.tab || d.command || d.file || "");
+  return what ? `${verb}: ${what}` : verb;
+};
+
+/** A card's button: its press is sent to the orchestrator; a refusal is said in the chat. */
+const browseOp = async (body, sign) => {
+  try {
+    const send = async () => api("/browser/agent", { ...body, ...(sign ? { signature: await OS.sign(sign) } : {}) });
+    let r = await send();
+    if (sign && !r.ok && /device signature/i.test(r.error || "")) {
+      await rePairDevice(ORCH_URL);
+      r = await send();
+    }
+    if (!r.ok) sysLine(t("browse.fail", { err: r.error || "?" }), "error");
+    return r;
+  } catch (e) {
+    sysLine(t("browse.fail", { err: String((e && e.message) || e) }), "error");
+    return null;
+  }
+};
+
+/** Draw the card of a run, or bring the one on screen up to date. */
+export const browseCard = (run) => {
+  if (!run || !run.id) return;
+  let rec = browseCards.get(run.id);
+  if (!rec || !rec.card.isConnected) {
+    if (!LIVE.includes(run.status)) return; // a run that ended while no card was on screen: the chat has its report
+    const card = actionCard(t("browse.title"), run.task);
+    card.classList.add("browse-card");
+    card.dataset.browse = run.id;
+    const note = el("div", "a-body muted", t("browse.note"));
+    // Going on with an earlier task, in its folder.
+    if (run.from) card.append(el("div", "a-body browse-from", t("browse.continues", { task: run.from })));
+    const status = el("div", "a-body browse-status");
+    const row = el("div", "a-btns");
+    card.append(note, status, row);
+    rec = { card, note, status, row, state: "" };
+    browseCards.set(run.id, rec);
+  }
+  updateBrowseCard(rec, run);
+};
+
+const updateBrowseCard = (rec, run) => {
+  const { note, status, row } = rec;
+  // The buttons change only when the state does: a new step must not take a half-typed note away.
+  const state = run.status;
+  status.replaceChildren();
+  if (state !== "proposed") {
+    status.append(el("b", "", t(`browse.s.${state}`)));
+    if (run.steps) status.append(document.createTextNode(` · ${t("browse.steps", { n: run.steps })}`));
+    if (state === "waiting_owner" && run.reason) status.append(el("div", "browse-reason", run.reason));
+    if (run.saved?.length) status.append(el("div", "browse-step", t("browse.saved", { list: run.saved.join(", ") })));
+    else if (state === "running" && run.last) status.append(el("div", "browse-step", stepLine(run.last)));
+  }
+  if (rec.state === state) return;
+  rec.state = state;
+  note.hidden = state !== "proposed";
+  row.replaceChildren();
+  const btn = (label, cls, fn) => {
+    const b = el("button", `btn ${cls}`, label);
+    b.onclick = async () => {
+      b.disabled = true;
+      await fn();
+      b.disabled = false;
+    };
+    row.append(b);
+    return b;
+  };
+  if (state === "proposed") {
+    btn(t("browse.start"), "primary", () => browseOp({ op: "decide", id: run.id, decision: "approve" }, `browse:${run.id}:approve`));
+    btn(t("browse.dismiss"), "secondary", () => browseOp({ op: "decide", id: run.id, decision: "dismiss" }, `browse:${run.id}:dismiss`));
+  } else if (state === "running") {
+    btn(t("browse.watch"), "secondary", async () => openBrowser("master"));
+    btn(t("browse.stop"), "destructive", () => browseOp({ op: "stop", id: run.id }));
+  } else if (state === "waiting_owner") {
+    const input = el("input", "browse-note-in");
+    input.placeholder = t("browse.notePh");
+    input.maxLength = 500;
+    row.append(input);
+    btn(t("browse.open"), "secondary", async () => openBrowser("master"));
+    btn(t("browse.giveBack"), "primary", () => browseOp({ op: "give-back", id: run.id, note: input.value }));
+    btn(t("browse.stop"), "destructive", () => browseOp({ op: "stop", id: run.id }));
   }
 };

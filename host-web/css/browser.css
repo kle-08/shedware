@@ -42,3 +42,25 @@
 .br-hist-at { grid-row: 1 / span 2; grid-column: 2; align-self: center; color: var(--muted); font-size: 0.7rem; font-variant-numeric: tabular-nums; }
 .br-hist-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 0.7rem; }
 .br-hist-empty { color: var(--muted); font-size: 0.82rem; text-align: center; padding: 28px; }
+/* Whose browser the window shows: the owner's or the assistant's. */
+.br-profiles { display: inline-flex; gap: 2px; margin-left: 10px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; flex: none; }
+.br-profile { background: none; border: 0; border-radius: 999px; color: var(--muted); font: inherit; font-size: 0.72rem; padding: 3px 10px; cursor: pointer; }
+.br-profile:hover { color: var(--fg); }
+.br-profile.active { background: var(--surface-2, color-mix(in srgb, var(--fg) 12%, transparent)); color: var(--fg); }
+.br-profile:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 1px; }
+.browser-pane.br-master .br-bar { background: color-mix(in srgb, var(--accent, var(--fg)) 7%, transparent); }
+/* What the assistant is doing in its browser, or what it asks the owner to do. */
+.br-banner { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent, var(--fg)) 12%, transparent); font-size: 0.8rem; flex: none; }
+.br-banner[hidden] { display: none; }
+.br-banner-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-banner-btn { flex: none; font-size: 0.74rem; padding: 4px 10px; }
+/* While the assistant drives, the window only watches. */
+.browser-pane.br-watching .br-bar, .browser-pane.br-watching .br-tabs { opacity: 0.55; pointer-events: none; }
+.browser-pane.br-watching .br-frame { cursor: not-allowed !important; } /* over the page's own pointer */
+/* The assistant's task card in the chat. */
+.browse-card .browse-status { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; }
+.browse-card .browse-status[hidden], .browse-card .a-body[hidden] { display: none; }
+.browse-card .browse-step, .browse-card .browse-reason { flex-basis: 100%; overflow-wrap: anywhere; }
+.browse-card .browse-step { color: var(--muted); font-size: 0.8rem; }
+.browse-card .browse-reason { margin-top: 4px; font-weight: 600; }
+.browse-card .browse-note-in { flex: 1 1 100%; min-width: 0; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 0.8rem; margin-bottom: 6px; }

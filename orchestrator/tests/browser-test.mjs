@@ -12,6 +12,7 @@ import {
   browserEnv,
   chromeUserAgent,
   clientHints,
+  cursorKind,
   findBrowser,
   greaseBrands,
   searchVisits,
@@ -194,6 +195,14 @@ ok(
   "Chrome's name Google Chrome",
 );
 ok(!JSON.stringify(brave).includes("Headless"), "no client hint says headless");
+
+// ── the page's mouse pointer ──
+ok(cursorKind("pointer") === "pointer" && cursorKind("TEXT") === "text", "a pointer keyword is kept");
+ok(cursorKind('url("hand.png") 4 4, pointer') === "pointer", "a custom pointer falls back to the keyword after it");
+ok(
+  cursorKind('url("hand.png")') === "default" && cursorKind("x; background:red") === "default" && cursorKind(undefined) === "default",
+  "anything else is the default pointer",
+);
 
 console.log(`\n${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);

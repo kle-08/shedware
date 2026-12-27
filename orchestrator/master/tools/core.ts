@@ -19,7 +19,9 @@ const manageWindows: Validate = (a, { openApp, known, workspaces }) => {
   if (!WINDOW_OPS.includes(op)) return [];
   if (op === "tile" || op === "untile") return [{ tool: "manage_windows", op }];
   const raw = typeof a.app_id === "string" ? a.app_id.trim() : "";
-  const target = raw === "all" || raw === "others" ? raw : known.has(raw) ? raw : raw === openApp && openApp ? openApp : "";
+  // "browser": the built-in browser's window (an installed app with that id comes first, in the shell).
+  const target =
+    raw === "all" || raw === "others" || raw === "browser" ? raw : known.has(raw) ? raw : raw === openApp && openApp ? openApp : "";
   if (!target) return [];
   if (op === "move") {
     // Only a workspace that exists (by name, any case): a made-up one would move nothing.
@@ -37,6 +39,24 @@ const readSource: Validate = (a, { openApp, known }) => {
   if (!id) return [];
   const question = typeof a.question === "string" ? a.question.trim().slice(0, 1000) : "";
   return [{ tool: "read_source", app_id: id, ...(question ? { question } : {}) }];
+};
+
+// Use the web for the owner in the assistant's own browser (browser/agent.ts): only a card is shown; the owner
+// starts it. The task is what the browser agent reads; a start address must be a web address.
+const browse: Validate = (a, _ctx) => {
+  const task = typeof a.task === "string" ? a.task.trim().slice(0, 2000) : typeof a.text === "string" ? a.text.trim().slice(0, 2000) : "";
+  if (!task) return [];
+  let start = "";
+  if (typeof a.start_url === "string" && a.start_url.trim()) {
+    try {
+      const u = new URL(/^https?:\/\//i.test(a.start_url.trim()) ? a.start_url.trim() : "https://" + a.start_url.trim());
+      if (u.protocol === "http:" || u.protocol === "https:") start = u.href;
+    } catch {
+      /* not an address: started from a blank page */
+    }
+  }
+  const cont = typeof a.continue_task === "string" && /^[0-9a-f]{12}$/.test(a.continue_task) ? a.continue_task : "";
+  return [{ tool: "browse", task, ...(start ? { start_url: start } : {}), ...(cont ? { continue_task: cont } : {}) }];
 };
 
 const openApp: Validate = (a, { openApp, known }) => {
@@ -85,6 +105,14 @@ export const coreTools: ToolDef[] = [
     validate: readSource,
   },
   {
+    name: "browse",
+    group: "core",
+    doc: () => [
+      `  {"tool":"browse","task":"<what to do on the web, complete and standalone: the site, what to look for, fill in, download or put together, what to report back>","start_url":"<optional: the address to start at>","continue_task":"<optional: the id of a BROWSER TASK below to go on with in its folder>"}  // use a REAL web browser for the owner: your own browser profile (signed in only where the owner signed it in), driven by a browser agent that reads pages, clicks, fills forms, downloads files, and runs scripts in a folder of its own (no network there but the browser) to gather many pages, clean and join them. It saves what it makes into the owner's Files. Use it when the job needs a website itself, not just facts: a page behind a sign-in (an order, a booking, an account), a site to click through or search, a form to fill, a PDF to download, a book in chapters to put into one file. For plain facts use research. Nothing runs until the owner presses Start on the card; they can watch and stop it. It never types passwords, cards or codes and stops before anything that buys, sends, posts or deletes, handing that step to the owner. Its report comes back in the chat. Nothing else in the same reply.`,
+    ],
+    validate: browse,
+  },
+  {
     name: "open_app",
     group: "core",
     doc: () => [`  {"tool":"open_app","app_id":"<an installed app id>"}`],
@@ -94,7 +122,7 @@ export const coreTools: ToolDef[] = [
     name: "manage_windows",
     group: "core",
     doc: () => [
-      `  {"tool":"manage_windows","op":"close|minimize|restore|maximize|unmaximize|focus|move|tile|untile","app_id":"<an app id from OPEN WINDOWS, or \"all\", or \"others\" (all but the one in front)>","workspace":"<ONLY with op move: the workspace's name>"}  // the app WINDOWS on this device's screen, as the owner would with a window's buttons: close it, put it away to the dock (minimize) or bring it back (restore), fill the screen with it or not, bring it to the front, move it to another workspace. tile/untile: all windows side by side, or free again (no app_id). "all" and "others" mean the windows of the workspace on screen. Only the window: never anything inside an app. ONLY when the owner asks for it in this message. "Dọn màn hình / cất hết đi" → minimize all (the apps keep running); close only when they say close ("đóng hết app" → close all); "để mỗi cái này thôi" → focus that app, then close others.`,
+      `  {"tool":"manage_windows","op":"close|minimize|restore|maximize|unmaximize|focus|move|tile|untile","app_id":"<an app id from OPEN WINDOWS (\"browser\" is the built-in browser's window), or \"all\", or \"others\" (all but the one in front)>","workspace":"<ONLY with op move: the workspace's name>"}  // the app WINDOWS on this device's screen, as the owner would with a window's buttons: close it, put it away to the dock (minimize) or bring it back (restore), fill the screen with it or not, bring it to the front, move it to another workspace. tile/untile: all windows side by side, or free again (no app_id). "all" and "others" mean the windows of the workspace on screen. Only the window: never anything inside an app. ONLY when the owner asks for it in this message. "Dọn màn hình / cất hết đi" → minimize all (the apps keep running); close only when they say close ("đóng hết app" → close all); "để mỗi cái này thôi" → focus that app, then close others.`,
     ],
     validate: manageWindows,
   },

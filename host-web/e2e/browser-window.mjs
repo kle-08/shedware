@@ -1,7 +1,7 @@
 // The built-in browser window (host-web/js/browser-pane.js + orchestrator/browser/browser.ts, issue #137), in
 // the shell: the top-bar button opens it, the page's frames show at the window's size, an address opens a page,
 // a click lands where it is made, typed text and keys reach the page, tabs open and close from the tab row, the
-// window is not one of the assistant's app windows, a drag let go past the frame still lets go on the page, the
+// window is managed by the assistant like an app's (as "browser"), the page's mouse pointer is shown, a drag let go past the frame still lets go on the page, the
 // history panel scrolls with the wheel, a hidden window shows no error, and on a phone a tap clicks. Throwaway orchestrator; the
 // page is served by this script on 127.0.0.1. Needs a Chromium-based browser for the server side (skips without).
 //   node host-web/e2e/browser-window.mjs
@@ -147,6 +147,11 @@ try {
   const stage = await page.locator(".br-stage").boundingBox();
   await page.mouse.click(stage.x + 60, stage.y + 30);
   ok(await until(() => got.includes("/focus")), "a click lands where it was made");
+  ok(
+    await until(async () => (await page.locator(".br-frame").evaluate((i) => i.style.cursor)) === "text", 5000),
+    "over the page's input, the window shows a text pointer (the picture carries none)",
+    await page.locator(".br-frame").evaluate((i) => i.style.cursor),
+  );
   await page.keyboard.type("Xin chao");
   await page.keyboard.insertText(" tiếng Việt"); // what an input method hands over once composed
   await page.keyboard.press("Backspace");
@@ -229,6 +234,24 @@ try {
   ok((await page.locator(".browser-pane.br-private").count()) === 1, "the bar shows a private tab is on screen");
   await page.locator(".br-tab.private .br-tab-x").click();
   ok(await until(async () => (await page.locator(".br-tab.private").count()) === 0), "the private tab closes");
+  // The minimize button puts it in the top bar's dock; its chip brings it back, streaming again.
+  const before = await page.evaluate(
+    () => performance.getEntriesByType("resource").filter((r) => r.name.includes("/browser/stream")).length,
+  );
+  await pane.locator(".pane-head .pane-ctrl .icon-btn").first().click();
+  ok(await until(() => pane.isHidden(), 3000), "the minimize button puts the browser window away");
+  const chip = page.locator("#running-dock .run-chip");
+  ok(await until(async () => (await chip.count()) === 1), "into a chip in the top bar");
+  await chip.first().click();
+  ok(await until(() => pane.isVisible(), 3000), "the chip brings it back");
+  ok(
+    await until(
+      async () =>
+        (await page.evaluate(() => performance.getEntriesByType("resource").filter((r) => r.name.includes("/browser/stream")).length)) >
+        before,
+    ),
+    "streaming again",
+  );
   // Hidden in another workspace, the window stops its stream; the globe button brings it here and it streams again.
   const streams = () =>
     page.evaluate(() => performance.getEntriesByType("resource").filter((r) => r.name.includes("/browser/stream")).length);
@@ -294,8 +317,20 @@ try {
   await page.fill(".br-addr", SITE);
   await page.press(".br-addr", "Enter");
   await until(async () => (await page.locator(".br-tab.active .br-tab-name").textContent()) === "Test page");
+  // The assistant manages the browser's window like an app's, by the name "browser" (only the window).
   const listed = await page.evaluate(async () => (await import("/js/windows.js")).openWindows().map((w) => w.id));
-  ok(!listed.includes("__browser__"), "the browser window is not one of the app windows told to the assistant");
+  ok(
+    listed.includes("browser") && !listed.includes("__browser__"),
+    'the browser window is told to the assistant, as "browser"',
+    listed.join(),
+  );
+  ok(
+    (await page.evaluate(async () => (await import("/js/windows.js")).windowAction("minimize", "browser"))) === 1 &&
+      (await until(() => pane.isHidden(), 3000)),
+    "the assistant can put it away",
+  );
+  await page.evaluate(async () => (await import("/js/windows.js")).windowAction("restore", "browser"));
+  ok(await until(() => pane.isVisible(), 3000), "and bring it back");
   await pane.locator(".pane-head .icon-btn").last().click();
   ok(await until(async () => (await page.locator(".browser-pane").count()) === 0), "the window closes");
   ok(!errors.length, "no page errors", errors.join(" | "));
