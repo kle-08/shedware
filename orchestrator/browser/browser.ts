@@ -1111,7 +1111,8 @@ export const createBrowser = ({
       tabs.delete(t.id);
       sendQuiet("Target.closeTarget", { targetId: t.id });
     }
-    const first = opened.filter(Boolean)[int(saved.active, 0, 1000, 0)] || real[0]?.id || blanks[0]?.id;
+    // `opened` keeps a place ("") for a tab that could not be opened, so the index still names the right one.
+    const first = opened[int(saved.active, 0, 1000, 0)] || opened.find(Boolean) || real[0]?.id || blanks[0]?.id;
     if (first) await activate(first);
     else await openTab("about:blank", false, true);
     up = true;

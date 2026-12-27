@@ -48,6 +48,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { isUtf8 } from "node:buffer";
 import { paths } from "../config/paths.ts";
 import { applyMemoryOps, currentMemory } from "../master/distill.mjs";
 import { ALL_GRANTS } from "../storage/entities.mjs";
@@ -229,9 +230,12 @@ export const forwardedHeaders = (headers: Record<string, any>, hostPort: number)
  * writes text: a browser left to guess reads it as Latin-1, and Vietnamese turns into "Ä\u0091áº¡i" (seen with a
  * book the browser agent saved, opened from the Files folder).
  */
-export const blobType = (mime: unknown): string => {
+export const blobType = (mime: unknown, bytes?: Uint8Array): string => {
   const m = String(mime || "").trim() || "application/octet-stream";
   const textual = /^text\//i.test(m) || /^application\/(json|xml|javascript)\b/i.test(m) || /\+(json|xml)\b/i.test(m);
+  // Only text that IS UTF-8 is said to be: an older file in another encoding (Windows-1258, VNI) is left for the
+  // browser to guess, as before, rather than shown as "�".
+  if (bytes && !isUtf8(bytes)) return m;
   return textual && !/;\s*charset=/i.test(m) ? `${m}; charset=utf-8` : m;
 };
 
@@ -243,8 +247,8 @@ export const blobType = (mime: unknown): string => {
  * runs in a sandbox with no script and an origin of its own, except a PDF (a browser does not show a PDF in a
  * sandbox; its viewer runs no page script).
  */
-export const blobHeaders = (mime: unknown, name: unknown): Record<string, string> => {
-  const type = blobType(mime);
+export const blobHeaders = (mime: unknown, name: unknown, bytes?: Uint8Array): Record<string, string> => {
+  const type = blobType(mime, bytes);
   const bare = type.split(";")[0].trim().toLowerCase();
   const active =
     /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|text\/javascript|application\/javascript)$/.test(
@@ -1090,7 +1094,7 @@ export const createHttpServer = ({
         if (!cfg) return send(503, { error: tx("err.r2.short") });
         const r = await r2getBytes(cfg, ent.data.r2key);
         if (!r.ok) return send(502, { error: `r2 ${r.status}` });
-        res.writeHead(200, blobHeaders(ent.data.mime, ent.data.name));
+        res.writeHead(200, blobHeaders(ent.data.mime, ent.data.name, r.bytes));
         res.end(r.bytes);
         return;
       }

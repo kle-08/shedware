@@ -42,7 +42,11 @@ export const answerRpc = async (msg: any, tools: McpTools, server = { name: "she
   if (msg.method === "tools/call") {
     const name = String(p.name || "");
     if (!tools.tools.some((t) => t.name === name)) return error(-32602, `unknown tool: ${name}`);
-    const r = await tools.call(name, p.arguments || {});
+    // A tool that throws (the file store unreachable) answers as a failed tool, which the model can read.
+    const r = await tools.call(name, p.arguments || {}).catch((e: any) => ({
+      content: [{ type: "text" as const, text: `Error: ${String(e?.message || e).slice(0, 300)}` }],
+      isError: true,
+    }));
     return reply({ content: r.content, isError: !!r.isError });
   }
   return error(-32601, `method not found: ${msg.method}`);

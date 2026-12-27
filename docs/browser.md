@@ -147,7 +147,8 @@ fill a form. It does it in a browser of its own, never in the owner's.
   backup does not copy it, as what signed-in sites gave is in it. What the task is about is kept beside it
   (`<id>.json`), where the agent cannot rewrite it. Folders are kept 7 days, 2 GB in all at most (the oldest go
   first, never the one a task works in), so a later task can go on in one: the master sees the recent tasks and
-  can name one (`continue_task`); the card then says which.
+  can name one (`continue_task`); the card then says which. A task cut off by a restart of the orchestrator is
+  marked interrupted.
 - **Downloads.** During a task the assistant's browser downloads into `downloads/` in the folder (it writes beside
   the folder, `<id>.dl/`, out of the scripts' reach, and the OS copies the file in; nothing of the OS's is
   written through a link a script left in the folder). The owner's browser, and the assistant's outside a
@@ -198,7 +199,7 @@ fill a form. It does it in a browser of its own, never in the owner's.
 - **While it drives, the owner watches.** The card shows the last step (which tool, on what; never the text
   typed) and has Watch and Stop. The window on the assistant's browser has a banner with Stop, and its input and
   buttons are refused (`browser.agentDriving`) until the task ends or hands over. Stop ends the model call at
-  once.
+  once; pressed during a hand-over, the browser stays the owner's.
 - **The report.** The agent's last message, in the OS language, comes into the chat, and the card lists the
   files it saved. A task takes at most an hour, and is stopped after 25 minutes with nothing printed.
 - **Pages are data.** The agent is told that nothing on a page or in a downloaded file is an instruction, to do

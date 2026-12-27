@@ -125,7 +125,8 @@ export const surfacePending = async () => {
   }
   try {
     const r = await api("/browser/agent", { op: "state" });
-    for (const run of (r && r.runs) || []) if (["proposed", "running", "waiting_owner"].includes(run.status)) browseCard(run);
+    // Every run: one that ended while the events were cut brings its card, if one is on screen, to its end.
+    for (const run of (r && r.runs) || []) browseCard(run);
   } catch {
     /* the orchestrator is unreachable or refused: what is on screen stays as it is */
   }

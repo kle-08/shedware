@@ -96,7 +96,7 @@ export const createBrowserAgent = ({
   notifyOwner = () => {},
   run = runClaudeOnce,
   verify = (msg: string, sig: string) => isPaired() && verifyDevice(msg, sig),
-  saveFile = async () => ({ ok: false, error: "files are not set up" }),
+  saveFile,
 }: {
   browser: Browser;
   tx: (key: string, vars?: Record<string, any>) => string;
@@ -114,6 +114,13 @@ export const createBrowserAgent = ({
   saveFile?: (bytes: Buffer, name: string, mime: string) => Promise<{ ok: boolean; error?: string }>;
 }) => {
   const runs = new Map<string, Run>();
+  // A task that was running when the orchestrator stopped did not finish: it is said so, not "running" for the 7
+  // days its folder is kept (the master is shown the recent tasks).
+  try {
+    for (const m of listTasks()) if (m.status === "running") writeTask({ ...m, status: "interrupted", ended: m.ended || Date.now() });
+  } catch (e) {
+    log.warn("browser/agent", "could not mark the tasks a restart cut off", e);
+  }
   let current: { run: Run; abort: AbortController; handBack: ((said: string) => void) | null } | null = null;
 
   let emitTimer: NodeJS.Timeout | null = null;
@@ -180,7 +187,8 @@ export const createBrowserAgent = ({
       const back = (said: string | null) => {
         clearTimeout(timer);
         if (current?.run === r) current.handBack = null;
-        if (r.status === "waiting_owner") {
+        // Stopped during the hand-over: it does not go back to the agent on its way out.
+        if (r.status === "waiting_owner" && !current?.abort.signal.aborted) {
           r.status = "running";
           r.reason = undefined;
           browser.setControl({ by: "agent", run: { id: r.id, task: r.task } });
@@ -224,7 +232,7 @@ export const createBrowserAgent = ({
         id: r.folder,
         driver: browser.driver,
         pageCall: page.call,
-        save: saveFile,
+        save: saveFile || (async () => ({ ok: false, error: tx("err.r2") })),
         onSaved: (name) => r.saved.push(name),
       });
       notes = ws.takeNotes;
@@ -322,6 +330,11 @@ export const createBrowserAgent = ({
       if (current?.run !== r) return { ok: false, error: tx("browse.notRunning") };
       current.abort.abort();
       current.handBack?.("The owner stopped the run.");
+      // The card and the window show it stopped at once; the model call ends a moment later (finish).
+      r.status = "stopped";
+      r.reason = undefined;
+      browser.setControl({ by: "owner", run: null });
+      emit(r, true);
       return { ok: true };
     }
     if (op === "give-back") {

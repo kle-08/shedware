@@ -3,7 +3,18 @@
 // arguments, and a run from the card to its report with a stand-in for the model call. A real browser is
 // driven by browser-live-test (the --local set).
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { request } from "node:http";
 import { dirname, join } from "node:path";
 import { answerRpc, startMcpServer, PROTOCOL_VERSIONS } from "../browser/mcp-http.ts";
@@ -664,6 +675,24 @@ ok(
   "a given charset and binary types are left as they are",
 );
 
+// ── an older text file in another encoding is not forced to UTF-8 ──
+ok(
+  blobType("text/plain", Buffer.from([0x54, 0xe0, 0x20, 0x6c])) === "text/plain" &&
+    blobType("text/csv", Buffer.from("Đại", "utf8")) === "text/csv; charset=utf-8",
+  "only text that is UTF-8 is served as UTF-8 (a Windows-1258 file is left for the browser to guess)",
+);
+
+// ── names and limits (from review) ──
+{
+  const viet = safeName("Đại Việt thông sử - " + "Hậu phi truyện ".repeat(20) + ".pdf");
+  ok(
+    Buffer.byteLength(viet) <= 200 && viet.endsWith(".pdf") && !viet.includes("\uFFFD"),
+    "a long Vietnamese name is cut to fit a folder entry, by whole letters",
+    `${Buffer.byteLength(viet)} bytes`,
+  );
+  ok(Buffer.byteLength(safeName("书".repeat(100) + ".txt")) <= 200, "and a Chinese one");
+}
+
 // ── a stored file cannot run a script on the orchestrator's address (a page the agent saved, opened from Files) ──
 {
   const html = blobHeaders("text/html", "report.html");
@@ -730,6 +759,145 @@ ok(
   ok((await viaProxy(open.port, `http://127.0.0.1:${port}/`)).body === "local page", "allowed for tests, it reaches the page");
   open.close();
   site.close();
+}
+
+// ── more from review: a half-opened folder, a restart, a big download, a tool that throws, Stop in a hand-over ──
+{
+  // The folder cannot be opened all the way (something sits where the socket goes): downloads go off again.
+  const dirs = [];
+  let listening = false;
+  const driver = {
+    downloads: async (d) => void dirs.push(d),
+    onDownload: () => ((listening = true), () => (listening = false)),
+    cancelDownload: () => {},
+  };
+  mkdirSync(join(workRoot(), "dddddddddd01", ".pai", "browser.sock", "x"), { recursive: true });
+  const failed = await openWorkspace({
+    id: "dddddddddd01",
+    driver,
+    pageCall: async () => ({ content: [] }),
+    save: async () => ({ ok: true }),
+  }).then(
+    () => false,
+    () => true,
+  );
+  ok(
+    failed && dirs.at(-1) === null && !listening,
+    "a folder that cannot be opened turns downloads off again and stops listening",
+    JSON.stringify(dirs),
+  );
+
+  // A task left "running" by a restart is said to be interrupted.
+  writeTask({ id: "eeeeeeeeee01", task: "cut off", created: Date.now(), status: "running" });
+  mkdirSync(join(workRoot(), "eeeeeeeeee01"), { recursive: true });
+  createBrowserAgent({
+    browser: { driver: {}, setControl: () => {} },
+    tx: (k) => k,
+    lang: () => "English",
+    broadcast: () => {},
+    sayDone: () => {},
+    logActivity: () => {},
+  });
+  ok(readTask("eeeeeeeeee01").status === "interrupted", "after a restart, a task that was running is marked interrupted");
+
+  // A download over the limit that finished before its size was shown.
+  let listener = null;
+  const notes = await openWorkspace({
+    id: "dddddddddd02",
+    driver: { downloads: async () => {}, onDownload: (fn) => ((listener = fn), () => {}), cancelDownload: () => {} },
+    pageCall: async () => ({ content: [] }),
+    save: async () => ({ ok: true }),
+  });
+  writeFileSync(join(workRoot(), "dddddddddd02.dl", "aaaa-bbbb-cccc"), "");
+  truncateSync(join(workRoot(), "dddddddddd02.dl", "aaaa-bbbb-cccc"), 201 * 1024 * 1024);
+  listener("Browser.downloadWillBegin", { guid: "aaaa-bbbb-cccc", suggestedFilename: "big.iso" });
+  listener("Browser.downloadProgress", { guid: "aaaa-bbbb-cccc", state: "completed" });
+  ok(
+    !existsSync(join(notes.dir, "downloads", "big.iso")) && /over 200/.test(notes.takeNotes().join()),
+    "a finished download over 200 MB is removed",
+  );
+  await notes.close();
+
+  // A tool that throws answers as a failed tool, not as a server error.
+  const thrown = await answerRpc(
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "save_file", arguments: {} } },
+    {
+      tools: [{ name: "save_file", description: "", inputSchema: {} }],
+      call: async () => {
+        throw new Error("R2 unreachable");
+      },
+    },
+  );
+  ok(
+    thrown.result?.isError === true && /R2 unreachable/.test(thrown.result.content[0].text),
+    "a tool that throws is a failed tool the model can read",
+  );
+}
+
+// ── Stop during a hand-over: the card shows it stopped at once, and the browser stays the owner's ──
+{
+  const events = [];
+  const control = [];
+  const driver = {
+    start: async () => {},
+    hold: () => {},
+    release: () => {},
+    send: async () => ({}),
+    session: async () => "s",
+    activeId: () => "t",
+    tabs: () => [],
+    activate: async () => {},
+    openTab: async () => "t",
+    closeTab: async () => {},
+    dialog: () => null,
+    view: () => ({ width: 1, height: 1 }),
+    touch: () => {},
+    downloads: async () => {},
+    onDownload: () => () => {},
+    cancelDownload: () => {},
+  };
+  const run = async (o) => {
+    const cfg = JSON.parse(readFileSync(o.mcpConfig, "utf8")).mcpServers.browser;
+    fetch(cfg.url, {
+      method: "POST",
+      headers: { ...cfg.headers, "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "ask_owner", arguments: { reason: "sign in" } },
+      }),
+    }).catch(() => {});
+    await new Promise((r) => o.signal.addEventListener("abort", r));
+    await sleep(200); // the CLI takes a moment to end
+    return { ok: false, error: "stopped" };
+  };
+  const agent = createBrowserAgent({
+    browser: { driver, setControl: (c) => control.push(c.by) },
+    tx: (k) => k,
+    lang: () => "English",
+    broadcast: (e) => e.type === "browse" && events.push(e.run.status),
+    sayDone: () => {},
+    logActivity: () => {},
+    run,
+    verify: () => true,
+  });
+  const p = agent.propose({ task: "x" });
+  agent.handle({ op: "decide", id: p.run.id, decision: "approve", signature: "s" });
+  for (let i = 0; i < 100 && !events.includes("waiting_owner"); i++) await sleep(20);
+  agent.handle({ op: "stop", id: p.run.id });
+  const right = events.at(-1);
+  for (let i = 0; i < 100 && agent.running(); i++) await sleep(20);
+  ok(
+    right === "stopped" && !events.slice(events.indexOf("waiting_owner")).includes("running"),
+    "Stop in a hand-over shows stopped at once, never Running again",
+    events.join(","),
+  );
+  ok(
+    control.at(-1) === "owner" && !control.slice(control.lastIndexOf("owner") - 1).includes("agent"),
+    "and the browser stays the owner's",
+    control.join(","),
+  );
 }
 
 // ── the prompt ──

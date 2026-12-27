@@ -180,11 +180,14 @@ export const safeName = (raw: string): string => {
     .replace(/^\.+/, "")
     .trim();
   if (!base) return "download";
-  if (base.length > 120) {
-    const ext = extname(base).slice(0, 12);
-    base = base.slice(0, 120 - ext.length) + ext;
-  }
-  return base;
+  // At most 120 letters and 200 bytes: a folder entry may be 255 bytes, and a Vietnamese or Chinese letter takes
+  // two to four. Cut by whole letters, keeping the extension.
+  const ext = extname(base).slice(0, 12);
+  const fits = (t: string) => [...t].length <= 120 && Buffer.byteLength(t) <= 200;
+  if (fits(base)) return base;
+  let stem = [...base.slice(0, base.length - extname(base).length)];
+  while (stem.length && !fits(stem.join("") + ext)) stem.pop();
+  return stem.join("") + ext || "download";
 };
 const freeName = (dir: string, name: string) => {
   if (!existsSync(join(dir, name))) return name;
@@ -303,6 +306,11 @@ export const openWorkspace = async ({
         coming.delete(guid);
         rmSync(join(incoming, guid), { force: true });
         notes.push(`The download of ${JSON.stringify(name)} was cancelled: it is over ${kb(DOWNLOAD_MAX)}.`);
+      } else if (p.state === "completed" && statSync(join(incoming, guid), { throwIfNoEntry: false })?.size! > DOWNLOAD_MAX) {
+        // Finished before a progress event showed its size: the limit holds all the same.
+        coming.delete(guid);
+        rmSync(join(incoming, guid), { force: true });
+        notes.push(`The download of ${JSON.stringify(name)} was removed: it is over ${kb(DOWNLOAD_MAX)}.`);
       } else if (p.state === "completed") {
         coming.delete(guid);
         // Into the folder: never through a link (the folder is checked, and the copy refuses a name that exists).
@@ -320,13 +328,24 @@ export const openWorkspace = async ({
       }
     }
   });
-  await driver.downloads(incoming);
-
-  // ── the socket scripts drive the browser through ──
-  const sock = join(ownDir(pai), "browser.sock");
-  rmSync(sock, { force: true });
   let bridge: Server | null = null;
-  if (Buffer.byteLength(sock) < 104) {
+  let sock = "";
+  try {
+    await driver.downloads(incoming);
+    // ── the socket scripts drive the browser through ──
+    sock = join(ownDir(pai), "browser.sock");
+    rmSync(sock, { force: true });
+    if (Buffer.byteLength(sock) < 104) await listenBridge();
+  } catch (e) {
+    // Half open: downloads are refused again and the listener goes, or every later download (the owner's in the
+    // assistant's browser too) would land in this folder.
+    stopListening();
+    await driver.downloads(null).catch(() => {});
+    (bridge as Server | null)?.close();
+    rmSync(incoming, { recursive: true, force: true });
+    throw e;
+  }
+  async function listenBridge() {
     bridge = createServer((req, res) => {
       const reply = (r: ToolResult) => {
         res.writeHead(200, { "content-type": "application/json" });
