@@ -141,6 +141,21 @@ export const cargoErrorSummary = (log: any, max = 240) => {
   return clip(lines.filter(Boolean).slice(-3).join(" "));
 };
 
+/**
+ * Run a tool that reads a component an agent wrote (wasm-tools, jco, the test host), in the cage like its compile.
+ * The test host EXECUTES the component: a hole in its WebAssembly engine is then a hole into an empty cage, not
+ * into the owner's files. It is shown the folder `from` read-only, not the one file, so that a link in it leads
+ * nowhere; it may write in `to` only.
+ */
+const examine = async (cmd: string, args: string[], from: string, to: string[] = []) => {
+  const cwd = mkdtempSync(join(tmpdir(), "pai-examine-"));
+  try {
+    return await runCaged(cmd, args, cwd, { ro: [from], rw: to, overlay: [cargoHome()], timeoutMs: 5 * 60 * 1000 });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+};
+
 /** imports must be a subset of what the granted capabilities allow. */
 export const verifyImports = async (wasm: any, caps: any) => {
   if (isGraphicsPackage(wasm)) return verifyGraphicsCaps(caps); // its imports were checked with its source; its grants here
@@ -152,7 +167,7 @@ export const verifyImports = async (wasm: any, caps: any) => {
     const violations = imports.filter((i) => !allowed.has(i));
     return { ok: violations.length === 0, violations, imports };
   }
-  const r = await run("wasm-tools", ["component", "wit", wasm], REPO);
+  const r = await examine("wasm-tools", ["component", "wit", wasm], dirname(wasm));
   if (!r.ok) return { ok: false, violations: ["wasm-tools failed"], imports: [] };
   // Every import must be a pai:os interface the app was granted: a Rust app links against nothing else (no
   // WASI), so anything else in the list is a violation too.
@@ -171,7 +186,7 @@ export const transpile = async (wasm: any, outDir: any) => {
     for (const f of JS_APP_FILES) cpSync(join(dirname(wasm), f), join(outDir, f));
     return { ok: true, log: "" };
   }
-  const r = await run("jco", ["transpile", wasm, "--instantiation", "async", "--name", "app", "-o", outDir], REPO);
+  const r = await examine("jco", ["transpile", wasm, "--instantiation", "async", "--name", "app", "-o", outDir], dirname(wasm), [outDir]);
   return { ok: r.ok, log: (r.stderr + r.stdout).slice(-1000) };
 };
 
@@ -228,7 +243,7 @@ export const fuzz = async (bundleDir: any, n = 100) => {
   // A graphics app has no component for the test host to load: it is run once in a browser instead.
   if (!existsSync(join(bundleDir, "app.wasm")) && existsSync(join(bundleDir, "web", GRAPHICS_ENTRY))) return fuzzGraphicsPackage(bundleDir);
   if (!existsSync(join(bundleDir, "app.wasm")) && existsSync(join(bundleDir, "web", "quickjs.wasm"))) return fuzzJsPackage(bundleDir);
-  const r = await run(HOST_TEST, ["fuzz", bundleDir, "--n", String(n)], REPO);
+  const r = await examine(HOST_TEST, ["fuzz", bundleDir, "--n", String(n)], bundleDir);
   let report = null;
   try {
     report = JSON.parse(r.stdout);

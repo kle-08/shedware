@@ -11,11 +11,15 @@ import { log } from "../lib/log.ts";
 import { readJsonOr } from "../lib/json-file.ts";
 import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { LEGACY_NS } from "../runtime/capabilities.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { REPO } from "./pipeline.mjs";
+import { HOST_TEST } from "./env.ts";
+import { wrapCommand } from "./sandbox.mjs";
+import { agentEnv } from "../lib/child-env.ts";
 import { runClaudeOnce } from "../llm/claude-once.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
@@ -26,7 +30,6 @@ const t = makeT(MESSAGES);
 const WEB_APPS = paths.webApps();
 const REGISTRY = paths.registry();
 const REPORTS = join(REGISTRY, "reports.log");
-const HOST_TEST = join(REPO, "host-test", "target", "release", "host-test");
 /** Was this bundle built under the protocol's old name? (its transpiled entry names the interfaces it imports) */
 const legacyBundle = (bundle) => {
   try {
@@ -75,7 +78,9 @@ const readCache = () => {
  * build time, so re-fuzzing only pays off (a) with a deeper run that finds what
  * the quick build-fuzz missed, or (b) after an OS contract change (schema/limit)
  * that could newly invalidate an app. Cache by version → skip unchanged apps.
- * @returns {Array<{app_id, version, faults: string[], cached: boolean}>}
+ * An app that could not be checked (no cage can be made here) has `unchecked`, the reason: its empty `faults`
+ * says nothing about it.
+ * @returns {Array<{app_id, version, faults: string[], cached: boolean, unchecked?: string}>}
  */
 export const runFuzzScan = (db, { n = 3000, force = false } = {}) => {
   const cache = readCache();
@@ -91,7 +96,18 @@ export const runFuzzScan = (db, { n = 3000, force = false } = {}) => {
     const bundle = join(REGISTRY, a.app_id, row.version);
     let faults = [];
     if (existsSync(join(bundle, "app.wasm"))) {
-      const r = spawnSync(HOST_TEST, ["fuzz", bundle, "--n", String(n)], { encoding: "utf8", timeout: 120000 });
+      // In the cage, as before the install (toolchain.ts `examine`): the test host executes the app.
+      const cwd = mkdtempSync(join(tmpdir(), "pai-examine-"));
+      const w = wrapCommand(HOST_TEST, ["fuzz", bundle, "--n", String(n)], { dir: cwd, net: false, extraRo: [bundle] });
+      const r = w.sandboxed ? spawnSync(w.cmd, w.args, { cwd, env: agentEnv(), encoding: "utf8", timeout: 120000 }) : null;
+      rmSync(cwd, { recursive: true, force: true });
+      if (!r) {
+        // No cage on this machine: the app is not run, nothing is remembered about it, and the result says so.
+        // (The scan goes on: the apps after it may have an answer already.)
+        log.warn("build/improver", `${a.app_id} was not checked again: ${w.reason}`);
+        out.push({ app_id: a.app_id, version: row.version, faults: [], cached: false, unchecked: String(w.reason || "no cage") });
+        continue;
+      }
       try {
         faults = JSON.parse(r.stdout).faults || [];
       } catch {
