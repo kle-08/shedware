@@ -50,6 +50,7 @@ ok(
   ok(isQuotaRefusal("over_quota", 200, ""), "the OS's quota refusal is told by its code (issue #140)");
   ok(!isQuotaRefusal(undefined, 200, "quá trần 50 lần/ngày"), "…not by its words, which may be reworded or translated");
   ok(isQuotaRefusal(undefined, 503, "Too Many Requests"), "a remote service's rate limit is read from its words, as nothing else comes");
+  ok(isQuotaRefusal(undefined, 403, "Daily Limit Exceeded"), "…and so is a remote service's daily limit (a 403 with its words)");
 }
 const collapsed = exploreFindings({ steps: [step({ beforeLen: 2600, afterLen: 60, text: "Chưa có tin cho gu này" })] });
 ok(

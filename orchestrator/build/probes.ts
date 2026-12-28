@@ -52,7 +52,10 @@ export const noChangeReason = (before: any, after: any) => {
  * 429 first, and only then its words, as nothing structured comes from it (issue #140).
  */
 export const isQuotaRefusal = (code: unknown, status: unknown, text: string) =>
-  code === "over_quota" || Number(status) === 429 || /rate.?limit|too many requests/i.test(text); // error-text-ok: a remote service's words
+  code === "over_quota" ||
+  Number(status) === 429 ||
+  // error-text-ok: a remote service's words ("Daily Limit Exceeded" with a 403, a 429 in the body)
+  /rate.?limit|too many requests|quota exceeded|daily (?:cap|limit)|over the limit|cap exceeded|\b429\b/i.test(text);
 
 export const exploreFindings = (ex: any) => {
   const hard = [],

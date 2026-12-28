@@ -134,7 +134,7 @@ try {
         onError: (message, kind, code) => {
           window.__r.errors.push(`${kind}: ${String(message).slice(0, 600)}`);
           // Told by code, not by the words: the page stopped it for not answering, or it failed to start itself.
-          if (code === "app_hung") window.__r.hung = true;
+          if (kind === "launch-error" && code === "app_hung") window.__r.hung = true;
           else if (kind === "launch-error") window.__r.threw = true;
         },
         onLog: (l) => window.__r.logs.length < 40 && window.__r.logs.push(`${l.level}: ${String(l.message).slice(0, 300)}`),

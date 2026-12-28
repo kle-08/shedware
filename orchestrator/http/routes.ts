@@ -61,7 +61,7 @@ import { loadR2, del as r2del, getBytes as r2getBytes } from "../storage/r2.mjs"
 import { THUMB_MAX, dropThumbs, getThumb, handleThumbPut } from "../files/thumbs.ts";
 import { SPEECH_MAX_BYTES } from "../integrations/speech.ts";
 import { getService, listServices, statusService, stopService } from "../runtime/services.mjs";
-import { badSignature } from "../lib/fail.ts";
+import { BAD_SIGNATURE_TEXT, badSignature } from "../lib/fail.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx"> & {
@@ -824,7 +824,9 @@ export const createHttpServer = ({
     // a session was enough to become a signing device (AUDIT.md S29).
     "POST /devices/code": async ({ body, send }) => {
       const b = await body();
-      if (!verifyDevice("pair-code", b.signature)) return send(200, badSignature());
+      // On this route `code` is the pairing code: its refusal says so in words only (an answer with no code is read
+      // by its words: isBadSignature in host-web/js/api.js), so a refusal can never be taken for a code to show.
+      if (!verifyDevice("pair-code", b.signature)) return send(200, { ok: false, error: BAD_SIGNATURE_TEXT });
       return send(200, { ok: true, code: pairingCode() });
     },
     // Removing a device is signed by a paired device (it may be the one being removed); its sessions end at once.

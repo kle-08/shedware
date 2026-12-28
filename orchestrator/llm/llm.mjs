@@ -147,12 +147,17 @@ const callClaudeCli = (prompt, model, timeoutMs, system = "", images = []) =>
           code: "timed_out",
           error: `provider timeout (killed after ${Math.round(timeoutMs / 1000)}s, no output — model overloaded/rate-limited?)`,
         });
-      if (code !== 0)
+      if (code !== 0) {
+        // The CLI says why in its result ("Not logged in · …"), in the middle of a long JSON line.
+        const said = String(cliStreamResult(out)?.result || err || out).slice(-200) || "(no output)";
+        // The provider timed out, in the CLI's words: read here only, as its code.
+        const late = /timed out|timeout/i.test(said); // error-text-ok: the model CLI's words
         return resolve({
           ok: false,
-          // The CLI says why in its result ("Not logged in · …"), in the middle of a long JSON line.
-          error: `provider exited ${code}${signal ? `/${signal}` : ""}: ${String(cliStreamResult(out)?.result || err || out).slice(-200) || "(no output)"}`,
+          ...(late ? { code: "timed_out" } : {}),
+          error: `provider exited ${code}${signal ? `/${signal}` : ""}: ${said}`,
         });
+      }
       if (stream) {
         const j = cliStreamResult(out);
         if (!j) return resolve({ ok: false, error: "the model call ended without a result" });

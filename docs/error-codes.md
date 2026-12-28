@@ -18,7 +18,9 @@ The codes and the helper that makes such an answer (`fail(code, message)`) are i
 
 **The signature's words.** A refused signature still answers the English words `bad device signature` beside its
 code: a shell from before codes re-pairs on them. `isBadSignature` reads them only when an answer has no code
-(an orchestrator from before codes). Once no such shell is left, the words can be translated like any other.
+(an orchestrator from before codes). Once no such shell is left, the words can be translated like any other. One
+route refuses with the words only: `POST /devices/code`, where `code` is the pairing code itself, so a refusal can
+never be taken for a code to show.
 
 **Errors from outside** (the model CLI, a provider, bwrap, podman, the browser, a remote service) come with no code
 of the OS's. Where code must tell them apart, it reads them in one marked place each, with structured fields
@@ -26,5 +28,7 @@ first: `failureReply` in `master/master.mjs`, `couldNotRun` in `files/shown-pict
 `browser/page-tools.ts`, `isQuotaRefusal` (a service's 429 before its words).
 
 **The check.** `tests/architecture-test.mjs` refuses a regex test, `includes`, `startsWith` or `endsWith` on an
-error's text in `host-web/js` and the orchestrator, except on a line marked `error-text-ok` (or the comment line
-just above it, or a block between `error-text-ok-begin` and `-end`), which says whose words are read.
+error's text in `host-web/js`, the orchestrator and the browser runners the OS uses (`host-web/e2e/flow-run.mjs`
+and the like), except on a line marked `error-text-ok` (or the comment line just above it, or a block between
+`error-text-ok-begin` and `-end`), which says whose words are read. It shows first that it flags the lines this
+change removed.

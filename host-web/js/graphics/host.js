@@ -128,8 +128,10 @@ export const start = async (d, post) => {
       picturesAsked++;
       picturesOut++;
     } else relayed++;
-    // Why an app was stopped (`code`) is said by this page only (end), never by the app's own worker.
-    post(m.type === "launch-error" ? { type: m.type, message: m.message } : m);
+    // Why an app was stopped (`code`) is said by this page only (end), never by the app's own worker: no message
+    // of the worker's carries one on.
+    const { code: _workerCode, ...said } = m;
+    post(said);
   };
   worker.onmessage = (e) => {
     const m = e.data || {};

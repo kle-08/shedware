@@ -231,7 +231,12 @@ export const runClaudeOnce = ({
         return resolve({ ok: false, code: "timed_out", error: `timed out after ${Math.round((limits.total as number) / 1000)}s` });
       if (silent)
         return resolve({ ok: false, code: "went_silent", error: `${WENT_SILENT} for ${Math.round((limits.idle as number) / 1000)}s` });
-      if (code !== 0) return resolve({ ok: false, error: (err || out).slice(-300) || `exited ${code}` });
+      if (code !== 0) {
+        const said = (err || out).slice(-300) || `exited ${code}`;
+        // The CLI's own words when the provider timed out ("Request timed out"): read here only, as its code.
+        const late = /timed out|timeout/i.test(said); // error-text-ok: the model CLI's words
+        return resolve({ ok: false, error: said, ...(late ? { code: "timed_out" as const } : {}) });
+      }
       try {
         // Printed as it worked: the result is the last line that says it is one.
         const j = stream ? resultLine(out) : JSON.parse(out);
