@@ -113,18 +113,23 @@ export const cliModelFor = (work: Work): string => {
   return setting.startsWith("PAI_") ? settings.str(setting) : setting;
 };
 
+/** Does this line of providers.json belong to the default provider? One that names another provider, or another address,
+ *  is about another server and stands alone: the default's key must not be sent there, nor OpenAI's own in its place
+ *  (`key_name: null`: no key), and its model is not known there. A line with OpenAI's own key and no address means
+ *  OpenAI, not the default's server, which would be sent that key. */
+export const belongs = (line: Partial<Choice>, base: Choice): boolean =>
+  !(
+    (!!line.provider && line.provider !== base.provider) ||
+    (!!line.base_url && line.base_url !== base.base_url) ||
+    (!line.base_url && !!base.base_url && !!line.key_name && OPENAI_KEYS.includes(line.key_name))
+  );
+
 /** The provider and the model for this kind of work. `pictures`: it is shown some. */
 export const choiceFor = (work: Work, { pictures = false } = {}): Choice => {
   if (!(work in KINDS)) throw new Error(`llm/models: "${work}" is not a kind of work`);
   const base = resolveOsProvider();
   const own: Partial<Choice> = providersFile().work?.[work] || {};
-  // A line that names another provider, or another address, is about another server: it stands alone. The default's
-  // key must not be sent there, nor OpenAI's own in its place (`key_name: null`: no key), and its model is not known there.
-  // A line with OpenAI's own key and no address means OpenAI, not the default's server, which would be sent that key.
-  const elsewhere =
-    (!!own.provider && own.provider !== base.provider) ||
-    (!!own.base_url && own.base_url !== base.base_url) ||
-    (!own.base_url && !!base.base_url && !!own.key_name && OPENAI_KEYS.includes(own.key_name));
+  const elsewhere = !belongs(own, base);
   const chosen: OsProvider = elsewhere
     ? { ...own, provider: own.provider || base.provider, ...(own.base_url && !own.key_name ? { key_name: null } : {}) }
     : { ...base, ...own };

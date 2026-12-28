@@ -292,7 +292,7 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     if (!idleMs || !/text\/event-stream/i.test(r.headers?.get("content-type") || "")) {
       const { text, error, cut } = whole(await r.json());
       if (idleMs && text && cut) return { ok: false, error: NOT_WHOLE };
-      return text ? { ok: true, text } : { ok: false, error: error || `no text from ${where}` };
+      return text ? { ok: true, text } : { ok: false, error: error || `no text from ${where}`, status: r.status };
     }
     const got = { text: "", error: "", cut: false, end: false };
     const take = (line) => {
@@ -404,7 +404,7 @@ const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, i
  *  the model may write. `idleMs`: taken as it is written, and stopped when nothing came for that long.
  *  @param {{prompt?: string, work?: import("./models.ts").Work, model?: string, json?: boolean, system?: string, maxTokens?: number,
  *   timeoutMs?: number, idleMs?: number, provider?: string, baseUrl?: string, keyName?: string | null, key?: string, images?: Array<{mime: string, data: string}>}} [o]
- *  @returns {Promise<{ok: true, text: string} | {ok: false, error: string}>} */
+ *  @returns {Promise<{ok: true, text: string} | {ok: false, error: string, status?: number}>} `status`: the server's, when it gave one */
 export const complete = async ({
   prompt,
   work,
@@ -614,7 +614,12 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = fal
         /* not JSON: the text says it */
       }
       if (![408, 429, 500, 502, 503, 504, 529].includes(r.status) || attempt >= last)
-        return { ok: false, error: `${r.status}: ${String(why).slice(0, 300)}`, refused: [400, 413, 429].includes(r.status) };
+        return {
+          ok: false,
+          error: `${r.status}: ${String(why).slice(0, 300)}`,
+          refused: [400, 413, 429].includes(r.status),
+          status: r.status,
+        };
       wait = Math.min(60, Number(r.headers.get("retry-after")) || 0) * 1000;
     } catch (e) {
       if (signal?.aborted) return { ok: false, error: "stopped" };
@@ -762,7 +767,7 @@ const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, key: give
  * One turn of a conversation in which the model may ask for tools.
  * @param {{choice: ReturnType<typeof choiceFor>, turns: import("./tool-loop.ts").Turn[], tools: Array<{name: string, description: string, inputSchema: any}>,
  *  signal?: AbortSignal, idleMs: number, once?: boolean}} o `once`: a failure is not tried again
- * @returns {Promise<{ok: true, raw: any, text: string, calls: Array<{id: string, name: string, args: any}>} | {ok: false, error: string, silent?: boolean, tooLong?: boolean, refused?: boolean}>}
+ * @returns {Promise<{ok: true, raw: any, text: string, calls: Array<{id: string, name: string, args: any}>} | {ok: false, error: string, silent?: boolean, tooLong?: boolean, refused?: boolean, status?: number}>}
  */
 export const converse = async ({ choice, ...o }) => {
   const { provider, model, base_url: baseUrl, key_name: keyName, key } = choice;

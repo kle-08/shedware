@@ -13,7 +13,7 @@ next call on.
   assistant's browser need that), can it see pictures, and is the program that builds installed. It says what a model
   can do, not how well.
 - Another provider, or a new key, is confirmed and signed by the device. The key goes to the vault under the name of its
-  server (`MODEL_KEY.<host>`), and is sent to that server alone.
+  server (`MODEL_KEY.<host>.<mark of the address>`), and is sent to that server alone.
 - "More options" takes another model for pictures (what the owner attaches, screenshots, the assistant's browser), and
   the size of a model with a small window: long builds and browser tasks are then shortened in time.
 - What was chosen for the provider before is kept in the file and comes back with it, with the lines of `work` that name

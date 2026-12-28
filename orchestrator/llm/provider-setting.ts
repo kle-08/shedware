@@ -15,6 +15,7 @@ import { OPENAI_BASE } from "./llm.mjs";
 import {
   ANTHROPIC_KEYS,
   CLI,
+  belongs,
   OPENAI_KEYS,
   type OsProvider,
   openAiKeyNames,
@@ -28,11 +29,13 @@ import { tryModel } from "./try-model.ts";
 type Deps = { logActivity: (kind: string, text: string) => void; tx: (key: string, vars?: Record<string, unknown>) => string };
 type Wanted = { os: OsProvider; key?: string };
 
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
 const PROVIDERS = [CLI, "anthropic", "openai"];
 
 /** The server a line is about: two lines with the same one share a key. */
 const placeOf = (o: { provider: string; base_url?: string }): string =>
-  o.provider === "openai" ? `openai ${o.base_url || OPENAI_BASE}` : o.provider;
+  o.provider === "openai" ? `openai ${tidyBase(o.base_url || "") || OPENAI_BASE}` : o.provider;
 
 /** The address as the requests need it: what is copied from a manual often has more. "" for OpenAI's own. */
 const tidyBase = (v: string): string => {
@@ -62,18 +65,19 @@ export const baseProblem = (base: string): "format" | "plain" | null => {
   return u.protocol === "http:" && !isNear(u.hostname) ? "plain" : null;
 };
 
-/** The vault names of a provider's key, the one it is stored under first. */
+/** The vault names of a provider's key, in the order they are read. A server's: its host, for the owner to read, and a
+ *  mark of its whole address, since one host may have several customers. */
 const keyNamesOf = ({ provider, base_url }: { provider: string; base_url?: string }): string[] =>
   provider === "anthropic"
-    ? ["ANTHROPIC", ...ANTHROPIC_KEYS]
+    ? ANTHROPIC_KEYS
     : provider !== "openai"
       ? []
       : base_url
-        ? [`MODEL_KEY.${new URL(base_url).host.replace(/[^a-z0-9.-]/gi, "_").slice(0, 80)}`]
+        ? [`MODEL_KEY.${new URL(base_url).host.replace(/[^a-z0-9.-]/gi, "_").slice(0, 80)}.${sha256(tidyBase(base_url)).slice(0, 8)}`]
         : OPENAI_KEYS;
 const inVault = (names: string[]) => names.find((n) => typeof readVaultSecret(n) === "string" && readVaultSecret(n));
 /** The names a line's key is looked for under. */
-const namesFor = (o: OsProvider): string[] => (o.provider === "openai" && o.base_url ? openAiKeyNames(o.key_name) : keyNamesOf(o));
+const namesFor = (o: OsProvider): string[] => (o.provider === "openai" ? openAiKeyNames(o.key_name) : keyNamesOf(o));
 
 /** Every line of providers.json that is about a server. */
 const linesOf = (file: any): any[] =>
@@ -101,7 +105,7 @@ export const providerNow = () => {
     provider: o.provider,
     model: o.model || "",
     usual: o.provider === CLI || o.base_url ? "" : usualModel(o.provider),
-    baseUrl: o.base_url || "",
+    baseUrl: tidyBase(o.base_url || ""),
     sees: o.sees || "",
     context: o.context || 0,
     keySet: !!inVault(namesFor(o)),
@@ -113,7 +117,10 @@ export const providerNow = () => {
     now: show(os),
     places: [...places.values()].map(show),
     /** Kinds of work with a line of their own, which does not follow this choice. */
-    own: [...Object.keys(file.work || {}), ...Object.keys(file.tiers || {}).map((k) => `ai ${k}`)],
+    own: [
+      ...Object.keys(file.work || {}).filter((k) => !belongs(file.work[k] || {}, os)),
+      ...Object.keys(file.tiers || {}).map((k) => `ai ${k}`),
+    ],
   };
 };
 
@@ -142,20 +149,22 @@ export const wantedProvider = (body: any): ({ ok: true } & Wanted) | { ok: false
     ...(sees && sees !== model ? { sees } : {}),
     ...(context ? { context } : {}),
   };
-  if (base) {
-    // The line that is there for this server keeps the key it names; a new one is looked for under the server's name.
-    const file = providersFile();
-    const there = key ? null : linesOf({ os: file.os, kept: file.kept }).find((l) => placeOf(l) === placeOf(os));
-    const own = keyNamesOf(os)[0];
-    if (!there) os.key_name = key || inVault([own]) ? own : null;
-    else if (there.key_name !== undefined) os.key_name = there.key_name;
+  // The line that is there for this server is written as it was, with the key it names; for a new one the key is looked
+  // for under the server's name.
+  const file = providersFile();
+  const there = linesOf({ os: resolveOsProvider(), kept: file.kept }).find((l) => placeOf(l) === placeOf(os));
+  if (there?.base_url) os.base_url = there.base_url;
+  if (there && !key) {
+    if (there.key_name !== undefined) os.key_name = there.key_name;
+  } else if (base) {
+    const own = keyNamesOf(os)[0]!;
+    os.key_name = key || inVault([own]) ? own : null;
   }
   return { ok: true, os, ...(key ? { key } : {}) };
 };
 
 /** What the device signs: where everything goes from now on, and the key that goes there. */
-const messageOf = ({ os, key }: Wanted): string =>
-  `model-provider:${placeOf(os)}:${key ? createHash("sha256").update(key).digest("hex") : ""}`;
+const messageOf = ({ os, key }: Wanted): string => `model-provider:${placeOf(os)}:${key ? sha256(key) : ""}`;
 
 export const createProviderSetting = ({ logActivity, tx }: Deps) => {
   const file = () => paths.keyDir("providers.json");
@@ -201,17 +210,17 @@ export const createProviderSetting = ({ logActivity, tx }: Deps) => {
       const names = keyNamesOf(w.os);
       try {
         updateVault((cur) => {
-          cur[names.find((n) => cur[n]) || names[0]!] = w.key;
+          cur[names.find((n) => cur[n]) || (w.os.provider === "anthropic" ? "ANTHROPIC" : names[0]!)] = w.key;
         });
       } catch {
         return { ok: false, error: tx("err.vault.unreadable") };
       }
     }
     if (moved) {
-      // Lines with a model alone are about the provider that was the default: the new one does not know the name. They
+      // Lines that belong to the provider that was the default name a model of its: the new one does not know it. They
       // are kept with it, and come back with it.
       const work = Object.entries<any>(all.work || {});
-      const alone = work.filter(([, l]) => l && !l.provider && !l.base_url);
+      const alone = work.filter(([, l]) => l && belongs(l, before));
       const kept = { ...all.kept, [placeOf(before)]: { os: before, work: Object.fromEntries(alone) } };
       const back = kept[placeOf(w.os)] || {};
       delete kept[placeOf(w.os)];

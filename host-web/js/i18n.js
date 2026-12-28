@@ -500,6 +500,14 @@ export const I18N = {
     vi: "Không dùng được công cụ: không dựng app và không điều khiển trình duyệt được",
     en: "It cannot use tools: no building apps, no assistant's browser",
   },
+  "model.try.tools.unknown": {
+    vi: "Chưa kiểm được công cụ, bạn thử lại sau: {why}",
+    en: "Whether it can use tools could not be checked, try again later: {why}",
+  },
+  "model.try.pictures.unknown": {
+    vi: "Chưa kiểm được việc xem ảnh, bạn thử lại sau: {why}",
+    en: "Whether it can see pictures could not be checked, try again later: {why}",
+  },
   "model.try.pictures": { vi: "Xem được ảnh", en: "It can see pictures" },
   "model.try.pictures.no": {
     vi: "Không xem được ảnh: điền một model xem được ở “Tuỳ chọn thêm”",

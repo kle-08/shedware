@@ -192,8 +192,13 @@ export const chatModelTab = async (api) => {
     }
     if (!r.answers) return;
     line(true, t("model.try.answers"));
-    line(r.tools, t(r.tools ? "model.try.tools" : "model.try.tools.no"));
-    line(r.pictures, t(r.pictures ? "model.try.pictures" : "model.try.pictures.no"));
+    for (const [what, r1] of Object.entries({ tools: r.tools, pictures: r.pictures }))
+      line(
+        r1.able,
+        r1.able === null
+          ? t(`model.try.${what}.unknown`, { why: r1.why || "?" })
+          : t(r1.able ? `model.try.${what}` : `model.try.${what}.no`),
+      );
     line(r.builder.there, t(r.builder.there ? "model.try.builder" : "model.try.builder.no", { name: r.builder.name }));
   };
 
@@ -225,8 +230,7 @@ export const chatModelTab = async (api) => {
   };
 
   const save = async () => {
-    if (cur.fixed) return { ok: true, changed: false };
-    const p = await saveProvider();
+    const p = cur.fixed ? { ok: true, changed: false } : await saveProvider();
     if (!p.ok || provider.value !== CLI) return p;
     if (master.value === cli.master && builder.value === cli.builder) return p;
     const r = await api("/settings/models", { master: master.value, builder: builder.value });

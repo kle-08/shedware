@@ -4,13 +4,15 @@ import { which } from "../build/sandbox.mjs";
 import { OPENAI_BASE, complete, converse, failureOf, loadSecret } from "./llm.mjs";
 import { ANTHROPIC_KEYS, CLI, type OsProvider, openAiKeyNames } from "./models.ts";
 
+/** `able` null: it could not be found out this time (a busy server, no answer), and `why`. */
+export type Can = { able: boolean | null; why?: string };
 export type Tried = {
   /** It answered at all; else `error` says why not. */
   answers: boolean;
   error?: string;
   /** Builds and the assistant's browser need it. */
-  tools: boolean;
-  pictures: boolean;
+  tools: Can;
+  pictures: Can;
   /** The program that writes the apps with this provider, and whether it is installed. */
   builder: { name: string; there: boolean };
   /** The models the server says it has, to choose from. */
@@ -27,6 +29,9 @@ const NOTE = {
   description: "Writes one word down.",
   inputSchema: { type: "object", properties: { word: { type: "string", description: "the word" } }, required: ["word"] },
 };
+
+/** With these a server says that it does not take such a question. Anything else says nothing about the model. */
+const CANNOT = [400, 404, 415, 422, 501];
 
 const secretOf = (c: OsProvider): string => {
   if (c.key) return c.key;
@@ -60,7 +65,14 @@ export const tryModel = async (c: OsProvider): Promise<Tried> => {
   if (c.provider === CLI) {
     // Its program has the tools and the eyes: only whether it answers is a question.
     const r = await complete({ provider: CLI, model: c.model, prompt: "Answer with the one word: ready", timeoutMs: 60_000 });
-    return { answers: r.ok, ...(r.ok ? {} : { error: r.error.slice(0, 300) }), tools: r.ok, pictures: r.ok, builder, models: [] };
+    return {
+      answers: r.ok,
+      ...(r.ok ? {} : { error: r.error.slice(0, 300) }),
+      tools: { able: r.ok },
+      pictures: { able: r.ok },
+      builder,
+      models: [],
+    };
   }
   const secret = secretOf(c);
   const plain = (error: string) => (secret ? error.split(secret).join("…") : error).slice(0, 300);
@@ -77,21 +89,24 @@ export const tryModel = async (c: OsProvider): Promise<Tried> => {
       timeoutMs: 0,
       idleMs: PATIENCE_MS,
     });
-  const asksForTool = converse({
+  const can = (r: { ok: boolean; error?: string; status?: number }, did: boolean): Can =>
+    r.ok ? { able: did } : CANNOT.includes(r.status || 0) ? { able: false } : { able: null, why: plain(r.error || "?") };
+  // One after the other: a small server, or a small account, takes one request at a time.
+  const models = await modelsOf(c);
+  const used = await converse({
     choice: c,
     turns: [{ role: "user", text: 'Call the tool `note` with the word "blue". Do nothing else.' }],
     tools: [NOTE],
     idleMs: PATIENCE_MS,
     once: true,
-  }).catch((e) => ({ ok: false as const, error: failureOf(e) }));
-  const looks = ask("What colour is this square? Answer with one word, in English.", {
+  }).catch((e) => ({ ok: false as const, error: failureOf(e), status: 0 }));
+  const tools = can(used, used.ok && used.calls.some((call) => call.name === NOTE.name && call.args?.word));
+  // A server that takes no tools refuses the whole question: does it answer a plain one?
+  const said = used.ok ? used : await ask("Answer with the one word: ready");
+  if (!said.ok) return { answers: false, error: plain(said.error), tools, pictures: { able: null }, builder, models };
+  const seen = await ask("What colour is this square? Answer with one word, in English.", {
     model: c.sees,
     images: [{ mime: "image/png", data: RED }],
   });
-  const [models, used, seen] = await Promise.all([modelsOf(c), asksForTool, looks]);
-  const tools = used.ok && used.calls.some((call) => call.name === NOTE.name && call.args?.word);
-  const pictures = seen.ok && /\bred\b/i.test(seen.text);
-  // A server that takes no tools refuses the whole question: does it answer a plain one?
-  const said = used.ok ? used : await ask("Answer with the one word: ready");
-  return { answers: said.ok, ...(said.ok ? {} : { error: plain(said.error) }), tools, pictures, builder, models };
+  return { answers: true, tools, pictures: can(seen, seen.ok && /\bred\b/i.test(seen.text)), builder, models };
 };

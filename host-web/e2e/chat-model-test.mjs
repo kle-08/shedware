@@ -165,6 +165,24 @@ try {
   await save.click();
   await gone();
   ok((await settings()).now.model === "vendor/small", "another model of the same server: no question");
+  // Claude's program set in the environment: its two models are still the owner's to choose.
+  // (In the page itself: the service worker sends the shell's requests, where a route of the test does not see them.)
+  await page.evaluate(() => {
+    window.realFetch = window.fetch;
+    window.fetch = async (url, o) => {
+      const r = await window.realFetch(url, o);
+      if (!String(url).endsWith("/settings/provider")) return r;
+      return Response.json({ ...(await r.json()), fixed: true, now: { provider: "claude-cli", baseUrl: "" } });
+    };
+  });
+  await open();
+  await pick("master").selectOption("haiku", { timeout: 5000 });
+  await save.click();
+  await gone();
+  const models = await (await fetch(`http://localhost:${ORCH_PORT}/settings/models`)).json();
+  ok(models.master === "haiku", "with the provider fixed by the environment, Claude's models can still be changed", JSON.stringify(models));
+  await page.evaluate(() => (window.fetch = window.realFetch));
+
   await open();
   await page.setViewportSize({ width: 390, height: 640 });
   await pane.locator("summary").click();
