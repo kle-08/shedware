@@ -451,6 +451,19 @@ const argumentsOf = (text) => {
   }
 };
 
+/** An error the provider reports inside its answer. `refused`: by its code or type, the request itself is at fault. */
+const reported = (error) =>
+  Object.assign(new Error(error?.message || String(error || "the provider reported an error")), {
+    refused: [400, 413].includes(Number(error?.code)) || ["invalid_request_error", "request_too_large"].includes(error?.type),
+  });
+
+/** Why a server could not be reached. For `localhost` Node gives one error for each address, and no words of its own. */
+export const unreached = (e, url) => {
+  const cause = e?.cause;
+  const code = cause?.code || cause?.errors?.[0]?.code;
+  return code ? `could not reach ${new URL(url).host} (${code})` : failureOf(cause || e).slice(0, 300);
+};
+
 /** What an answer's events add up to: the JSON that the same server gives when it is not streamed. */
 const gatherAnthropic = () => {
   const content = [];
@@ -458,7 +471,7 @@ const gatherAnthropic = () => {
   let stop = null;
   return {
     take: (ev) => {
-      if (ev.type === "error") throw new Error(ev.error?.message || "the provider reported an error");
+      if (ev.type === "error") throw reported(ev.error);
       if (ev.type === "content_block_start") content[ev.index] = { ...ev.content_block };
       const b = content[ev.index];
       const d = ev.delta;
@@ -484,17 +497,18 @@ const gatherOpenAI = () => {
   let finish = null;
   return {
     take: (ev) => {
-      if (ev.error) throw new Error(ev.error.message || String(ev.error));
+      if (ev.error) throw reported(ev.error);
       const choice = ev.choices?.[0];
       const d = choice?.delta || {};
       if (d.content) message.content = (message.content || "") + wordsOf(d.content);
       if (d.reasoning_content) message.reasoning_content = (message.reasoning_content || "") + d.reasoning_content;
       if (d.reasoning_details) message.reasoning_details = [...(message.reasoning_details || []), ...d.reasoning_details];
       for (const c of d.tool_calls || []) {
-        // A piece belongs to the newest call with its number, unless it brings an id of its own: some servers number
-        // every call 0.
+        // A piece belongs to the newest call with its number, unless it brings an id of its own, or a name when that
+        // call is complete: some servers number every call 0, and some give no ids.
         const open = calls.findLast((k) => (c.index === undefined || k.index === c.index) && (!c.id || !k.id || k.id === c.id));
-        if (!open) calls.push({ ...c, function: { ...c.function } });
+        const another = !c.id && c.function?.name && open?.function.arguments && argumentsOf(open.function.arguments);
+        if (!open || another) calls.push({ ...c, function: { ...c.function } });
         else {
           open.id ||= c.id;
           open.function.name ||= c.function?.name;
@@ -511,7 +525,8 @@ const gatherOpenAI = () => {
 /**
  * One request, its answer taken as it is written, so that only silence ends it: a model that writes a long file is not
  * silent. Asked again when the provider is busy or the answer breaks off, as its programs do.
- * `refused`: the request itself was not accepted; it may be too long.
+ * `refused`: the request itself was not accepted; it may be too long. (429 too: a request larger than the account's whole
+ * limit for a minute gets it, and no waiting helps.)
  */
 const askWhole = async ({ url, headers, body, idleMs, signal, gather }) => {
   for (let attempt = 0; ; attempt++) {
@@ -567,12 +582,13 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather }) => {
         /* not JSON: the text says it */
       }
       if (![408, 429, 500, 502, 503, 504, 529].includes(r.status) || attempt >= 3)
-        return { ok: false, error: `${r.status}: ${String(why).slice(0, 300)}`, refused: r.status === 400 || r.status === 413 };
+        return { ok: false, error: `${r.status}: ${String(why).slice(0, 300)}`, refused: [400, 413, 429].includes(r.status) };
       wait = Math.min(60, Number(r.headers.get("retry-after")) || 0) * 1000;
     } catch (e) {
       if (signal?.aborted) return { ok: false, error: "stopped" };
       if (silent) return { ok: false, silent: true, error: "provider timeout" };
-      if (attempt >= 3) return { ok: false, error: failureOf(e?.cause || e).slice(0, 300) };
+      if (e?.refused) return { ok: false, error: e.message.slice(0, 300), refused: true };
+      if (attempt >= 3) return { ok: false, error: unreached(e, url) };
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
@@ -626,7 +642,13 @@ const converseAnthropic = async ({ model, turns, tools, ...o }) => {
   const content = came
     .filter((b) => b.type !== "text" || b.text.trim())
     .map((b) => (b.type === "tool_use" && !b.input ? { ...b, input: {} } : b));
-  if (UNFINISHED.has(r.json?.stop_reason)) return { ok: false, error: NOT_WHOLE, tooLong: r.json.stop_reason === "max_tokens" };
+  if (UNFINISHED.has(r.json?.stop_reason))
+    return {
+      ok: false,
+      error: NOT_WHOLE,
+      tooLong: r.json.stop_reason === "max_tokens",
+      refused: r.json.stop_reason === "model_context_window_exceeded",
+    };
   const text = content
     .filter((b) => b.type === "text")
     .map((b) => b.text)

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createBrowserAgent } from "../browser/agent.ts";
 import { paths } from "../config/paths.ts";
+import { unreached } from "../llm/llm.mjs";
 import { TURNS_MAX, fitFilePictures, makeRoom, workWithTools } from "../llm/tool-loop.ts";
 
 let pass = 0,
@@ -237,6 +238,13 @@ try {
     "a long answer is taken as it is written: only silence ends it",
     JSON.stringify([r, used]),
   );
+  used.length = 0;
+  plan(
+    { events: [call("", "look", '{"where":"a"}'), call("", "look", '{"where":'), call("", "", '"b"}'), piece({}, "tool_calls")] },
+    says("ok"),
+  );
+  await go();
+  ok(used.map((u) => u[1].where).join() === "a,b", "two calls without ids and with one number are two", JSON.stringify(used));
   plan({ events: [piece({ content: "Do" })] }, says("whole"));
   r = await go();
   ok(r.ok && r.text === "whole" && sent.length === 2, "one that breaks off is asked for again", JSON.stringify(r));
@@ -253,7 +261,32 @@ try {
   );
   plan(calls(["look", {}]), calls(["look", {}]), calls(["look", {}]), refusal);
   r = await go({ toolset: wide });
-  ok(!r.ok && /too many tokens/.test(r.error) && sent.length === 5, "…and then given up", sent.length);
+  ok(!r.ok && /too many tokens/.test(r.error) && sent.length === 6, "…and then given up", sent.length);
+  plan(calls(["look", {}], ["look", {}]), refusal, says("fits"));
+  r = await go({ toolset: wide });
+  ok(
+    r.ok && sent.length === 3 && JSON.stringify(sent[2]).length < 60_000 && /Ask for less/.test(sent[2].messages.at(-1).content),
+    "with nothing older to leave out the last answers are cut, and the model is told",
+    JSON.stringify(r),
+  );
+  const inside = { events: [{ error: { code: 400, message: "too many tokens" } }] };
+  const large = { status: 429, body: { error: { message: "request too large" } }, headers: { "retry-after": "0.01" } };
+  const full = says("half", "length");
+  for (const [name, list] of [
+    ["an error inside the answer", [inside]],
+    ["a request over the limit of a minute", [large, large, large, large]],
+    ["a window that fills up while it answers", [full, full]],
+  ]) {
+    plan(calls(["look", {}]), ...(name.startsWith("a window") ? [calls(["look", {}]), calls(["look", {}])] : []), ...list, says("fits"));
+    r = await go({ toolset: wide });
+    ok(
+      r.ok && r.text === "fits" && JSON.stringify(sent.at(-1)).length < JSON.stringify(sent.at(-2)).length - 5_000,
+      `${name}: asked again with less`,
+      JSON.stringify(r) + sent.map((q) => JSON.stringify(q).length),
+    );
+  }
+  const down = Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new AggregateError([]), { code: "ECONNREFUSED" }) });
+  ok(unreached(down, "http://model/v1") === "could not reach model (ECONNREFUSED)", "a server that is not running is named");
   const deep = Array.from({ length: 60 }, () => [
     { role: "assistant", raw: { role: "assistant", content: null, reasoning_content: "z".repeat(5000), tool_calls: [] } },
     { role: "tools", answers: [{ id: "c", name: "look", content: [{ type: "text", text: "a page" }] }] },

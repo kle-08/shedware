@@ -123,6 +123,24 @@ export const makeRoom = (turns: Turn[], { pictures: some, letters: text } = { pi
   return size() < before;
 };
 
+/** When there is nothing older to leave out: the last answers themselves, each cut to its share. True when any was. */
+const cutLast = (turns: Turn[]): boolean => {
+  const last = turns.findLast((t) => t.role === "tools");
+  if (!last) return false;
+  const share = Math.max(1000, Math.floor(TIGHT.letters.keep / last.answers.length));
+  let any = false;
+  for (const a of last.answers) {
+    if (weigh(a.content) <= share + 200) continue;
+    any = true;
+    const text = a.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("\n");
+    a.content = [
+      ...say(`${wellFormed(text.slice(0, share))}\n[cut here: the answers together were too long. Ask for less at a time]`),
+      ...a.content.filter((c) => c.type === "image"),
+    ];
+  }
+  return any;
+};
+
 /** Pictures out of files, made ready for a provider: one that it can not read would end the whole run. A picture of the
  *  page is not one of these: the model points at places in it, and it must keep its size. */
 export const fitFilePictures = async (said: ToolResult, fit: typeof fitPicture = fitPicture): Promise<ToolResult> => {
@@ -183,9 +201,11 @@ export const workWithTools = async ({
       if (ctrl.signal.aborted) return over();
       if (!r.ok) {
         // Perhaps too long for this model: once more with less, as long as there is something to leave out.
-        if (r.refused && makeRoom(turns, TIGHT)) continue;
+        if (r.refused && (makeRoom(turns, TIGHT) || cutLast(turns))) continue;
         if (!r.tooLong || ++cut > CUT_MAX)
           return { ok: false, error: r.silent ? `${WENT_SILENT} for ${Math.round(idleMs / 1000)}s` : r.error };
+        // Cut again, though it was told to be short: the window may be full, which some servers report the same way.
+        if (cut > 1) makeRoom(turns, TIGHT);
         turns.push({
           role: "user",
           text: "Your last message was too long: it was cut off, and nothing in it was done. Go on in smaller parts.",
