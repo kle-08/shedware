@@ -642,10 +642,6 @@ export const MESSAGES = {
     vi: "Đã cập nhật service (quyền không đổi nên không cần duyệt lại). {report}",
     en: "Service updated (permissions unchanged, so no new approval is needed). {report}",
   },
-  "svc.packages.added": {
-    vi: "Bản mới của service {id} cài thêm {n} gói phần mềm: {list}",
-    en: "The new version of service {id} installs more packages ({n}): {list}",
-  },
   "svc.awaiting": {
     vi: "Service {id} build xong — chờ bạn duyệt quyền",
     en: "Service {id} built — waiting for the owner to approve its permissions",

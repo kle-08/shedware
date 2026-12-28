@@ -15,6 +15,8 @@ import {
   unrunScripts,
 } from "../runtime/service-packages.ts";
 import { buildImage } from "../runtime/services.mjs";
+import { envelopeBroadened } from "../services/services.ts";
+import { pendingList } from "../approvals/approvals.ts";
 
 let pass = 0,
   total = 0;
@@ -71,6 +73,29 @@ ok(
   "a change that adds packages names them",
 );
 ok(addedPackages(undefined, list).length === 6 && addedPackages(list, undefined).length === 0, "nothing before; nothing now");
+
+// ── a change that adds a package is signed again ──
+const approved = { net: ["api.example.org"], secrets: ["K"], packages: list };
+ok(
+  !envelopeBroadened(approved, { ...approved, packages: { ...list, direct: ["express@5.2.0", "real@1.0.0"] } }),
+  "a new version alone needs no new signature",
+);
+ok(
+  envelopeBroadened(approved, { ...approved, packages: { ...list, direct: [...list.direct, "left-pad@1.3.0"] } }),
+  "a new npm package does",
+);
+ok(envelopeBroadened(approved, { ...approved, packages: { ...list, system: ["ffmpeg", "curl"] } }), "…and a new system package");
+ok(
+  envelopeBroadened({ net: [], secrets: [] }, { net: [], secrets: [], packages: list }),
+  "…and the first packages of a service approved without a list",
+);
+ok(!envelopeBroadened(approved, { net: ["api.example.org"], secrets: ["K"] }), "dropping packages does not");
+{
+  const waiting = new Map([
+    ["svc_1", { kind: "service", bundleHash: "h", svc: { id: "s", envelope: approved, newPackages: ["left-pad@1.3.0"] } }],
+  ]);
+  ok(pendingList(waiting)[0].newPackages.join() === "left-pad@1.3.0", "a card drawn again still says which packages are new");
+}
 
 // ── system packages and the Dockerfile ──
 ok(

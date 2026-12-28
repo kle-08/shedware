@@ -56,6 +56,25 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
 /** The paired device's public key: owner-only routes are signed by it. */
 const DEVICE_PUB = paths.state("PAI_DEVICE_PUB", "device.pub");
 
+// Does `next` reach anything `prev` did not? (new secret / host / data type / connector name / package) →
+// only then does a MODIFY need the owner's signature again; a pure code change relaunches as-is.
+export const envelopeBroadened = (prev: any = {}, next: any = {}) => {
+  const covered = (h: any) => (prev.net || []).some((p: any) => h === p || h.endsWith("." + p));
+  if ((next.secrets || []).some((n: any) => !(prev.secrets || []).includes(n))) return true;
+  if ((next.net || []).some((h: any) => !covered(h))) return true;
+  if ((next.ws || []).some((h: any) => !(prev.ws || []).some((p: any) => h === p || h.endsWith("." + p)))) return true;
+  for (const k of ["read", "write", "subscribe"])
+    if (((next.data || {})[k] || []).some((t: any) => !((prev.data || {})[k] || []).includes(t))) return true;
+  // A package the approved version did not have: code from others that would run with the grants already given.
+  if (addedPackages(prev.packages, next.packages).length) return true;
+  if (next.connector && next.connector !== (prev.connector || null)) return true;
+  if (next.bucket) {
+    if (!prev.bucket || prev.bucket.name !== next.bucket.name) return true;
+    for (const k of ["read", "write"]) if ((next.bucket[k] || []).some((p: any) => !bucketCovered(prev.bucket[k], p))) return true;
+  }
+  return false;
+};
+
 export const createServices = ({
   db,
   entities,
@@ -339,22 +358,6 @@ export const createServices = ({
   // Build a custom backend SERVICE (Level 2): agent writes the server → rootless build →
   // run + health-check (service-build.mjs). Background; reports over SSE. Left RUNNING on success.
   const svcBuilding = new Set(); // service ids with a build in flight
-  // Does `next` reach anything `prev` did not? (new secret / host / data type / connector name) →
-  // only then does a MODIFY need the owner's signature again; a pure code change relaunches as-is.
-  const envelopeBroadened = (prev: any = {}, next: any = {}) => {
-    const covered = (h: any) => (prev.net || []).some((p: any) => h === p || h.endsWith("." + p));
-    if ((next.secrets || []).some((n: any) => !(prev.secrets || []).includes(n))) return true;
-    if ((next.net || []).some((h: any) => !covered(h))) return true;
-    if ((next.ws || []).some((h: any) => !(prev.ws || []).some((p: any) => h === p || h.endsWith("." + p)))) return true;
-    for (const k of ["read", "write", "subscribe"])
-      if (((next.data || {})[k] || []).some((t: any) => !((prev.data || {})[k] || []).includes(t))) return true;
-    if (next.connector && next.connector !== (prev.connector || null)) return true;
-    if (next.bucket) {
-      if (!prev.bucket || prev.bucket.name !== next.bucket.name) return true;
-      for (const k of ["read", "write"]) if ((next.bucket[k] || []).some((p: any) => !bucketCovered(prev.bucket[k], p))) return true;
-    }
-    return false;
-  };
   const runServiceBuild = ({ id, name, text, modify }: any) => {
     const label = name || id;
     if (svcBuilding.has(id))
@@ -404,27 +407,21 @@ export const createServices = ({
           await new Promise<any>((res) => setTimeout(res, 2500));
           logActivity("service", tx("svc.updated.log", { id }));
           broadcast({ type: "reply", text: tx("svc.updated", { report: serviceReport(await serviceState(id)) }) });
-          // Not a new permission, so not a new signature; but new code from others now runs with the old ones.
-          const added = addedPackages(prev.envelope.packages, envelope.packages);
-          if (added.length) {
-            const list = added.slice(0, 15).join(", ") + (added.length > 15 ? ", …" : "");
-            const text = tx("svc.packages.added", { id, n: added.length, list });
-            logActivity("service", text);
-            broadcast({ type: "reply", text });
-          }
           return;
         }
         const reqId = "svc_" + entities.ulid();
         const bundleHash = createHash("sha256").update(JSON.stringify({ id, envelope })).digest("hex");
+        // For the card of a change: which packages the running version does not have (the list itself is signed).
+        const newPackages = modify && prev?.envelope ? addedPackages(prev.envelope.packages, envelope.packages) : [];
         ctx.pending.set(reqId, {
           kind: "service",
           bundleHash,
-          svc: { id, image: r.image, port: r.port, envelope, dataPath: prev?.dataPath },
+          svc: { id, image: r.image, port: r.port, envelope, dataPath: prev?.dataPath, newPackages },
         });
         logActivity("service", tx("svc.awaiting", { id }));
         broadcast({
           type: "job-result",
-          result: { status: "awaiting_approval", kind: "service", request_id: reqId, bundleHash, name: label, envelope },
+          result: { status: "awaiting_approval", kind: "service", request_id: reqId, bundleHash, name: label, envelope, newPackages },
         });
       })
       .catch((e: any) => {

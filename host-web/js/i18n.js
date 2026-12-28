@@ -761,6 +761,7 @@ export const I18N = {
   "svc.config": { vi: "Cấu hình đổi được: {list}", en: "Settings you can change: {list}" },
   "svc.npm": { vi: "Cài gói npm: {list}", en: "Installs npm packages: {list}" },
   "svc.npm.more": { vi: "Các gói đó kéo theo {n} gói: {list}", en: "Those bring along {n} more: {list}" },
+  "svc.npm.new": { vi: "Mới so với bản đang chạy: {list}", en: "New since the running version: {list}" },
   "svc.system": { vi: "Cài chương trình hệ thống: {list}", en: "Installs system programs: {list}" },
   "svc.intro.catalog": {
     vi: "Kho dữ liệu “{name}” (image tin cậy: {image}) — chạy nền trên mạng nội bộ:",

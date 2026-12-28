@@ -160,7 +160,9 @@ the envelope's grants before step 5.
 **A modify that reaches nothing new is not signed.** `envelopeBroadened` compares the approved envelope
 with the new one. The owner signs again when the new one has a secret name, a host or WebSocket host (one
 not equal to, or under, an approved host), a data type in `read`, `write` or `subscribe`, a connector name,
-another bucket, or a bucket prefix the approved ones do not cover. Otherwise `runServiceBuild` launches the
+another bucket, a bucket prefix the approved ones do not cover, or a package (npm or system) the approved
+version did not have, by name: the card then says which are new. A new version of a package it had does not
+count. Otherwise `runServiceBuild` launches the
 new image at once with the new envelope and reports "updated". A change of settings names or defaults does
 not count.
 

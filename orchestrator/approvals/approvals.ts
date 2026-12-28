@@ -34,7 +34,14 @@ export const pendingList = (pending: Map<any, any>) => {
   const out: any[] = [];
   for (const [request_id, p] of pending.entries()) {
     if (p.kind === "service")
-      out.push({ request_id, kind: "service", bundleHash: p.bundleHash, name: p.svc?.id, envelope: p.svc?.envelope });
+      out.push({
+        request_id,
+        kind: "service",
+        bundleHash: p.bundleHash,
+        name: p.svc?.id,
+        envelope: p.svc?.envelope,
+        newPackages: p.svc?.newPackages || [],
+      });
     else {
       const caps = p.spec?.capabilities || {};
       out.push({
