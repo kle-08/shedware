@@ -154,8 +154,9 @@ const port = site.address().port;
 const at = (path) => `http://127.0.0.1:${port}${path}`;
 
 // ── a window (a fake response the stream writes to) ──
-const viewer = ({ stalled = false, scale = 1 } = {}) => {
-  const v = { req: Object.assign(new EventEmitter(), { url: `/browser/stream?scale=${scale}` }), text: "", frames: 0 };
+const viewer = ({ stalled = false, scale = 1, paced = "" } = {}) => {
+  const address = `/browser/stream?scale=${scale}${paced ? `&paced=${paced}` : ""}`;
+  const v = { req: Object.assign(new EventEmitter(), { url: address }), text: "", frames: 0 };
   v.res = {
     writeHead: () => {},
     write: (s) => {
@@ -437,6 +438,55 @@ try {
   ok(busyFps > 20 && busyFps <= 32, `while the owner uses it, it moves faster, up to 30 frames a second (${busyFps})`);
   ok(stuck.frames <= 2, "and it is not sent a backlog", String(stuck.frames));
   stuck.close();
+
+  // ── a window that reports what it has shown is sent no more than it shows, whatever its connection takes ──
+  const slow = viewer({ paced: "1" });
+  b.handleStream(slow.req, slow.res);
+  await sleep(300);
+  const slow0 = slow.frames;
+  await sleep(2000); // it reports nothing: two frames ahead, then one a second
+  const unreported = slow.frames - slow0;
+  ok(unreported >= 1 && unreported <= 5, `a window that shows nothing is not sent the page's 15 a second (${unreported} in 2 s)`);
+  const last = () => slow.events("frame").at(-1).n;
+  // It reports twice a second, each time the newest frame it has.
+  const token = slow.events("pace")[0]?.token;
+  ok(/^[A-Za-z0-9_-]{20,}$/.test(token || ""), "a paced window is given a token for its reports, in the stream");
+  const report = setInterval(() => b.handleSeen({ token, n: last() }), 500);
+  await sleep(300);
+  const slow1 = slow.frames;
+  await sleep(2000);
+  clearInterval(report);
+  const reported = (slow.frames - slow1) / 2;
+  ok(
+    reported >= 3 && reported > unreported / 2,
+    `…and gets frames as it reports them drawn, more at a time while the reports are on time (${reported} a second)`,
+  );
+  ok(b.handleSeen({ token: "nobody", n: 1 }).ok === false, "a report with another token changes nothing");
+  ok(
+    b.handleSeen({ token, n: 1e300 }).ok === false &&
+      b.handleSeen({ token, n: last() + 1000 }).ok === false &&
+      b.handleSeen({ token, n: 1.5 }).ok === false,
+    "nor one of a frame that does not exist (it would count every later frame as drawn)",
+  );
+  // A page that stands still, and the report that would release its last frame never comes.
+  await b.handleDo({ op: "go", url: at("/") });
+  await sleep(1500);
+  const still = last();
+  const stillFrames = slow.frames;
+  await b.handleDo({ op: "go", url: at("/anim") });
+  await sleep(400);
+  await b.handleDo({ op: "go", url: at("/") }); // …it stands still again, on another picture, with frames held back
+  await sleep(2600);
+  ok(
+    last() > still && slow.frames > stillFrames,
+    "a frame held back goes out by itself when no report comes: the picture does not stay on an old one",
+  );
+  const other = viewer({ paced: "1" });
+  b.handleStream(other.req, other.res);
+  ok(other.events("pace")[0].token !== token, "a second stream has a token of its own");
+  other.close();
+  slow.close();
+  ok(b.handleSeen({ token, n: 1 }).ok === false, "a closed stream's token is gone");
 
   // ── dialogs ──
   w.text = "";

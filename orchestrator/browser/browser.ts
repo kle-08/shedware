@@ -16,6 +16,7 @@
 // assistant's ("master"), which the browser agent drives during a run the owner started (browser/agent.ts) and
 // which the owner signs in to the sites they choose. The assistant's has autofill and saved passwords off, and
 // while the agent drives it the owner's window watches: its input waits until the run ends or hands over.
+import { randomBytes } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { release, tmpdir } from "node:os";
@@ -439,6 +440,123 @@ const SESSION_FILES = ["Sessions", "Current Session", "Current Tabs", "Last Sess
  * by itself (an advert, an animation) gets IDLE_FPS. A window whose connection is slow gets fewer still (`write`).
  */
 export const ACTIVE_FPS = 30;
+/**
+ * Pacing by what a window has SHOWN. A window that asks for it (`paced` in the stream's address) is given a token
+ * and reports each frame it has drawn (`POST /browser/seen`); it is sent only so many frames it has not drawn yet.
+ * The connection alone does not tell: behind a proxy on this machine (tailscale serve) it always takes everything
+ * at once, and what a phone's link cannot carry piled up on the way. Seen with a link of 1.3 MB/s: the picture
+ * was 1.2 s late while a finger scrolled (30 frames a second are 2 MB/s) and later still after it.
+ *
+ * How many frames may be out (`ahead`) is found by trying. A link that is far but wide (a relay, a phone's Wi-Fi
+ * that answers late) needs as many on the way as it is far to keep its frame rate; on a narrow one they would only
+ * queue. So when frames are being held back, more are let out: twice as many each time at first (a swipe lasts a few
+ * seconds), a quarter more once that has gone too far. Where a frame is then drawn as soon after it was sent as
+ * before, they stay. Where frames queue, on the link or in the window, each takes longer in proportion, and they are
+ * taken back and not tried again for a while.
+ */
+export const AHEAD_MIN = 2;
+export const AHEAD_MAX = 40;
+/** With no report for this long, one frame is sent anyway (a report was lost, or the page was hidden)… */
+export const SEEN_WAIT_MS = 1000;
+/** …then twice as long each time, up to this. (A link that takes 3 s or more for ONE frame still gets a pile of them:
+ *  each report puts the wait back. The window is of no use over such a link anyway.) */
+export const SEEN_WAIT_MAX_MS = 8000;
+/** How long a try lasts at the least, and how many times what a frame takes: the frames counted must be sent in it. */
+const TRY_MS = 300;
+const TRY_TIMES = 2;
+/** After a try that did not help, how long until the next. */
+const TRY_AGAIN_MS = 4000;
+/** The middle one of some numbers. */
+const middle = (a: number[]) => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)] ?? 0;
+export type Pace = {
+  sent: Array<{ n: number; at: number }>; // out, not reported as drawn
+  owed: boolean; // a frame was held back: the newest one goes when a report comes, or when the wait is over
+  ahead: number;
+  heardAt: number; // the last report, or the last frame sent without one
+  wait: number;
+  // finding `ahead`:
+  took: number[]; // from sending a frame to its report, for the reports since `since`
+  held: boolean; // …and whether a frame was held back in that time (the window was what limited the stream)
+  since: number;
+  tookBefore: number; // the middle `took` before the try
+  step: number; // how many more frames the try let out
+  fast: boolean; // nothing has gone too far yet: twice as many each time
+  trying: boolean;
+  notBefore: number; // no try before this
+};
+export const newPace = (now: number): Pace => ({
+  sent: [],
+  owed: false,
+  ahead: AHEAD_MIN,
+  heardAt: now,
+  wait: SEEN_WAIT_MS,
+  took: [],
+  held: false,
+  since: now,
+  tookBefore: 0,
+  step: 0,
+  fast: true,
+  trying: false,
+  notBefore: 0,
+});
+/** May this window be sent another frame now? If not, it is owed the newest one (paceRetryIn says when at the latest). */
+export const paceAllows = (p: Pace, now: number): boolean => {
+  if (p.sent.length < p.ahead) return true;
+  if (now - p.heardAt >= p.wait) {
+    // No report for the whole wait: one frame anyway, a longer wait next time, and no frames on the way to count on.
+    p.heardAt = now;
+    p.wait = Math.min(p.wait * 2, SEEN_WAIT_MAX_MS);
+    p.ahead = AHEAD_MIN;
+    p.trying = false;
+    return true;
+  }
+  p.owed = p.held = true;
+  return false;
+};
+/** Frame `n` goes out to this window. */
+export const paceSent = (p: Pace, n: number, now: number) => {
+  if (!p.sent.length) p.heardAt = now; // the wait runs from the first frame that is out
+  p.sent.push({ n, at: now });
+  p.owed = false;
+  if (p.sent.length > 64) p.sent.shift();
+};
+/** How long until a held-back frame is sent with no report. */
+export const paceRetryIn = (p: Pace, now: number): number => Math.max(0, p.heardAt + p.wait - now);
+/** The window has drawn frame `n` (and so every earlier one). True when it is owed a newer frame. */
+export const paceSeen = (p: Pace, n: number, now: number): boolean => {
+  const it = p.sent.findLast((f) => f.n <= n);
+  if (!it) return false; // nothing that is out: an old or a made-up report
+  if (p.took.length < 256) p.took.push(now - it.at);
+  p.sent = p.sent.filter((f) => f.n > n);
+  p.heardAt = now;
+  p.wait = SEEN_WAIT_MS;
+  const took = middle(p.took);
+  if (now - p.since >= Math.max(TRY_MS, took * TRY_TIMES)) {
+    if (p.trying) {
+      p.trying = false;
+      // With nothing held back meanwhile the page had no more to give: the try says nothing, and the extra frames do
+      // no harm. Where frames queue, each takes longer by the share that was added: half of that counts as a queue.
+      if (p.held && took > p.tookBefore * (1 + (0.5 * p.step) / (p.ahead - p.step))) {
+        // One more back than was let out: a try that seemed harmless by chance is undone by the next one that is not.
+        p.ahead = Math.max(AHEAD_MIN, p.ahead - p.step - 1);
+        p.notBefore = now + TRY_AGAIN_MS;
+        p.fast = false;
+      }
+    }
+    if (!p.trying && p.held && p.ahead < AHEAD_MAX && now >= p.notBefore) {
+      p.tookBefore = took;
+      p.step = Math.min(AHEAD_MAX - p.ahead, p.fast ? p.ahead : Math.max(1, Math.floor(p.ahead / 4)));
+      p.ahead += p.step;
+      p.trying = true;
+    }
+    p.took = [];
+    p.held = false;
+    p.since = now;
+  }
+  const owed = p.owed;
+  p.owed = false;
+  return owed;
+};
 export const IDLE_FPS = 15;
 const ACTIVE_MS = 2000;
 /** Node fires a longer timer at once. */
@@ -512,8 +630,13 @@ export const createBrowser = ({
   const closingTabs = new Map<string, () => void>(); // tab id → told when it is gone
   let active: string | null = null;
   let casting = false;
-  const viewers = new Map<Res, { busy: boolean }>();
+  /** `pace`: only for a window that reports what it has shown (it asked for it in the stream's address). */
+  type Viewer = { busy: boolean; pace?: Pace; token?: string; retry?: NodeJS.Timeout };
+  const viewers = new Map<Res, Viewer>();
+  /** The token a paced stream was given → the stream. One stream, one token: a new connection is a new one. */
+  const paced = new Map<string, Res>();
   let lastFrame = "";
+  let frameNo = 0;
   // The size can be lost when a page moves to a new renderer process (seen: a frame at the browser's own size
   // after the first load of a site, then nothing, the page being still). A frame at another size than the window's
   // has the size applied again and the stream started again, at most once a second.
@@ -837,12 +960,28 @@ export const createBrowser = ({
 
   /**
    * A frame of the tab on screen goes to every viewer that has taken in the last one. A viewer still sending the
-   * last one (a slow phone) is skipped, and gets the newest frame once it has caught up: it gets fewer frames,
-   * never a backlog, and it does not slow the others down.
+   * last one, or one that has not yet drawn the frames it was sent (`Pace`), is skipped, and gets the newest
+   * frame once it has caught up: it gets fewer frames, never a backlog, and it does not slow the others down.
    */
   const write = (r: Res, line: string) => {
     const st = viewers.get(r);
     if (!st || st.busy) return;
+    if (st.pace && line === lastFrame) {
+      const now = Date.now();
+      if (!paceAllows(st.pace, now)) {
+        // Held back. A page that stands still sends no further frame to try again with, and the report that would
+        // release this one may be lost: it goes out by itself when the wait is over.
+        st.retry ??= setTimeout(
+          () => {
+            st.retry = undefined;
+            if (viewers.get(r) === st && st.pace?.owed && lastFrame) write(r, lastFrame);
+          },
+          paceRetryIn(st.pace, now) + 5,
+        );
+        return;
+      }
+      paceSent(st.pace, frameNo, now);
+    }
     if (r.write(line)) return;
     st.busy = true;
     r.once("drain", () => {
@@ -866,7 +1005,8 @@ export const createBrowser = ({
     sendQuiet("Page.screencastFrameAck", { sessionId: p.sessionId }, session);
     if (session !== activeSession()) return;
     heal(Number(p.metadata?.deviceWidth), Number(p.metadata?.deviceHeight));
-    lastFrame = `event: frame\ndata: ${JSON.stringify({ w: p.metadata?.deviceWidth, h: p.metadata?.deviceHeight, d: p.data })}\n\n`;
+    frameNo++;
+    lastFrame = `event: frame\ndata: ${JSON.stringify({ w: p.metadata?.deviceWidth, h: p.metadata?.deviceHeight, n: frameNo, d: p.data })}\n\n`;
     if (waiting) return;
     const wait = sentAt + 1000 / fps() - Date.now();
     if (wait <= 0) flushFrame();
@@ -1248,12 +1388,24 @@ export const createBrowser = ({
   const handleStream = (req: any, res: any) => {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     res.write(": connected\n\n");
-    viewers.set(res, { busy: false });
+    // A window that will report the frames it draws says so (`paced`), and is given the token its reports carry.
+    // The token is in the stream, not in an address, where any code of the shell's page could list it. It is this
+    // connection's alone: a window that connects again gets a new one, and its reports never go to a dead one.
+    const viewer: Viewer = { busy: false };
+    if (new URL(String(req.url || "/"), "http://x").searchParams.has("paced")) {
+      viewer.pace = newPace(Date.now());
+      viewer.token = randomBytes(18).toString("base64url");
+      paced.set(viewer.token, res);
+      res.write(`event: pace\ndata: ${JSON.stringify({ token: viewer.token })}\n\n`);
+    }
+    viewers.set(res, viewer);
     if (idle) clearTimeout(idle);
     idle = null;
     const ping = setInterval(() => res.write(": ping\n\n"), 20000);
     req.on("close", () => {
       clearInterval(ping);
+      if (viewer.retry) clearTimeout(viewer.retry);
+      if (viewer.token) paced.delete(viewer.token);
       viewers.delete(res);
       if (viewers.size) return;
       stopCast();
@@ -1333,6 +1485,17 @@ export const createBrowser = ({
 
   /** While the agent drives the assistant's browser, the owner's window only watches. */
   const agentDriving = () => ({ ok: false, error: tx("browser.agentDriving") });
+
+  /** POST /browser/seen: the window that holds this token has shown frame `n`. It is sent the newest one if it was held back for this. */
+  const handleSeen = (body: any) => {
+    const r = paced.get(String(body?.token || ""));
+    const st = r && viewers.get(r);
+    const n = Number(body?.n);
+    // Only a frame that exists: a number past the last one would count every frame, now and later, as shown.
+    if (!r || !st?.pace || !Number.isInteger(n) || n < 1 || n > frameNo) return { ok: false };
+    if (paceSeen(st.pace, n, Date.now()) && lastFrame) write(r, lastFrame);
+    return { ok: true };
+  };
 
   /** POST /browser/input: the owner's mouse, wheel, keys and typed text, replayed in order on the tab on screen. */
   const handleInput = (body: any) => {
@@ -1485,6 +1648,7 @@ export const createBrowser = ({
 
   return {
     handleStream,
+    handleSeen,
     handleInput,
     handleDo,
     stop,

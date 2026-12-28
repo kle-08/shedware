@@ -885,6 +885,11 @@ export const createHttpServer = ({
       const b = await body();
       return send(200, (b.profile === "master" ? masterBrowser : browser).handleInput(b));
     },
+    // A browser window reports the frame it has shown, so that it is not sent more than it can show.
+    "POST /browser/seen": async ({ body, send }) => {
+      const b = await body();
+      return send(200, (b.profile === "master" ? masterBrowser : browser).handleSeen(b));
+    },
     "POST /browser/do": async ({ body, send }) => {
       const b = await body();
       return send(200, await (b.profile === "master" ? masterBrowser : browser).handleDo(b));

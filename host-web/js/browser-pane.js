@@ -321,8 +321,25 @@ export const openBrowser = (which) => {
   // ── input: queued, sent in order; mouse moves between two sends collapse into the last one ──
   let queue = [];
   let sending = false;
+  // Moves and scrolling go out at most every INPUT_GAP_MS, and collapse while they wait: a finger gives 60 or more
+  // moves a second, and each one was a request of its own. A press, a release or a key goes at once, with what waits.
+  const INPUT_GAP_MS = 30;
+  const WHEEL_MAX = 5000;
+  let inputSentAt = 0;
+  let inputTimer = 0;
+  const light = (e) => e.t === "wheel" || (e.t === "mouse" && e.type === "mouseMoved");
   const flush = async () => {
     if (sending || !queue.length) return;
+    const wait = inputSentAt + INPUT_GAP_MS - performance.now();
+    if (wait > 0 && queue.every(light)) {
+      if (!inputTimer)
+        inputTimer = window.setTimeout(() => {
+          inputTimer = 0;
+          flush();
+        }, wait);
+      return;
+    }
+    inputSentAt = performance.now();
     sending = true;
     const events = queue;
     queue = [];
@@ -337,6 +354,14 @@ export const openBrowser = (which) => {
   const push = (ev) => {
     const last = queue[queue.length - 1];
     if (ev.t === "mouse" && ev.type === "mouseMoved" && last?.t === "mouse" && last.type === "mouseMoved") queue[queue.length - 1] = ev;
+    // Scrolling adds up: the page moves as far, in one step. Not past what the server takes in one (toCommand).
+    else if (
+      ev.t === "wheel" &&
+      last?.t === "wheel" &&
+      last.modifiers === ev.modifiers &&
+      Math.max(Math.abs(last.dx + ev.dx), Math.abs(last.dy + ev.dy)) <= WHEEL_MAX
+    )
+      queue[queue.length - 1] = { ...ev, dx: last.dx + ev.dx, dy: last.dy + ev.dy };
     else queue.push(ev);
     flush();
   };
@@ -603,6 +628,43 @@ export const openBrowser = (which) => {
       if (!closed && shown && !document.hidden) start();
     }, ms);
   };
+  // ── which frame is on screen, told to the server: it sends the next ones by that, not by what the connection takes ──
+  // Each stream has its own token (the server's `pace` event) and its own frame numbers: all of it starts again
+  // with a new stream (a reconnect, the other browser).
+  // A report that takes longer is ended, not only left: over HTTP/1.1 a few that hang would hold every connection to
+  // the server, and the owner's taps would wait behind them.
+  const REPORT_MS = 2000;
+  let paceToken = "";
+  let frameNo = 0; // the frame given to the picture
+  let seenNo = 0; // …the last one it has drawn
+  let toldNo = 0; // …the last one the server was told
+  let reporting = false;
+  const newPace = (token) => {
+    paceToken = token;
+    frameNo = seenNo = toldNo = 0;
+  };
+  const reportSeen = async () => {
+    if (reporting || !paceToken || !seenNo || seenNo === toldNo) return;
+    reporting = true;
+    const n = seenNo;
+    const token = paceToken;
+    let told = false;
+    try {
+      told = !!(await api("/browser/seen", { profile, token, n }, REPORT_MS))?.ok;
+    } catch {
+      /* the server is unreachable: it sends the next frame by itself after a wait */
+    }
+    reporting = false;
+    if (token !== paceToken) return reportSeen(); // a new stream meanwhile: its own frames are reported
+    if (told) toldNo = n;
+    if (seenNo !== n) reportSeen();
+  };
+  const drawn = () => {
+    seenNo = frameNo;
+    reportSeen();
+  };
+  img.addEventListener("load", drawn);
+  img.addEventListener("error", drawn); // a frame that cannot be drawn is done with too
   let closed = false;
   let failures = 0;
   let readyAt = 0;
@@ -611,7 +673,10 @@ export const openBrowser = (which) => {
     if (es || closed) return;
     // Its density in the address: if this window starts the browser, it draws at it (1x or 2x).
     const scale = Math.min(2, Math.round(window.devicePixelRatio || 1));
-    es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}&profile=${profile}`, { withCredentials: true }); // carries the session cookie
+    // `paced`: this window reports each frame it has shown (reportSeen), and is sent no more than it can show.
+    newPace("");
+    es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}&profile=${profile}&paced=1`, { withCredentials: true }); // carries the session cookie
+    es.addEventListener("pace", (e) => newPace(String(JSON.parse(e.data).token || "")));
     es.addEventListener("control", (e) => showControl(JSON.parse(e.data)));
     // The page's mouse pointer where the mouse is (the server looks it up; the picture itself carries none).
     es.addEventListener("cursor", (e) => {
@@ -621,6 +686,7 @@ export const openBrowser = (which) => {
     es.addEventListener("frame", (e) => {
       const f = JSON.parse(e.data);
       frame = { w: f.w, h: f.h };
+      frameNo = Number(f.n) || 0;
       img.src = "data:image/jpeg;base64," + f.d;
       note.hidden = true;
       failures = 0;

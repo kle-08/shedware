@@ -4,6 +4,13 @@
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
 import {
   BROWSER_CANDIDATES,
+  AHEAD_MIN,
+  SEEN_WAIT_MS,
+  newPace,
+  paceAllows,
+  paceRetryIn,
+  paceSeen,
+  paceSent,
   HISTORY_MAX,
   MAX_TIMER_MS,
   TITLE_MAX,
@@ -203,6 +210,63 @@ ok(
   cursorKind('url("hand.png")') === "default" && cursorKind("x; background:red") === "default" && cursorKind(undefined) === "default",
   "anything else is the default pointer",
 );
+
+// ── a window is sent no more frames than it has drawn; how many may be out is found by trying ──
+{
+  const out = (p, n, at) => (paceAllows(p, at) ? (paceSent(p, n, at), true) : false);
+  let p = newPace(0);
+  ok(AHEAD_MIN === 2 && out(p, 1, 0) && out(p, 2, 30), "two frames go out before any is reported as drawn");
+  ok(!out(p, 3, 60) && !out(p, 4, 90) && p.owed, "the next ones are held back, and the window is owed the newest");
+  ok(paceRetryIn(p, 90) === SEEN_WAIT_MS - 90, "…which goes out by itself when a second has passed with no report");
+  ok(paceSeen(p, 1, 100) === true && !p.owed && out(p, 5, 100), "when it reports the first as drawn, the newest goes out");
+  ok(paceSeen(p, 5, 150) === false && p.sent.length === 0, "a report of a later frame covers the earlier ones");
+  ok(paceSeen(p, 5, 160) === false && paceSeen(p, 99, 160) === false, "a report of nothing that is out changes nothing");
+
+  // No report at all: one frame after a second, then after two more, then four: not a pile.
+  p = newPace(0);
+  out(p, 1, 0);
+  out(p, 2, 10);
+  ok(
+    !out(p, 3, 900) && out(p, 3, 1000) && !out(p, 4, 2900) && out(p, 4, 3000) && !out(p, 5, 6900) && out(p, 5, 7000),
+    "with no report, a frame goes out after 1 s, then 2 s, then 4 s",
+  );
+  ok(paceSeen(p, 5, 7100) === false && p.wait === SEEN_WAIT_MS, "a report puts the wait back to a second");
+
+  /** A page that gives 30 frames a second, over a link: how the window ends up, and what it had out. */
+  const over = (arrives, seconds) => {
+    const p = newPace(0);
+    const due = new Map(); // frame → when its report comes
+    let n = 0,
+      most = 0,
+      drawn = 0;
+    for (let t = 0; t < seconds * 1000; t += 33) {
+      for (const [f, at] of [...due].sort((a, b) => a[1] - b[1]))
+        if (t >= at) {
+          paceSeen(p, f, at);
+          due.delete(f);
+          if (t > (seconds - 2) * 1000) drawn++;
+        }
+      if (out(p, ++n, t)) due.set(n, arrives(t));
+      if (t > (seconds - 2) * 1000) most = Math.max(most, p.sent.length);
+    }
+    return { ahead: p.ahead, most, fps: drawn / 2 };
+  };
+  // A link that is far but wide: every frame is reported 200 ms after it left.
+  const far = over((t) => t + 200, 12);
+  ok(
+    far.ahead >= 6 && far.fps >= 25,
+    `a far, wide link gets several frames on the way and keeps its frame rate (${far.ahead} out, ${far.fps} a second)`,
+  );
+  const farther = over((t) => t + 700, 30);
+  ok(farther.fps >= 25, `…also when it answers after 700 ms (${farther.ahead} out, ${farther.fps} a second)`);
+  // A narrow link: each frame takes 100 ms to get through, one after the other (ten a second, however many are out).
+  let free = 0;
+  const narrow = over((t) => (free = Math.max(free, t) + 100), 30);
+  ok(
+    narrow.most <= 3 && narrow.fps >= 9,
+    `a narrow link has at most a few frames queued, and loses none of its rate (${narrow.most} out, ${narrow.fps} a second)`,
+  );
+}
 
 console.log(`\n${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);
