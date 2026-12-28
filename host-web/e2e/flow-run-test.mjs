@@ -90,5 +90,53 @@ ok(
   JSON.stringify(missing.last),
 );
 
+// The owner's chat set to float over the app's window (issue #194): the run is about the app, so a press on a
+// control under the chat still lands. The chat here covers the whole window.
+{
+  const { writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const state = join(ISO_ENV.PAI_DATA_DIR, "floating-chat-shell.json");
+  writeFileSync(
+    state,
+    JSON.stringify({
+      settings: { dock: "float", dockShown: "float", chat: { float: { x: 0, y: 0, w: 1100, h: 820 } } },
+      workspaces: [{ id: "ws-home", name: "Home", kind: "home", panels: [] }],
+    }),
+  );
+  const covered = run([{ click: "Add one" }, { expect: "Count: 1" }], { env: { PAI_FLOW_TEST_SHELL: state } });
+  ok(
+    covered.code === 0 && covered.out.ok === true,
+    "a press lands though the owner's chat floats over the app",
+    JSON.stringify(covered.last),
+  );
+  // The chat docked at the side (the default): put away for the run, the app's window gets the room, not a sliver.
+  const docked = join(ISO_ENV.PAI_DATA_DIR, "docked-chat-shell.json");
+  writeFileSync(
+    docked,
+    JSON.stringify({ settings: { dock: "right" }, workspaces: [{ id: "ws-home", name: "Home", kind: "home", panels: [] }] }),
+  );
+  const roomy = run([{ click: "Add one" }], { env: { PAI_FLOW_TEST_SHELL: docked } });
+  const floatW = covered.out.window?.w || 0;
+  ok(
+    roomy.code === 0 && (roomy.out.window?.w || 0) >= 500 && Math.abs((roomy.out.window?.w || 0) - floatW) < 40,
+    "with the chat docked, the app's window is as wide as with it floating (the chat is put away, not squeezed out)",
+    JSON.stringify({ docked: roomy.out.window, floating: covered.out.window }),
+  );
+  // A run the OS makes (it has the probe token) never reads the test's shell state.
+  const real = run([{ click: "Add one" }], {
+    env: { PAI_FLOW_TEST_SHELL: join(ISO_ENV.PAI_DATA_DIR, "nowhere.json"), PAI_PROBE_TOKEN: "x" },
+  });
+  ok(
+    covered.out.serviceWorker === false,
+    "no service worker serves the run's page (it would pass by its routes)",
+    String(covered.out.serviceWorker),
+  );
+  ok(
+    !real.out.testShell && covered.out.testShell === true,
+    "the test-only shell state is not read in a run with the probe token",
+    JSON.stringify(real.out).slice(0, 300),
+  );
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);

@@ -350,7 +350,13 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   scheduler.register("backup", 24 * 60 * 60 * 1000, runBackup);
   scheduler.register("nightly", 20 * 60 * 60 * 1000, runNightly, { hour: settings.num("PAI_NIGHTLY_HOUR") });
   scheduler.register("trash", 24 * 60 * 60 * 1000, async () => {
-    const r = await pruneTrash(db, { forget: contextStore.remove });
+    // What each removed app kept elsewhere: its context pack, and the devices' copies of its storage.
+    const r = await pruneTrash(db, {
+      forget: (name) => {
+        contextStore.remove(name);
+        broadcast({ type: "storage-gone", name });
+      },
+    });
     if (r.apps) logActivity("delete", tx("trash.emptied", r));
     if (r.left) logActivity("delete", tx("trash.filesLeft", { n: r.left }));
   });
@@ -699,7 +705,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   });
 
   // Deleting an app and the full reset (both owner-signed): apps/admin.ts.
-  const { handleDelete, handlePurge } = createAppAdmin({
+  const { handleDelete, handlePurge, handleTrashList, handleRestore, handlePurgeApp } = createAppAdmin({
     db,
     entities,
     storedLang,
@@ -708,6 +714,8 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     orphanedTypes,
     patchShell,
     removeWidgetsForApp,
+    restoreWidgetsForApp,
+    forget: contextStore.remove,
     pending: ctx.pending,
     builds,
     settleNotifs,
@@ -760,7 +768,6 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     workspaceOp,
     addWidget,
     removeWidget,
-    restoreWidgetsForApp,
     drawIcon: pictureOrders.drawIcon,
     makePicture,
     resizeWidget,
@@ -934,6 +941,9 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     restartService,
     handleDelete,
     handlePurge,
+    handleTrashList,
+    handleRestore,
+    handlePurgeApp,
     handleSay,
     handleApproval,
     browser,

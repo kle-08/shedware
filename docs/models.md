@@ -56,10 +56,44 @@ With the Claude CLI, the model of a kind with no line is a setting:
 |---|---|
 | The chat, memory, edits of records, organizing files, exports, `ai` in apps | follows |
 | Web research | follows, with a Tavily key |
-| Building | does not follow: `PAI_BUILD_AGENT=aider` and `PAI_BUILD_MODEL` choose it. A JavaScript app very likely fails there: `aider` is told to check with the Rust build command |
+| Building apps, services and skins | follows, with `opencode` installed and a model that can call tools (below) |
 | Design, judging screenshots, reading and editing files, writing a script over files, reading an app's code | follows (below) |
 | API documentation, before a build and after a failed call | follows, with a Tavily key (`llm/ask-web.ts`); without one the build goes on without it |
-| The assistant's browser | does not follow: it starts the `claude` program (`llm/claude-once.ts`) |
+| The assistant's browser | follows, with a model that can call tools (below) |
+
+## Building, without the Claude CLI
+
+Building needs a program that reads, writes and runs commands in the app's folder. With the Claude CLI that is
+`claude`. With any other provider it is [`opencode`](https://github.com/anomalyco/opencode) (MIT), which belongs to
+none of them. Install the version it was tried with; its interface changes between versions:
+
+```bash
+npm install -g @opencode/cli@2.6.7        # in Docker: --build-arg INSTALL_OPENCODE=true
+```
+
+- An OS that runs as a service finds it after `tools/install-service.sh install` is run once more.
+- It runs in the same cage as `claude`, with a throwaway home, and may use only the tools a build is given.
+- It never holds the provider's key. It reaches the model through an address on 127.0.0.1 that is open for this run
+  only and asks for this run's token; the orchestrator adds the key and offers the model only the
+  tools of this build (`llm/model-door.ts`).
+- A follow-up change starts a new conversation (`claude` can continue the last one), and what the owner adds while it
+  works waits until the run is over.
+- `PAI_BUILD_AGENT` (`claude`, `opencode`, `aider`) overrides the choice. `aider` is older support for Rust apps only:
+  it takes its model from `PAI_BUILD_MODEL`, and is given the key.
+
+## The assistant's browser, without a program that drives it
+
+The Claude CLI asks for tools and runs them until the task is done. For another provider the OS does it
+(`llm/tool-loop.ts`): the model is sent the task and the browser's tools, each tool it asks for runs, and its answer
+goes back, until the model answers in words. They are the same tools and the same instructions as with Claude, and no
+others.
+
+- The model has to be able to call tools, and to see: some of the tools answer with a picture. A server that takes no
+  tools says so, and the task ends with its words.
+- A server that sends nothing for 5 minutes is given up; the whole task may take an hour. A server that only says that
+  it is still there counts as sending. A model that asks for tools 400 times is ended.
+- Old answers, pictures and the texts of files it wrote are left out when the conversation grows long. When the
+  provider refuses a request, it is asked once more with less; a very small context window may still not be enough.
 
 ## Files, without a program that opens them
 

@@ -42,6 +42,7 @@ const FAST = [
   "bucket-stream-test",
   "bucket-test",
   "build-agents-test",
+  "opencode-agent-test",
   "build-control-test",
   "chat-place-test",
   "say-results-test",
@@ -71,6 +72,7 @@ const FAST = [
   "models-test",
   "ask-files-test",
   "ask-web-test",
+  "tool-loop-test",
   "master-test",
   "picture-maker-test",
   "speech-test",
@@ -119,6 +121,7 @@ const FAST = [
  *  cargo and the browser are found. */
 const LOCAL = [
   "agent-limits-test",
+  "opencode-caged-test",
   "test",
   "heal-test",
   "build-paths-test",

@@ -155,7 +155,9 @@ export const appsTools: ToolDef[] = [
   {
     name: "restore_app",
     group: "apps",
-    doc: () => [`  {"tool":"restore_app","app_id":"<an id from the TRASH list>"}   // bring a deleted app back from the trash`],
+    doc: () => [
+      `  {"tool":"restore_app","app_id":"<an id from the TRASH list>"}   // offer to bring a deleted app back from the trash: the owner confirms it on a card`,
+    ],
     validate: restoreApp,
   },
   {

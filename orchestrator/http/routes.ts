@@ -166,6 +166,9 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   restartService: ReturnType<typeof createServices>["restartService"];
   handleDelete: ReturnType<typeof createAppAdmin>["handleDelete"];
   handlePurge: ReturnType<typeof createAppAdmin>["handlePurge"];
+  handleTrashList: ReturnType<typeof createAppAdmin>["handleTrashList"];
+  handleRestore: ReturnType<typeof createAppAdmin>["handleRestore"];
+  handlePurgeApp: ReturnType<typeof createAppAdmin>["handlePurgeApp"];
   handleSay: ReturnType<typeof createMasterTurn>["handleSay"];
   handleApproval: ReturnType<typeof createApprovals>["handleApproval"];
   browser: ReturnType<typeof createBrowser>;
@@ -387,6 +390,9 @@ export const createHttpServer = ({
   restartService,
   handleDelete,
   handlePurge,
+  handleTrashList,
+  handleRestore,
+  handlePurgeApp,
   handleSay,
   handleApproval,
   browser,
@@ -621,6 +627,9 @@ export const createHttpServer = ({
     "POST /export/entity": async ({ body, send }) => send(200, await handleExportEntity(await body())),
     "POST /delete": async ({ body, send }) => send(200, await handleDelete(await body())),
     "POST /purge": async ({ body, send }) => send(200, await handlePurge(await body())),
+    "POST /trash": async ({ send }) => send(200, handleTrashList()),
+    "POST /trash/restore": async ({ body, send }) => send(200, handleRestore(await body())),
+    "POST /trash/purge": async ({ body, send }) => send(200, await handlePurgeApp(await body())),
     "POST /data/query": async ({ body, send }) => send(200, handleData("query", await body())),
     "POST /data/get": async ({ body, need, send }) => {
       const b = await body();

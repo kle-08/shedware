@@ -2,7 +2,7 @@
 
 One image runs the whole OS: the orchestrator (brain + build pipeline), the PWA, and the full Rust→WASM
 build toolchain (Rust, cargo-component, wasm-tools, jco), plus the build cage (bwrap), the render engine
-(chromium). No host toolchain setup. (The non-Claude build agent, aider, is opt-in — see below.)
+(chromium). No host toolchain setup. (opencode, which writes the apps with another backend than Claude, is opt-in — see below.)
 
 ## Quick start
 
@@ -30,15 +30,16 @@ zero-setup: SQLite on disk, and a local-filesystem blob store (no Cloudflare/R2 
 | `PAI_LLM_PROVIDER=openai` + `PAI_OPENAI_KEY` | OpenAI or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter, Groq, LiteLLM) | Pay-per-use (or free for local Ollama) |
 | `PAI_LLM_PROVIDER=anthropic` + `PAI_ANTHROPIC_KEY` | Anthropic API | Pay-per-use |
 
-For any **non-Claude** backend, app builds need aider (the model-agnostic coding agent) instead of Claude
-Code. aider is **opt-in** to keep the image ~0.9 GB smaller — rebuild with it included:
+For any **other** backend (an OpenAI-compatible server, the Anthropic API), apps are written by opencode instead of
+Claude Code. It is **opt-in** to keep the image ~0.3 GB smaller — set `INSTALL_OPENCODE: "true"` in
+`docker-compose.yml`, or rebuild with it included:
 
 ```bash
-docker build --network=host --build-arg INSTALL_AIDER=true -t pai-os:local .
+docker build --network=host --build-arg INSTALL_OPENCODE=true -t pai-os:local .
 ```
 
-then set `PAI_BUILD_AGENT=aider` + `PAI_BUILD_MODEL=...` in `.env` (see `.env.example`). The default image
-(Claude backend) does not need it.
+Nothing else is to be set: builds use the backend chosen above ([docs/models.md](../docs/models.md)). The default
+image (Claude backend) does not need it.
 
 Local Ollama on the host: `PAI_LLM_BASE_URL=http://host.docker.internal:11434/v1` (no key needed).
 

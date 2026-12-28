@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createAppAdmin } from "../apps/admin.ts";
 import { createBuildControl } from "../build/build-control.mjs";
-import { finalizeApproval, listTrash, process_, pruneTrash, restoreApp } from "../build/pipeline.mjs";
+import { finalizeApproval, listTrash, process_, pruneTrash, purgeTrashed, restoreApp } from "../build/pipeline.mjs";
 import { dropSnapshot, installToWeb, restoreInstall, snapshotInstall } from "../build/publish.ts";
 import { whileBuilding } from "../build/running.ts";
 import { paths } from "../config/paths.ts";
@@ -56,15 +56,18 @@ const pending = new Map();
 const ctx = { db, pending };
 const builds = createBuildControl();
 const settled = [];
-const { handleDelete, handlePurge } = createAppAdmin({
+const sent = []; // what the admin broadcast
+const { handleDelete, handlePurge, handleRestore, handlePurgeApp, handleTrashList } = createAppAdmin({
   db,
   entities,
   storedLang: () => "en",
-  broadcast: () => {},
+  broadcast: (e) => sent.push(e),
   logActivity: () => {},
   orphanedTypes: () => [],
   patchShell: () => {},
   removeWidgetsForApp: () => 0,
+  restoreWidgetsForApp: () => 0,
+  forget: (name) => packs.remove(name),
   pending,
   builds,
   settleNotifs: (tag) => settled.push(tag),
@@ -183,6 +186,148 @@ ok(
   (await stored(newName)) && restoreApp(db, "notes").ok && (await kept("notes")) === "new new new",
   "the other one of the id loses nothing",
 );
+
+// ── restore and delete for good, each signed by the owner's device over its own message (issue #160) ──
+install("diary");
+await save("diary", "dear");
+const diaryName = storageFor(db, { app_id: "diary" });
+await del("diary");
+let diaryEntry = newest("diary");
+ok(
+  handleTrashList().apps.some((a) => a.entry === diaryEntry && a.id === "diary"),
+  "the trash lists it by its entry, for the owner's list in Settings",
+  JSON.stringify(handleTrashList()),
+);
+ok(
+  !handleRestore({ entry: diaryEntry, signature: signMsg("delete:diary") }).ok &&
+    !handleRestore({ entry: diaryEntry, signature: signMsg("restore:diary") }).ok,
+  "a restore needs a signature over restore:<entry>, not another one",
+);
+ok(!handleRestore({ entry: "../registry", signature: signMsg("restore:../registry") }).ok, "an entry is never a path");
+ok(!db.latestVersion("diary"), "…and without it nothing comes back");
+ok(
+  handleRestore({ entry: diaryEntry, signature: signMsg(`restore:${diaryEntry}`) }).ok && (await kept("diary")) === "dear dear dear",
+  "a signed restore brings it back whole",
+  await kept("diary"),
+);
+await del("diary");
+diaryEntry = newest("diary");
+ok(
+  !(await handlePurgeApp({ entry: diaryEntry, signature: signMsg("delete:diary") })).ok && newest("diary"),
+  "deleting for good needs its own signature (not the one of the ordinary delete)",
+);
+const refusedPurge = await purgeTrashed(db, diaryEntry, { removeFiles: async () => ({ ok: false, error: "refused" }), forget });
+ok(
+  !refusedPurge.ok && newest("diary") && (await stored(diaryName)) && db.appKvAll(diaryName).length,
+  "a store that refuses leaves the entry and what it kept, for another try",
+  JSON.stringify(refusedPurge),
+);
+// A second deleted app of the same id (made again, deleted again): deleting one for good leaves the other.
+install("diary");
+await save("diary", "second");
+const secondName = storageFor(db, { app_id: "diary" });
+await del("diary");
+const secondEntry = newest("diary");
+const gone = await handlePurgeApp({ entry: diaryEntry, signature: signMsg(`delete-for-good:${diaryEntry}`) });
+ok(
+  gone.ok &&
+    !readdirSync(paths.trash()).includes(diaryEntry) &&
+    !(await stored(diaryName)) &&
+    !db.appKvAll(diaryName).length &&
+    !packs.has(diaryName),
+  "deleted for good: the entry, its files, its storage and its context pack, at once",
+  JSON.stringify(gone),
+);
+ok(
+  newest("diary") === secondEntry && (await stored(secondName)) && db.appKvAll(secondName).length,
+  "…and the other deleted app of its id keeps all of it",
+);
+ok(
+  !handleRestore({ entry: diaryEntry, signature: signMsg(`restore:${diaryEntry}`) }).ok,
+  "the one deleted for good can no longer be restored",
+);
+ok(
+  sent.some((e) => e.type === "storage-gone" && e.name === diaryName),
+  "the devices are told to drop their copy of its storage",
+  JSON.stringify(sent.filter((e) => e.type === "storage-gone")),
+);
+// A restore while its things are being removed is refused: the app would come back empty.
+{
+  install("slow");
+  await save("slow", "kept");
+  const slowName = storageFor(db, { app_id: "slow" });
+  await del("slow");
+  const entry = newest("slow");
+  let release;
+  const holding = new Promise((res) => (release = res));
+  const purging = purgeTrashed(db, entry, {
+    removeFiles: async () => {
+      await holding;
+      return { ok: true, deleted: 1 };
+    },
+    forget,
+  });
+  const during = handleRestore({ entry, signature: signMsg(`restore:${entry}`) });
+  release();
+  const after = await purging;
+  ok(!during.ok && !db.latestVersion("slow"), "a restore while it is being deleted for good is refused", JSON.stringify(during));
+  ok(after.ok && !db.appKvAll(slowName).length, "…and the delete goes through", JSON.stringify(after));
+}
+// The storage an app the shell serves with no row uses is never removed with an older deleted app of its id.
+{
+  const web = join(TEST_WEB_APPS, "plain");
+  const serve = () => {
+    mkdirSync(web, { recursive: true });
+    writeFileSync(join(web, "manifest.json"), JSON.stringify({ id: "plain" }));
+  };
+  serve();
+  await del("plain");
+  const older = newest("plain");
+  serve();
+  db.appKvSet("plain", "state", Buffer.from("in use"));
+  const logged = [];
+  const quiet = createAppAdmin({
+    db,
+    entities,
+    storedLang: () => "en",
+    broadcast: () => {},
+    logActivity: (_k, text) => logged.push(text),
+    orphanedTypes: () => [],
+    patchShell: () => {},
+    removeWidgetsForApp: () => 0,
+    restoreWidgetsForApp: () => 0,
+    forget,
+    pending,
+    builds,
+    settleNotifs: () => {},
+    sayDone: () => {},
+    tx: (k) => k,
+  });
+  const r = await quiet.handlePurgeApp({ entry: older, signature: signMsg(`delete-for-good:${older}`) });
+  ok(db.appKvAll("plain").length === 1, "an older deleted app does not take the storage of the row-less app in use", JSON.stringify(r));
+  ok(
+    r.ok && logged.join() === "trash.purgedShared",
+    "…and the feed says it was deleted, its storage staying with the other",
+    logged.join(),
+  );
+  rmSync(web, { recursive: true, force: true });
+}
+await handlePurgeApp({ entry: secondEntry, signature: signMsg(`delete-for-good:${secondEntry}`) });
+// An app the shell served with no registry row: its storage is found by the install its manifest names.
+{
+  const web = join(TEST_WEB_APPS, "loose");
+  mkdirSync(web, { recursive: true });
+  writeFileSync(join(web, "manifest.json"), JSON.stringify({ id: "loose", install: "ffffffffffffffff" }));
+  db.appKvSet("loose@ffffffffffffffff", "state", Buffer.from("kept"));
+  await del("loose");
+  const entry = newest("loose");
+  const r = await handlePurgeApp({ entry, signature: signMsg(`delete-for-good:${entry}`) });
+  ok(
+    r.ok && !db.appKvAll("loose@ffffffffffffffff").length && !newest("loose"),
+    "a row-less app deleted for good loses its storage too",
+    JSON.stringify(r),
+  );
+}
 
 // ── apps from before installs had codes ──
 install("legacy", "");

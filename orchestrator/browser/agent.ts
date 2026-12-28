@@ -19,6 +19,8 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { runClaudeOnce } from "../llm/claude-once.ts";
+import { opensFiles } from "../llm/models.ts";
+import { type Toolset, fitFilePictures, workWithTools } from "../llm/tool-loop.ts";
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { log } from "../lib/log.ts";
 import { cleanFindings } from "../master/code-reader.ts";
@@ -55,6 +57,8 @@ export const RUN_MAX_MS = 60 * 60 * 1000;
 export const HANDOVER_MAX_MS = 20 * 60 * 1000;
 /** The model may print nothing while it waits for a tool (ask_owner): the silence allowed is longer than that. */
 const SILENCE_MS = HANDOVER_MAX_MS + 5 * 60 * 1000;
+/** The longest a model that is handed the tools directly may say nothing: the waits for the owner are not in it. */
+const MODEL_SILENCE_MS = 5 * 60 * 1000;
 const STEPS_KEPT = 200;
 const RUNS_KEPT = 10;
 export const TASK_MAX = 2000;
@@ -261,7 +265,7 @@ export const createBrowserAgent = ({
       notes = ws.takeNotes;
       const own = new Set(ws.tools.map((t) => t.name));
       const folder = ws;
-      mcp = await startMcpServer({
+      const toolset: Toolset = {
         tools: [...page.tools, ...ws.tools],
         call: async (name, args) => {
           if (!own.has(name)) return page.call(name, args);
@@ -273,27 +277,51 @@ export const createBrowserAgent = ({
           );
           return folder.call(name, args);
         },
-      });
+      };
       goOn();
+      const prompt = browsePrompt({ task: r.task, startUrl: r.start_url || "", language: lang(), from: r.from || "" });
       const dir = ws.dir;
-      const config = ws.writeOwn(
-        "mcp.json",
-        JSON.stringify({ mcpServers: { browser: { type: "http", url: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } } } }),
-      );
-      const res = await run({
-        tag: "browse",
-        prompt: browsePrompt({ task: r.task, startUrl: r.start_url || "", language: lang(), from: r.from || "" }),
-        work: "browse",
-        tools: [],
-        mcpConfig: config,
-        mcpAllow: ["mcp__browser"],
-        cwd: dir,
-        timeoutMs: RUN_MAX_MS,
-        idleMs: SILENCE_MS,
-        signal: abort.signal,
-        // The CLI's own wait for one tool call: a hand-over may take as long as HANDOVER_MAX_MS.
-        env: { MCP_TOOL_TIMEOUT: String(SILENCE_MS), MCP_TIMEOUT: "30000" },
-      });
+      // The model at work: the Claude CLI in its cage, with these tools over MCP; or another provider's model, which is
+      // handed them directly (llm/tool-loop.ts). The tools are the same, and neither has any other.
+      const byCli = async () => {
+        mcp = await startMcpServer(toolset);
+        goOn();
+        const config = folder.writeOwn(
+          "mcp.json",
+          JSON.stringify({ mcpServers: { browser: { type: "http", url: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } } } }),
+        );
+        return run({
+          tag: "browse",
+          prompt,
+          work: "browse",
+          tools: [],
+          mcpConfig: config,
+          mcpAllow: ["mcp__browser"],
+          cwd: dir,
+          timeoutMs: RUN_MAX_MS,
+          idleMs: SILENCE_MS,
+          signal: abort.signal,
+          // The CLI's own wait for one tool call: a hand-over may take as long as HANDOVER_MAX_MS.
+          env: { MCP_TOOL_TIMEOUT: String(SILENCE_MS), MCP_TIMEOUT: "30000" },
+        });
+      };
+      const res =
+        run === runClaudeOnce && !opensFiles("browse")
+          ? await workWithTools({
+              work: "browse",
+              prompt,
+              toolset: {
+                ...toolset,
+                call: async (name, args) => {
+                  const said = await toolset.call(name, args);
+                  return name === "read_file" ? fitFilePictures(said) : said;
+                },
+              },
+              signal: abort.signal,
+              timeoutMs: RUN_MAX_MS,
+              idleMs: MODEL_SILENCE_MS,
+            })
+          : await byCli();
       if (abort.signal.aborted) finish(r, "stopped", tx("browse.stopped"));
       else if (res.ok) {
         r.result = cleanFindings(String(res.text || ""))

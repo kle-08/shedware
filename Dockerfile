@@ -4,15 +4,16 @@
 # NOTE on size: this image can't be "small" the usual way — the RUNTIME *is* a build environment (it
 # compiles Rust→WASM for every app it builds), so rustup + cargo-component + wasm-tools + jco + chromium
 # must stay in the final image (a classic build/runtime multi-stage split doesn't apply). The slimming
-# here is: aider is opt-in (the non-Claude build agent, ~0.9GB — only needed for OpenAI/Ollama builds),
+# here is: the build agents for other models than Claude are opt-in (opencode, ~0.3GB; aider, ~0.9GB),
 # package caches are purged in-layer, and the base is -slim.
 #
-# Build the (larger) image WITH the OpenAI/Ollama build agent:
-#   docker build --network=host --build-arg INSTALL_AIDER=true -t pai-os:local .
+# Build the (larger) image WITH the build agent for OpenAI, Ollama, the Anthropic API…:
+#   docker build --network=host --build-arg INSTALL_OPENCODE=true -t pai-os:local .
 FROM node:22-bookworm-slim
 
-# aider is only needed to BUILD apps with a non-Claude model (OpenAI/Ollama/etc). The default build agent
-# is Claude Code, so aider is off by default to keep the image ~0.9GB smaller. Turn on with the build-arg.
+# opencode is needed to BUILD apps with a model that is not reached through Claude Code (docs/models.md). The
+# version is the one the OS was tried with (build/build-agents.mjs OPENCODE_VERSION). aider: Rust apps only.
+ARG INSTALL_OPENCODE=false
 ARG INSTALL_AIDER=false
 
 # ── Runtime OS deps: bubblewrap (the build CAGE — the one security invariant), chromium (PDF/export +
@@ -42,6 +43,11 @@ RUN npm install -g @bytecodealliance/jco && npm cache clean --force
 # (CLAUDE_CODE_OAUTH_TOKEN / a mounted ~/.claude), so the `claude` binary MUST be present or the master and
 # all app builds fail with "claude: not found". Kept before `COPY . /app` so it stays cached across edits. ──
 RUN npm install -g @anthropic-ai/claude-code && npm cache clean --force
+
+# ── opencode (optional: writes the apps with any provider's model) ──
+RUN if [ "$INSTALL_OPENCODE" = "true" ]; then \
+      npm install -g @opencode/cli@2.6.7 && npm cache clean --force ; \
+    else echo "opencode NOT installed (default; build with --build-arg INSTALL_OPENCODE=true for other models than Claude's)"; fi
 
 # ── aider (optional: the model-agnostic build agent for non-Claude users) — pulls python; only when asked ──
 RUN if [ "$INSTALL_AIDER" = "true" ]; then \

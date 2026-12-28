@@ -29,7 +29,16 @@
 // output: the flow could not be checked, which is not a fault of the app (probes.ts probeFlows). An app whose
 // window does not open, that fails to start or that shows nothing is a failure, as a broken step is.
 // PAI_FLOW_READY_MS and PAI_FLOW_STEP_MS lower the ceilings for the runner's own test.
-import { launchBrowser, SHELL_ENV, SHELL_HOST } from "./browser.mjs";
+//
+// The app, not the owner's layout. The run opens the shell with the probe token, so the shell takes the owner's own
+// settings, the place of the chat among them. A chat set to float covered half of the app's window, and a press on
+// a control under it never landed (issue #194: Dev Tools, anh-hung-dai-viet, each "repaired"). So the run's shell
+// state has the chat put away (dock "hidden"): the shell lays the windows out for that itself, as when the owner
+// hides it, and a skin cannot bring it back. The other layers of the shell's that are not the app (the chat button,
+// what it heard, toasts, the notice that no model is set up) are hidden. PAI_FLOW_TEST_SHELL (a file: the shell
+// state to serve instead of the orchestrator's) is for the runner's own test only: a run the OS makes (it has the
+// probe token) never reads it.
+import { launchBrowser, probeHeaders, SHELL_ENV, SHELL_HOST } from "./browser.mjs";
 import { createProbeGuard } from "./probe-guard.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -42,14 +51,37 @@ const READY_MS = ms("PAI_FLOW_READY_MS", 30000);
 const STEP_MS = ms("PAI_FLOW_STEP_MS", 15000);
 const EXPECT_MS = Math.min(STEP_MS, 10000);
 /** An error's first lines: the call log under the first line says why an element could not be pressed. */
-const why = (e) =>
-  String(e)
+/**
+ * An error's first line and the browser's reasons in it ("<div …> intercepts pointer events", "element is not
+ * visible"), without the call log's steps, which come first and repeat: four lines of those were all the log kept,
+ * and the reason was cut (issue #194).
+ */
+const STEP_LINE =
+  /^(call log:|- (waiting for|locator resolved|attempting \w+ action|retrying \w+ action|element is visible|scrolling into view|done scrolling)|\d+ × )/i;
+const why = (e) => {
+  const lines = String(e)
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\[[0-9;]*m/g, "") // the terminal's colours Playwright adds
     .split("\n")
     .map((l) => l.trim())
-    .filter(Boolean)
-    .slice(0, 4)
-    .join(" / ")
-    .slice(0, 400);
+    .filter(Boolean);
+  const reasons = [...new Set(lines.slice(1).filter((l) => !STEP_LINE.test(l) && !/^- waiting \d+ms$/.test(l)))];
+  return [lines[0], ...reasons].filter(Boolean).slice(0, 4).join(" / ").slice(0, 400);
+};
+
+/**
+ * The shell's own layers that are not the app and stay on screen with the chat put away: hidden for the run. The ids
+ * are repeated to outweigh a skin's own rules for them.
+ */
+const SHELL_COVERS =
+  "#may-show#may-show#may-show, #voice-bubble#voice-bubble#voice-bubble, #toasts#toasts#toasts, " +
+  "html body .model-notice.model-notice.model-notice { display: none !important; }";
+/** The shell state the run's shell is given: the owner's (or the test's), with the chat put away. */
+const withChatAway = (state) => {
+  const settings = state && typeof state.settings === "object" && state.settings ? state.settings : {};
+  const shown = settings.dock && settings.dock !== "hidden" ? settings.dock : settings.dockShown;
+  return { ...state, settings: { ...settings, dock: "hidden", ...(shown ? { dockShown: shown } : {}) } };
+};
 
 /** A look into the page that may not answer (a frame busy in a loop): `fallback` once `ms` have passed. */
 const bounded = (promise, ms, fallback) =>
@@ -139,9 +171,24 @@ try {
     launching.then((b) => b.close()).catch(() => {}); // one that comes up later is closed, not left running
     throw unready(`the browser did not start in ${READY_MS / 1000} s`);
   }
-  const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 } });
+  // No service worker: its fetches would not pass through the routes below (the probe guard, the shell state).
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 }, serviceWorkers: "block" });
   await ctx.route("**/*", createProbeGuard({ fixtures, blank: true }));
   const page = await ctx.newPage();
+  const testShell = !process.env.PAI_PROBE_TOKEN && process.env.PAI_FLOW_TEST_SHELL;
+  if (testShell) out.testShell = true; // said, so that the runner's test can see a real run did not read it
+  await page.route(/\/shell\/state(\?|$)/, async (route) => {
+    try {
+      const req = route.request();
+      // The runner's own test: a shell state an owner could have (a chat that floats over the app's window).
+      const state = testShell
+        ? JSON.parse(readFileSync(testShell, "utf8"))
+        : await (await route.fetch({ headers: probeHeaders(req.url(), req.headers()) })).json();
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(withChatAway(state)) });
+    } catch {
+      await route.fallback(); // the orchestrator did not answer: the shell sees that as it would
+    }
+  });
   await page.goto(`http://${SHELL_HOST}:${port}`, { waitUntil: "load", timeout: READY_MS }).catch((e) => {
     throw unready("the shell did not load: " + why(e));
   });
@@ -150,6 +197,7 @@ try {
     .catch(() => {
       throw unready(`the shell was not ready in ${READY_MS / 1000} s`);
     });
+  await page.addStyleTag({ content: SHELL_COVERS });
   await page.evaluate((id) => window.__openAppById(id, { capture: true }), appId);
   await page
     .locator(".app-pane")
@@ -179,6 +227,15 @@ try {
   }
   await page.waitForTimeout(300); // what it does right after its first screen (a fetch from the fixtures)
   phase = "steps";
+  // The size the app's window was given: the same for every owner, whatever their layout.
+  const box = await bounded(page.locator(".app-pane").boundingBox(), 2000, null);
+  if (box) out.window = { w: Math.round(box.width), h: Math.round(box.height) };
+  // Whether a service worker serves the page (it must not: its fetches pass by the routes above).
+  out.serviceWorker = await bounded(
+    page.evaluate(() => !!(navigator.serviceWorker && navigator.serviceWorker.controller)),
+    2000,
+    null,
+  );
   /** The frame's text, or null when the frame did not answer (busy in a loop, gone): never taken as "no text". */
   const bodyText = async () => {
     try {

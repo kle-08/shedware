@@ -728,6 +728,18 @@ export const MESSAGES = {
   // ── delete / purge ──
   "delete.missed": { vi: 'Xoá hụt: không thấy app "{id}"', en: 'Delete missed: no app "{id}"' },
   "delete.done": { vi: "Xoá {id}{widgets}", en: "Deleted {id}{widgets}" },
+  "trash.purged": {
+    vi: '"{id}" đã bị xoá hẳn khỏi thùng rác, cùng {files} tệp riêng, dữ liệu lưu trữ và gói ngữ cảnh của nó',
+    en: '"{id}" was deleted for good from the trash, with its {files} private files, its storage and its context pack',
+  },
+  "trash.purgedShared": {
+    vi: '"{id}" đã bị xoá hẳn khỏi thùng rác; tệp và dữ liệu lưu trữ của nó dùng chung với một app khác cùng tên nên vẫn còn',
+    en: '"{id}" was deleted for good from the trash; its files and storage are shared with another app of its id, and stay',
+  },
+  "trash.purgeFailed": {
+    vi: '"{id}" chưa xoá hẳn được, vẫn nằm trong thùng rác để thử lại: {error}',
+    en: '"{id}" could not be deleted for good and stays in the trash for another try: {error}',
+  },
   "trash.emptied": {
     vi: "Dọn thùng rác: {apps} app đã xoá quá 30 ngày, {files} file",
     en: "Emptied the trash: {apps} app(s) deleted over 30 days ago, {files} file(s)",

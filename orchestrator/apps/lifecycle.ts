@@ -2,7 +2,7 @@
 // to an earlier version.
 // Moved out of pipeline.mjs verbatim (AUDIT.md Phase 4).
 import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
-import { storageName } from "../lib/app-storage.ts";
+import { storageFor, storageName } from "../lib/app-storage.ts";
 import { log } from "../lib/log.ts";
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, renameSync, rmSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -37,72 +37,143 @@ const isInstalled = (db: any, id: string): boolean => !!db.latestVersion(id) || 
 /** A trash entry's note: what restoreApp puts back. {} when it cannot be read. */
 const noteOf = (entry: string): Record<string, any> => readJsonOr(join(TRASH, entry, "meta.json"), {}) || {};
 
+/**
+ * Whose things a trash entry holds: the row it noted, or, for an app the shell served with no row (the registry
+ * and the web folder drifted apart), its id with the install its moved manifest names (lib/app-storage.ts).
+ */
+const entryRow = (entry: string): { app_id: string; install?: string | null } | null => {
+  const note = noteOf(entry);
+  if (note.row) return note.row;
+  if (!note.id) return null;
+  const manifest = readJsonOr(join(TRASH, entry, "web", "manifest.json"), null);
+  return { app_id: String(note.id), install: manifest && typeof manifest.install === "string" ? manifest.install : "" };
+};
+
+/** Is `name` a trash entry that is there (`<id>@<time>`)? A name from a request is never a path. */
+export const isTrashEntry = (name: unknown): name is string =>
+  typeof name === "string" && /^[a-z0-9-]{1,64}@\d{1,16}$/.test(name) && existsSync(TRASH) && readdirSync(TRASH).includes(name);
+
 /** How long a trash entry (`<id>@<time>`) has been there. */
 const ageOf = (entry: string, now = Date.now()): number => now - statSync(join(TRASH, entry)).mtimeMs;
 
 /** Is the time of a trash entry up? From then on it is not restored, only removed. */
 const isExpired = (entry: string, now = Date.now()): boolean => ageOf(entry, now) > TRASH_KEEP_MS;
 
+type EmptyOptions = { removeFiles?: (folder: string) => Promise<any>; store?: string; forget?: (name: string) => void };
+
 /**
- * Empty the trash of the entries whose time is up (a daily job, server.mjs), and with each what the app kept: its
- * private files and its key/value storage, which a delete leaves so that a restore finds them. They stay when an
- * app that is installed or in the trash has them too: apps from before installs had codes share those of their id.
- * The entry goes LAST, once the files are gone, so that a store that refuses is asked again at the next run. The
- * same when the files are in another store than the one in use (without its settings the bucket is replaced by a
- * local folder, storage/r2.mjs, which lists none of them).
- * That is tried for as long again as the app could be restored. Then the entry goes all the same, with the app's
- * storage, and `left` counts it: the files stay where they are, under a name no app reads, and nothing would
- * ever have removed the rest (the store was changed for good, or its key withdrawn).
+ * Remove one trash entry with what its app kept: its private files, its key/value storage and its context pack
+ * (`forget`). They stay when an app that is installed or in the trash has them too: apps from before installs had
+ * codes share those of their id. Every file removal is checked by the store (storage/file.mjs nukeApp: each delete,
+ * listed again until nothing is left), and the entry goes LAST, once the files are gone, so that a store that
+ * refuses is asked again later. The same when the files are in another store than the one in use (without its
+ * settings the bucket is replaced by a local folder, storage/r2.mjs, which lists none of them).
+ * @param giveUp when the files are still refused: remove the entry all the same (the daily job's last try)
+ * @returns removed: the entry is gone; error: why the files were not removed
+ */
+/** Trash entries whose things are being removed now: a restore of one of them is refused meanwhile. */
+const emptying = new Set<string>();
+
+const emptyEntry = async (
+  db: any,
+  entry: string,
+  opts: EmptyOptions,
+  giveUp = false,
+): Promise<{ removed: boolean; files: number; name?: string; left?: boolean; error?: string }> => {
+  if (emptying.has(entry)) return { removed: false, files: 0, error: "it is already being removed" };
+  emptying.add(entry);
+  try {
+    return await emptyNow(db, entry, opts, giveUp);
+  } finally {
+    emptying.delete(entry);
+  }
+};
+
+const emptyNow = async (
+  db: any,
+  entry: string,
+  { removeFiles = nukeApp, store = storeId(loadR2()), forget = () => {} }: EmptyOptions,
+  giveUp: boolean,
+): Promise<{ removed: boolean; files: number; name?: string; left?: boolean; error?: string }> => {
+  const { store: kept = "" } = noteOf(entry);
+  const row = entryRow(entry);
+  const name = row ? storageName(row) : "";
+  // In use by the app there is now under the id, with or without a registry row (lib/app-storage.ts storageFor).
+  const inUse = () => !!row && storageFor(db, { app_id: row.app_id }) === name;
+  const shared =
+    inUse() ||
+    readdirSync(TRASH).some((other) => {
+      const r = other !== entry && entryRow(other);
+      return r && storageName(r) === name;
+    });
+  let files = 0;
+  let left = false;
+  if (name && !shared) {
+    // Nothing to remove when there was no store at the delete and there is none now.
+    const r =
+      kept && kept !== store
+        ? { ok: false, error: "they are not in the file store in use" }
+        : kept || store
+          ? await removeFiles(name)
+          : { ok: true, deleted: 0 };
+    if (r.ok) files = r.deleted;
+    else {
+      log.warn("apps/lifecycle", `the files of the deleted app ${name} were not removed${giveUp ? ", and are left there" : ""}`, r.error);
+      if (!giveUp) return { removed: false, files: 0, error: String(r.error || "the file store refused") };
+      left = true;
+    }
+    // Looked at again after the wait: what an installed app uses is never cleared.
+    if (inUse()) return { removed: false, files, error: "an installed app uses its storage" };
+    db.appKvClear(name);
+    forget(name);
+  }
+  rmSync(join(TRASH, entry), { recursive: true, force: true });
+  return { removed: true, files, ...(name && !shared ? { name } : {}), ...(left ? { left } : {}) };
+};
+
+/**
+ * Empty the trash of the entries whose time is up (a daily job, server.mjs), each with what its app kept
+ * (emptyEntry). An entry whose files are refused is tried for as long again as the app could be restored. Then it
+ * goes all the same, with the app's storage, and `left` counts it: the files stay where they are, under a name no
+ * app reads, and nothing would ever have removed the rest (the store was changed for good, or its key withdrawn).
  * @param forget told the storage name of each app removed, for what is kept elsewhere under it
  */
-export const pruneTrash = async (
-  db: any,
-  {
-    now = Date.now(),
-    removeFiles = nukeApp,
-    store = storeId(loadR2()),
-    forget = () => {},
-  }: { now?: number; removeFiles?: (folder: string) => Promise<any>; store?: string; forget?: (name: string) => void } = {},
-) => {
+export const pruneTrash = async (db: any, { now = Date.now(), ...opts }: { now?: number } & EmptyOptions = {}) => {
   const done = { apps: 0, files: 0, left: 0 };
   if (!existsSync(TRASH)) return done;
   for (const entry of readdirSync(TRASH)) {
     try {
       if (!isExpired(entry, now)) continue;
-      const { row, store: kept = "" } = noteOf(entry);
-      const name = row ? storageName(row) : "";
-      const installed = row && db.latestVersion(row.app_id);
-      const shared =
-        (installed && storageName(installed) === name) ||
-        readdirSync(TRASH).some((other) => {
-          const r = other !== entry && noteOf(other).row;
-          return r && storageName(r) === name;
-        });
-      if (name && !shared) {
-        // Nothing to remove when there was no store at the delete and there is none now.
-        const r =
-          kept && kept !== store
-            ? { ok: false, error: "they are not in the file store in use" }
-            : kept || store
-              ? await removeFiles(name)
-              : { ok: true, deleted: 0 };
-        if (r.ok) done.files += r.deleted;
-        else {
-          const last = ageOf(entry, now) > 2 * TRASH_KEEP_MS;
-          log.warn("apps/lifecycle", `the files of the deleted app ${name} were not removed${last ? ", and are left there" : ""}`, r.error);
-          if (!last) continue;
-          done.left++;
-        }
-        db.appKvClear(name);
-        forget(name);
-      }
-      rmSync(join(TRASH, entry), { recursive: true, force: true });
+      const r = await emptyEntry(db, entry, opts, ageOf(entry, now) > 2 * TRASH_KEEP_MS);
+      if (!r.removed) continue;
       done.apps++;
+      done.files += r.files;
+      if (r.left) done.left++;
     } catch (e) {
       log.warn("apps/lifecycle", `the trash entry ${entry} was not removed`, e);
     }
   }
   return done;
+};
+
+/**
+ * Delete one trash entry (`<id>@<time>`, one deleted app) for good, now (the owner's signed request:
+ * apps/admin.ts), with what it kept, as the daily job removes it (emptyEntry), but never giving up: when the store
+ * refuses the files, the entry stays for another try and the error says so. Another entry of the same id (an app
+ * deleted, made again and deleted again) is not touched; what the two share (apps from before install codes) stays
+ * with the other.
+ * @returns ok when the entry is gone, with the files removed; missing when there is no such entry
+ */
+export const purgeTrashed = async (db: any, entry: string, opts: EmptyOptions = {}) => {
+  if (!isTrashEntry(entry)) return { ok: false, missing: true, files: 0, error: t("trash.notFound", { id: String(entry) }) };
+  try {
+    const r = await emptyEntry(db, entry, opts);
+    return r.removed
+      ? { ok: true, files: r.files, name: r.name || "" }
+      : { ok: false, files: 0, error: r.error || "the file store refused" };
+  } catch (e) {
+    return { ok: false, files: 0, error: String((e as Error)?.message || e) };
+  }
 };
 
 /** What a build wrote for an app that was deleted while it ran. */
@@ -135,7 +206,7 @@ export const deleteApp = (db: any, id: any) => {
   return { ok: true, id, removed: true, recoverable: true };
 };
 
-/** Apps that can be restored, newest first → [{dir, id, name, deletedAt}]. */
+/** Apps that can be restored, newest first → [{dir, id, name, deletedAt}]; `dir` is the entry (`<id>@<time>`). */
 export const listTrash = () => {
   if (!existsSync(TRASH)) return [];
   const out = [];
@@ -187,18 +258,21 @@ const recordedGrants = (caps: any) => {
  * folder this one goes back to.
  * @param pending the approval cards (ctx.pending)
  */
-export const restoreApp = (db: any, id: any, pending: Map<any, any> = new Map()) => {
+export const restoreApp = (db: any, id: any, pending: Map<any, any> = new Map(), entry = "") => {
   if (!existsSync(TRASH)) return { ok: false, error: t("trash.empty") };
   const entries = readdirSync(TRASH)
     .filter((n) => n.startsWith(id + "@") && !isExpired(n))
     .sort()
     .reverse();
-  if (!entries.length) return { ok: false, error: t("trash.notFound", { id }) };
+  if (!entries.length || (entry && !entries.includes(entry))) return { ok: false, error: t("trash.notFound", { id }) };
   if (db.latestVersion(id)) return { ok: false, error: t("trash.exists", { id }) };
   if (isBuilding(id) || [...pending.values()].some((p) => p.spec?.id === id)) return { ok: false, error: t("trash.busy", { id }) };
   if (isInstalled(db, id)) return { ok: false, error: t("trash.exists", { id }) };
   rmSync(join(REGISTRY, id), { recursive: true, force: true }); // not an app (isInstalled)
-  const src = join(TRASH, entries[0]);
+  // The entry the owner chose (one row of Settings → Trash, one card), else the one deleted last. Not one whose
+  // things are being removed now (delete for good, the daily job).
+  if (emptying.has(entry || entries[0])) return { ok: false, error: t("trash.busy", { id }) };
+  const src = join(TRASH, entry || entries[0]);
   let meta: Record<string, any> = {};
   try {
     meta = JSON.parse(readFileSync(join(src, "meta.json"), "utf8"));
