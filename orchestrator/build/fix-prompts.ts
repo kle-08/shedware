@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { t, run } from "../build/env.ts";
 import { connectorLines, exploreTranscript } from "../build/probes.ts";
 import { fuzz } from "../build/toolchain.ts";
-import { askWithWeb } from "../llm/ask-web.ts";
+import { askWithWeb, publicHosts } from "../llm/ask-web.ts";
 import { settings } from "../config/settings.ts";
 
 /** Repair prompt from a headless playtest failure — gives the agent the OBSERVED trace, not a guess. */
@@ -82,7 +82,7 @@ export const lookupApiDocs = async (requestText: any, hosts: string[]) => {
       tag: "api-docs",
       prompt,
       work: "docs",
-      query: `${hosts.slice(0, 3).join(" ")} official API reference documentation`,
+      queries: publicHosts(hosts).map((h) => `${h} official API reference documentation`),
       tools: ["WebSearch", "WebFetch"],
       cwd: dir,
       timeoutMs: 240000,
@@ -111,7 +111,7 @@ export const fetchApiDocs = async (host: any, errCtx: any) => {
       tag: "api-docs",
       prompt,
       work: "docs",
-      query: `${host} official API reference documentation`,
+      queries: publicHosts([String(host)]).map((h) => `${h} official API reference documentation`),
       tools: ["WebSearch", "WebFetch"],
       cwd: dir,
       timeoutMs: 180000,

@@ -74,5 +74,5 @@ network off; neither the Docker image nor the installer brings them. Any other f
 - A file is edited by an answer (`storage/answer-edit.ts`): the places to change, each found exactly once, or the whole
   new text. The OS makes the change. Only UTF-8 text can be edited so. An answer that was cut off changes nothing.
 - An app's source is given to the `code` kind with its lines numbered, up to 200,000 characters (`sourceGiven` in
-  `master/code-reader.ts`); what is left out is named.
+  `master/code-reader.ts`), the file it begins in first; what is left out is named, to the model and to the assistant.
 - These answers are taken as they are written and stopped for silence, not for their length.

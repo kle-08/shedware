@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fetchApiDocs, lookupApiDocs } from "../build/fix-prompts.ts";
 import { paths } from "../config/paths.ts";
-import { readAppCode, sourceGiven } from "../master/code-reader.ts";
+import { readAppCode, readerContext, sourceGiven } from "../master/code-reader.ts";
 import { researchWeb } from "../master/research.mjs";
 
 let pass = 0,
@@ -32,12 +32,13 @@ const searched = [];
 const asked = [];
 let found = [];
 let says = "";
+let refused = "";
 const real = globalThis.fetch;
 globalThis.fetch = async (url, o) => {
   const body = JSON.parse(o.body);
   if (String(url).startsWith("https://api.tavily.com/")) {
-    searched.push(body);
-    return { json: async () => ({ results: found, answer: "" }) };
+    searched.push({ ...body, auth: o.headers.authorization });
+    return { json: async () => (refused ? { detail: { error: refused } } : { results: found, answer: "" }) };
   }
   asked.push(body.messages.at(-1).content);
   const events = [{ choices: [{ delta: { content: says } }] }, { choices: [{ delta: {}, finish_reason: "stop" }] }];
@@ -69,6 +70,19 @@ try {
     "a long page is cut, and the model knows that it cannot open more",
     asked[0].length,
   );
+  ok(
+    /the rest is left out/.test(asked[0]) && /lines of https:\/\/blog\.example that matched/.test(asked[0]),
+    "…it is told that the page is cut, and given the lines that matched",
+  );
+  searched.length = 0;
+  await lookupApiDocs("x", ["api.one.example.com", "nas.home.lan", "api.two.example.com"]);
+  ok(
+    searched.map((q) => q.query.split(" ")[0]).join() === "api.one.example.com,api.two.example.com",
+    "each address is searched for by itself; a machine at home is not named to the service",
+    searched.map((q) => q.query).join(),
+  );
+  asked.length = 1;
+  searched.length = 1;
   says = "NO DOCS FOUND";
   ok(
     (await fetchApiDocs("api.pay.example", "401 token abc")) === "" && !/abc/.test(searched[1].query),
@@ -99,6 +113,16 @@ try {
   const none = await researchWeb({ query: "weather", lang: "en" });
   ok(!none.ok && !/no-tavily-key/.test(none.error), "…and says in words that no search is set up", JSON.stringify(none));
 
+  vault({ TAVILY: "made-up" });
+  refused = "Unauthorized: missing or invalid API key.";
+  const bad = await researchWeb({ query: "weather", lang: "en" });
+  ok(!bad.ok && /Unauthorized/.test(bad.error), "a key that is refused is said to be, not taken for an empty search", JSON.stringify(bad));
+  refused = "";
+  ok(
+    searched.every((s) => s.auth === "Bearer made-up" && !("api_key" in s)),
+    "the key goes in the header, as the service asks for it",
+  );
+
   // ── an app's code ──
   const app = join(base, "app");
   mkdirSync(join(app, "src"), { recursive: true });
@@ -118,8 +142,25 @@ try {
     "…from the source with its lines numbered, the code first, without the compiled bundle",
   );
   ok(!/sk-ant-aaaa/.test(read.findings), "what looks like a key is taken out of the answer", read.findings);
-  writeFileSync(join(app, "src", "b.js"), "y\n".repeat(3000));
-  const cut = sourceGiven(app, 1000);
+  writeFileSync(join(app, "src", "a-table.js"), "y\n".repeat(3000));
+  writeFileSync(join(app, "src", "b.js"), "const small = 1;\n");
+  const partly = sourceGiven(app, 1000);
+  const cut = partly.text;
+  ok(
+    cut.indexOf('"src/app.js"') < cut.indexOf('"src/b.js"') &&
+      cut.indexOf('"src/b.js"') < cut.indexOf('content of "src/a-table.js"') &&
+      partly.leftOut.includes("src/a-table.js (its end)"),
+    "a large table of data does not take the room of the code",
+    partly.leftOut.join(),
+  );
+  const told = readerContext({ ok: true, findings: "x", files: 5, leftOut: partly.leftOut }, { appName: "X", appId: "x" });
+  ok(
+    /NOT given .*a-table/.test(told) &&
+      !/whole source/.test(told) &&
+      /whole source/.test(readerContext({ ok: true, findings: "x", files: 1 }, { appName: "X", appId: "x" })),
+    "the master is told when the reader did not see all of it",
+    told.slice(0, 250),
+  );
   ok(
     cut.length < 3000 && /NOT given: .*manifest\.toml/.test(cut) && /the rest is left out/.test(cut),
     "of a source that is too long, what is left out is said",
