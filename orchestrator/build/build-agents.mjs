@@ -212,7 +212,8 @@ export const buildAgentModel = (agent, env = process.env) =>
       ? cliModelFor("build")
       : env.PAI_AGENT_MODEL || "sonnet"
     : env.PAI_BUILD_MODEL || env.PAI_AGENT_MODEL || "sonnet";
-/** The model of the last try of a build that keeps failing. Another agent than claude stays on its own model: it was
- *  handed the Claude CLI's name for a stronger one, which it does not know, so that try was lost. */
-export const hardBuildModel = (agent = selectBuildAgent()) =>
-  agent.name === "claude" ? cliModelFor("build-hard") : buildAgentModel(agent);
+/** The model of the last try of a build that keeps failing. Another agent than claude takes
+ *  PAI_AGENT_MODEL_HARD only when it is set: the default is a name of the Claude CLI's, which that agent does not
+ *  know, so the try was lost. */
+export const hardBuildModel = (agent = selectBuildAgent(), env = process.env) =>
+  agent.name === "claude" ? cliModelFor("build-hard") : env.PAI_AGENT_MODEL_HARD || buildAgentModel(agent, env);

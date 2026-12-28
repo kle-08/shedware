@@ -6,6 +6,7 @@ import { dirname } from "node:path";
 import { paths } from "../config/paths.ts";
 import { hardBuildModel, BUILD_AGENTS, buildAgentModel } from "../build/build-agents.mjs";
 import { providerName } from "../llm/ai.mjs";
+import { complete } from "../llm/llm.mjs";
 import { choiceFor, cliModelFor } from "../llm/models.ts";
 
 let pass = 0,
@@ -110,12 +111,61 @@ try {
 }
 ok(threw, "a kind of work that does not exist is an error, not a silent default");
 
+// ── another server: neither the default's key nor its model goes there (review of #186) ──
+{
+  const router = { provider: "openai", model: "big", base_url: "https://router.example/v1", key_name: "ROUTER" };
+  written({
+    os: router,
+    work: {
+      light: { provider: "openai", model: "small", base_url: "http://other/v1" },
+      docs: { base_url: "http://other/v1" },
+      data: { model: "mid" },
+    },
+  });
+  const light = choiceFor("light");
+  ok(
+    light.base_url === "http://other/v1" && light.model === "small" && light.key_name === null,
+    "a line with an address of its own does not get the default's key",
+    JSON.stringify(light),
+  );
+  ok(choiceFor("docs").model === undefined && choiceFor("docs").key_name === null, "…nor its model");
+  ok(
+    choiceFor("data").key_name === "ROUTER" && choiceFor("data").base_url === router.base_url,
+    "a line with only a model stays with the default's server and key",
+  );
+  // What is really sent, with a stand-in for the network (and made-up keys in the test's own vault).
+  const vault = paths.keyDir("secrets.json");
+  writeFileSync(vault, JSON.stringify({ ROUTER: "router-key", OPENAI_API_KEY: "openai-key" }));
+  const sent = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, o) => {
+    sent.push({ url: String(url), key: o.headers.authorization || "none", model: JSON.parse(o.body).model });
+    return { json: async () => ({ choices: [{ message: { content: "x" } }] }) };
+  };
+  await complete({ work: "light", prompt: "x" });
+  await complete({ work: "data", prompt: "x" });
+  await complete({ prompt: "x", provider: "openai", model: "m", baseUrl: "http://third/v1", keyName: "NOT_THERE" });
+  await complete({ prompt: "x", provider: "openai", model: "m" });
+  globalThis.fetch = real;
+  rmSync(vault, { force: true });
+  ok(sent[0].url.startsWith("http://other/") && sent[0].key === "none", "no key is sent to the other server");
+  ok(sent[1].key === "Bearer router-key" && sent[1].model === "mid", "the default's server gets its own key");
+  ok(sent[2].key === "none", "a named key that is not in the vault is not replaced by OpenAI's");
+  ok(sent[3].key === "Bearer openai-key", "OpenAI's own address still gets OpenAI's key");
+  written({ os: { provider: "openai", model: "big" }, work: { light: { model: "opus" } } });
+  ok(choiceFor("light").model === "big", "a line written for the Claude CLI falls back to the new default's model");
+}
+written(null);
+
 // ── the last try of a failing build ──
 process.env.PAI_BUILD_MODEL = "openai/some-model";
 ok(
   hardBuildModel(BUILD_AGENTS.aider) === "openai/some-model",
   "another build agent is not handed the Claude CLI's name for a stronger model",
 );
+process.env.PAI_AGENT_MODEL_HARD = "openai/bigger";
+ok(hardBuildModel(BUILD_AGENTS.aider) === "openai/bigger", "…but a stronger model the owner has set for it is used");
+delete process.env.PAI_AGENT_MODEL_HARD;
 delete process.env.PAI_BUILD_MODEL;
 
 console.log(`\n${pass}/${total} passed`);

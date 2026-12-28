@@ -37,7 +37,7 @@ const KINDS = {
 } as const;
 export type Work = keyof typeof KINDS;
 
-export type Choice = { provider: string; model?: string; base_url?: string; key_name?: string };
+export type Choice = { provider: string; model?: string; base_url?: string; key_name?: string | null };
 
 const CLI = "claude-cli";
 
@@ -92,9 +92,15 @@ export const cliModelFor = (work: Work): string => {
 export const choiceFor = (work: Work): Choice => {
   if (!(work in KINDS)) throw new Error(`llm/models: "${work}" is not a kind of work`);
   const base = resolveOsProvider();
-  const own = providersFile().work?.[work];
-  // A line that names another provider stands alone: the default's address and key are not that provider's.
-  const chosen: Choice = own?.provider && own.provider !== base.provider ? own : { ...base, ...(own || {}) };
+  const own: Partial<Choice> = providersFile().work?.[work] || {};
+  // A line that names another provider, or another address, is about another server: it stands alone. The default's
+  // key must not be sent there, nor OpenAI's own in its place (`key_name: null`: no key), and its model is not known there.
+  const elsewhere = (!!own.provider && own.provider !== base.provider) || (!!own.base_url && own.base_url !== base.base_url);
+  const chosen: Choice = elsewhere
+    ? { ...own, provider: own.provider || base.provider, ...(own.base_url && !own.key_name ? { key_name: null } : {}) }
+    : { ...base, ...own };
+  // A line written for the Claude CLI ("opus") says nothing to the API that is the default now.
+  if (chosen.provider !== CLI && isCliShorthand(chosen.model)) chosen.model = elsewhere ? undefined : base.model;
   return {
     ...chosen,
     model: chosen.provider === CLI ? cliModelFor(work) : effectiveModel(chosen.provider, chosen.model, cliModelFor(work)),

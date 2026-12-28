@@ -26,8 +26,9 @@ The default provider is the first of:
 ```
 
 `provider` is `claude-cli`, `anthropic` or `openai` (any server with OpenAI's interface, a local one too). A kind with
-no line in `work` follows the default. A line that names another provider stands alone: it gets neither the default's
-address nor its key. Keys are in the vault, never in this file; `key_name` says which.
+no line in `work` follows the default. A line that names another provider or another `base_url`
+stands alone: it gets neither the default's model nor its key, and with an address of its own and no `key_name`, no
+key is sent. Keys are in the vault, never in this file; `key_name` says which.
 
 With the Claude CLI, the model of a kind with no line is a setting:
 

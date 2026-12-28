@@ -275,7 +275,10 @@ const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, imag
 // Any OpenAI-compatible /chat/completions endpoint (OpenAI, Ollama, LM Studio, OpenRouter, Groq, …).
 const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, baseUrl, keyName, images = [] }) => {
   const base = (baseUrl || OPENAI_BASE).replace(/\/+$/, "");
-  const key = firstSecret([keyName || "OPENAI", "OPENAI_API_KEY", "openai"]); // local servers (Ollama) need no key
+  // Local servers (Ollama) need no key. A key that is named is the only one tried: OpenAI's own was sent in its place,
+  // to whatever server it was, when the named one was not in the vault. null: no key at all.
+  const own = ["OPENAI", "OPENAI_API_KEY", "openai"];
+  const key = keyName === null ? null : firstSecret(!keyName || own.includes(keyName) ? own : [keyName]);
   const messages = [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: openAiContent(prompt, images) }];
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -320,7 +323,15 @@ export const complete = async ({
   const cfg = provider ? { provider, model, base_url: baseUrl, key_name: keyName } : choiceFor(work || "plain");
   const prov = cfg.provider || "claude-cli";
   const mdl = effectiveModel(prov, cfg.model, model || cfg.model);
-  const opts = { system, json, maxTokens, timeoutMs, baseUrl: cfg.base_url || baseUrl, keyName: cfg.key_name || keyName, images: shown };
+  const opts = {
+    system,
+    json,
+    maxTokens,
+    timeoutMs,
+    baseUrl: cfg.base_url || baseUrl,
+    keyName: cfg.key_name === null ? null : cfg.key_name || keyName,
+    images: shown,
+  };
   if (prov === "claude-cli") return callClaudeCli(prompt, mdl, timeoutMs, system, shown);
   if (prov === "anthropic") return callAnthropic(prompt, mdl, opts);
   if (prov === "openai") return callOpenAI(prompt, mdl, opts);

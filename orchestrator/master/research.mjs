@@ -100,7 +100,7 @@ const tavilyResearch = async ({ query, langName }) => {
     .map((s, i) => `[${i + 1}] ${s.title || ""}\n${s.url || ""}\n${String(s.content || "").slice(0, 800)}`)
     .join("\n\n");
   const sumPrompt = summaryPrompt(query, snippets, langName);
-  const r = await complete({ prompt: sumPrompt, maxTokens: 1024, timeoutMs: 60000 });
+  const r = await complete({ work: "research", prompt: sumPrompt, maxTokens: 1024, timeoutMs: 60000 });
   const summary =
     r.ok && String(r.text || "").trim()
       ? r.text.trim()
