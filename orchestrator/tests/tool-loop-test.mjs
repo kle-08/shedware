@@ -153,7 +153,93 @@ try {
   r = await go({ signal: stop2.signal, toolset: { ...toolset, call: async (...a) => (stop2.abort(), toolset.call(...a)) } });
   ok(r.error === "stopped" && used.length === 1, "…and no tool runs after it", used.length);
 
+  const slow = { ...toolset, call: () => new Promise((f) => setTimeout(() => f({ content: [] }), 3000).unref()) };
+  const soon = async (more) => {
+    plan(calls(["look", {}], ["look", {}]));
+    const from = Date.now();
+    const said = await go({ toolset: slow, ...more });
+    return { ...said, ms: Date.now() - from };
+  };
+  const stop3 = new AbortController();
+  setTimeout(() => stop3.abort(), 100);
+  r = await soon({ signal: stop3.signal });
+  ok(r.error === "stopped" && r.ms < 1500, "Stop does not wait for the tool that is running", JSON.stringify(r));
+  r = await soon({ timeoutMs: 200 });
+  ok(/timed out/.test(r.error) && r.ms < 1500, "nor does the end of the time", JSON.stringify(r));
+
+  // ── what a strict server refuses (review of #191) ──
+  const think = calls(["look", "{not json"]);
+  think.body.choices[0].message.reasoning_content = "hm";
+  plan(think, says("ok"));
+  await go({ toolset: { ...toolset, call: async () => ({ content: [{ type: "text", text: "x\ud83d" }] }) } });
+  ok(
+    sent[1].messages[1].tool_calls[0].function.arguments === "{}" && sent[1].messages[1].reasoning_content === "hm",
+    "broken arguments are not sent back; the model's thinking is",
+    JSON.stringify(sent[1].messages[1]),
+  );
+  plan(calls(["look", {}]), says("ok"));
+  await go({ toolset: { ...toolset, call: async () => ({ content: [{ type: "text", text: "x\ud83d" }] }) } });
+  ok(sent[1].messages[2].content.isWellFormed(), "half an emoji is not sent");
+  plan(says("much too long", "length"), says("short"));
+  r = await go();
+  ok(
+    r.ok && r.text === "short" && /smaller parts/.test(sent[1].messages.at(-1).content),
+    "a message cut for its length does not end the task",
+    JSON.stringify(r),
+  );
+  plan(calls(["look", {}]), says("ok"));
+  await go({ toolset: { ...toolset, call: async () => (provider({ ...LOCAL, base_url: "http://other/v1" }), { content: [] }) } });
+  provider(LOCAL);
+  ok(
+    sent.length === 2 && sent.every((q) => q.url.startsWith("http://model/")),
+    "a provider chosen meanwhile is not sent this conversation",
+    sent.map((q) => q.url).join(),
+  );
+
   // ── room ──
+  const picture = (size) => ({ type: "image", data: "A".repeat(size), mimeType: "image/png" });
+  const count = (list) =>
+    list
+      .flatMap((t) => t.answers || [])
+      .flatMap((a) => a.content)
+      .filter((c) => c.type === "image").length;
+  const answered = (...content) => ({ role: "tools", answers: content.map((c, i) => ({ id: `${i}`, name: "look", content: [c] })) });
+  const unseen = [
+    answered(...Array.from({ length: 8 }, () => picture(1))),
+    { role: "assistant", raw: [] },
+    answered(...Array.from({ length: 14 }, () => picture(1))),
+  ];
+  makeRoom(unseen);
+  ok(count([unseen[2]]) === 14, "answers that the model has not seen yet are not left out", count([unseen[2]]));
+  const heavy = [answered(picture(9e6), picture(9e6)), { role: "assistant", raw: [] }, answered(picture(9e6), picture(9e6), picture(9e6))];
+  makeRoom(heavy);
+  ok(
+    count(heavy) === 2 && /by itself/.test(heavy[2].answers[2].content[0].text),
+    "large pictures stay within what a request may hold, and the model is told",
+    count(heavy),
+  );
+  const wrote = (raw) => [
+    { role: "user", text: "t" },
+    ...Array.from({ length: 40 }, () => [
+      { role: "assistant", raw: structuredClone(raw) },
+      answered({ type: "text", text: "Wrote" }),
+    ]).flat(),
+  ];
+  const long = JSON.stringify({ name: "a.txt", content: "x".repeat(15_000) });
+  for (const raw of [
+    { role: "assistant", tool_calls: [{ id: "c", function: { name: "write_file", arguments: long } }] },
+    [{ type: "tool_use", id: "c", name: "write_file", input: JSON.parse(long) }],
+  ]) {
+    const files = wrote(raw);
+    makeRoom(files);
+    const size = JSON.stringify(files).length;
+    const first = files[1].raw.tool_calls ? JSON.parse(files[1].raw.tool_calls[0].function.arguments) : files[1].raw[0].input;
+    ok(
+      size < 260_000 && first.name === "a.txt" && JSON.stringify(files.at(-2).raw) === JSON.stringify(raw),
+      "the files it wrote long ago are shortened, the last one is not",
+      size,
+    );
+  }
   const turns = Array.from({ length: 20 }, (_, i) => ({
     role: "tools",
     answers: [
@@ -172,11 +258,11 @@ try {
     .flatMap((t) => t.answers)
     .map((a) => ({ text: a.content[0].text.length > 1000, picture: a.content.some((c) => c.type === "image") }));
   ok(
-    kept.filter((k) => k.picture).length === 4 &&
+    kept.filter((k) => k.picture).length === 5 &&
       kept.at(-1).picture &&
       kept.at(-1).text &&
       !kept[0].text &&
-      kept.filter((k) => k.text).length === 6,
+      kept.filter((k) => k.text).length === 8,
     "of a long run the newest answers stay, the old ones are left out",
     JSON.stringify(kept.map((k) => +k.text + "" + +k.picture)),
   );
@@ -205,6 +291,13 @@ try {
     "the answer carries its picture; the mark for the provider's cache is on the last part alone",
     JSON.stringify(m[2]).slice(0, 300),
   );
+
+  plan(
+    { body: { content: [{ type: "tool_use", id: "t1", name: "look", input: {} }], stop_reason: "tool_use" } },
+    { body: { content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" } },
+  );
+  await go({ toolset: { ...toolset, call: async () => ({ content: [{ type: "text", text: " \n" }] }) } });
+  ok(sent[1].messages[2].content[0].content[0].text === "(nothing)", "an empty page is said to be one: that API refuses a blank text");
 
   // ── the browser agent, from the card to its report ──
   provider(LOCAL);

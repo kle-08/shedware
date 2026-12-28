@@ -501,7 +501,7 @@ const converseAnthropic = async ({ model, turns, tools, ...o }) => {
   const part = (c) =>
     c.type === "image"
       ? { type: "image", source: { type: "base64", media_type: c.mimeType, data: c.data } }
-      : { type: "text", text: c.text || " " };
+      : { type: "text", text: c.text.trim() ? c.text : "(nothing)" };
   const messages = turns.map((t) =>
     t.role === "assistant"
       ? { role: "assistant", content: t.raw }
@@ -526,7 +526,7 @@ const converseAnthropic = async ({ model, turns, tools, ...o }) => {
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
     body: {
       model: model || "claude-sonnet-5",
-      max_tokens: 16000,
+      max_tokens: ANTHROPIC_LONGEST,
       tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema })),
       messages,
     },
@@ -536,7 +536,7 @@ const converseAnthropic = async ({ model, turns, tools, ...o }) => {
   const calls = content
     .filter((b) => b.type === "tool_use")
     .map((b) => ({ id: b.id, name: b.name, args: b.input && typeof b.input === "object" ? b.input : {} }));
-  if (UNFINISHED.has(r.json?.stop_reason)) return { ok: false, error: NOT_WHOLE };
+  if (UNFINISHED.has(r.json?.stop_reason)) return { ok: false, error: NOT_WHOLE, tooLong: r.json.stop_reason === "max_tokens" };
   const text = content
     .filter((b) => b.type === "text")
     .map((b) => b.text)
@@ -588,26 +588,39 @@ const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, ...o }) =
   const choice = r.json?.choices?.[0];
   const m = choice?.message;
   if (!m) return { ok: false, error: r.json?.error?.message || `no answer from ${base}` };
-  if (UNFINISHED.has(choice.finish_reason)) return { ok: false, error: NOT_WHOLE };
+  if (UNFINISHED.has(choice.finish_reason)) return { ok: false, error: NOT_WHOLE, tooLong: choice.finish_reason === "length" };
   const asked = Array.isArray(m.tool_calls) ? m.tool_calls : [];
   // A call without an id (some local servers) gets one: its answer has to name it.
-  const withIds = asked.map((c, i) => ({ ...c, id: c.id || `call_${turns.length}_${i}`, type: "function" }));
+  // Arguments that are no JSON do not go back: a server that reads them would refuse every request from then on.
+  const args = asked.map((c) => argumentsOf(c.function?.arguments));
+  const withIds = asked.map((c, i) => ({
+    ...c,
+    id: c.id || `call_${turns.length}_${i}`,
+    type: "function",
+    function: {
+      ...c.function,
+      name: String(c.function?.name || ""),
+      arguments: args[i] && c.function.arguments ? c.function.arguments : "{}",
+    },
+  }));
+  // The names under which servers give a model's thinking, and want it back.
+  const thinking = Object.fromEntries(["reasoning_content", "reasoning_details"].filter((k) => m[k]).map((k) => [k, m[k]]));
   return {
     ok: true,
-    raw: { role: "assistant", content: m.content ?? null, ...(withIds.length ? { tool_calls: withIds } : {}) },
-    calls: withIds.map((c) => ({ id: c.id, name: String(c.function?.name || ""), args: argumentsOf(c.function?.arguments) })),
+    raw: { role: "assistant", content: m.content ?? null, ...thinking, ...(withIds.length ? { tool_calls: withIds } : {}) },
+    calls: withIds.map((c, i) => ({ id: c.id, name: c.function.name, args: args[i] })),
     text: wordsOf(m.content),
   };
 };
 
 /**
  * One turn of a conversation in which the model may ask for tools.
- * @param {{work: import("./models.ts").Work, turns: import("./tool-loop.ts").Turn[], tools: Array<{name: string, description: string, inputSchema: any}>,
+ * @param {{choice: ReturnType<typeof choiceFor>, turns: import("./tool-loop.ts").Turn[], tools: Array<{name: string, description: string, inputSchema: any}>,
  *  signal?: AbortSignal, timeoutMs: number}} o
- * @returns {Promise<{ok: true, raw: any, text: string, calls: Array<{id: string, name: string, args: any}>} | {ok: false, error: string, silent?: boolean}>}
+ * @returns {Promise<{ok: true, raw: any, text: string, calls: Array<{id: string, name: string, args: any}>} | {ok: false, error: string, silent?: boolean, tooLong?: boolean}>}
  */
-export const converse = async ({ work, ...o }) => {
-  const { provider, model, base_url: baseUrl, key_name: keyName } = choiceFor(work);
+export const converse = async ({ choice, ...o }) => {
+  const { provider, model, base_url: baseUrl, key_name: keyName } = choice;
   if (provider === "anthropic") return converseAnthropic({ ...o, model });
   if (provider === "openai") return converseOpenAI({ ...o, model, baseUrl, keyName });
   return { ok: false, error: `the provider "${provider}" has no conversation with tools here` };

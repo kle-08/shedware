@@ -71,7 +71,7 @@ others.
 - The model has to be able to call tools, and to see: some of the tools answer with a picture. A server that takes no
   tools says so, and the task ends with its words.
 - One answer of the model may take 5 minutes and the whole task an hour. A model that asks for tools 400 times is ended.
-- Old answers and pictures are left out when the conversation grows long. A model with a small context window may
+- Old answers, pictures and the texts of files it wrote are left out when the conversation grows long. A model with a small context window may
   refuse before that.
 
 ## Files, without a program that opens them
