@@ -135,7 +135,7 @@ export const openBrowser = (which) => {
   kb.setAttribute("aria-label", t("br.keyboard"));
   kb.onclick = () => {
     opened = false; // asked for by hand: it stays until the owner closes it
-    keys.focus({ preventScroll: true });
+    (fresh.hidden ? keys : fresh.querySelector(".br-new-box") || keys).focus({ preventScroll: true });
   };
   bar.append(back, fwd, reload, addr, sugg, histBtn, kb);
   bar.onsubmit = (e) => {
@@ -169,6 +169,7 @@ export const openBrowser = (which) => {
   note.append(noteText, retry);
   const say = (text, canRetry = false) => {
     note.hidden = false;
+    fresh.inert = true; // it is under the message: a tap there must not press what cannot be seen
     noteText.textContent = text;
     retry.hidden = !canRetry;
   };
@@ -176,7 +177,69 @@ export const openBrowser = (which) => {
   dialog.hidden = true;
   const histPanel = el("div", "br-history");
   histPanel.hidden = true;
-  stage.append(img, keys, note, dialog, histPanel);
+  // ── a new tab: a search box and the sites opened lately, over the empty page (drawn here, nothing is loaded) ──
+  const fresh = el("div", "br-new");
+  fresh.hidden = true;
+  let freshFor = ""; // the tab it was last drawn for: it is not drawn again under the owner's hands
+  const LATELY = 8;
+  /** Open what was typed or pressed there. With a mouse the keys go to the page, as after the address bar. */
+  const goFresh = (url) => {
+    act({ op: "go", url });
+    if (touchScreen()) document.activeElement?.blur();
+    else keys.focus({ preventScroll: true });
+  };
+  const sites = el("div", "br-new-sites");
+  /** What would be typed into the page goes into the box that covers it (once no message covers that in turn). */
+  const boxTakesKeys = () => {
+    if (!fresh.hidden && !fresh.inert && document.activeElement === keys)
+      fresh.querySelector(".br-new-box")?.focus({ preventScroll: true });
+  };
+  const drawSites = async () => {
+    const wanted = freshFor;
+    sites.replaceChildren();
+    if (!wanted || wanted.endsWith(" private")) return; // a private tab does not show where the owner has been
+    const r = await act({ op: "history", q: "", limit: 500 }, true);
+    if (freshFor !== wanted) return;
+    sites.replaceChildren();
+    const seen = new Set();
+    for (const v of r?.visits || []) {
+      if (!URL.canParse(v.url)) continue;
+      const { origin, hostname } = new URL(v.url);
+      if (seen.has(origin) || seen.size >= LATELY) continue;
+      seen.add(origin);
+      const name = hostname.replace(/^www\./, "");
+      const b = el("button", "br-new-site");
+      b.type = "button";
+      b.title = origin;
+      b.append(el("span", "br-new-letter", name.charAt(0).toUpperCase()), el("span", "br-new-name", name));
+      b.onclick = () => goFresh(origin);
+      sites.append(b);
+    }
+  };
+  const drawFresh = (tab) => {
+    // Not over a tab a page opened: its address can be blank while it holds what that page wrote (a receipt to print).
+    const wanted = profile === "owner" && tab?.url === "about:blank" && !tab.opened ? `${tab.id}${tab.private ? " private" : ""}` : "";
+    fresh.hidden = !wanted;
+    if (wanted === freshFor) return;
+    freshFor = wanted;
+    if (!wanted) return;
+    const form = el("form", "br-new-form");
+    const box = el("input", "br-new-box");
+    box.type = "search";
+    box.enterKeyHint = "search";
+    box.autocapitalize = "off";
+    box.placeholder = t("br.address");
+    box.setAttribute("aria-label", t("br.address"));
+    form.append(box);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (box.value.trim()) goFresh(box.value);
+    };
+    fresh.replaceChildren(form, sites);
+    boxTakesKeys();
+    drawSites();
+  };
+  stage.append(img, keys, fresh, note, dialog, histPanel);
   // The assistant's browser: what it is doing, or what it asks the owner to do.
   const banner = el("div", "br-banner");
   banner.hidden = true;
@@ -276,6 +339,7 @@ export const openBrowser = (which) => {
       if (!(await act({ op: "history-clear" }))) return;
       toast(t("br.history"), t("br.history.cleared"));
       fill(search.value);
+      drawSites();
     };
     const x = el("button", "icon-btn");
     x.type = "button";
@@ -311,7 +375,9 @@ export const openBrowser = (which) => {
         rm.title = t("br.history.remove");
         rm.setAttribute("aria-label", t("br.history.remove"));
         rm.onclick = async () => {
-          if (await act({ op: "history-remove", id: v.id })) row.remove();
+          if (!(await act({ op: "history-remove", id: v.id }))) return;
+          row.remove();
+          drawSites();
         };
         row.append(open, rm);
         list.append(row);
@@ -452,7 +518,9 @@ export const openBrowser = (which) => {
     };
     if (Math.hypot(vx, vy) > 0.25) gliding = requestAnimationFrame(step);
   };
-  stage.addEventListener("contextmenu", (e) => e.preventDefault());
+  stage.addEventListener("contextmenu", (e) => {
+    if (!fresh.contains(e.target)) e.preventDefault(); // (the search box of a new tab keeps its own: paste)
+  });
   // The side buttons are the page's: the device's own browser must not take the shell back or forward on release.
   const side = (e) => {
     if (e.button === 3 || e.button === 4) e.preventDefault();
@@ -712,6 +780,7 @@ export const openBrowser = (which) => {
     addr.focus({ preventScroll: true });
   };
   const renderTabs = (list) => {
+    drawFresh(list.find((tab) => tab.active));
     tabsRow.replaceChildren();
     for (const tab of list) {
       const b = el("div", "br-tab" + (tab.active ? " active" : "") + (tab.private ? " private" : ""));
@@ -834,6 +903,10 @@ export const openBrowser = (which) => {
       frameNo = Number(f.n) || 0;
       img.src = "data:image/jpeg;base64," + f.d;
       note.hidden = true;
+      if (fresh.inert) {
+        fresh.inert = false;
+        boxTakesKeys();
+      }
       failures = 0;
     });
     es.addEventListener("tabs", (e) => renderTabs(JSON.parse(e.data).tabs || []));
@@ -962,6 +1035,8 @@ export const openBrowser = (which) => {
     panel.classList.toggle("br-master", p === "master");
     if (p === profile) return;
     stopGlide();
+    fresh.hidden = true;
+    freshFor = "";
     fields = [];
     sliders = [];
     queue = []; // what waits to be sent was meant for the other browser

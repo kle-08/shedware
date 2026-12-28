@@ -21,6 +21,16 @@
 .br-dialog { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); width: min(360px, calc(100% - 24px)); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; box-shadow: 0 12px 40px rgba(0,0,0,0.4); z-index: 2; }
 .br-dialog-msg { margin: 0 0 10px; white-space: pre-wrap; word-break: break-word; font-size: 0.85rem; }
 .br-dialog-in { width: 100%; box-sizing: border-box; margin-bottom: 10px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }
+.br-new { position: absolute; inset: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 28px; padding: max(24px, 14%) 20px 24px; background: var(--bg); color: var(--fg); touch-action: pan-y; }
+.br-new[hidden] { display: none; }
+.br-new-form { width: min(520px, 100%); }
+.br-new-box { box-sizing: border-box; width: 100%; padding: 12px 18px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; font-size: 16px; }
+.br-new-box:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.br-new-sites { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 8px; width: min(520px, 100%); }
+.br-new-site { display: flex; flex-direction: column; align-items: center; gap: 7px; min-width: 0; padding: 8px 4px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.br-new-site:hover, .br-new-site:focus-visible { background: var(--surface-2); }
+.br-new-letter { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--surface-2); font-weight: 600; }
+.br-new-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.78rem; color: var(--muted); }
 .br-note[hidden], .br-dialog[hidden] { display: none; }
 /* Private tabs: marked on the tab, and the bar is tinted while one is on screen. */
 .br-tab.private .br-tab-name { display: inline-flex; align-items: center; gap: 5px; }
