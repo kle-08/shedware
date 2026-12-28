@@ -6,6 +6,7 @@
 //         …about files in a folder                                 llm/ask-files.ts `askAboutFiles({ work, … })`
 //         …that needs the web                                      llm/ask-web.ts `askWithWeb({ work, … })`
 //   work  a task with tools and a folder, done by a CLI in the cage  llm/claude-once.ts, build/agent-runner.ts
+//         …with tools of ours alone, for a provider without a CLI    llm/tool-loop.ts `workWithTools({ work, … })`
 //
 // The choice, first that applies:
 //   1. providers.json `work.<kind>`: { model } on the default provider, or { provider, model, base_url, key_name }
@@ -13,8 +14,7 @@
 // With the Claude CLI the model is the setting that belongs to the kind (KINDS). Another provider does not know
 // those names: its own configured model is used for every kind that has no line of its own.
 //
-// Not there yet: the second door always starts the `claude` program for work other than building (`browse`),
-// whatever the provider (steps 3 and 4 of #185), and building has a program of its own to choose (PAI_BUILD_AGENT).
+// Not there yet: building has a program of its own to choose (PAI_BUILD_AGENT; step 4 of #185).
 import { existsSync, readFileSync } from "node:fs";
 import { paths } from "../config/paths.ts";
 import { settings } from "../config/settings.ts";
