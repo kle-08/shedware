@@ -284,7 +284,7 @@ builder and an import run rows 1 (without the scope check), 3, 4, 5 and 6; secti
 | Step | Calls | Setting |
 |---|---|---|
 | API documentation lookup before the build | 0 or 1, with web search | `PAI_DOCS_MODEL` |
-| Agent first pass | 1 agent run | `PAI_AGENT_MODEL` (`PAI_BUILD_MODEL` for an agent other than `claude`) |
+| Agent first pass | 1 agent run | `PAI_AGENT_MODEL`; another provider's own model with `opencode` ([models.md](models.md)) |
 | Fix rounds | Up to 2 runs (create) or 3 (modify, repair) | `PAI_AGENT_MODEL`; the last one `PAI_AGENT_MODEL_HARD` |
 | API documentation after a failed network call | 0 or 1 per failing round | `PAI_DOCS_MODEL` |
 | Design round | 1 review call with a screenshot, then 1 agent run if there are notes | `PAI_AGENT_MODEL` |

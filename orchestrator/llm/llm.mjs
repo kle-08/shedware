@@ -25,7 +25,7 @@ import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
 import { COMPONENT_SYSTEM } from "../prompts/system.ts";
-import { choiceFor, effectiveModel, openAiKeyNames, resolveOsProvider } from "./models.ts";
+import { choiceFor, effectiveModel, openAiKeyNames, resolveOsProvider, usualModel } from "./models.ts";
 
 // (which model does what is decided in models.ts; callers that ask about the default find it here as before)
 export { effectiveModel, resolveOsProvider };
@@ -345,7 +345,7 @@ const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idle
     timeoutMs,
     idleMs,
     body: {
-      model: model || "claude-sonnet-5",
+      model: model || usualModel("anthropic"),
       max_tokens: maxTokens || ANTHROPIC_LONGEST,
       ...(system ? { system } : {}),
       messages: [{ role: "user", content: anthropicContent(prompt, images) }],
@@ -381,7 +381,7 @@ const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, i
     timeoutMs,
     idleMs,
     body: {
-      model: model || "gpt-4o",
+      model: model || usualModel("openai"),
       messages: [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: openAiContent(prompt, images) }],
       ...(maxTokens ? { [limit]: maxTokens } : {}),
       ...(json ? { response_format: { type: "json_object" } } : {}),
@@ -438,6 +438,33 @@ export const complete = async ({
   if (prov === "anthropic") return callAnthropic(prompt, mdl, opts);
   if (prov === "openai") return callOpenAI(prompt, mdl, opts);
   return { ok: false, error: `unknown LLM provider "${prov}"` };
+};
+
+/**
+ * Where a request for this choice goes, with which key and model: for a program that writes its own requests
+ * (llm/model-door.ts).
+ * @param {import("./models.ts").Choice} choice
+ * @returns {{ok: true, url: string, headers: Record<string, string>, model: string} | {ok: false, error: string}}
+ */
+export const providerCall = ({ provider, model, base_url: baseUrl, key_name: keyName }) => {
+  if (provider === "anthropic") {
+    const key = firstSecret(["anthropic", "ANTHROPIC", "ANTHROPIC_API_KEY"]);
+    if (!key) return { ok: false, error: "anthropic key not configured on the VM" };
+    return {
+      ok: true,
+      url: "https://api.anthropic.com/v1/messages",
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
+      model: model || usualModel(provider),
+    };
+  }
+  if (provider !== "openai") return { ok: false, error: `the provider "${provider}" has no API to pass requests to` };
+  const key = firstSecret(openAiKeyNames(keyName));
+  return {
+    ok: true,
+    url: `${(baseUrl || OPENAI_BASE).replace(/\/+$/, "")}/chat/completions`,
+    headers: key ? { authorization: `Bearer ${key}` } : {},
+    model: model || usualModel(provider),
+  };
 };
 
 // ── a conversation with tools (llm/tool-loop.ts) ──
@@ -629,7 +656,7 @@ const converseAnthropic = async ({ model, turns, tools, ...o }) => {
     url: "https://api.anthropic.com/v1/messages",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
     body: {
-      model: model || "claude-sonnet-5",
+      model: model || usualModel("anthropic"),
       max_tokens: ANTHROPIC_LONGEST,
       tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema })),
       messages,
@@ -692,7 +719,7 @@ const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, ...o }) =
     url: `${base}/chat/completions`,
     headers: key ? { authorization: `Bearer ${key}` } : {},
     body: {
-      model: model || "gpt-4o",
+      model: model || usualModel("openai"),
       messages,
       tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } })),
     },

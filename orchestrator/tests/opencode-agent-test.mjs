@@ -1,0 +1,231 @@
+// Building with another provider's model (issue #185, step 4), the parts that need no cage: which build agent goes
+// with which provider, what `opencode` is told, and the door through which it reaches the model without holding the
+// key (llm/model-door.ts). The run itself: opencode-caged-test (local set).
+import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { dirname } from "node:path";
+import {
+  BUILD_AGENTS,
+  OPENCODE_VERSION,
+  buildAgentEnv,
+  buildAgentModel,
+  buildChoice,
+  hardBuildModel,
+  opencodePermissions,
+  selectBuildAgent,
+} from "../build/build-agents.mjs";
+import { paths } from "../config/paths.ts";
+import { openModelDoor } from "../llm/model-door.ts";
+
+let pass = 0,
+  total = 0;
+const ok = (c, m, extra = "") => {
+  total++;
+  if (c) pass++;
+  console.log(`${c ? "ok   " : "FAIL "} ${m}${c || !extra ? "" : "  — " + String(extra).slice(0, 400)}`);
+};
+const vault = paths.keyDir("secrets.json");
+mkdirSync(dirname(vault), { recursive: true });
+const providers = (v) => writeFileSync(paths.keyDir("providers.json"), JSON.stringify(v));
+const { opencode, claude } = BUILD_AGENTS;
+
+// ── which agent ──
+providers({});
+ok(selectBuildAgent({}) === claude, "with nothing chosen the Claude CLI builds");
+providers({ os: { provider: "openai", model: "vendor/big" } });
+ok(
+  selectBuildAgent({}) === opencode && buildAgentModel(opencode) === "vendor/big",
+  "another provider chosen in one place: building follows",
+);
+ok(
+  selectBuildAgent({ PAI_BUILD_AGENT: "claude" }) === claude && selectBuildAgent({ PAI_BUILD_AGENT: "constructor" }) === opencode,
+  "PAI_BUILD_AGENT overrides it, a name it does not know changes nothing",
+);
+ok(hardBuildModel(opencode) === "vendor/big", "the last try of a failing build is not given the Claude CLI's name for a model");
+providers({ os: { provider: "openai", model: "vendor/big" }, work: { "build-hard": { model: "vendor/bigger" } } });
+ok(
+  hardBuildModel(opencode) === "vendor/bigger" && buildChoice(true).model === "vendor/bigger",
+  "…but a stronger one that is written down is used",
+);
+providers({ work: { build: { provider: "openai", base_url: "http://x/v1" } } });
+ok(
+  selectBuildAgent({}) === opencode && buildChoice(true).provider === "openai" && buildAgentModel(opencode) === "gpt-4o",
+  "a line for building alone is enough; the last try stays with its provider",
+  JSON.stringify(buildChoice(true)),
+);
+
+// ── the version ──
+const repo = (f) => readFileSync(new URL(`../../${f}`, import.meta.url), "utf8");
+ok(
+  ["Dockerfile", "docs/models.md"].every((f) => repo(f).includes(`npm install -g @opencode/cli@${OPENCODE_VERSION}`)),
+  "Docker and the documentation install the version this was tried with",
+);
+
+// ── what it is told ──
+const allowed = (tools) =>
+  opencodePermissions(tools)
+    .filter((p) => p.effect === "allow")
+    .map((p) => `${p.action}:${p.resource}`);
+const js = allowed("Read,Edit,Bash(node:*)");
+ok(
+  opencodePermissions("Read")[0].action === "*" && opencodePermissions("Read")[0].effect === "deny",
+  "everything is refused that is not named",
+);
+ok(
+  js.includes("edit:*") && js.includes("shell:node *") && !js.some((a) => a.startsWith("write") || a === "shell:*"),
+  "a change of an app may edit and run node: no whole new files, no other command",
+  js.join(),
+);
+ok(
+  allowed("Read,Bash(cargo:*),WebFetch,Bash(*)")
+    .filter((a) => /shell|web/.test(a))
+    .join() === "shell:cargo,shell:cargo *",
+  "a tool it does not know is not allowed",
+);
+const files = opencode.files({
+  door: { url: "http://127.0.0.1:1/v1", token: "run-token" },
+  provider: "openai",
+  model: "vendor/big",
+  tools: "Read",
+});
+const config = JSON.parse(files[".config/opencode/opencode.json"]);
+ok(
+  config.providers.os.settings.apiKey === "run-token" && config.update === "disable" && config.model === "os/model",
+  "its configuration names the door, not the provider",
+);
+writeFileSync(vault, JSON.stringify({ OPENAI: "REAL-KEY", ROUTER: "ROUTER-KEY" }));
+ok(
+  Object.keys(buildAgentEnv(opencode, "openai/gpt-4o", () => "REAL-KEY")).length === 0,
+  "no key in its environment, whatever the model is called",
+);
+ok(
+  opencode.stdin && !JSON.stringify(opencode.args({ prompt: "SECRET PLAN" })).includes("SECRET"),
+  "the prompt is not in the list of processes",
+);
+const line = (o) => opencode.parseLine(JSON.stringify(o));
+const used = (tool, input, status = "completed") => line({ type: "tool_use", part: { tool, state: { status, input } } });
+ok(
+  used("edit", { path: "src/app.js" })?.phase === "editing app.js" && used("shell", { command: "node  x.js" })?.phase === "run: node x.js",
+  "its steps are shown as the owner reads them",
+);
+ok(
+  used("shell", { command: "id" }, "error") === null &&
+    line({ type: "text" }) === null &&
+    opencode.parseLine("{oops") === null &&
+    opencode.parseLine("null") === null,
+  "a refused step and a line that is not one are not",
+);
+ok(line({ type: "error", error: { type: "provider.auth", message: "bad key" } })?.result === "bad key", "an error is given as the reason");
+
+// ── the door ──
+const seen = [];
+let answer = (res) => res.end("{}");
+const server = createServer(async (req, res) => {
+  let body = "";
+  for await (const c of req) body += c;
+  seen.push({ url: req.url, key: req.headers.authorization || req.headers["x-api-key"], body: JSON.parse(body) });
+  req.on("close", () => {});
+  res.on("close", () => (seen.at(-1).closed = true));
+  answer(res);
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const base = `http://127.0.0.1:${server.address().port}/api/v1`;
+let beats = 0;
+const door = await openModelDoor({ provider: "openai", model: "vendor/big", base_url: base, key_name: "ROUTER" }, () => beats++);
+const ask = (o = {}) =>
+  fetch(o.url || `${door.url}/chat/completions`, {
+    method: o.method || "POST",
+    headers: { authorization: `Bearer ${o.token ?? door.token}`, ...o.headers },
+    ...(o.method === "GET" ? {} : { body: o.body ?? JSON.stringify({ model: "model", messages: ["hi"] }) }),
+    signal: o.signal,
+  });
+let r = await ask();
+ok(
+  r.ok &&
+    seen[0].url === "/api/v1/chat/completions" &&
+    seen[0].key === "Bearer ROUTER-KEY" &&
+    seen[0].body.model === "vendor/big" &&
+    seen[0].body.messages[0] === "hi",
+  "a request is passed on with the owner's key and the chosen model",
+  JSON.stringify(seen[0]),
+);
+seen.length = 0;
+const refused = [];
+for (const o of [
+  { token: "wrong" },
+  { token: "" },
+  { headers: { origin: "http://page.example" } },
+  { url: `${door.url}/models` },
+  { url: `${door.url}/files` },
+  { method: "GET" },
+  { body: "not json" },
+  { body: "null" },
+])
+  refused.push((await ask(o)).status);
+ok(
+  refused.join() === "401,401,403,404,404,404,400,400" && !seen.length,
+  "without the token, from a web page, or for anything but a conversation: nothing is passed on",
+  refused.join(),
+);
+answer = (res) => {
+  res.writeHead(429, { "content-type": "application/json", "retry-after": "7" });
+  res.end('{"error":{"message":"slow down"}}');
+};
+r = await ask();
+ok(r.status === 429 && r.headers.get("retry-after") === "7" && /slow down/.test(await r.text()), "a refusal comes back as it was given");
+answer = (res) => {
+  res.writeHead(302, { location: "http://127.0.0.1:1/elsewhere" });
+  res.end();
+};
+ok((await ask()).status === 502, "a redirect is not followed: the key goes to one address");
+answer = async (res) => {
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  for (let i = 0; i < 5; i++) {
+    res.write(`data: ${i}\n\n`);
+    await new Promise((f) => setTimeout(f, 30));
+  }
+  res.end();
+};
+beats = 0;
+r = await ask();
+ok(
+  (await r.text()).split("data:").length === 6 && r.headers.get("content-type") === "text/event-stream" && beats >= 5,
+  "an answer comes through as it is written, and each piece is a sign of life",
+  beats,
+);
+answer = (res) => {
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  res.write("data: 1\n\n");
+};
+const left = await ask();
+seen.length = 1;
+const reading = left.text().then(
+  () => "whole",
+  () => "cut",
+);
+door.close();
+const end = await reading;
+for (let i = 0; i < 40 && !seen[0].closed; i++) await new Promise((f) => setTimeout(f, 25));
+ok(end === "cut" && seen[0].closed, "when the run is over the answer is cut off, at the provider too", end);
+ok(
+  await ask().then(
+    () => false,
+    () => true,
+  ),
+  "…and the door is gone",
+);
+const none = await openModelDoor({ provider: "anthropic" });
+ok(
+  !none.ok && /key/.test(none.error) && !(await openModelDoor({ provider: "claude-cli" })).ok,
+  "no key, or a provider without an API: no door, and the reason",
+);
+server.closeAllConnections();
+await new Promise((done) => server.close(done));
+const deaf = await openModelDoor({ provider: "openai", base_url: base, key_name: null });
+r = await fetch(`${deaf.url}/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${deaf.token}` }, body: "{}" });
+ok(r.status === 502 && /could not reach 127\.0\.0\.1:\d+ \(ECONNREFUSED\)/.test(await r.text()), "a server that is not running is named");
+deaf.close();
+
+console.log(`\n${pass}/${total} passed`);
+process.exit(pass === total ? 0 : 1);

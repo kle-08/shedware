@@ -56,10 +56,28 @@ With the Claude CLI, the model of a kind with no line is a setting:
 |---|---|
 | The chat, memory, edits of records, organizing files, exports, `ai` in apps | follows |
 | Web research | follows, with a Tavily key |
-| Building | does not follow: `PAI_BUILD_AGENT=aider` and `PAI_BUILD_MODEL` choose it. A JavaScript app very likely fails there: `aider` is told to check with the Rust build command |
+| Building apps, services and skins | follows, with `opencode` installed and a model that can call tools (below) |
 | Design, judging screenshots, reading and editing files, writing a script over files, reading an app's code | follows (below) |
 | API documentation, before a build and after a failed call | follows, with a Tavily key (`llm/ask-web.ts`); without one the build goes on without it |
 | The assistant's browser | follows, with a model that can call tools (below) |
+
+## Building, without the Claude CLI
+
+Building needs a program that reads, writes and runs commands in the app's folder. With the Claude CLI that is
+`claude`. With any other provider it is [`opencode`](https://github.com/anomalyco/opencode) (MIT), which belongs to
+none of them. Install the version it was tried with; its interface changes between versions:
+
+```bash
+npm install -g @opencode/cli@2.6.7        # in Docker: --build-arg INSTALL_OPENCODE=true
+```
+
+- It runs in the same cage as `claude`, with a throwaway home, and may use only the tools a build is given.
+- It never holds the provider's key. It reaches the model through an address on 127.0.0.1 that is open for this run
+  only and asks for this run's token; the orchestrator adds the key (`llm/model-door.ts`).
+- A follow-up change starts a new conversation (`claude` can continue the last one), and what the owner adds while it
+  works waits until the run is over.
+- `PAI_BUILD_AGENT` (`claude`, `opencode`, `aider`) overrides the choice. `aider` is older support for Rust apps only:
+  it takes its model from `PAI_BUILD_MODEL`, and is given the key.
 
 ## The assistant's browser, without a program that drives it
 

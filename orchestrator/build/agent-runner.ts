@@ -7,8 +7,9 @@ import { agentEnv } from "../lib/child-env.ts";
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { selectBuildAgent, buildAgentModel, buildAgentEnv } from "./build-agents.mjs";
+import { dirname, join } from "node:path";
+import { selectBuildAgent, buildAgentModel, buildAgentEnv, buildChoice, hardBuildModel } from "./build-agents.mjs";
+import { type ModelDoor, openModelDoor } from "../llm/model-door.ts";
 import { currentBuild, cancelledError, isCancelled } from "./build-control.mjs";
 import { tr } from "../build/builder-messages.ts";
 import { settings } from "../config/settings.ts";
@@ -25,7 +26,7 @@ import {
   iconPart,
   jsAuthoringPrompt,
 } from "../prompts/build/prompts.ts";
-import { wrapCommand, overlaySupported, cargoHome } from "./sandbox.mjs";
+import { wrapCommand, overlaySupported, cargoHome, which } from "./sandbox.mjs";
 import { paths } from "../config/paths.ts";
 
 // Vault reader for build-agent provider keys (aider/codex). Same vault as ai.mjs/connectors; read at spawn
@@ -77,7 +78,7 @@ export const selfTestFor = (spec: { runtime?: string }): string =>
  * vault, even though network stays on so it can reach the model. Used for the
  * no-Bash authoring agents (file-edit, service-build) so a Write can never escape
  * the worktree. NOT used for the WASM builder (cargo needs ~/.cargo + net write). */
-export const runAgentPrompt = (
+export const runAgentPrompt = async (
   worktree: any,
   prompt: any,
   onProgress: (p: any) => void = () => {},
@@ -86,6 +87,36 @@ export const runAgentPrompt = (
   sandbox = false,
   cargoTarget: any,
   session: any = null,
+): Promise<any> => {
+  const agent: any = selectBuildAgent();
+  if (!agent.door) return runAgent(worktree, prompt, onProgress, model, tools, sandbox, cargoTarget, session);
+  if (!which(agent.name)) throw new Error(tr("agent.notInstalled", { name: agent.name }));
+  // The model reached through a door that is open for this run alone (llm/model-door.ts).
+  const choice = buildChoice(!!model && model === hardBuildModel(agent));
+  const heard = { at: () => {} };
+  const door = await openModelDoor(choice, () => heard.at());
+  if (!door.ok) throw new Error(tr("agent.incomplete", { reason: door.error }));
+  try {
+    return await runAgent(worktree, prompt, onProgress, model, tools, sandbox, cargoTarget, session, {
+      ...door,
+      provider: choice.provider,
+      heard,
+    });
+  } finally {
+    door.close();
+  }
+};
+
+const runAgent = (
+  worktree: any,
+  prompt: any,
+  onProgress: (p: any) => void = () => {},
+  model: any,
+  tools = AGENT_TOOLS,
+  sandbox = false,
+  cargoTarget: any,
+  session: any = null,
+  door: (ModelDoor & { provider: string; heard: { at: () => void } }) | null = null,
 ) =>
   new Promise<any>((resolve: any, reject) => {
     const env: any = agentEnv();
@@ -95,7 +126,7 @@ export const runAgentPrompt = (
     // there (a compiled proc-macro library, say) can reach the pipeline's own build of the next app, which runs
     // OUTSIDE the cage. Where the host cannot do that, the agent builds cold in its own /tmp.
     if (cargoTarget) env.CARGO_TARGET_DIR = overlaySupported() ? cargoTarget : "/tmp/pai-cargo-target";
-    const agent = selectBuildAgent();
+    const agent: any = selectBuildAgent();
     const mdl = model || buildAgentModel(agent);
     // The build this run belongs to (null outside a tracked build). A cancelled build starts no new agent.
     const build = currentBuild();
@@ -139,6 +170,15 @@ export const runAgentPrompt = (
         env.HOME = freshHome;
         env.CARGO_HOME = cargoHome(); // keep the warm cargo despite the fresh HOME
         Object.assign(env, buildAgentEnv(agent, mdl, loadBuildSecret)); // provider key → env (never logged)
+        if (agent.env) Object.assign(env, agent.env(freshHome));
+        if (door) {
+          // The door is on this machine: a proxy for the web is not the way to it.
+          env.NO_PROXY = env.no_proxy = [env.NO_PROXY || env.no_proxy, "127.0.0.1"].filter(Boolean).join(",");
+          for (const [name, text] of Object.entries(agent.files({ door, provider: door.provider, model: mdl, tools }))) {
+            mkdirSync(dirname(join(freshHome, name)), { recursive: true });
+            writeFileSync(join(freshHome, name), String(text), { mode: 0o600 });
+          }
+        }
       } catch {
         freshHome = null;
       }
@@ -180,7 +220,7 @@ export const runAgentPrompt = (
     const p: any = spawn(
       cmd,
       args,
-      { cwd: worktree, env, stdio: [live ? "pipe" : "ignore", "pipe", "pipe"] }, // one-shot: EOF stdin -> no "no stdin" flake
+      { cwd: worktree, env, stdio: [live || agent.stdin ? "pipe" : "ignore", "pipe", "pipe"] }, // one-shot: EOF stdin -> no "no stdin" flake
     );
     const IDLE_MS = settings.num("PAI_AGENT_IDLE_MS"); // kill after this much silence
     // The limit on the whole run: none (0) for a build the owner asked for and can stop.
@@ -312,6 +352,9 @@ export const runAgentPrompt = (
     if (live) {
       p.stdin.on("error", () => {});
       sendLive(prompt);
+    } else if (agent.stdin) {
+      p.stdin.on("error", () => {});
+      p.stdin.end(String(prompt));
     }
     // Per-agent stdout parse (build-agents.mjs): returns {phase} for a progress line, {result} for the final
     // structured reason (kept sanitized — the raw stream never reaches the error/chat bubble), or null.
@@ -365,7 +408,9 @@ export const runAgentPrompt = (
       bump();
     });
     bump();
+    if (door) door.heard.at = bump;
     p.on("error", (e: any) => {
+      if (door) door.heard.at = () => {};
       clearTimeout(idle);
       clearTimeout(hard);
       clearTimeout(echoWait);
@@ -375,6 +420,7 @@ export const runAgentPrompt = (
       reject(e);
     });
     p.on("close", (code: any) => {
+      if (door) door.heard.at = () => {};
       clearTimeout(idle);
       clearTimeout(hard);
       clearTimeout(echoWait);

@@ -40,6 +40,7 @@ const COMMANDS = [
   "wasm-tools",
   "jco",
   "aider",
+  "opencode",
   "google-chrome",
   "chromium",
   "python3",
@@ -162,7 +163,7 @@ const under = (p, root) => p === root || p.startsWith(root === sep ? root : root
 const underSystem = (p) => SYSTEM.some((s) => under(p, s));
 
 /** The first executable named `cmd` on the PATH, or null. */
-const which = (cmd) => {
+export const which = (cmd) => {
   for (const d of String(process.env.PATH || "").split(delimiter)) {
     if (!d.startsWith(sep)) continue;
     const p = join(d, cmd);

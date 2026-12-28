@@ -1,0 +1,98 @@
+// A build run with another provider's model, in the real cage, with stand-ins for `opencode` and for the provider
+// (issue #185, step 4): the key stays out of the cage, and a long silent answer is not taken for a hung program.
+// Needs bwrap: local set.   node orchestrator/tests/opencode-caged-test.mjs
+import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { runAgentPrompt } from "../build/agent-runner.ts";
+import { paths } from "../config/paths.ts";
+
+let pass = 0,
+  total = 0;
+const ok = (c, m, extra = "") => {
+  total++;
+  if (c) pass++;
+  console.log(`${c ? "ok   " : "FAIL "} ${m}${c || !extra ? "" : "  — " + String(extra).slice(0, 400)}`);
+};
+let mode = "slow";
+const keys = [];
+const server = createServer(async (req, res) => {
+  for await (const _ of req);
+  keys.push(req.headers.authorization);
+  if (mode === "refuse") {
+    res.writeHead(401);
+    return res.end('{"error":{"message":"no such key"}}');
+  }
+  for (let i = 0; i < 10; i++) {
+    if (mode === "slow" || i === 0) res.write("word ");
+    await new Promise((f) => setTimeout(f, 400));
+  }
+  res.end();
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+mkdirSync(paths.keyDir(), { recursive: true });
+writeFileSync(paths.keyDir("secrets.json"), JSON.stringify({ ROUTER: "REAL-KEY" }));
+writeFileSync(
+  paths.keyDir("providers.json"),
+  JSON.stringify({
+    os: { provider: "openai", model: "vendor/big", base_url: `http://127.0.0.1:${server.address().port}/v1`, key_name: "ROUTER" },
+  }),
+);
+const PATH0 = process.env.PATH;
+const run = async (installed = true) => {
+  const dir = mkdtempSync(join(tmpdir(), "pai-opencode-"));
+  mkdirSync(join(dir, ".bin"));
+  if (installed) {
+    copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-opencode.mjs"), join(dir, ".bin", "opencode"));
+    chmodSync(join(dir, ".bin", "opencode"), 0o755);
+  }
+  // Without the stand-in only the system's folders: one that is really installed here must not be found.
+  process.env.PATH = installed ? `${join(dir, ".bin")}:${PATH0}` : "/usr/bin:/bin";
+  const phases = [];
+  let error = "";
+  await runAgentPrompt(dir, "BUILD THIS", (p) => phases.push(p.phase), undefined, "Read,Write,Bash(node:*)").catch(
+    (e) => (error = e.message),
+  );
+  const saw = existsSync(join(dir, "saw.json")) ? JSON.parse(readFileSync(join(dir, "saw.json"), "utf8")) : null;
+  rmSync(dir, { recursive: true, force: true });
+  process.env.PATH = PATH0;
+  return { phases, error, saw };
+};
+
+try {
+  process.env.PAI_AGENT_IDLE_MS = "2000";
+  process.env.XDG_CONFIG_HOME = "/somewhere/of/the/owner";
+  process.env.HTTPS_PROXY = "http://proxy.example:1";
+  let r = await run();
+  ok(
+    !r.error && r.phases.join() === "editing app.js",
+    "a run ends well: four seconds of an answer, a limit of two on silence",
+    JSON.stringify([r.error, r.phases]),
+  );
+  ok(r.saw?.prompt === "BUILD THIS" && !JSON.stringify(r.saw.argv).includes("BUILD"), "the prompt goes in on stdin");
+  ok(
+    keys[0] === "Bearer REAL-KEY" && !JSON.stringify(r.saw).includes("REAL-KEY"),
+    "the provider gets the owner's key; nothing in the cage holds it",
+  );
+  ok(
+    r.saw.env.XDG_CONFIG_HOME.startsWith(r.saw.env.HOME) && /127\.0\.0\.1/.test(r.saw.env.NO_PROXY),
+    "its files are in a home of its own, and a proxy for the web is not used for the door",
+  );
+  mode = "silent";
+  r = await run();
+  ok(/printed nothing/.test(r.error), "a model that goes silent is still ended", r.error);
+  mode = "refuse";
+  r = await run();
+  ok(/no such key/.test(r.error), "the provider's reason reaches the owner", r.error);
+  r = await run(false);
+  ok(/opencode is not installed/.test(r.error), "a missing program is said to be missing", r.error);
+} catch (e) {
+  ok(false, "exception", e.stack);
+}
+server.closeAllConnections();
+server.close();
+console.log(`\n${pass}/${total} passed`);
+process.exit(pass === total ? 0 : 1);

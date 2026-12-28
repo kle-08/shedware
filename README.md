@@ -82,7 +82,7 @@ One person's project, early, built with Claude Code. Read [Status](#status) befo
 ## Running it
 
 Needs a machine that stays on (tested on 4 vCPU / 8 GB) and a model backend: a Claude subscription token,
-or an Anthropic or OpenAI-compatible key with aider as the build agent. Builds cost model usage: at API
+or an Anthropic or OpenAI-compatible key with opencode as the build agent ([docs/models.md](docs/models.md)). Builds cost model usage: at API
 prices a small app has cost me 1–3 USD with the largest Claude model.
 
 ```bash
