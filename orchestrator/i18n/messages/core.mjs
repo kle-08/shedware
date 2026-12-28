@@ -139,6 +139,23 @@ export const MESSAGES = {
     vi: "Mình không gọi được mô hình: phiên đăng nhập của nó đã hết hạn hoặc không hợp lệ. Bạn đăng nhập lại trên máy đang chạy OS (với Claude CLI: chạy claude rồi gõ /login), sau đó gửi lại tin nhắn nhé.",
     en: "I could not reach the model: its sign-in has expired or is not valid. Sign in again on the machine the OS runs on (with the Claude CLI: run claude, then /login), then send your message again.",
   },
+  // …and when there is no model to call: nothing was ever set up (llm/model-status.ts)
+  "master.noModel.signed-out": {
+    vi: "Mình chưa trả lời được vì OS chưa có mô hình nào: Claude CLI chưa đăng nhập. Trên máy đang chạy OS, bạn chạy claude auth login, rồi gửi lại tin nhắn nhé.",
+    en: "I cannot answer yet, because the OS has no model: the Claude CLI is not signed in. On the machine the OS runs on, run claude auth login, then send your message again.",
+  },
+  "master.noModel.cli-missing": {
+    vi: "Mình chưa trả lời được vì OS chưa có mô hình nào: máy đang chạy OS chưa cài Claude CLI. Bạn cài nó và đăng nhập, rồi gửi lại tin nhắn nhé.",
+    en: "I cannot answer yet, because the OS has no model: the Claude CLI is not installed on the machine the OS runs on. Install it and sign in, then send your message again.",
+  },
+  "master.noModel.no-key": {
+    vi: "Mình chưa trả lời được vì nhà cung cấp mô hình đã chọn chưa có khoá. Bạn thêm khoá trong Cài đặt → Khoá, rồi gửi lại tin nhắn nhé.",
+    en: "I cannot answer yet, because the chosen model provider has no key. Add it in Settings → Keys, then send your message again.",
+  },
+  "master.noModel.unknown-provider": {
+    vi: "Mình chưa trả lời được vì OS không biết nhà cung cấp mô hình đã cấu hình. Bạn kiểm lại PAI_LLM_PROVIDER hoặc providers.json (claude-cli, anthropic hoặc openai).",
+    en: "I cannot answer yet, because the OS does not know the model provider it is configured with. Check PAI_LLM_PROVIDER or providers.json (claude-cli, anthropic or openai).",
+  },
   "master.modelBusy": {
     vi: "Mình không gọi được mô hình: nó không trả lời kịp (đang bận hoặc bị giới hạn lượt gọi). Bạn gửi lại sau ít phút nhé.",
     en: "I could not reach the model: it did not answer in time (busy, or rate-limited). Send your message again in a few minutes.",

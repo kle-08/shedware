@@ -725,7 +725,8 @@ const renderConfig = (container, close) => {
   container.replaceChildren(setHead(t("set.tab.cfg"), t("set.cfg.sub")), body, foot);
 };
 
-export const openSettings = () => {
+/** @param {string} [section] the section to open on */
+export const openSettings = (section = "mem") => {
   const ov = el("div", "modal-ov");
   const box = el("div", "modal-box settings-box");
   box.setAttribute("role", "dialog");
@@ -784,7 +785,7 @@ export const openSettings = () => {
   });
   document.addEventListener("keydown", onKey);
   document.body.append(ov);
-  show("mem");
+  show(section);
 };
 
 /**

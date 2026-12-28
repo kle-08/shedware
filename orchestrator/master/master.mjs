@@ -8,6 +8,7 @@ import { settings } from "../config/settings.ts";
 import { buildMasterPrompt, masterPromptParts } from "../prompts/master/build.ts";
 import { validateActions, validateContext } from "./tools/registry.ts";
 import { complete } from "../llm/llm.mjs";
+import { modelStatus } from "../llm/model-status.ts";
 import { makeT, osLang } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 
@@ -132,7 +133,8 @@ export const validatePlan = (plan, context) => {
  * the caller (loaded from the DB). On any model/parse failure, returns a safe
  * answer-only plan so the OS degrades to a plain sentence rather than crashing: why the model could not be
  * reached, or "didn't understand" when it answered with nothing usable.
- * @returns {Promise<{reply:string, actions:Array}>}
+ * `model` is there only when no model is set up (llm/model-status.ts).
+ * @returns {Promise<{reply:string, actions:Array, model?:import("../llm/model-status.ts").ModelStatus}>}
  */
 export const planActions = async ({
   apps = [],
@@ -218,7 +220,13 @@ export const planActions = async ({
   // extraContext seeds the FIRST planning pass — used e.g. to feed back web-research findings for a follow-up
   // answer (the master re-plans with the findings injected).
   const plan = await ask(extraContext || "");
-  if (!plan) return { reply: callError ? failureReply(callError, lang) : t("master.notUnderstood", undefined, lang), actions: [] };
+  if (!plan && !callError) return { reply: t("master.notUnderstood", undefined, lang), actions: [] };
+  if (!plan) {
+    // No model set up at all is told apart by asking, not by the error's text; the shell then shows what to do.
+    const model = await modelStatus();
+    if (!model.ready) return { reply: t("master.noModel." + model.reason, undefined, lang), actions: [], model };
+    return { reply: failureReply(callError, lang), actions: [] };
+  }
   let v = validatePlan(plan, { apps, openApp, attachedId, trash, services, designOpen, designs, notifications, tasks });
 
   // "actions" may never be empty: when the master only talks, it says so with {"tool":"answer"}. An EMPTY
