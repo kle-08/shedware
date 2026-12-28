@@ -7,6 +7,7 @@ import { paths } from "../config/paths.ts";
 import { hardBuildModel, BUILD_AGENTS, buildAgentModel } from "../build/build-agents.mjs";
 import { providerName } from "../llm/ai.mjs";
 import { complete } from "../llm/llm.mjs";
+import { modelStatus } from "../llm/model-status.ts";
 import { choiceFor, cliModelFor } from "../llm/models.ts";
 
 let pass = 0,
@@ -146,12 +147,28 @@ ok(threw, "a kind of work that does not exist is an error, not a silent default"
   await complete({ work: "data", prompt: "x" });
   await complete({ prompt: "x", provider: "openai", model: "m", baseUrl: "http://third/v1", keyName: "NOT_THERE" });
   await complete({ prompt: "x", provider: "openai", model: "m" });
+  written({ os: router, work: { vision: { provider: "openai", model: "gpt-x", key_name: "OPENAI_API_KEY" } } });
+  await complete({ work: "vision", prompt: "x" });
+  written({ os: { provider: "openai", model: "m", base_url: "http://local/v1", key_name: null } });
+  await complete({ work: "chat", prompt: "x" });
+  // The notice that no model is set up goes by the same rule as the call.
+  written({ os: { provider: "openai", model: "m", key_name: "NOT_THERE" } });
+  const missing = await modelStatus();
+  written({ os: { provider: "openai", model: "m" } });
+  const there = await modelStatus();
   globalThis.fetch = real;
   rmSync(vault, { force: true });
   ok(sent[0].url.startsWith("http://other/") && sent[0].key === "none", "no key is sent to the other server");
   ok(sent[1].key === "Bearer router-key" && sent[1].model === "mid", "the default's server gets its own key");
   ok(sent[2].key === "none", "a named key that is not in the vault is not replaced by OpenAI's");
   ok(sent[3].key === "Bearer openai-key", "OpenAI's own address still gets OpenAI's key");
+  ok(
+    sent[4].url.startsWith("https://api.openai.com/") && sent[4].key === "Bearer openai-key",
+    "a line with OpenAI's key and no address goes to OpenAI, not to the default's router",
+    sent[4].url,
+  );
+  ok(sent[5].key === "none", "a default that says it needs no key is sent none");
+  ok(missing.ready === false && missing.reason === "no-key" && there.ready, "a named key that is missing is reported as missing");
   written({ os: { provider: "openai", model: "big" }, work: { light: { model: "opus" } } });
   ok(choiceFor("light").model === "big", "a line written for the Claude CLI falls back to the new default's model");
 }

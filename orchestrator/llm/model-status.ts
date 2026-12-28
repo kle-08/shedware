@@ -6,7 +6,7 @@
 // is SET UP, not whether the next call will work (an expired sign-in or a wrong key shows only in a call). When
 // it cannot tell, it says ready: a false alarm on every start would be worse than none.
 import { cliSignIn, loadSecret } from "./llm.mjs";
-import { choiceFor } from "./models.ts";
+import { choiceFor, openAiKeyNames } from "./models.ts";
 
 /** `cli-missing`: no `claude` program. `signed-out`: it has no sign-in. `no-key`: the API provider's key is not in
  *  the vault. `unknown-provider`: PAI_LLM_PROVIDER or providers.json names one the OS does not have. */
@@ -29,6 +29,6 @@ export const modelStatus = async (timeoutMs = 8000): Promise<ModelStatus> => {
   const has = (names: string[]) => names.some((n) => loadSecret(n));
   if (provider === "anthropic") return has(["anthropic", "ANTHROPIC", "ANTHROPIC_API_KEY"]) ? READY : no("no-key");
   // Another address than OpenAI's own may be a local server, which needs no key.
-  if (provider === "openai") return base_url || has([key_name || "OPENAI", "OPENAI_API_KEY", "openai"]) ? READY : no("no-key");
+  if (provider === "openai") return base_url || has(openAiKeyNames(key_name)) ? READY : no("no-key");
   return no("unknown-provider");
 };

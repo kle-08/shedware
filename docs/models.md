@@ -30,6 +30,14 @@ no line in `work` follows the default. A line that names another provider or ano
 stands alone: it gets neither the default's model nor its key, and with an address of its own and no `key_name`, no
 key is sent. Keys are in the vault, never in this file; `key_name` says which.
 
+Two things to know when writing the file by hand:
+
+- A default with a `base_url` and no `key_name` is sent OpenAI's key, if the vault has one: that is how a router is set
+  up with one variable (`docker/README.md`). For a server that must not get it, name its own key, or write
+  `"key_name": null`.
+- A line with only a `model` belongs to the default provider of that moment. After changing the default, look at these
+  lines too: another provider does not know the name, and that kind of work fails with its error.
+
 With the Claude CLI, the model of a kind with no line is a setting:
 
 | Kind of work | Setting | Used for |

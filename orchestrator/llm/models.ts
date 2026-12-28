@@ -41,6 +41,12 @@ export type Choice = { provider: string; model?: string; base_url?: string; key_
 
 const CLI = "claude-cli";
 
+const OPENAI_KEYS = ["OPENAI", "OPENAI_API_KEY", "openai"];
+/** The vault names tried for a server with OpenAI's interface: the named key alone, or, with none named (or one of
+ *  these), the spellings of OpenAI's own. null: no key at all. */
+export const openAiKeyNames = (keyName?: string | null): string[] =>
+  keyName === null ? [] : !keyName || OPENAI_KEYS.includes(keyName) ? OPENAI_KEYS : [keyName];
+
 /** providers.json, or {} (absent, or not JSON: the defaults then hold). */
 export const providersFile = (): any => {
   const file = paths.keyDir("providers.json");
@@ -95,7 +101,11 @@ export const choiceFor = (work: Work): Choice => {
   const own: Partial<Choice> = providersFile().work?.[work] || {};
   // A line that names another provider, or another address, is about another server: it stands alone. The default's
   // key must not be sent there, nor OpenAI's own in its place (`key_name: null`: no key), and its model is not known there.
-  const elsewhere = (!!own.provider && own.provider !== base.provider) || (!!own.base_url && own.base_url !== base.base_url);
+  // A line with OpenAI's own key and no address means OpenAI, not the default's server, which would be sent that key.
+  const elsewhere =
+    (!!own.provider && own.provider !== base.provider) ||
+    (!!own.base_url && own.base_url !== base.base_url) ||
+    (!own.base_url && !!base.base_url && !!own.key_name && OPENAI_KEYS.includes(own.key_name));
   const chosen: Choice = elsewhere
     ? { ...own, provider: own.provider || base.provider, ...(own.base_url && !own.key_name ? { key_name: null } : {}) }
     : { ...base, ...own };

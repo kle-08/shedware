@@ -24,7 +24,7 @@ import { readVault, readVaultSecret } from "../security/vault.ts";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { COMPONENT_SYSTEM } from "../prompts/system.ts";
-import { choiceFor, effectiveModel, resolveOsProvider } from "./models.ts";
+import { choiceFor, effectiveModel, openAiKeyNames, resolveOsProvider } from "./models.ts";
 
 // (which model does what is decided in models.ts; callers that ask about the default find it here as before)
 export { effectiveModel, resolveOsProvider };
@@ -277,8 +277,7 @@ const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, b
   const base = (baseUrl || OPENAI_BASE).replace(/\/+$/, "");
   // Local servers (Ollama) need no key. A key that is named is the only one tried: OpenAI's own was sent in its place,
   // to whatever server it was, when the named one was not in the vault. null: no key at all.
-  const own = ["OPENAI", "OPENAI_API_KEY", "openai"];
-  const key = keyName === null ? null : firstSecret(!keyName || own.includes(keyName) ? own : [keyName]);
+  const key = firstSecret(openAiKeyNames(keyName));
   const messages = [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: openAiContent(prompt, images) }];
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
