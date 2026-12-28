@@ -396,8 +396,21 @@ export const openBrowser = (which) => {
     opened = true;
     keys.focus({ preventScroll: true });
   };
-  const hearFields = ({ f, on }) => {
+  // Sliders (a video's seek bar) are told the same way: a finger that starts on one and goes along it drags it, as a
+  // mouse with its button held would. Across it, or anywhere else, a drag scrolls.
+  let sliders = [];
+  const SLIDER_EDGE = 16; // a seek bar is a few pixels high
+  const sliderAt = (p) =>
+    sliders.find(
+      ([x, y, w, h]) => p.x >= x - SLIDER_EDGE && p.x <= x + w + SLIDER_EDGE && p.y >= y - SLIDER_EDGE && p.y <= y + h + SLIDER_EDGE,
+    );
+  /** The point on the slider that the finger at `p` means: along it as the finger, across it on its middle. */
+  const onSlider = ([x, y, w, h, upright], p) => (upright ? { x: x + w / 2, y: p.y } : { x: p.x, y: y + h / 2 });
+  const slide = (type, slider, p) =>
+    push({ t: "mouse", type, ...onSlider(slider, p), button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  const hearFields = ({ f, s, on }) => {
     fields = Array.isArray(f) ? f : [];
+    sliders = Array.isArray(s) ? s : [];
     // The tap was on something else that led to a field (a search icon). Android opens the keyboard for a while
     // after a tap; an iPhone does not, and the second tap, on the field itself, does it.
     if (on === true && performance.now() - tappedAt < 3000) takeKeys();
@@ -455,7 +468,7 @@ export const openBrowser = (which) => {
     }
     // A second finger (a pinch) is not followed, and the first one no longer taps.
     if (e.pointerType === "touch" && touch && e.pointerId !== touch.id) {
-      touch.scrolling = true;
+      if (!touch.slider) touch.scrolling = true;
       return;
     }
     const wasGliding = !!gliding;
@@ -473,7 +486,18 @@ export const openBrowser = (which) => {
     // A finger does not take the keys here: a phone would open its keyboard at every touch. A tap on a field does.
     if (e.pointerType !== "touch") keys.focus({ preventScroll: true });
     if (e.pointerType === "touch") {
-      touch = { id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, p, scrolling: wasGliding, path: [] }; // (a touch that stops the page is no tap)
+      touch = {
+        id: e.pointerId,
+        sx: e.clientX,
+        sy: e.clientY,
+        lx: e.clientX,
+        ly: e.clientY,
+        p,
+        scrolling: wasGliding,
+        path: [],
+        slider: null,
+        to: p,
+      }; // (a touch that stops the page is no tap)
       return;
     }
     const now = performance.now();
@@ -493,7 +517,21 @@ export const openBrowser = (which) => {
     if (touch && e.pointerId === touch.id) {
       const dx = e.clientX - touch.lx,
         dy = e.clientY - touch.ly;
-      if (!touch.scrolling && Math.hypot(e.clientX - touch.sx, e.clientY - touch.sy) > 8) touch.scrolling = true;
+      if (!touch.scrolling && !touch.slider && Math.hypot(e.clientX - touch.sx, e.clientY - touch.sy) > 8) {
+        const slider = sliderAt(touch.p);
+        const along = Math.abs(e.clientX - touch.sx) > Math.abs(e.clientY - touch.sy) ? 0 : 1;
+        if (slider && slider[4] === along) {
+          touch.slider = slider;
+          const from = onSlider(slider, touch.p);
+          push({ t: "mouse", type: "mouseMoved", ...from, button: "none", buttons: 0 }); // (a player shows its bar to a mouse over it)
+          slide("mousePressed", slider, touch.p);
+        } else touch.scrolling = true;
+      }
+      if (touch.slider) {
+        const p = at(e, true);
+        if (p) slide("mouseMoved", touch.slider, (touch.to = p));
+        return;
+      }
       if (touch.scrolling && (dx || dy)) {
         const scale = frame ? frame.w / img.getBoundingClientRect().width : 1;
         push({ t: "wheel", ...touch.p, dx: -dx * scale, dy: -dy * scale });
@@ -511,6 +549,11 @@ export const openBrowser = (which) => {
     if (e.button === 3 || e.button === 4) return e.preventDefault();
     if (e.pointerType === "touch" && (!touch || e.pointerId !== touch.id)) return;
     if (touch && e.pointerId === touch.id) {
+      if (touch.slider) {
+        slide("mouseReleased", touch.slider, at(e, true) || touch.to);
+        touch = null;
+        return;
+      }
       const tap = !touch.scrolling;
       const p = touch.p;
       if (!tap) glide(p, touch.path);
@@ -548,7 +591,9 @@ export const openBrowser = (which) => {
     { passive: false },
   );
   img.addEventListener("pointercancel", (e) => {
-    if (touch && e.pointerId === touch.id) touch = null;
+    if (!touch || e.pointerId !== touch.id) return;
+    if (touch.slider) slide("mouseReleased", touch.slider, touch.to); // or the page would go on holding it
+    touch = null;
   });
   stage.addEventListener(
     "wheel",
@@ -912,6 +957,7 @@ export const openBrowser = (which) => {
     if (p === profile) return;
     stopGlide();
     fields = [];
+    sliders = [];
     queue = []; // what waits to be sent was meant for the other browser
     down.clear();
     profile = p;
