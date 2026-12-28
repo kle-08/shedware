@@ -249,7 +249,7 @@ export const restoreCard = (r) => {
   const cancel = el("button", "btn secondary", t("common.cancel"));
   back.onclick = () => {
     card.remove();
-    doRestore(r.app_id);
+    doRestore(r.entry, r.name || r.app_id);
   };
   cancel.onclick = () => card.remove();
   row.append(back, cancel);

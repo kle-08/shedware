@@ -400,7 +400,7 @@ export const createDispatch = ({
     restore_app: async (action) => {
       const entry = listTrash().find((x) => x.id === action.app_id);
       if (!entry) return { tool: action.tool, status: "answer", app_id: action.app_id, error: tx("trash.notFound", { id: action.app_id }) };
-      return { tool: action.tool, status: "confirm_restore", app_id: action.app_id, name: entry.name || action.app_id };
+      return { tool: action.tool, status: "confirm_restore", app_id: action.app_id, entry: entry.dir, name: entry.name || action.app_id };
     },
     // Revert an app to an older version (re-publish its kept bundle). Owner-trust; refuses if it would re-grant
     // a sensitive cap. Same primitive the owner UI (app sheet) uses.

@@ -801,7 +801,7 @@ ok(
   const { dispatchAction } = createDispatch({ tx: (k) => k });
   const r = await dispatchAction({ tool: "restore_app", app_id: "old-notes" });
   ok(
-    r.status === "confirm_restore" && r.name === "Old notes",
+    r.status === "confirm_restore" && r.name === "Old notes" && r.entry === entry,
     "restore_app puts a card in the chat; it restores nothing",
     JSON.stringify(r),
   );

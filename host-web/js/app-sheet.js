@@ -117,23 +117,30 @@ const deleteAppFromUi = async (app) => {
 const postDelete = async (appId) => api("/delete", { app_id: appId, signature: await OS.sign(`delete:${appId}`) });
 
 /**
- * A request on an app in the trash, signed by this device over `message` (restore:<id>, delete-for-good:<id>).
- * `signature` is the one the owner's confirmation made; when the device must pair again, it signs anew.
+ * A request on one deleted app in the trash (its entry, `<id>@<time>`), signed by this device over `message`
+ * (restore:<entry>, delete-for-good:<entry>). `signature` is the one the owner's confirmation in the kernel's dialog
+ * made; only when the device must pair again does it sign anew.
  */
-export const trashRequest = async (path, appId, message, signature) => {
-  let r = await api(path, { app_id: appId, signature: signature || (await OS.sign(message)) });
+export const trashRequest = async (path, entry, message, signature) => {
+  let r = await api(path, { entry, signature });
   if (!r.ok && /device signature/i.test(r.error || "")) {
     await rePairDevice(ORCH_URL);
-    r = await api(path, { app_id: appId, signature: await OS.sign(message) });
+    r = await api(path, { entry, signature: await OS.sign(message) });
   }
   return r;
 };
 
-/** Bring an app back from the trash, once the owner pressed Restore on its card: the device signs restore:<id>. */
-export const doRestore = async (appId) => {
+/**
+ * Bring a deleted app back from the trash, from the assistant's card: the owner confirms in the kernel's dialog,
+ * which signs restore:<entry> (a press the page's own code cannot make).
+ */
+export const doRestore = async (entry, name) => {
+  const message = `restore:${entry}`;
+  const sig = await OS.confirm(t("trash.restore.title", { name }), t("trash.restore.body"), message);
+  if (!sig) return; // cancelled
   try {
-    const r = await trashRequest("/trash/restore", appId, `restore:${appId}`);
-    if (r.ok) sysLine(t("trash.restored", { name: r.name || appId }), "good");
+    const r = await trashRequest("/trash/restore", entry, message, sig);
+    if (r.ok) sysLine(t("trash.restored", { name: r.name || name }), "good");
     else sysLine(t("trash.fail", { err: r.error || "" }), "error");
   } catch (e) {
     sysLine(t("trash.fail", { err: e }), "error");

@@ -37,6 +37,22 @@ const isInstalled = (db: any, id: string): boolean => !!db.latestVersion(id) || 
 /** A trash entry's note: what restoreApp puts back. {} when it cannot be read. */
 const noteOf = (entry: string): Record<string, any> => readJsonOr(join(TRASH, entry, "meta.json"), {}) || {};
 
+/**
+ * Whose things a trash entry holds: the row it noted, or, for an app the shell served with no row (the registry
+ * and the web folder drifted apart), its id with the install its moved manifest names (lib/app-storage.ts).
+ */
+const entryRow = (entry: string): { app_id: string; install?: string | null } | null => {
+  const note = noteOf(entry);
+  if (note.row) return note.row;
+  if (!note.id) return null;
+  const manifest = readJsonOr(join(TRASH, entry, "web", "manifest.json"), null);
+  return { app_id: String(note.id), install: manifest && typeof manifest.install === "string" ? manifest.install : "" };
+};
+
+/** Is `name` a trash entry that is there (`<id>@<time>`)? A name from a request is never a path. */
+export const isTrashEntry = (name: unknown): name is string =>
+  typeof name === "string" && /^[a-z0-9-]{1,64}@\d{1,16}$/.test(name) && existsSync(TRASH) && readdirSync(TRASH).includes(name);
+
 /** How long a trash entry (`<id>@<time>`) has been there. */
 const ageOf = (entry: string, now = Date.now()): number => now - statSync(join(TRASH, entry)).mtimeMs;
 
@@ -61,13 +77,14 @@ const emptyEntry = async (
   { removeFiles = nukeApp, store = storeId(loadR2()), forget = () => {} }: EmptyOptions,
   giveUp = false,
 ): Promise<{ removed: boolean; files: number; left?: boolean; error?: string }> => {
-  const { row, store: kept = "" } = noteOf(entry);
+  const { store: kept = "" } = noteOf(entry);
+  const row = entryRow(entry);
   const name = row ? storageName(row) : "";
   const installed = row && db.latestVersion(row.app_id);
   const shared =
     (installed && storageName(installed) === name) ||
     readdirSync(TRASH).some((other) => {
-      const r = other !== entry && noteOf(other).row;
+      const r = other !== entry && entryRow(other);
       return r && storageName(r) === name;
     });
   let files = 0;
@@ -119,30 +136,21 @@ export const pruneTrash = async (db: any, { now = Date.now(), ...opts }: { now?:
 };
 
 /**
- * Delete an app in the trash for good, now (the owner's signed request: apps/admin.ts): every trash entry of the
- * id, each with what it kept, as the daily job removes them (emptyEntry), but never giving up: an entry whose files
- * the store refuses stays, for another try, and the error says so.
- * @returns ok when every entry is gone; apps and files removed; error when one stayed
+ * Delete one trash entry (`<id>@<time>`, one deleted app) for good, now (the owner's signed request:
+ * apps/admin.ts), with what it kept, as the daily job removes it (emptyEntry), but never giving up: when the store
+ * refuses the files, the entry stays for another try and the error says so. Another entry of the same id (an app
+ * deleted, made again and deleted again) is not touched; what the two share (apps from before install codes) stays
+ * with the other.
+ * @returns ok when the entry is gone, with the files removed; missing when there is no such entry
  */
-export const purgeTrashed = async (db: any, id: string, opts: EmptyOptions = {}) => {
-  const entries = existsSync(TRASH) ? readdirSync(TRASH).filter((n) => n.startsWith(id + "@")) : [];
-  if (!entries.length) return { ok: false, missing: true, apps: 0, files: 0, error: t("trash.notFound", { id }) };
-  const done = { apps: 0, files: 0 };
-  let error = "";
-  // Newest first: an older entry that shares its files with a newer one (an app from before install codes) is then
-  // the one that removes them.
-  for (const entry of entries.sort().reverse()) {
-    try {
-      const r = await emptyEntry(db, entry, opts);
-      if (r.removed) {
-        done.apps++;
-        done.files += r.files;
-      } else error ||= r.error || "the file store refused";
-    } catch (e) {
-      error ||= String((e as Error)?.message || e);
-    }
+export const purgeTrashed = async (db: any, entry: string, opts: EmptyOptions = {}) => {
+  if (!isTrashEntry(entry)) return { ok: false, missing: true, files: 0, error: t("trash.notFound", { id: String(entry) }) };
+  try {
+    const r = await emptyEntry(db, entry, opts);
+    return r.removed ? { ok: true, files: r.files } : { ok: false, files: 0, error: r.error || "the file store refused" };
+  } catch (e) {
+    return { ok: false, files: 0, error: String((e as Error)?.message || e) };
   }
-  return error ? { ok: false, ...done, error } : { ok: true, ...done };
 };
 
 /** What a build wrote for an app that was deleted while it ran. */
@@ -175,7 +183,7 @@ export const deleteApp = (db: any, id: any) => {
   return { ok: true, id, removed: true, recoverable: true };
 };
 
-/** Apps that can be restored, newest first → [{dir, id, name, deletedAt}]. */
+/** Apps that can be restored, newest first → [{dir, id, name, deletedAt}]; `dir` is the entry (`<id>@<time>`). */
 export const listTrash = () => {
   if (!existsSync(TRASH)) return [];
   const out = [];
@@ -227,18 +235,19 @@ const recordedGrants = (caps: any) => {
  * folder this one goes back to.
  * @param pending the approval cards (ctx.pending)
  */
-export const restoreApp = (db: any, id: any, pending: Map<any, any> = new Map()) => {
+export const restoreApp = (db: any, id: any, pending: Map<any, any> = new Map(), entry = "") => {
   if (!existsSync(TRASH)) return { ok: false, error: t("trash.empty") };
   const entries = readdirSync(TRASH)
     .filter((n) => n.startsWith(id + "@") && !isExpired(n))
     .sort()
     .reverse();
-  if (!entries.length) return { ok: false, error: t("trash.notFound", { id }) };
+  if (!entries.length || (entry && !entries.includes(entry))) return { ok: false, error: t("trash.notFound", { id }) };
   if (db.latestVersion(id)) return { ok: false, error: t("trash.exists", { id }) };
   if (isBuilding(id) || [...pending.values()].some((p) => p.spec?.id === id)) return { ok: false, error: t("trash.busy", { id }) };
   if (isInstalled(db, id)) return { ok: false, error: t("trash.exists", { id }) };
   rmSync(join(REGISTRY, id), { recursive: true, force: true }); // not an app (isInstalled)
-  const src = join(TRASH, entries[0]);
+  // The entry the owner chose (one row of Settings → Trash, one card), else the one deleted last.
+  const src = join(TRASH, entry || entries[0]);
   let meta: Record<string, any> = {};
   try {
     meta = JSON.parse(readFileSync(join(src, "meta.json"), "utf8"));

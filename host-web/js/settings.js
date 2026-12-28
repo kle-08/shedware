@@ -514,7 +514,7 @@ const renderVault = async (container) => {
 
 // Trash: the apps deleted in the last 30 days, which still hold what they kept (private files, storage, context).
 // Each can be brought back, or deleted for good now; both are signed by this device on the owner's confirmation
-// (the kernel's dialog), over a message of their own (restore:<id>, delete-for-good:<id>). Issue #160.
+// (the kernel's dialog), over a message of their own (restore:<entry>, delete-for-good:<entry>). Issue #160.
 const renderTrash = async (container) => {
   const body = el("div", "set-body");
   container.replaceChildren(setHead(t("set.tab.trash"), t("trash.sub")), body);
@@ -535,7 +535,7 @@ const renderTrash = async (container) => {
     const sig = await OS.confirm(title, text, message, danger);
     if (!sig) return; // cancelled
     try {
-      const r = await trashRequest(path, app.id, message, sig);
+      const r = await trashRequest(path, app.entry, message, sig);
       if (r && r.ok) toast(done, app.name || app.id);
       else toast(t("trash.fail", { err: (r && r.error) || "" }));
     } catch (e) {
@@ -548,13 +548,14 @@ const renderTrash = async (container) => {
     const kept = new Date(Date.parse(app.deletedAt) + 30 * 86400000).toLocaleDateString(getLang());
     const r = setRow(name, t("trash.row", { id: app.id, until: kept }), "trash-row");
     r.row.dataset.app = app.id;
+    r.row.dataset.entry = app.entry;
     r.side.classList.add("data-type-acts");
     const back = smallBtn(t("trash.restore"), "data-act");
     back.onclick = () =>
       act(
         "/trash/restore",
         app,
-        `restore:${app.id}`,
+        `restore:${app.entry}`,
         t("trash.restore.title", { name }),
         t("trash.restore.body"),
         false,
@@ -565,7 +566,7 @@ const renderTrash = async (container) => {
       act(
         "/trash/purge",
         app,
-        `delete-for-good:${app.id}`,
+        `delete-for-good:${app.entry}`,
         t("trash.purge.title", { name }),
         t("trash.purge.body"),
         true,

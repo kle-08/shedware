@@ -71,20 +71,22 @@ try {
       async ({ path, body, O }) => (await fetch(O + path, { method: "POST", credentials: "include", body: JSON.stringify(body) })).json(),
       { path, body, O },
     );
-  const signed = (path, message) =>
+  /** The signed requests: the ordinary delete names the app; the trash's name the entry (`<id>@<time>`). */
+  const signed = (path, message, body) =>
     page.evaluate(
-      async ({ path, message, id, O }) => {
+      async ({ path, message, body, O }) => {
         const { OS } = await import("/js/kernel.js");
         const r = await fetch(O + path, {
           method: "POST",
           credentials: "include",
-          body: JSON.stringify({ app_id: id, signature: await OS.sign(message) }),
+          body: JSON.stringify({ ...body, signature: await OS.sign(message) }),
         });
         return r.json();
       },
-      { path, message, id: ID, O },
+      { path, message, body, O },
     );
-  const inTrash = async () => ((await call("/trash", {})).apps || []).some((a) => a.id === ID);
+  const entryOf = async () => ((await call("/trash", {})).apps || []).find((a) => a.id === ID)?.entry;
+  const inTrash = async () => !!(await entryOf());
   const openTrash = async () => {
     if (!(await page.locator(".settings-tab").count())) await page.locator(".rail-settings").click();
     await page.locator('.settings-tab[data-tab="trash"]').click();
@@ -97,12 +99,12 @@ try {
     await b.click();
   };
 
-  const deleted = await signed("/delete", `delete:${ID}`);
+  const deleted = await signed("/delete", `delete:${ID}`, { app_id: ID });
   ok(deleted.ok && (await inTrash()), "a deleted app is in the trash", JSON.stringify(deleted));
 
-  // The assistant cannot restore by itself: a restore needs the device's signature over restore:<id>.
-  const unsigned = await call("/trash/restore", { app_id: ID, signature: "" });
-  const wrong = await signed("/trash/restore", `delete:${ID}`);
+  // The assistant cannot restore by itself: a restore needs the device's signature over restore:<entry>.
+  const unsigned = await call("/trash/restore", { entry: await entryOf(), signature: "" });
+  const wrong = await signed("/trash/restore", `delete:${ID}`, { entry: await entryOf() });
   ok(!unsigned.ok && !wrong.ok && (await inTrash()), "a restore without its own signature is refused", JSON.stringify([unsigned, wrong]));
 
   let pane = await openTrash();
@@ -114,9 +116,9 @@ try {
   await pane.locator(`.trash-row[data-app="${ID}"]`).waitFor({ state: "detached", timeout: 8000 });
   ok(!(await inTrash()), "Restore, confirmed in the kernel's dialog, brings it back");
 
-  const again = await signed("/delete", `delete:${ID}`);
+  const again = await signed("/delete", `delete:${ID}`, { app_id: ID });
   ok(again.ok && (await inTrash()), "deleted again", JSON.stringify(again));
-  const notThisOne = await signed("/trash/purge", `delete:${ID}`);
+  const notThisOne = await signed("/trash/purge", `delete:${ID}`, { entry: await entryOf() });
   ok(!notThisOne.ok && (await inTrash()), "delete for good refuses the ordinary delete's signature", JSON.stringify(notThisOne));
   pane = await openTrash();
   await pane.locator(`.trash-row[data-app="${ID}"]`).waitFor({ timeout: 5000 });
@@ -124,7 +126,8 @@ try {
   await confirmInKernel();
   await pane.locator(`.trash-row[data-app="${ID}"]`).waitFor({ state: "detached", timeout: 8000 });
   ok(!(await inTrash()), "Delete for good, confirmed, removes it from the trash");
-  ok(!(await signed("/trash/restore", `restore:${ID}`)).ok, "…and it can no longer be restored");
+  const purged = await entryOf();
+  ok(!purged, "…and it can no longer be restored");
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
   ok(false, "exception", String(e).split("\n")[0]);

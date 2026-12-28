@@ -182,39 +182,76 @@ install("diary");
 await save("diary", "dear");
 const diaryName = storageFor(db, { app_id: "diary" });
 await del("diary");
+let diaryEntry = newest("diary");
 ok(
-  handleTrashList().apps.some((a) => a.id === "diary"),
-  "the trash lists it, for the owner's list in Settings",
+  handleTrashList().apps.some((a) => a.entry === diaryEntry && a.id === "diary"),
+  "the trash lists it by its entry, for the owner's list in Settings",
   JSON.stringify(handleTrashList()),
 );
 ok(
-  !handleRestore({ app_id: "diary", signature: signMsg("delete:diary") }).ok,
-  "a restore needs a signature over restore:<id>, not another one",
+  !handleRestore({ entry: diaryEntry, signature: signMsg("delete:diary") }).ok &&
+    !handleRestore({ entry: diaryEntry, signature: signMsg("restore:diary") }).ok,
+  "a restore needs a signature over restore:<entry>, not another one",
 );
+ok(!handleRestore({ entry: "../registry", signature: signMsg("restore:../registry") }).ok, "an entry is never a path");
 ok(!db.latestVersion("diary"), "…and without it nothing comes back");
 ok(
-  handleRestore({ app_id: "diary", signature: signMsg("restore:diary") }).ok && (await kept("diary")) === "dear dear dear",
+  handleRestore({ entry: diaryEntry, signature: signMsg(`restore:${diaryEntry}`) }).ok && (await kept("diary")) === "dear dear dear",
   "a signed restore brings it back whole",
   await kept("diary"),
 );
 await del("diary");
+diaryEntry = newest("diary");
 ok(
-  !(await handlePurgeApp({ app_id: "diary", signature: signMsg("delete:diary") })).ok && newest("diary"),
+  !(await handlePurgeApp({ entry: diaryEntry, signature: signMsg("delete:diary") })).ok && newest("diary"),
   "deleting for good needs its own signature (not the one of the ordinary delete)",
 );
-const refusedPurge = await purgeTrashed(db, "diary", { removeFiles: async () => ({ ok: false, error: "refused" }), forget });
+const refusedPurge = await purgeTrashed(db, diaryEntry, { removeFiles: async () => ({ ok: false, error: "refused" }), forget });
 ok(
   !refusedPurge.ok && newest("diary") && (await stored(diaryName)) && db.appKvAll(diaryName).length,
   "a store that refuses leaves the entry and what it kept, for another try",
   JSON.stringify(refusedPurge),
 );
-const gone = await handlePurgeApp({ app_id: "diary", signature: signMsg("delete-for-good:diary") });
+// A second deleted app of the same id (made again, deleted again): deleting one for good leaves the other.
+install("diary");
+await save("diary", "second");
+const secondName = storageFor(db, { app_id: "diary" });
+await del("diary");
+const secondEntry = newest("diary");
+const gone = await handlePurgeApp({ entry: diaryEntry, signature: signMsg(`delete-for-good:${diaryEntry}`) });
 ok(
-  gone.ok && !newest("diary") && !(await stored(diaryName)) && !db.appKvAll(diaryName).length && !packs.has(diaryName),
+  gone.ok &&
+    !readdirSync(paths.trash()).includes(diaryEntry) &&
+    !(await stored(diaryName)) &&
+    !db.appKvAll(diaryName).length &&
+    !packs.has(diaryName),
   "deleted for good: the entry, its files, its storage and its context pack, at once",
   JSON.stringify(gone),
 );
-ok(!handleRestore({ app_id: "diary", signature: signMsg("restore:diary") }).ok, "…and it can no longer be restored");
+ok(
+  newest("diary") === secondEntry && (await stored(secondName)) && db.appKvAll(secondName).length,
+  "…and the other deleted app of its id keeps all of it",
+);
+ok(
+  !handleRestore({ entry: diaryEntry, signature: signMsg(`restore:${diaryEntry}`) }).ok,
+  "the one deleted for good can no longer be restored",
+);
+await handlePurgeApp({ entry: secondEntry, signature: signMsg(`delete-for-good:${secondEntry}`) });
+// An app the shell served with no registry row: its storage is found by the install its manifest names.
+{
+  const web = join(TEST_WEB_APPS, "loose");
+  mkdirSync(web, { recursive: true });
+  writeFileSync(join(web, "manifest.json"), JSON.stringify({ id: "loose", install: "ffffffffffffffff" }));
+  db.appKvSet("loose@ffffffffffffffff", "state", Buffer.from("kept"));
+  await del("loose");
+  const entry = newest("loose");
+  const r = await handlePurgeApp({ entry, signature: signMsg(`delete-for-good:${entry}`) });
+  ok(
+    r.ok && !db.appKvAll("loose@ffffffffffffffff").length && !newest("loose"),
+    "a row-less app deleted for good loses its storage too",
+    JSON.stringify(r),
+  );
+}
 
 // ── apps from before installs had codes ──
 install("legacy", "");

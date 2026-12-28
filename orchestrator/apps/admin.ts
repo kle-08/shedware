@@ -11,7 +11,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { paths } from "../config/paths.ts";
 import { setOsLang } from "../i18n/i18n.mjs";
 import { verifyWith } from "../security/keys.mjs";
-import { deleteApp, listTrash, purgeTrashed, restoreApp } from "../build/pipeline.mjs";
+import { deleteApp, isTrashEntry, listTrash, purgeTrashed, restoreApp } from "../build/pipeline.mjs";
 import { purgeAll } from "../storage/purge.mjs";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
@@ -125,19 +125,25 @@ export const createAppAdmin = ({
     return r;
   };
 
-  /** POST /trash: the apps in the trash, newest first, for the owner's list in Settings. */
-  const handleTrashList = () => ({ ok: true, apps: listTrash().map(({ id, name, deletedAt }) => ({ id, name, deletedAt })) });
+  /** POST /trash: the apps in the trash, newest first, each with its entry (`<id>@<time>`), for Settings → Trash. */
+  const handleTrashList = () => ({
+    ok: true,
+    apps: listTrash().map(({ dir, id, name, deletedAt }) => ({ entry: dir, id, name, deletedAt })),
+  });
 
   /**
-   * POST /trash/restore: bring an app back from the trash, with what it kept and its permissions. Signed by a paired
-   * device over `restore:<id>`: the assistant only proposes it (master/dispatch.ts `restore_app`), so text that
-   * steers it cannot bring a deleted app back by itself.
+   * POST /trash/restore: bring one deleted app back from the trash (its entry, `<id>@<time>`: of two deleted apps
+   * of one id, the one the owner chose), with what it kept and its permissions. Signed by a paired device over
+   * `restore:<entry>`: the assistant only proposes it (master/dispatch.ts `restore_app`), so text that steers it
+   * cannot bring a deleted app back by itself.
    */
   const handleRestore = (body: any) => {
     if (!isPaired()) return { ok: false, error: "no paired device" };
-    const id = String(body?.app_id || "");
-    if (!verifyDevice(`restore:${id}`, body?.signature)) return { ok: false, error: "bad device signature" };
-    const r = restoreApp(db, id, pending);
+    const entry = String(body?.entry || "");
+    if (!isTrashEntry(entry)) return { ok: false, error: tx("trash.notFound", { id: entry }) };
+    if (!verifyDevice(`restore:${entry}`, body?.signature)) return { ok: false, error: "bad device signature" };
+    const id = entry.slice(0, entry.lastIndexOf("@"));
+    const r = restoreApp(db, id, pending, entry);
     if (!r.ok) return r;
     const back = restoreWidgetsForApp(id);
     logActivity("restore", tx("app.restored", { name: r.name, widgets: back ? tx("app.restored.widgets", { n: back }) : "" }));
@@ -147,16 +153,18 @@ export const createAppAdmin = ({
   };
 
   /**
-   * POST /trash/purge: delete an app in the trash for good, now: the trash entry, its private files, its key/value
-   * storage and its context pack (apps/lifecycle.ts purgeTrashed). Signed by a paired device over
-   * `delete-for-good:<id>`, a message of its own. When the file store does not let the files go, it says so and the
-   * entry stays, for another try. Records of data types are not touched: Settings shows those.
+   * POST /trash/purge: delete one deleted app in the trash (its entry, `<id>@<time>`) for good, now: the entry, its
+   * private files, its key/value storage and its context pack (apps/lifecycle.ts purgeTrashed). Signed by a paired
+   * device over `delete-for-good:<entry>`, a message of its own. When the file store does not let the files go, it
+   * says so and the entry stays, for another try. Records of data types are not touched: Settings shows those.
    */
   const handlePurgeApp = async (body: any) => {
     if (!isPaired()) return { ok: false, error: "no paired device" };
-    const id = String(body?.app_id || "");
-    if (!verifyDevice(`delete-for-good:${id}`, body?.signature)) return { ok: false, error: "bad device signature" };
-    const r: Record<string, any> = await purgeTrashed(db, id, { forget });
+    const entry = String(body?.entry || "");
+    if (!isTrashEntry(entry)) return { ok: false, error: tx("trash.notFound", { id: entry }) };
+    if (!verifyDevice(`delete-for-good:${entry}`, body?.signature)) return { ok: false, error: "bad device signature" };
+    const id = entry.slice(0, entry.lastIndexOf("@"));
+    const r: Record<string, any> = await purgeTrashed(db, entry, { forget });
     if (r.missing) return { ok: false, id, error: r.error };
     if (r.ok) logActivity("delete", tx("trash.purged", { id, files: r.files }));
     else logActivity("delete", tx("trash.purgeFailed", { id, error: String(r.error).slice(0, 160) }));
