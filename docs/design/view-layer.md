@@ -13,8 +13,8 @@ Apps today all look the same because the only UI vocabulary is the **card tree**
 (`ui.render`, 6 card kinds) and the shell draws every card with one stylesheet
 (`host-web/js/renderer.js`). That is a low-code component system, not freestyle.
 
-Two measurements reframe the problem (taken on `template/entity-shopping`, a
-~1600-line medium app):
+Two measurements reframe the problem (taken on `entity-shopping`, a
+~1600-line medium sample app, since removed):
 
 | step | time |
 |---|---|
