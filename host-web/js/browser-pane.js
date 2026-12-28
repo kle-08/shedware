@@ -185,7 +185,7 @@ export const openBrowser = (which) => {
   /** Open what was typed or pressed there. With a mouse the keys go to the page, as after the address bar. */
   const goFresh = (url) => {
     act({ op: "go", url });
-    if (touchScreen()) document.activeElement?.blur();
+    if (touchScreen()) /** @type {HTMLElement|null} */ (document.activeElement)?.blur();
     else keys.focus({ preventScroll: true });
   };
   const sites = el("div", "br-new-sites");
