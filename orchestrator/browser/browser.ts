@@ -447,76 +447,85 @@ export const ACTIVE_FPS = 30;
  * at once, and what a phone's link cannot carry piled up on the way. Seen with a link of 1.3 MB/s: the picture
  * was 1.2 s late while a finger scrolled (30 frames a second are 2 MB/s) and later still after it.
  *
- * How many frames may be out (`ahead`) is found by trying. A link that is far but wide (a relay, a phone's Wi-Fi
- * that answers late) needs as many on the way as it is far to keep its frame rate; on a narrow one they would only
- * queue. So when frames are being held back, more are let out: twice as many each time at first (a swipe lasts a few
- * seconds), a quarter more once that has gone too far. Where a frame is then drawn as soon after it was sent as
- * before, they stay. Where frames queue, on the link or in the window, each takes longer in proportion, and they are
- * taken back and not tried again for a while.
+ * How many frames may be out (`ahead`) is worked out from the reports. What a frame takes to be drawn is
+ * `base + perFrame * (frames that were out when it was sent)`: distance shows as `base`, a queue as `perFrame`. A
+ * straight line through the last seconds gives both, and from them the number that leaves a queue of QUEUE_MS. It starts with enough for a phone that answers after half a second: a swipe lasts a few seconds, and
+ * finding the number by trying took longer than that (seen: 10 frames a second instead of 29).
  */
 export const AHEAD_MIN = 2;
+export const AHEAD_START = 8;
 export const AHEAD_MAX = 40;
 /** With no report for this long, one frame is sent anyway (a report was lost, or the page was hidden)… */
 export const SEEN_WAIT_MS = 1000;
 /** …then twice as long each time, up to this. (A link that takes 3 s or more for ONE frame still gets a pile of them:
  *  each report puts the wait back. The window is of no use over such a link anyway.) */
 export const SEEN_WAIT_MAX_MS = 8000;
-/** How long a try lasts at the least, and how many times what a frame takes: the frames counted must be sent in it. */
-const TRY_MS = 300;
-const TRY_TIMES = 2;
-/** After a try that did not help, how long until the next. */
-const TRY_AGAIN_MS = 4000;
-/** The middle one of some numbers. */
-const middle = (a: number[]) => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)] ?? 0;
+/** Reports this old no longer count: the link changes. */
+const LEARN_MS = 8000;
+/** While frames are held back their number is always the same, which tells nothing: halved for a moment, this often. */
+const DIP_EVERY_MS = 4000;
+const DIP_MS = 600;
 export type Pace = {
-  sent: Array<{ n: number; at: number }>; // out, not reported as drawn
+  sent: Array<{ n: number; at: number; out: number }>; // out, not reported as drawn; `out`: how many were, before it
   owed: boolean; // a frame was held back: the newest one goes when a report comes, or when the wait is over
   ahead: number;
   heardAt: number; // the last report, or the last frame sent without one
   wait: number;
-  // finding `ahead`:
-  took: number[]; // from sending a frame to its report, for the reports since `since`
-  held: boolean; // …and whether a frame was held back in that time (the window was what limited the stream)
-  since: number;
-  tookBefore: number; // the middle `took` before the try
-  step: number; // how many more frames the try let out
-  fast: boolean; // nothing has gone too far yet: twice as many each time
-  trying: boolean;
-  notBefore: number; // no try before this
+  learned: Array<{ at: number; out: number; took: number }>;
+  dipAt: number;
+  dipTill: number;
 };
 export const newPace = (now: number): Pace => ({
   sent: [],
   owed: false,
-  ahead: AHEAD_MIN,
+  ahead: AHEAD_START,
   heardAt: now,
   wait: SEEN_WAIT_MS,
-  took: [],
-  held: false,
-  since: now,
-  tookBefore: 0,
-  step: 0,
-  fast: true,
-  trying: false,
-  notBefore: 0,
+  learned: [],
+  dipAt: now + DIP_EVERY_MS,
+  dipTill: 0,
 });
+/** What a frame takes to be drawn: `base`, and `perFrame` for each that is out before it. Null: the reports do not tell. */
+const fitLink = (learned: Pace["learned"]): { base: number; perFrame: number } | null => {
+  const n = learned.length;
+  if (n < 6) return null;
+  const out = learned.reduce((sum, q) => sum + q.out, 0) / n;
+  const took = learned.reduce((sum, q) => sum + q.took, 0) / n;
+  let spread = 0,
+    together = 0;
+  for (const q of learned) {
+    spread += (q.out - out) ** 2;
+    together += (q.out - out) * (q.took - took);
+  }
+  if (spread / n < 0.5) return null; // always about as many out: a line through one point
+  const perFrame = Math.max(0, together / spread);
+  return { base: Math.max(0, took - perFrame * out), perFrame };
+};
+/** A queue this long may stand: frames to go on with when the link answers late for a moment. */
+const QUEUE_MS = 200;
+const linkHolds = (link: { base: number; perFrame: number }): number => (link.base + QUEUE_MS) / Math.max(1, link.perFrame) + 1;
+/** The last reports, all much later than the ones before them say: the link is another one now (a phone's Wi-Fi). */
+const linkChanged = (learned: Pace["learned"]): boolean => {
+  const LAST = 5;
+  const link = fitLink(learned.slice(0, -LAST));
+  return !!link && learned.slice(-LAST).every((q) => q.took > 1.5 * (link.base + link.perFrame * q.out) + 80);
+};
 /** May this window be sent another frame now? If not, it is owed the newest one (paceRetryIn says when at the latest). */
 export const paceAllows = (p: Pace, now: number): boolean => {
-  if (p.sent.length < p.ahead) return true;
+  if (p.sent.length < (now < p.dipTill ? Math.max(AHEAD_MIN, Math.ceil(p.ahead / 2)) : p.ahead)) return true;
   if (now - p.heardAt >= p.wait) {
-    // No report for the whole wait: one frame anyway, a longer wait next time, and no frames on the way to count on.
+    // No report for the whole wait: one frame anyway, and a longer wait next time.
     p.heardAt = now;
     p.wait = Math.min(p.wait * 2, SEEN_WAIT_MAX_MS);
-    p.ahead = AHEAD_MIN;
-    p.trying = false;
     return true;
   }
-  p.owed = p.held = true;
+  p.owed = true;
   return false;
 };
 /** Frame `n` goes out to this window. */
 export const paceSent = (p: Pace, n: number, now: number) => {
   if (!p.sent.length) p.heardAt = now; // the wait runs from the first frame that is out
-  p.sent.push({ n, at: now });
+  p.sent.push({ n, at: now, out: p.sent.length });
   p.owed = false;
   if (p.sent.length > 64) p.sent.shift();
 };
@@ -526,32 +535,23 @@ export const paceRetryIn = (p: Pace, now: number): number => Math.max(0, p.heard
 export const paceSeen = (p: Pace, n: number, now: number): boolean => {
   const it = p.sent.findLast((f) => f.n <= n);
   if (!it) return false; // nothing that is out: an old or a made-up report
-  if (p.took.length < 256) p.took.push(now - it.at);
+  const took = now - it.at;
+  p.learned = p.learned.filter((q) => now - q.at < LEARN_MS);
+  p.learned.push({ at: now, out: it.out, took });
+  if (p.learned.length > 240) p.learned.shift();
   p.sent = p.sent.filter((f) => f.n > n);
   p.heardAt = now;
   p.wait = SEEN_WAIT_MS;
-  const took = middle(p.took);
-  if (now - p.since >= Math.max(TRY_MS, took * TRY_TIMES)) {
-    if (p.trying) {
-      p.trying = false;
-      // With nothing held back meanwhile the page had no more to give: the try says nothing, and the extra frames do
-      // no harm. Where frames queue, each takes longer by the share that was added: half of that counts as a queue.
-      if (p.held && took > p.tookBefore * (1 + (0.5 * p.step) / (p.ahead - p.step))) {
-        // One more back than was let out: a try that seemed harmless by chance is undone by the next one that is not.
-        p.ahead = Math.max(AHEAD_MIN, p.ahead - p.step - 1);
-        p.notBefore = now + TRY_AGAIN_MS;
-        p.fast = false;
-      }
-    }
-    if (!p.trying && p.held && p.ahead < AHEAD_MAX && now >= p.notBefore) {
-      p.tookBefore = took;
-      p.step = Math.min(AHEAD_MAX - p.ahead, p.fast ? p.ahead : Math.max(1, Math.floor(p.ahead / 4)));
-      p.ahead += p.step;
-      p.trying = true;
-    }
-    p.took = [];
-    p.held = false;
-    p.since = now;
+  if (linkChanged(p.learned)) {
+    // What was learned is about the link before: mixed with the new reports it would look like a queue.
+    p.learned = p.learned.slice(-1);
+    p.ahead = Math.max(p.ahead, AHEAD_START);
+  }
+  const link = fitLink(p.learned);
+  if (link) p.ahead = Math.round(Math.min(AHEAD_MAX, Math.max(AHEAD_MIN, Math.min(linkHolds(link), p.ahead * 1.5 + 1))));
+  if (p.owed && now > p.dipAt) {
+    p.dipTill = now + Math.min(DIP_MS, took);
+    p.dipAt = now + DIP_EVERY_MS;
   }
   const owed = p.owed;
   p.owed = false;

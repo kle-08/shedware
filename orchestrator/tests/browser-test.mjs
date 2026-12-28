@@ -4,7 +4,7 @@
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
 import {
   BROWSER_CANDIDATES,
-  AHEAD_MIN,
+  AHEAD_START,
   SEEN_WAIT_MS,
   newPace,
   paceAllows,
@@ -211,61 +211,88 @@ ok(
   "anything else is the default pointer",
 );
 
-// ── a window is sent no more frames than it has drawn; how many may be out is found by trying ──
+// ── a window is sent no more frames than it has drawn; how many may be out is worked out from its reports ──
 {
   const out = (p, n, at) => (paceAllows(p, at) ? (paceSent(p, n, at), true) : false);
   let p = newPace(0);
-  ok(AHEAD_MIN === 2 && out(p, 1, 0) && out(p, 2, 30), "two frames go out before any is reported as drawn");
-  ok(!out(p, 3, 60) && !out(p, 4, 90) && p.owed, "the next ones are held back, and the window is owed the newest");
-  ok(paceRetryIn(p, 90) === SEEN_WAIT_MS - 90, "…which goes out by itself when a second has passed with no report");
-  ok(paceSeen(p, 1, 100) === true && !p.owed && out(p, 5, 100), "when it reports the first as drawn, the newest goes out");
-  ok(paceSeen(p, 5, 150) === false && p.sent.length === 0, "a report of a later frame covers the earlier ones");
-  ok(paceSeen(p, 5, 160) === false && paceSeen(p, 99, 160) === false, "a report of nothing that is out changes nothing");
-
-  // No report at all: one frame after a second, then after two more, then four: not a pile.
-  p = newPace(0);
-  out(p, 1, 0);
-  out(p, 2, 10);
+  for (let n = 1; n <= AHEAD_START; n++) out(p, n, n);
   ok(
-    !out(p, 3, 900) && out(p, 3, 1000) && !out(p, 4, 2900) && out(p, 4, 3000) && !out(p, 5, 6900) && out(p, 5, 7000),
+    p.sent.length === AHEAD_START && !out(p, 50, 60) && p.owed,
+    "the first frames go out before any report, the next is held back and owed",
+  );
+  ok(paceRetryIn(p, 91) === SEEN_WAIT_MS - 90, "…it goes out by itself when a second has passed with no report");
+  ok(paceSeen(p, 1, 100) === true && !p.owed && out(p, 51, 100), "when the first is reported as drawn, the newest goes out");
+  ok(paceSeen(p, 51, 150) === false && p.sent.length === 0, "a report of a later frame covers the earlier ones");
+  ok(paceSeen(p, 51, 160) === false && paceSeen(p, 99, 160) === false, "a report of nothing that is out changes nothing");
+
+  // No report at all: one frame after a second, then after two more, then four.
+  p = newPace(0);
+  for (let n = 1; n <= AHEAD_START; n++) out(p, n, 0);
+  ok(
+    !out(p, 20, 900) && out(p, 20, 1000) && !out(p, 21, 2900) && out(p, 21, 3000) && !out(p, 22, 6900) && out(p, 22, 7000),
     "with no report, a frame goes out after 1 s, then 2 s, then 4 s",
   );
-  ok(paceSeen(p, 5, 7100) === false && p.wait === SEEN_WAIT_MS, "a report puts the wait back to a second");
+  ok(paceSeen(p, 22, 7100) === false && p.wait === SEEN_WAIT_MS, "a report puts the wait back to a second");
 
-  /** A page that gives 30 frames a second, over a link: how the window ends up, and what it had out. */
-  const over = (arrives, seconds) => {
+  /**
+   * A page that gives 30 frames a second, over a link, with the window's reports as it sends them: three at a time,
+   * each `far / 2` on the way there and back. (Reports that came at once hid that far links were slow, 2026-12-28.)
+   */
+  const over = (farAt, perFrame, seconds = 20) => {
     const p = newPace(0);
-    const due = new Map(); // frame → when its report comes
-    let n = 0,
-      most = 0,
-      drawn = 0;
-    for (let t = 0; t < seconds * 1000; t += 33) {
-      for (const [f, at] of [...due].sort((a, b) => a[1] - b[1]))
-        if (t >= at) {
-          paceSeen(p, f, at);
-          due.delete(f);
-          if (t > (seconds - 2) * 1000) drawn++;
-        }
-      if (out(p, ++n, t)) due.set(n, arrives(t));
-      if (t > (seconds - 2) * 1000) most = Math.max(most, p.sent.length);
+    let far = 0;
+    let events = [],
+      n = 0,
+      lastSent = 0,
+      free = 0,
+      flying = 0,
+      seen = 0,
+      told = 0;
+    const drawn = [];
+    const push = (t) => {
+      if (n === lastSent || !out(p, n, t)) return;
+      const f = (lastSent = n);
+      free = Math.max(free, t) + perFrame;
+      events.push([free + far / 2, (at) => (f > seen && ((seen = f), drawn.push([at, at - t])), report(at))]);
+    };
+    const report = (t) => {
+      if (flying >= 3 || seen === told) return;
+      const f = (told = seen);
+      flying++;
+      events.push([t + far / 2, (at) => paceSeen(p, f, at) && push(at)], [t + far, (at) => (flying--, report(at))]);
+    };
+    for (let t = 0; t < seconds * 1000; t++) {
+      far = typeof farAt === "function" ? farAt(t) : farAt;
+      for (let due; (due = events.filter(([at]) => at <= t)).length;) {
+        events = events.filter(([at]) => at > t);
+        for (const [, act] of due.sort((x, y) => x[0] - y[0])) act(t);
+      }
+      if (t % 33 === 0) (n++, push(t));
     }
-    return { ahead: p.ahead, most, fps: drawn / 2 };
+    const between = (from, to) => drawn.filter(([at]) => at >= from * 1000 && at < to * 1000);
+    return {
+      first: Math.round(between(0.7, 4).length / 3.3),
+      fps: Math.round(between(5, seconds).length / (seconds - 5)),
+      late: Math.max(...between(5, seconds).map(([, late]) => late)),
+    };
   };
-  // A link that is far but wide: every frame is reported 200 ms after it left.
-  const far = over((t) => t + 200, 12);
+  const phone = over(500, 0);
   ok(
-    far.ahead >= 6 && far.fps >= 25,
-    `a far, wide link gets several frames on the way and keeps its frame rate (${far.ahead} out, ${far.fps} a second)`,
+    phone.first >= 18 && phone.fps >= 28,
+    `a link that answers after 500 ms keeps its frame rate, from the first swipe (${JSON.stringify(phone)})`,
   );
-  const farther = over((t) => t + 700, 30);
-  ok(farther.fps >= 25, `…also when it answers after 700 ms (${farther.ahead} out, ${farther.fps} a second)`);
-  // A narrow link: each frame takes 100 ms to get through, one after the other (ten a second, however many are out).
-  let free = 0;
-  const narrow = over((t) => (free = Math.max(free, t) + 100), 30);
+  // Near at first, then far: a phone's Wi-Fi does this from one moment to the next.
+  const turned = over((t) => (t < 5000 ? 20 : 500), 5);
+  ok(turned.fps >= 20, `…also when it was near a moment before (${JSON.stringify(turned)})`);
+  const lan = over(10, 0);
+  ok(lan.first >= 28 && lan.fps >= 28, `so does a near one (${JSON.stringify(lan)})`);
+  const narrow = over(10, 100);
   ok(
-    narrow.most <= 3 && narrow.fps >= 9,
-    `a narrow link has at most a few frames queued, and loses none of its rate (${narrow.most} out, ${narrow.fps} a second)`,
+    narrow.fps >= 9 && narrow.late < 500,
+    `a link that carries ten frames a second gets ten, and they do not queue (${JSON.stringify(narrow)})`,
   );
+  const both = over(150, 60);
+  ok(both.fps >= 14 && both.late < 600, `a far and narrow one too (${JSON.stringify(both)})`);
 }
 
 console.log(`\n${pass}/${total} passed`);

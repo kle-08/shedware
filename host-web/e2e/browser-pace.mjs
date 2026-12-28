@@ -168,7 +168,8 @@ try {
             const x = Math.floor(((i + 0.5) / CELLS) * img.naturalWidth) * 4;
             if (row[x] + row[x + 1] + row[x + 2] > 384) v |= 1 << i;
           }
-          shown.push([Date.now(), ((Math.floor(Date.now() / 20) & 0xffffff) - v) * 20]);
+          // (Nine cells tell ten seconds, which is enough: a cell misread further up counted as minutes.)
+          shown.push([Date.now(), (((Math.floor(Date.now() / 20) & 511) - (v & 511) + 512) % 512) * 20]);
         };
         img.addEventListener("load", read);
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -242,24 +243,27 @@ try {
   ok(out.after < 300, `…and after it too (${out.after} ms late)`, said);
   ok(sent.taken > 20, "the window reports the frames it draws, with the token the stream gave it", said);
   ok(
-    sent.wheel < MOVES * 0.8 && sent.input < MOVES * 0.8,
-    `${MOVES} finger moves go out as fewer scroll steps (${sent.wheel} in ${sent.input} requests)`,
+    sent.input > 20 && sent.input < 150,
+    `${MOVES} finger moves and the gliding after them are at most a request every 30 ms (${sent.input})`,
     said,
   );
-  ok(Math.abs(far() - from - MOVES * 12) <= 24, "…and the page scrolls as far as the finger went", said);
+  ok(far() - from >= MOVES * 12 - 24, "…and the page scrolls at least as far as the finger went (it glides on)", said);
 
-  // ── a far, wide link: 100 ms each way. Two frames out at a time would be about half the frames. ──
+  // ── a far, wide link: 250 ms each way, as a phone on a poor Wi-Fi was measured (430 to 675 ms there and back) ──
   // Against what this machine draws over a link with no delay, in the same run: it may be busy with other things.
   LINK.bytesASecond = Infinity;
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(1000);
   const near = await swipe();
-  LINK.delayMs = 100;
-  await page.waitForTimeout(1500);
-  await swipe(); // (the first swipes find how many frames the link can have on the way)
-  await swipe();
-  out = await swipe();
-  said = JSON.stringify({ near, far: out });
-  ok(out.fps >= near.fps * 0.7, `a far, wide link keeps its frame rate (${out.fps} a second, ${near.fps} with no delay)`, said);
+  LINK.delayMs = 250;
+  await page.waitForTimeout(1000);
+  Object.assign(sent, { input: 0 });
+  out = await swipe(); // the first one: a swipe is over before anything slow has been learned
+  said = JSON.stringify({ near, far: out, ...sent });
+  ok(
+    out.fps >= near.fps * 0.6,
+    `a far, wide link keeps its frame rate, from the first swipe (${out.fps} a second, ${near.fps} with no delay)`,
+    said,
+  );
   ok(out.during < 300 && out.after < 300, `…and its picture fresh (${out.during} ms late over the link's own delay)`, said);
 
   // ── the stream ends and starts again: a new one, with its own token and its own frame numbers ──
@@ -277,6 +281,68 @@ try {
   Object.assign(sent, { seen: 0, taken: 0 });
   await page.waitForTimeout(2500);
   ok(sent.taken > 10 && sent.taken >= sent.seen - 2, `started again, its reports are taken (${sent.taken} of ${sent.seen})`);
+
+  // ── a finger lifted while it moves leaves the page gliding; the next touch stops it; a finger that rests first does not ──
+  const glided = await page.evaluate(async () => {
+    const img = document.querySelector(".br-frame");
+    img.setPointerCapture = () => {};
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const box = img.getBoundingClientRect();
+    const finger = (type, y) =>
+      img.dispatchEvent(
+        new PointerEvent(type, {
+          pointerType: "touch",
+          pointerId: 8,
+          isPrimary: true,
+          clientX: box.left + box.width / 2,
+          clientY: y,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    const drag = async (rest) => {
+      let y = box.top + box.height * 0.3;
+      finger("pointerdown", y);
+      for (let i = 0; i < 12; i++) (await sleep(16), finger("pointermove", (y += 10)));
+      await sleep(rest);
+      window.__wheel = 0;
+      finger("pointerup", y);
+    };
+    const send = window.fetch;
+    window.__wheel = 0;
+    window.fetch = (u, o) => {
+      if (String(u).endsWith("/browser/input"))
+        for (const e of JSON.parse(o.body).events) window.__wheel += e.t === "wheel" ? Math.abs(e.dy) : e.t === "mouse" ? 1e6 : 0;
+      return send(u, o);
+    };
+    await drag(0);
+    await sleep(1500);
+    const free = Math.round(window.__wheel);
+    await drag(0);
+    await sleep(120);
+    finger("pointerdown", box.top + 200); // a touch that stops the page: no tap
+    finger("pointerup", box.top + 200);
+    await sleep(60);
+    const stopped = Math.round(window.__wheel);
+    await sleep(500);
+    const later = Math.round(window.__wheel);
+    await drag(200);
+    await sleep(400);
+    const rested = Math.round(window.__wheel);
+    window.fetch = send;
+    return { free, stopped, later, rested };
+  });
+  ok(
+    glided.free > 80 && glided.free < 600,
+    `the page glides on when a moving finger is lifted (${glided.free} px)`,
+    JSON.stringify(glided),
+  );
+  ok(
+    glided.later === glided.stopped && glided.stopped < glided.free,
+    "…the next touch stops it, and does not click",
+    JSON.stringify(glided),
+  );
+  ok(glided.rested < 15, "…and a finger that rested first leaves it where it is", JSON.stringify(glided));
 
   // ── one report hangs (the phone changed networks): the next ones do not wait behind it, and it is ended ──
   let hung = 0,
