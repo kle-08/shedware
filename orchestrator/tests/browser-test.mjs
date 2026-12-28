@@ -20,6 +20,7 @@ import {
   chromeUserAgent,
   clientHints,
   cursorKind,
+  fieldsOf,
   findBrowser,
   greaseBrands,
   searchVisits,
@@ -293,6 +294,16 @@ ok(
   );
   const both = over(150, 60);
   ok(both.fps >= 14 && both.late < 600, `a far and narrow one too (${JSON.stringify(both)})`);
+}
+
+// ── where a page can be typed into: only numbers pass, and not many ──
+{
+  const f = fieldsOf({ f: [[1, 2, 3, 4], ["1", 2, 3, 4], [1, 2, 3], [1, 2, NaN, 4], "x", null], on: "yes" });
+  ok(JSON.stringify(f) === '{"f":[[1,2,3,4]],"on":false}', "what a page says of its fields is cut down to places", JSON.stringify(f));
+  ok(
+    fieldsOf(null).f.length === 0 && fieldsOf({ f: Array(500).fill([1, 2, 3, 4]), on: null }).f.length === 60,
+    "no answer is no field; at most sixty",
+  );
 }
 
 console.log(`\n${pass}/${total} passed`);

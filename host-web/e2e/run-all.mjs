@@ -53,6 +53,7 @@ const SET = [
   "window-actions",
   "browser-window",
   "browser-pace",
+  "browser-keyboard",
   "model-notice",
 ];
 /** Asserting scripts that do not pass today and were not written off yet (AUDIT.md B39). */

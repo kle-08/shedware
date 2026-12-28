@@ -133,7 +133,10 @@ export const openBrowser = (which) => {
   kb.append(glyph("keyboard"));
   kb.title = t("br.keyboard");
   kb.setAttribute("aria-label", t("br.keyboard"));
-  kb.onclick = () => keys.focus({ preventScroll: true });
+  kb.onclick = () => {
+    opened = false; // asked for by hand: it stays until the owner closes it
+    keys.focus({ preventScroll: true });
+  };
   bar.append(back, fwd, reload, addr, sugg, histBtn, kb);
   bar.onsubmit = (e) => {
     e.preventDefault();
@@ -379,6 +382,35 @@ export const openBrowser = (which) => {
 
   let lastDown = { time: 0, x: 0, y: 0, count: 0 };
   let touch = null; // a finger on the page: a tap clicks, a drag scrolls
+  // Where the page can be typed into, told beforehand (the server's `fields` event): a phone opens its keyboard only
+  // while the finger is there, and by the time the server had answered it would be gone.
+  let fields = [];
+  let opened = false; // the keyboard was opened by a tap in the page (and closes when no field has the keys any more)
+  let tappedAt = 0;
+  let wantKeys = false; // the tap just lifted was on a field
+  const FIELD_EDGE = 12; // a finger is less exact than a mouse, and a field often has a border drawn around it
+  const onField = (p) =>
+    fields.some(([x, y, w, h]) => p.x >= x - FIELD_EDGE && p.x <= x + w + FIELD_EDGE && p.y >= y - FIELD_EDGE && p.y <= y + h + FIELD_EDGE);
+  const takeKeys = () => {
+    if (document.activeElement === keys) return;
+    opened = true;
+    keys.focus({ preventScroll: true });
+  };
+  const hearFields = ({ f, on }) => {
+    fields = Array.isArray(f) ? f : [];
+    // The tap was on something else that led to a field (a search icon). Android opens the keyboard for a while
+    // after a tap; an iPhone does not, and the second tap, on the field itself, does it.
+    if (on === true && performance.now() - tappedAt < 3000) takeKeys();
+    typing = on;
+    closeKeys();
+  };
+  const SETTLE_MS = 2000; // the tap's way to the page, the page's answer, and the way back
+  let typing = false; // a field of the page has the keys, as last heard
+  const closeKeys = () => {
+    if (typing !== false || !opened || performance.now() - tappedAt < SETTLE_MS) return;
+    opened = false;
+    if (document.activeElement === keys) keys.blur();
+  };
   // Lifted while it moves, the finger leaves the page gliding on and slowing down, as a phone's own pages do. The
   // next touch stops it.
   const GLIDE_MS = 325; // the speed falls to a third in this time
@@ -438,7 +470,7 @@ export const openBrowser = (which) => {
       keys.blur();
       composed = "";
     }
-    // A finger does not take the keys: a phone would open its keyboard at every tap. The keyboard button does.
+    // A finger does not take the keys here: a phone would open its keyboard at every touch. A tap on a field does.
     if (e.pointerType !== "touch") keys.focus({ preventScroll: true });
     if (e.pointerType === "touch") {
       touch = { id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, p, scrolling: wasGliding, path: [] }; // (a touch that stops the page is no tap)
@@ -484,6 +516,9 @@ export const openBrowser = (which) => {
       if (!tap) glide(p, touch.path);
       touch = null;
       if (tap) {
+        tappedAt = performance.now();
+        wantKeys = onField(p);
+        setTimeout(closeKeys, SETTLE_MS + 50); // (what was heard is not said again)
         push({ t: "mouse", type: "mousePressed", ...p, button: "left", buttons: 1, clickCount: 1 });
         push({ t: "mouse", type: "mouseReleased", ...p, button: "left", buttons: 0, clickCount: 1 });
       }
@@ -501,6 +536,17 @@ export const openBrowser = (which) => {
         modifiers: mods(e),
       });
   });
+  // The end of a touch is the moment every phone allows the keyboard. (Prevented, or the phone goes on to act as if a
+  // mouse had clicked the picture, which takes the keys away again.)
+  img.addEventListener(
+    "touchend",
+    (e) => {
+      if (e.cancelable) e.preventDefault();
+      if (wantKeys) takeKeys();
+      wantKeys = false;
+    },
+    { passive: false },
+  );
   img.addEventListener("pointercancel", (e) => {
     if (touch && e.pointerId === touch.id) touch = null;
   });
@@ -726,10 +772,13 @@ export const openBrowser = (which) => {
     const scale = Math.min(2, Math.round(window.devicePixelRatio || 1));
     // `paced`: this window reports each frame it has shown (reportSeen), and is sent no more than it can show.
     newPace("");
-    es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}&profile=${profile}&paced=1`, { withCredentials: true }); // carries the session cookie
+    es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}&profile=${profile}&paced=1${touchScreen() ? "&touch=1" : ""}`, {
+      withCredentials: true,
+    }); // carries the session cookie
     es.addEventListener("pace", (e) => newPace(String(JSON.parse(e.data).token || "")));
     es.addEventListener("control", (e) => showControl(JSON.parse(e.data)));
     // The page's mouse pointer where the mouse is (the server looks it up; the picture itself carries none).
+    es.addEventListener("fields", (e) => hearFields(JSON.parse(e.data)));
     es.addEventListener("cursor", (e) => {
       const c = String(JSON.parse(e.data)?.c || "default");
       img.style.cursor = /^[a-z-]{1,20}$/.test(c) ? c : "default";
@@ -862,6 +911,7 @@ export const openBrowser = (which) => {
     panel.classList.toggle("br-master", p === "master");
     if (p === profile) return;
     stopGlide();
+    fields = [];
     queue = []; // what waits to be sent was meant for the other browser
     down.clear();
     profile = p;
