@@ -276,8 +276,31 @@ ok(
   const older = newest("plain");
   serve();
   db.appKvSet("plain", "state", Buffer.from("in use"));
-  const r = await purgeTrashed(db, older, { forget });
+  const logged = [];
+  const quiet = createAppAdmin({
+    db,
+    entities,
+    storedLang: () => "en",
+    broadcast: () => {},
+    logActivity: (_k, text) => logged.push(text),
+    orphanedTypes: () => [],
+    patchShell: () => {},
+    removeWidgetsForApp: () => 0,
+    restoreWidgetsForApp: () => 0,
+    forget,
+    pending,
+    builds,
+    settleNotifs: () => {},
+    sayDone: () => {},
+    tx: (k) => k,
+  });
+  const r = await quiet.handlePurgeApp({ entry: older, signature: signMsg(`delete-for-good:${older}`) });
   ok(db.appKvAll("plain").length === 1, "an older deleted app does not take the storage of the row-less app in use", JSON.stringify(r));
+  ok(
+    r.ok && logged.join() === "trash.purgedShared",
+    "…and the feed says it was deleted, its storage staying with the other",
+    logged.join(),
+  );
   rmSync(web, { recursive: true, force: true });
 }
 await handlePurgeApp({ entry: secondEntry, signature: signMsg(`delete-for-good:${secondEntry}`) });
