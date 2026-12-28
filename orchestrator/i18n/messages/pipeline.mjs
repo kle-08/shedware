@@ -7,6 +7,14 @@ export const MESSAGES = {
   "trash.empty": { vi: "thùng rác trống", en: "the trash is empty" },
   "trash.notFound": { vi: 'không thấy "{id}" trong thùng rác', en: '"{id}" is not in the trash' },
   "trash.exists": { vi: '"{id}" đang tồn tại — không ghi đè', en: '"{id}" already exists — not overwriting it' },
+  "approve.changed": {
+    vi: 'bản build của "{id}" mà thẻ này nói tới không còn nguyên trên máy; không cài gì cả. Hãy yêu cầu lại.',
+    en: 'the build of "{id}" this card is about is no longer on the machine as it was built; nothing was installed. Ask for it again.',
+  },
+  "build.awaitsApproval": {
+    vi: '"{id}" đang chờ bạn duyệt trong chat; hãy duyệt hoặc từ chối thẻ đó trước',
+    en: '"{id}" is waiting for your approval in the chat; approve or reject it there first',
+  },
   "approve.stale": {
     vi: 'app "{id}" đã bị xoá sau khi bản này được build; bản này không cài được nữa',
     en: 'the app "{id}" was deleted after this version was built; it can no longer be installed',

@@ -5,7 +5,7 @@ import type { createNotifications } from "../notify/notifications.ts";
 import type { createShellLayout } from "../shell/layout.ts";
 import type { CoreDeps } from "../types/os.ts";
 import { isPaired, verifyDevice } from "../security/devices.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { paths } from "../config/paths.ts";
 import { setOsLang } from "../i18n/i18n.mjs";
 import { verifyWith } from "../security/keys.mjs";
@@ -97,6 +97,14 @@ export const createAppAdmin = ({
     if (!isPaired()) return { ok: false, error: "no paired device" };
     if (!verifyDevice("purge:all", body.signature)) return { ok: false, error: "bad device signature" };
     const prevLang = storedLang();
+    // The approval cards of apps go too: what they would install is part of what is wiped, and a card that stays keeps
+    // a new app of its name from being built.
+    for (const [requestId, p] of [...pending.entries()]) {
+      if (!p.spec?.id) continue;
+      pending.delete(requestId);
+      rmSync(paths.registry(p.spec.id), { recursive: true, force: true });
+      settleNotifs("approval-" + p.spec.id);
+    }
     const r = await purgeAll({ db, entities });
     // A reset keeps the owner's language: the re-seed follows the OS language (entities.seedDefaultShell);
     // should it ever come back in another one, put the setting back (patchShell renames the seed workspaces too).

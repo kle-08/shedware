@@ -10,7 +10,7 @@ import { bundleFiles } from "../build/bundle.ts";
 import { t, REGISTRY, WEB_APPS, TRASH, TRASH_KEEP_MS } from "../build/env.ts";
 import { isNewPreview, publishBundle, regenWebRegistry, takePreviewBack } from "../build/publish.ts";
 import { isBuilding } from "../build/running.ts";
-import { gainedSensitive, parseManifestCaps } from "../runtime/capabilities.mjs";
+import { gainedSensitive } from "../runtime/capabilities.mjs";
 import { signAs, sha256sums } from "../security/keys.mjs";
 import { refreshOldJsBundle } from "../runtime/js-engine/package-app.ts";
 import { nukeApp } from "../storage/file.mjs";
@@ -172,6 +172,16 @@ export const capsObject = (caps: any) => {
 };
 
 /**
+ * What a kept version is granted when it is published again: exactly what its registry row recorded, which the owner
+ * approved or which gained nothing. Not what the manifest.toml in its folder asks for: that is a file, and it was
+ * once another build's (issue #164).
+ */
+const recordedGrants = (caps: any) => {
+  const { quantity, runtime, ...capabilities } = capsObject(caps) as Record<string, any>;
+  return { capabilities, quantity: !!quantity, ...(runtime ? { runtime } : {}) };
+};
+
+/**
  * Restore the app of this id that was deleted last (bundle + install + DB row): the same install, so it finds what it
  * kept. Refused while another app of the id is installed, being built or waiting for approval: its bundle is in the
  * folder this one goes back to.
@@ -219,15 +229,13 @@ export const restoreApp = (db: any, id: any, pending: Map<any, any> = new Map())
     } catch {
       /* not there or not valid JSON: keep the default */
     }
-    const caps = capsObject(r.caps);
     const spec = {
       id,
       version: r.version,
       nameVi: r.name,
       nameEn: was.name?.en || r.name,
-      capabilities: parseManifestCaps(readFileSync(join(dir, "manifest.toml"), "utf8")),
+      ...recordedGrants(r.caps),
       widget: !!was.widget,
-      quantity: !!caps.quantity,
     };
     const sums = sha256sums(bundleFiles(dir));
     const signatures =
@@ -258,25 +266,14 @@ export const revertApp = ({ db, appId, toVersion }: any) => {
   const current = db.latestVersion(appId);
   if (!current) return { ok: false, error: t("revert.noApp", { id: appId }) };
   if (target.version === current.version) return { ok: false, error: t("revert.same") };
-  let targetCaps: Record<string, any> = {},
-    currentCaps = {};
-  try {
-    targetCaps = JSON.parse(target.caps || "{}");
-  } catch {
-    /* not there or not valid JSON: keep the default */
-  }
-  try {
-    currentCaps = JSON.parse(current.caps || "{}");
-  } catch {
-    /* not there or not valid JSON: keep the default */
-  }
+  const targetCaps = capsObject(target.caps);
+  const currentCaps = capsObject(current.caps);
   if (gainedSensitive(currentCaps, targetCaps)) return { ok: false, error: t("revert.sensitive") };
   const dir = target.bundle_dir;
   if (!dir || !existsSync(dir) || !existsSync(join(dir, "web")) || !existsSync(join(dir, "manifest.toml")))
     return { ok: false, error: t("revert.noBundle") };
-  // Reconstruct a minimal spec: capabilities from the bundle's manifest.toml (source of truth); nameEn + widget
-  // from the current installed manifest (stable across versions); nameVi from the registry row.
-  const capabilities = parseManifestCaps(readFileSync(join(dir, "manifest.toml"), "utf8"));
+  // Reconstruct a minimal spec: what it is granted and nameVi from the registry row; nameEn + widget from the current
+  // installed manifest (stable across versions).
   let nameEn = target.name,
     widget = false;
   try {
@@ -286,7 +283,7 @@ export const revertApp = ({ db, appId, toVersion }: any) => {
   } catch {
     /* not there or not valid JSON: keep the default */
   }
-  const spec = { id: appId, version: toVersion, nameVi: target.name, nameEn, capabilities, widget, quantity: !!targetCaps.quantity };
+  const spec = { id: appId, version: toVersion, nameVi: target.name, nameEn, widget, ...recordedGrants(target.caps) };
   // A JavaScript version stored before the app runtime existed is packaged for it first (same source): the
   // form it was stored in can no longer be loaded.
   refreshOldJsBundle(dir);
