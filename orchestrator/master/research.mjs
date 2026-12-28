@@ -16,7 +16,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync, rmSync } from "node:fs";
 import { runClaudeOnce } from "../llm/claude-once.ts";
-import { complete, loadSecret } from "../llm/llm.mjs";
+import { NO_SEARCH, searchTavily } from "../llm/ask-web.ts";
+import { complete } from "../llm/llm.mjs";
 import { searchesWeb } from "../llm/models.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
@@ -78,35 +79,14 @@ const claudeNativeResearch = async ({ query, langName }) => {
 // TOOL-LESS completion layer. Keeps the anti-injection posture: snippets are untrusted DATA fed to a
 // zero-authority completion (not a web-browsing agent). @returns {Promise<{ok, summary?, sources?, error?}>}
 const tavilyResearch = async ({ query, langName }) => {
-  const key = loadSecret("TAVILY") || loadSecret("tavily") || loadSecret("TAVILY_API_KEY");
-  if (!key) return { ok: false, error: "no-tavily-key" };
-  let data;
-  try {
-    const r = await fetch("https://api.tavily.com/search", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ api_key: key, query, max_results: 5, include_answer: true, search_depth: "basic" }),
-    });
-    data = await r.json();
-  } catch (e) {
-    return { ok: false, error: "tavily request failed: " + String(e) };
-  }
-  const results = Array.isArray(data?.results) ? data.results : [];
-  if (!results.length && !data?.answer) return { ok: false, error: "tavily: no results" };
-  const sources = results
-    .slice(0, 4)
-    .map((s) => ({ title: String(s.title || s.url).slice(0, 120), url: String(s.url || "").slice(0, 500), note: "" }));
-  const snippets = results
-    .map((s, i) => `[${i + 1}] ${s.title || ""}\n${s.url || ""}\n${String(s.content || "").slice(0, 800)}`)
-    .join("\n\n");
+  const found = await searchTavily(query);
+  if (!found.ok) return found;
+  const results = found.found;
+  const sources = results.slice(0, 4).map((s) => ({ title: s.title.slice(0, 120), url: s.url.slice(0, 500), note: "" }));
+  const snippets = results.map((s, i) => `[${i + 1}] ${s.title}\n${s.url}\n${s.content.slice(0, 800)}`).join("\n\n");
   const sumPrompt = summaryPrompt(query, snippets, langName);
   const r = await complete({ work: "research", prompt: sumPrompt, maxTokens: 1024, timeoutMs: 60000 });
-  const summary =
-    r.ok && String(r.text || "").trim()
-      ? r.text.trim()
-      : typeof data.answer === "string" && data.answer.trim()
-        ? data.answer.trim()
-        : snippets.slice(0, 1500);
+  const summary = r.ok && String(r.text || "").trim() ? r.text.trim() : found.answer || snippets.slice(0, 1500);
   return { ok: true, summary, sources };
 };
 
@@ -125,11 +105,11 @@ export const researchWeb = async ({ query, lang = osLang() }) => {
   if (forced === "claude-native") return claudeNativeResearch({ query: q, langName });
   if (forced === "tavily") {
     const r = await tavilyResearch({ query: q, langName });
-    return r.error === "no-tavily-key" ? { ok: false, error: t("research.tavilyMissing") } : r;
+    return r.error === NO_SEARCH ? { ok: false, error: t("research.tavilyMissing") } : r;
   }
   // AUTO. claude-cli brain → the built-in WebSearch reader (unchanged for the default install).
   if (searchesWeb("research")) return claudeNativeResearch({ query: q, langName });
   // Off-claude brain: Tavily if set up, else degrade (don't block — the master just can't answer from the web).
   const r = await tavilyResearch({ query: q, langName });
-  return r.error === "no-tavily-key" ? { ok: false, error: t("research.searchMissing") } : r;
+  return r.error === NO_SEARCH ? { ok: false, error: t("research.searchMissing") } : r;
 };

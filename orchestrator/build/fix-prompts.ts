@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { t, run } from "../build/env.ts";
 import { connectorLines, exploreTranscript } from "../build/probes.ts";
 import { fuzz } from "../build/toolchain.ts";
-import { runClaudeOnce } from "../llm/claude-once.ts";
+import { askWithWeb } from "../llm/ask-web.ts";
 import { settings } from "../config/settings.ts";
 
 /** Repair prompt from a headless playtest failure — gives the agent the OBSERVED trace, not a guess. */
@@ -78,10 +78,11 @@ export const lookupApiDocs = async (requestText: any, hosts: string[]) => {
     `At most 70 lines, plain text, no introduction. If you cannot find the real documentation, reply exactly "NO DOCS FOUND".`;
   const dir = mkdtempSync(join(tmpdir(), "pai-docs-"));
   try {
-    const r = await runClaudeOnce({
+    const r = await askWithWeb({
       tag: "api-docs",
       prompt,
       work: "docs",
+      query: `${hosts.slice(0, 3).join(" ")} official API reference documentation`,
       tools: ["WebSearch", "WebFetch"],
       cwd: dir,
       timeoutMs: 240000,
@@ -106,10 +107,11 @@ export const fetchApiDocs = async (host: any, errCtx: any) => {
   // third party's error text, and the pages it reads are untrusted.
   const dir = mkdtempSync(join(tmpdir(), "pai-docs-"));
   try {
-    const r = await runClaudeOnce({
+    const r = await askWithWeb({
       tag: "api-docs",
       prompt,
       work: "docs",
+      query: `${host} official API reference documentation`,
       tools: ["WebSearch", "WebFetch"],
       cwd: dir,
       timeoutMs: 180000,

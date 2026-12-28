@@ -6,7 +6,10 @@
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, copyFileSync, existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { LONGEST_MS, TEXT_MAX, quoted, textOf } from "../llm/ask-files.ts";
 import { runClaudeOnce } from "../llm/claude-once.ts";
+import { complete } from "../llm/llm.mjs";
+import { opensFiles } from "../llm/models.ts";
 import { redactSecrets } from "../lib/redact.ts";
 
 /**
@@ -50,6 +53,39 @@ export const copyAppSource = (versionDir: string, to: string): number => {
   };
   for (const name of KEEP) walk(join(versionDir, name));
   return files;
+};
+
+/**
+ * The copied source as text for a model with no tools: every line numbered, as its answer is to name them. The
+ * source itself comes first, then the manifest and the flows, the builder's notes last; past `max` characters the
+ * rest is left out, and named.
+ */
+export const sourceGiven = (dir: string, max = TEXT_MAX): string => {
+  const names = readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => relative(dir, join(e.parentPath, e.name)));
+  const rank = (n: string) => (n.startsWith("src") ? 0 : n.endsWith(".md") ? 2 : 1);
+  names.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const given: string[] = [];
+  const leftOut: string[] = [];
+  let left = max;
+  for (const name of names) {
+    const text = textOf(readFileSync(join(dir, name)));
+    if (text === null || left < 200) {
+      leftOut.push(name);
+      continue;
+    }
+    const numbered = text
+      .split("\n")
+      .map((line, i) => `${i + 1}\t${line}`)
+      .join("\n");
+    given.push(quoted(name, numbered, left));
+    left -= Math.min(left, numbered.length);
+  }
+  return (
+    `You have no tools in this conversation: you cannot search or open files. The app's source is given here, each line ` +
+    `after its number${leftOut.length ? `, except these files, which are NOT given: ${leftOut.slice(0, 40).join(", ")}` : ""}.\n\n${given.join("\n\n")}`
+  );
 };
 
 /** Strings shaped like the keys and tokens of the services the OS and its apps use. */
@@ -143,9 +179,22 @@ export const readAppCode = async ({
   try {
     const files = copyAppSource(versionDir, dir);
     if (!files) return { ok: false, error: "the app has no source to read" };
+    const prompt = readerPrompt({ appName, question, ownerMessage, activity });
+    // A model that opens no files is given the source itself, in one request.
+    if (run === runClaudeOnce && !opensFiles("code")) {
+      const r = await complete({
+        work: "code",
+        prompt: `${prompt}\n\n${sourceGiven(dir)}`,
+        maxTokens: 0,
+        timeoutMs: LONGEST_MS,
+        idleMs: 240000,
+      });
+      if (!r.ok) return { ok: false, error: cleanFindings(String(r.error || ""), secrets) };
+      return { ok: true, files, findings: cleanFindings(r.text, secrets).slice(0, FINDINGS_MAX) };
+    }
     const r = await run({
       tag: "code-reader",
-      prompt: readerPrompt({ appName, question, ownerMessage, activity }),
+      prompt,
       work: "code",
       tools: ["Read", "Grep", "Glob"],
       cwd: dir,
