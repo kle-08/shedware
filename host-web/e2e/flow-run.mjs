@@ -32,11 +32,13 @@
 //
 // The app, not the owner's layout. The run opens the shell with the probe token, so the shell takes the owner's own
 // settings, the place of the chat among them. A chat set to float covered half of the app's window, and a press on
-// a control under it never landed (issue #194: Dev Tools, anh-hung-dai-viet, each "repaired"). So the shell's own
-// layers that are not the app (the chat panel, the chat button, what the chat button heard, toasts) are hidden for
-// the run. PAI_FLOW_TEST_SHELL (a file: the shell state to serve instead of the orchestrator's) is for the runner's
-// own test only.
-import { launchBrowser, SHELL_ENV, SHELL_HOST } from "./browser.mjs";
+// a control under it never landed (issue #194: Dev Tools, anh-hung-dai-viet, each "repaired"). So the run's shell
+// state has the chat put away (dock "hidden"): the shell lays the windows out for that itself, as when the owner
+// hides it, and a skin cannot bring it back. The other layers of the shell's that are not the app (the chat button,
+// what it heard, toasts, the notice that no model is set up) are hidden. PAI_FLOW_TEST_SHELL (a file: the shell
+// state to serve instead of the orchestrator's) is for the runner's own test only: a run the OS makes (it has the
+// probe token) never reads it.
+import { launchBrowser, probeHeaders, SHELL_ENV, SHELL_HOST } from "./browser.mjs";
 import { createProbeGuard } from "./probe-guard.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -67,8 +69,19 @@ const why = (e) => {
   return [lines[0], ...reasons].filter(Boolean).slice(0, 4).join(" / ").slice(0, 400);
 };
 
-/** The shell's own layers that are not the app: hidden for the run, whatever the owner's settings place there. */
-const SHELL_COVERS = "#may, #may-show, #voice-bubble, #toasts { display: none !important; }";
+/**
+ * The shell's own layers that are not the app and stay on screen with the chat put away: hidden for the run. The ids
+ * are repeated to outweigh a skin's own rules for them.
+ */
+const SHELL_COVERS =
+  "#may-show#may-show#may-show, #voice-bubble#voice-bubble#voice-bubble, #toasts#toasts#toasts, " +
+  "html body .model-notice.model-notice.model-notice { display: none !important; }";
+/** The shell state the run's shell is given: the owner's (or the test's), with the chat put away. */
+const withChatAway = (state) => {
+  const settings = state && typeof state.settings === "object" && state.settings ? state.settings : {};
+  const shown = settings.dock && settings.dock !== "hidden" ? settings.dock : settings.dockShown;
+  return { ...state, settings: { ...settings, dock: "hidden", ...(shown ? { dockShown: shown } : {}) } };
+};
 
 /** A look into the page that may not answer (a frame busy in a loop): `fallback` once `ms` have passed. */
 const bounded = (promise, ms, fallback) =>
@@ -161,11 +174,20 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 } });
   await ctx.route("**/*", createProbeGuard({ fixtures, blank: true }));
   const page = await ctx.newPage();
-  if (process.env.PAI_FLOW_TEST_SHELL) {
-    // The runner's own test: the shell state an owner could have (a chat that floats over the app's window).
-    const body = readFileSync(process.env.PAI_FLOW_TEST_SHELL, "utf8");
-    await page.route(/\/shell\/state(\?|$)/, (route) => route.fulfill({ status: 200, contentType: "application/json", body }));
-  }
+  const testShell = !process.env.PAI_PROBE_TOKEN && process.env.PAI_FLOW_TEST_SHELL;
+  if (testShell) out.testShell = true; // said, so that the runner's test can see a real run did not read it
+  await page.route(/\/shell\/state(\?|$)/, async (route) => {
+    try {
+      const req = route.request();
+      // The runner's own test: a shell state an owner could have (a chat that floats over the app's window).
+      const state = testShell
+        ? JSON.parse(readFileSync(testShell, "utf8"))
+        : await (await route.fetch({ headers: probeHeaders(req.url(), req.headers()) })).json();
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(withChatAway(state)) });
+    } catch {
+      await route.fallback(); // the orchestrator did not answer: the shell sees that as it would
+    }
+  });
   await page.goto(`http://${SHELL_HOST}:${port}`, { waitUntil: "load", timeout: READY_MS }).catch((e) => {
     throw unready("the shell did not load: " + why(e));
   });
@@ -204,6 +226,9 @@ try {
   }
   await page.waitForTimeout(300); // what it does right after its first screen (a fetch from the fixtures)
   phase = "steps";
+  // The size the app's window was given: the same for every owner, whatever their layout.
+  const box = await bounded(page.locator(".app-pane").boundingBox(), 2000, null);
+  if (box) out.window = { w: Math.round(box.width), h: Math.round(box.height) };
   /** The frame's text, or null when the frame did not answer (busy in a loop, gone): never taken as "no text". */
   const bodyText = async () => {
     try {

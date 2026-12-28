@@ -292,9 +292,11 @@ the app's buttons, inputs and text. `probeFlows` runs it once per flow. The guar
 starts as a newly installed one would, with no storage and no records, and nothing it writes is kept.
 
 The run opens the shell with the probe token, so the shell takes the owner's settings, the place of the chat
-among them. The shell's own layers that are not the app (the chat panel, the chat button, what the chat button
-heard, toasts) are hidden for the run: a chat set to float covered half of the app's window, and a press under it
-never landed (issue #194). A failed step's detail keeps the browser's reasons ("… intercepts pointer events"),
+among them. A chat set to float covered half of the app's window, and a press under it never landed (issue #194).
+So the run's shell state has the chat put away (`dock: "hidden"`, as when the owner hides it: the shell lays the
+windows out for that, and a skin cannot bring it back), and the other layers of the shell's that are not the app
+(the chat button, what it heard, toasts, the no-model notice) are hidden. The app's window then gets the same room
+for every owner; its size is in the output (`window`). A failed step's detail keeps the browser's reasons ("… intercepts pointer events"),
 not the call log's steps.
 
 Every wait is for a condition, with a ceiling: a working app goes on as soon as it is ready, and only one that never
