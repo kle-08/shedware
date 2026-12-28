@@ -224,13 +224,14 @@ const CURSOR_MS = 100;
 const FIELDS_MS = 400;
 /**
  * Asked in the page, in a world of its own: where it can be typed into, as `[x, y, width, height]` on the screen,
- * and whether such a place has the keys (`on`; null when a frame of another site has them, which cannot be seen).
+ * where it has sliders (`s`: the same, and 1 for one that goes up and down), and whether a field has the keys (`on`; null when a frame of another site has them, which cannot be seen).
  * With `reveal`, the one that has them is scrolled into view (a phone's keyboard has just taken half the window).
  */
 const fieldsProbe = (reveal: boolean) => `(() => {
   const TYPED = /^(text|search|url|tel|email|password|number|date|datetime-local|month|time|week|)$/;
   const typed = (n) => n.isContentEditable || ((n.localName === "textarea" || (n.localName === "input" && TYPED.test((n.getAttribute("type") || "").toLowerCase()))) && !n.disabled && !n.readOnly);
-  const f = [];
+  const slides = (n) => (n.localName === "input" && n.type === "range" && !n.disabled) || (n.getAttribute("role") === "slider" && n.getAttribute("aria-disabled") !== "true");
+  const f = [], s = [];
   let on = false, seen = 0;
   const look = (root, dx, dy) => {
     const has = root.activeElement;
@@ -239,7 +240,7 @@ const fieldsProbe = (reveal: boolean) => `(() => {
       if (${reveal}) { const r = has.getBoundingClientRect(); if (r.bottom > innerHeight || r.top < 0) has.scrollIntoView({ block: "center" }); }
     }
     for (const n of root.querySelectorAll("*")) {
-      if (++seen > 20000 || f.length >= 60) return;
+      if (++seen > 20000) return;
       if (n.shadowRoot) look(n.shadowRoot, dx, dy);
       if (n.localName === "iframe") {
         let d = null;
@@ -249,22 +250,28 @@ const fieldsProbe = (reveal: boolean) => `(() => {
         else if (has === n) on = on || null;
         continue;
       }
-      if (!typed(n) || (n.isContentEditable && n.parentElement && n.parentElement.isContentEditable)) continue;
+      const slider = slides(n);
+      if (!slider && (!typed(n) || (n.isContentEditable && n.parentElement && n.parentElement.isContentEditable))) continue;
       const r = n.getBoundingClientRect(), x = r.left + dx, y = r.top + dy;
+      // A player hides its controls by making them see-through: a finger there is not on a slider.
+      if (slider && n.checkVisibility && !n.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
       if (r.width < 4 || r.height < 4 || x > innerWidth || y > innerHeight || x + r.width < 0 || y + r.height < 0) continue;
-      f.push([x, y, r.width, r.height].map(Math.round));
+      const place = [x, y, r.width, r.height].map(Math.round);
+      if (slider) s.push([...place, n.getAttribute("aria-orientation") === "vertical" || r.height > r.width * 2 ? 1 : 0]);
+      else f.push(place);
     }
   };
   look(document, 0, 0);
-  return { f, on };
+  return { f, s, on };
 })()`;
 /** What the page answered, as the windows get it: the page is not trusted with more than some numbers. */
-export const fieldsOf = (value: any): { f: number[][]; on: boolean | null } => ({
-  f: (Array.isArray(value?.f) ? value.f : [])
-    .slice(0, 60)
-    .filter((r: any) => Array.isArray(r) && r.length === 4 && r.every((n: any) => Number.isFinite(n) && Math.abs(n) < 100000)),
-  on: value?.on === true ? true : value?.on === null ? null : false,
-});
+export const fieldsOf = (value: any): { f: number[][]; s: number[][]; on: boolean | null } => {
+  const places = (list: any, numbers: number): number[][] =>
+    (Array.isArray(list) ? list : [])
+      .filter((r: any) => Array.isArray(r) && r.length === numbers && r.every((n: any) => Number.isFinite(n) && Math.abs(n) < 100000))
+      .slice(0, 60);
+  return { f: places(value?.f, 4), s: places(value?.s, 5), on: value?.on === true ? true : value?.on === null ? null : false };
+};
 
 type Tab = { id: string; url: string; title: string; private?: boolean };
 type Visit = { id: number; url: string; title: string; at: number };
