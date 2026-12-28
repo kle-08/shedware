@@ -234,6 +234,46 @@ ok(
 );
 const people = Object.fromEntries(["Ann", "Bo", "Cy", "Di", "Ed", "Flo", "Gus", "Hal"].map((n) => [n, 1]));
 ok(shapeOf(people) === "{<key>: number}", "so are the names in a list kept by name", shapeOf(people));
+const mailOf = (n) => ({
+  id: "a" + n,
+  threadId: "t",
+  from: "Ann",
+  to: "Bo",
+  subject: SECRET,
+  date: "today",
+  snippet: SECRET,
+  body: SECRET,
+});
+ok(
+  shapeOf({ items: [mailOf(1), mailOf(2)] }) ===
+    "{items: [{id: text, threadId: text, from: text, to: text, subject: text, date: text, snippet: text, body: text}]}",
+  "records with the same fields are told by their fields, however many",
+  shapeOf({ items: [mailOf(1), mailOf(2)] }),
+);
+const { body: _body, ...bodyless } = mailOf(2);
+ok(!shapeOf([mailOf(1), bodyless]).includes("body"), "a key that some of them lack is not taken for one", shapeOf([mailOf(1), bodyless]));
+const mixed = shapeOf({
+  content: [
+    { type: "text", text: '{"items":[{"id":1}]}' },
+    { type: "image", data: "x", mimeType: "y" },
+  ],
+});
+ok(
+  mixed === "{content: [{type: text, text: JSON text of {items: [{id: number}]}}]}",
+  "a list of unlike things is told by its first, as before",
+  mixed,
+);
+ok(
+  shapeOf([
+    { id: 1, URL: "x", place: "y" },
+    { id: 2, URL: "x" },
+  ]) === "[{id: number, URL: text, place: text}]",
+  "a small record by all it has",
+);
+const logins = Object.fromEntries(Object.keys(people).map((n) => [n.toLowerCase(), 1]));
+ok(shapeOf([logins, logins]) === "[{<key>: number}]", "a table of counts by login stays hidden", shapeOf([logins, logins]));
+ok(shapeOf([mailOf(1)]) === "[{<key>: text}]", "of a single record it cannot be told, and the names stay hidden", shapeOf([mailOf(1)]));
+ok(shapeOf([people, people]) === "[{<key>: number}]", "nor are names of people that recur (a table by day)", shapeOf([people, people]));
 ok(
   shapeOf(SECRET) === "text" && shapeOf([]) === "[] (empty)" && pathShape("/labels/Divorce?q=x") === "labels/…",
   "a text is only called a text, a path keeps its first word",

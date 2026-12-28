@@ -37,6 +37,23 @@ const parsed = (s: string): unknown => {
   }
 };
 
+/** Many keys that all hold the same thing are entries (by person, by day), not fields. */
+const looksKeyed = (shapes: string[]): boolean => shapes.length >= 8 && shapes.every((s) => s === shapes[0]);
+
+/**
+ * …except that a mail is such a record too: eight texts or more. In a list it can be told: when the next records have
+ * the same keys, they are fields. Only of texts (a table of counts by person has recurring keys as well), and not when
+ * the keys are written like names ("Ann"). The names of these fields, or [].
+ */
+const mailFields = (list: unknown[]): string[] => {
+  const some = list.slice(0, 20);
+  const [first, ...rest] = some as Array<Record<string, unknown>>;
+  if (!rest.length || !some.every((x) => x && typeof x === "object" && !Array.isArray(x))) return [];
+  const keys = Object.keys(first);
+  if (!looksKeyed(keys.map((k) => shapeOf(first[k]))) || typeof first[keys[0]] !== "string") return [];
+  return keys.filter((k) => /^[a-z_]/.test(k) && isFieldName(k) && rest.every((x) => Object.hasOwn(x, k))).slice(0, 24);
+};
+
 /**
  * The shape of an answer, as the app gets it: `{status: number, body: JSON text of {items: [{title: text}]}}`. No value
  * of it, nor a key that may be one.
@@ -47,11 +64,14 @@ export const shapeOf = (value: unknown, depth = 0): string => {
   if (typeof value === "string") return typeof v === "string" ? "text" : `JSON text of ${shapeOf(v, depth + 1)}`;
   if (typeof v !== "object") return typeof v;
   if (depth >= 9) return "…";
-  if (Array.isArray(v)) return v.length ? `[${shapeOf(v[0], depth + 1)}]` : "[] (empty)";
+  if (Array.isArray(v)) {
+    if (!v.length) return "[] (empty)";
+    const fields = mailFields(v);
+    return fields.length ? `[{${fields.map((k) => `${k}: ${shapeOf(v[0][k], depth + 2)}`).join(", ")}}]` : `[${shapeOf(v[0], depth + 1)}]`;
+  }
   const keys = Object.keys(v);
   const shapes = keys.map((k) => shapeOf((v as Record<string, unknown>)[k], depth + 1));
-  // Many keys that all hold the same thing are entries (by person, by day), not fields.
-  if (keys.length >= 8 && shapes.every((s) => s === shapes[0])) return `{<key>: ${shapes[0]}}`;
+  if (looksKeyed(shapes)) return `{<key>: ${shapes[0]}}`;
   const named = keys.filter(isFieldName).slice(0, 24);
   const fields = named.map((k) => `${k}: ${shapes[keys.indexOf(k)]}`);
   if (named.length < keys.length) fields.push("…");

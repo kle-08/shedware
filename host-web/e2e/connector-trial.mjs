@@ -39,7 +39,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (l) => 
   const m = JSON.parse(l);
   if (m.id == null) return;
   if (m.method === "initialize") return say({ id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } } });
-  if (m.method === "tools/list") return setTimeout(() => say({ id: m.id, result: { tools } }), 5000); // a slow start
+  if (m.method === "tools/list") return setTimeout(() => say({ id: m.id, result: { tools } }), fs.existsSync(process.env.HOME + "/slow") ? 5000 : 0);
   fs.appendFileSync(process.env.HOME + "/calls.txt", m.params.name + "\\n");
   say({ id: m.id, result: { content: [{ type: "text", text: JSON.stringify({ items: [{ subject: ${JSON.stringify(SECRET)} }] }) }] } });
 });`;
@@ -59,12 +59,22 @@ export function onEvent(j) {
 }`;
 const LIST = `{ action: 'call', tool: 'list_mail', args: {} }`;
 const GOOD = `if (!e.ok) throw 0; if (sent) sent = 'done'; else text = 'Mail: ' + JSON.parse(e.result.content[0].text).items[0].subject;`;
+const OPEN = `request('mail', JSON.stringify({ action: 'call', tool: 'open_mail', args: {} }));`;
+const noButton = (source) => source.replace(/, \{ t: 'button'.*?txt: 'Send' \}/, "");
+const TITLE = `text = 'Mail: ' + JSON.parse(e.result.content[0].text).items[0].subject;`;
 const APPS = {
   "trial-wrong": app(`{ method: 'GET', path: '/mail' }`, GOOD), // the app of the issue
   "trial-misread": app(LIST, `if (!e.ok) throw 0; if (!sent) text = 'Mail: ' + e.result.items[0].subject;`),
   "trial-good": app(LIST, GOOD),
   "trial-title": app(LIST, GOOD.replace("Mail: ", "Could not load is what this mail is called: ")),
   "trial-new": app(LIST, GOOD), // never approved
+  // Lists, and on the answer opens the first one with a tool that does not exist. No button: nothing is pressed after.
+  "trial-chain": noButton(app(LIST, `if (text === 'Loading') { ${TITLE} ${OPEN} }`)),
+  // …and one that does so at the next tick of its clock, as an app does that has something to finish in between.
+  "trial-later": noButton(app(LIST, `if (text === 'Loading') ${TITLE}`)).replace(
+    "const e = JSON.parse(j);",
+    `const e = JSON.parse(j); if (e.source === "timer" && text !== 'Loading' && !sent) { sent = 'x'; ${OPEN} }`,
+  ),
 };
 
 let orch;
@@ -92,7 +102,7 @@ try {
     mkdirSync(dir, { recursive: true });
     writeFileSync(
       join(dir, "manifest.toml"),
-      `id = "${id}"\nversion = "0.1.0"\ntier = "view"\nlang = "js"\n\n[capabilities]\nstorage = "own"\n\n[capabilities.connector]\nname = "mail"\n`,
+      `id = "${id}"\nversion = "0.1.0"\ntier = "view"\nlang = "js"\ntick = true\n\n[capabilities]\nstorage = "own"\n\n[capabilities.connector]\nname = "mail"\n`,
     );
     packageJsApp(source, join(dir, "web"));
     const sums = sha256sums(bundleFiles(dir));
@@ -122,6 +132,12 @@ try {
   const calls = join(paths.state("PAI_MCP_HOMES", ".mcp-home"), "mail", "calls.txt");
   const run = (id) => {
     rmSync(calls, { force: true });
+    // Two apps get a server that takes its time to start, as one fetched by npx does: longer than the first screen.
+    rmSync(join(dirname(calls), "slow"), { force: true });
+    if (id === "trial-good" || id === "trial-later") {
+      mkdirSync(dirname(calls), { recursive: true });
+      writeFileSync(join(dirname(calls), "slow"), "");
+    }
     const png = join(DIR, id + ".png");
     const r = spawnSync(process.execPath, [join(HERE, "explore.mjs"), id, png, "--fixtures", join(DIR, id + ".fix.json")], {
       encoding: "utf8",
@@ -173,6 +189,20 @@ try {
     !mail.ff.bad && mail.raw.homeText.includes(SECRET),
     "a mail whose title says that something could not load is no fault",
     JSON.stringify(mail.ff) + mail.raw.homeText,
+  );
+
+  const later = run("trial-later");
+  ok(
+    !later.raw.steps.length && later.ff.bad && /open_mail/.test(later.ff.reason),
+    "also one made a moment after the answer",
+    JSON.stringify([later.ff, later.v.connector]),
+  );
+
+  const chain = run("trial-chain");
+  ok(
+    !chain.raw.steps.length && chain.ff.bad && /open_mail/.test(chain.ff.reason),
+    "a wrong call made on the answer to another is found, though nothing is pressed",
+    JSON.stringify([chain.ff, chain.v.connector]),
   );
 
   const misread = run("trial-misread");

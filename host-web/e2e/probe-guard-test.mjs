@@ -91,6 +91,50 @@ ok(d.fulfilled?.probe === true && d.fetched === 0, "a connector call is not sent
   ok(Object.keys(kept).join() === "/ai/ask|before", "neither it nor what the app asks afterwards is recorded", Object.keys(kept).join());
 }
 
+// when an app that uses a connector is done: a check takes its picture only then.
+{
+  let answer;
+  const held = (path, body) => {
+    const x = routeFor("POST", path, body);
+    x.fetch = () => new Promise((res) => (answer = (v) => res({ json: async () => v })));
+    return x;
+  };
+  const g = createProbeGuard({ fixtures: {}, connectors: { appId: "a", onCall: () => {} } });
+  const tick = () => new Promise((res) => setTimeout(res, 5));
+  let p = g(held("/ai/ask", { app_id: "a", prompt: "1" }));
+  await tick();
+  ok(g.settled(1500), "an app that has used no connector is not waited for");
+  answer({ ok: true });
+  await p;
+  p = g(held("/connector/op", { app_id: "a", connector: "mail", op: "1" }));
+  await tick();
+  ok(!g.settled(0) && g.waiting() === 1, "one whose call has no answer yet is");
+  answer({ ok: true, trial: { outcome: "read", heard: true } });
+  await p;
+  ok(!g.settled(1500) && g.settled(0), "…and for a moment after the answer: it may ask for more");
+  const unsent = { ok: false, trial: { outcome: "unsent" } };
+  const poll = async () => {
+    const x = g(held("/connector/op", { app_id: "a", connector: "mail", op: "poll" }));
+    await tick();
+    answer(unsent);
+    await x;
+  };
+  await poll();
+  await new Promise((res) => setTimeout(res, 60));
+  await poll();
+  ok(g.settled(50), "not for a call it makes over and over");
+  p = g(held("/ai/ask", { app_id: "a", prompt: "2" }));
+  await tick();
+  ok(!g.settled(0) && g.waiting() === 0, "also while it asks its model about it");
+  answer({ ok: true });
+  await p;
+  p = g(held("/ai/ask", { app_id: "widget", prompt: "3" }));
+  await tick();
+  ok(g.settled(0), "not for what another app on the page asks");
+  answer({ ok: true });
+  await p;
+}
+
 // blank: the app starts as a newly installed one.
 const blank = createProbeGuard({ blank: true });
 d = await run(blank, "POST", "/data/query", { filter: { type: "trip" } });

@@ -233,7 +233,8 @@ manifest as well as to what the owner approved. Each call is recorded as one of:
 | `unavailable` | Not reached, timed out, not signed in, over a limit, or a 5xx: not the app's fault |
 | `none` | The list of a server's tools, which the app is not given |
 
-The script waits up to 20 s for calls that have no answer yet: a tool server is started for each. An answer is
+The script waits up to 20 s for calls that have no answer yet (a tool server is started for each), and until 1.5 s
+have passed since the last answer to something it had not asked before, a model's or the network's too: an app may open the first of what it listed. An answer is
 kept for that run only, never in the fixtures; nor is anything recorded there after it, and the picture is
 deleted. Once the app has had an answer or an error of the service (`heard`), `withoutOwnerData` (`orchestrator/build/probes.ts`) takes the screen's text, the controls'
 names, the bodies and the messages an app throws out of the record before any of it goes to the build agent.
