@@ -1,5 +1,5 @@
-// Build a CUSTOM service app (Level 2): the agent (Claude Code) writes the server + Dockerfile in a
-// worktree, the orchestrator builds it (rootless podman) and runs + health-checks it, re-prompting
+// Build a CUSTOM service app (Level 2): the agent (Claude Code) writes the server in a worktree,
+// the orchestrator builds its image (rootless podman, with a Dockerfile of its own) and runs + health-checks it, re-prompting
 // the agent with the REAL build/run logs until it works. Mirrors the WASM buildVerify retry loop +
 // the self-check probe, but for containers.
 //
@@ -14,7 +14,7 @@
 import { REPO } from "../config/paths.ts";
 import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { readPlainFile } from "../lib/no-links.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +23,7 @@ import { runAgentPrompt } from "./builder.mjs";
 import { throwIfCancelled, openAmendWindow } from "./build-control.mjs";
 import { normalizeBucketGrant } from "../runtime/service-bucket.mjs";
 import { RESERVED_DATA_TYPES } from "../runtime/capabilities.mjs";
+import { oldDockerfileIsPlain } from "../runtime/service-packages.ts";
 import { buildImage, startService, statusService, serviceLogs, removeProbe, saveServiceSource } from "../runtime/services.mjs";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
@@ -215,6 +216,18 @@ const getHealth = (port) =>
  * @returns {Promise<{ok, id, image?, port?, envelope?, error?}>}
  */
 export const buildServiceApp = async ({ id, text, version = "1", seedDir = null, onProgress = () => {} }) => {
+  // A service from before the OS wrote the Dockerfile: was its own one the starter's ("plain"), or did it
+  // install or start something of its own ("own") that the new image may lack? The caller asks the owner then.
+  let seedDockerfile = "none";
+  let oldDockerfile = null;
+  try {
+    if (seedDir) {
+      oldDockerfile = readPlainFile(join(seedDir, "Dockerfile"), "utf8");
+      seedDockerfile = oldDockerfileIsPlain(oldDockerfile) ? "plain" : "own";
+    }
+  } catch {
+    /* no Dockerfile in the stored source, or not a plain file */
+  }
   const dir = copyTemplate(id, seedDir);
   const modify = !!seedDir;
   const ROUNDS = settings.num("PAI_SVC_ROUNDS");
@@ -243,7 +256,7 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
         const b = await buildImage({ contextDir: dir, id, version });
         if (!b.ok) {
           lastErr = "build: " + b.log.slice(-300);
-          fix = `The image build FAILED:\n${b.log.slice(-1500)}\nFix the Dockerfile/code so \`podman build\` succeeds.`;
+          fix = `The image build FAILED:\n${b.log.slice(-1500)}\nFix package.json / service.toml / the code. The Dockerfile is the host's: one of yours is not read.`;
         } else {
           const port = parsePort(dir);
           onProgress({ phase: t("svc.phase.probe") });
@@ -262,17 +275,26 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
             await removeProbe(probeId);
             if (st.running && health >= 200 && health < 500 && ready.known) {
               const envelope = parseEnvelope(dir);
+              // What was installed is part of what the owner sees and signs (service-packages.ts).
+              const p = b.packages;
+              if (p.direct.length || p.indirect.length || p.system.length) envelope.packages = p;
+              envelope.built = "os"; // its image is the OS's own (runtime/service-packages.ts)
+              // An old service's own Dockerfile is not read, and it stays in the stored source as it was, whatever
+              // the agent did with it: the source is saved before the owner answers, and after a "no" it is the
+              // only record of what the image that goes on running had.
+              rmSync(join(dir, "Dockerfile"), { force: true, recursive: true });
+              if (oldDockerfile !== null) writeFileSync(join(dir, "Dockerfile"), oldDockerfile);
               throwIfCancelled(); // the stored source is only replaced by a build the owner let finish
               saveServiceSource(id, dir);
               onProgress({ phase: t("svc.phase.awaiting") });
-              return { ok: true, id, image: tag, port, envelope };
+              return { ok: true, id, image: tag, port, envelope, seedDockerfile };
             }
             if (st.running && health >= 200 && health < 500) {
               lastErr = "no /readyz";
               fix = `The server is up but has NO GET /readyz. Add it (see READINESS above): 200 {"ok":true} or 503 {"ok":false,"missing":[...env names]}, without calling any external API.`;
             } else {
               lastErr = `unhealthy (status=${st.status}, /healthz=${health}): ` + String(logs).slice(-200);
-              fix = `The container ran but is NOT healthy (status=${st.status}, GET /healthz returned ${health}). Logs:\n${String(logs).slice(-1500)}\nMake the server stay up and answer GET /healthz with 200.`;
+              fix = `The container ran but is NOT healthy (status=${st.status}, GET /healthz returned ${health}). Logs:\n${String(logs).slice(-1500)}\nMake the server stay up and answer GET /healthz with 200.${b.unrun.length ? ` Install scripts are never run here, so these packages may lack what theirs would have built or downloaded: ${b.unrun.join(", ")}. If one of them is the cause, use another package or none.` : ""}`;
             }
           }
         }

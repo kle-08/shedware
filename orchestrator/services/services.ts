@@ -21,6 +21,7 @@ import { getMcpReg, loadMcps, missingSecrets as mcpMissingSecrets, secretNames a
 import { MESSAGES } from "../i18n/messages/server.mjs";
 import { missingProviderKeys, providerKeyName } from "../integrations/net.mjs";
 import { covered as bucketCovered } from "../runtime/service-bucket.mjs";
+import { addedPackages } from "../runtime/service-packages.ts";
 import { buildServiceApp, serviceReadiness } from "../build/service-build.mjs";
 import {
   SERVICE_CATALOG,
@@ -54,6 +55,40 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
 
 /** The paired device's public key: owner-only routes are signed by it. */
 const DEVICE_PUB = paths.state("PAI_DEVICE_PUB", "device.pub");
+
+// Does `next` reach anything `prev` did not? (new secret / host / data type / connector name / package) →
+// only then does a MODIFY need the owner's signature again; a pure code change relaunches as-is.
+export const envelopeBroadened = (prev: any = {}, next: any = {}) => {
+  const covered = (h: any) => (prev.net || []).some((p: any) => h === p || h.endsWith("." + p));
+  if ((next.secrets || []).some((n: any) => !(prev.secrets || []).includes(n))) return true;
+  if ((next.net || []).some((h: any) => !covered(h))) return true;
+  if ((next.ws || []).some((h: any) => !(prev.ws || []).some((p: any) => h === p || h.endsWith("." + p)))) return true;
+  for (const k of ["read", "write", "subscribe"])
+    if (((next.data || {})[k] || []).some((t: any) => !((prev.data || {})[k] || []).includes(t))) return true;
+  // A package the approved version did not have: code from others that would run with the grants already given.
+  if (addedPackages(prev.packages, next.packages).length) return true;
+  if (next.connector && next.connector !== (prev.connector || null)) return true;
+  if (next.bucket) {
+    if (!prev.bucket || prev.bucket.name !== next.bucket.name) return true;
+    for (const k of ["read", "write"]) if ((next.bucket[k] || []).some((p: any) => !bucketCovered(prev.bucket[k], p))) return true;
+  }
+  return false;
+};
+
+/**
+ * Does a change to this approved service replace an image setup of its own? True for a service from before the OS
+ * wrote the Dockerfile (its envelope is not marked `built: "os"`), unless its Dockerfile was the starter's.
+ */
+export const imageSetupReplaced = (approved: any, seedDockerfile: unknown): boolean =>
+  !!approved && approved.built !== "os" && seedDockerfile !== "plain";
+
+/**
+ * The requests of this service that wait for the owner, by id. A build that comes after them holds what they
+ * held (it started from the source they left), so their cards are taken back: answering an old one later would
+ * put the service back on an older image.
+ */
+export const waitingRequestsOf = (pending: Iterable<[string, any]>, id: string): string[] =>
+  [...pending].filter(([, p]) => p?.kind === "service" && p.svc?.id === id && /^localhost\//.test(p.svc.image || "")).map(([key]) => key);
 
 export const createServices = ({
   db,
@@ -335,24 +370,14 @@ export const createServices = ({
     }
   };
 
-  // Build a custom backend SERVICE (Level 2): agent writes server+Dockerfile → rootless build →
+  // Build a custom backend SERVICE (Level 2): agent writes the server → rootless build →
   // run + health-check (service-build.mjs). Background; reports over SSE. Left RUNNING on success.
   const svcBuilding = new Set(); // service ids with a build in flight
-  // Does `next` reach anything `prev` did not? (new secret / host / data type / connector name) →
-  // only then does a MODIFY need the owner's signature again; a pure code change relaunches as-is.
-  const envelopeBroadened = (prev: any = {}, next: any = {}) => {
-    const covered = (h: any) => (prev.net || []).some((p: any) => h === p || h.endsWith("." + p));
-    if ((next.secrets || []).some((n: any) => !(prev.secrets || []).includes(n))) return true;
-    if ((next.net || []).some((h: any) => !covered(h))) return true;
-    if ((next.ws || []).some((h: any) => !(prev.ws || []).some((p: any) => h === p || h.endsWith("." + p)))) return true;
-    for (const k of ["read", "write", "subscribe"])
-      if (((next.data || {})[k] || []).some((t: any) => !((prev.data || {})[k] || []).includes(t))) return true;
-    if (next.connector && next.connector !== (prev.connector || null)) return true;
-    if (next.bucket) {
-      if (!prev.bucket || prev.bucket.name !== next.bucket.name) return true;
-      for (const k of ["read", "write"]) if ((next.bucket[k] || []).some((p: any) => !bucketCovered(prev.bucket[k], p))) return true;
-    }
-    return false;
+  /** Take back the cards of this service's earlier builds (waitingRequestsOf), on every device. */
+  const dropWaiting = (id: string) => {
+    const gone = waitingRequestsOf(ctx.pending.entries(), id);
+    for (const key of gone) ctx.pending.delete(key);
+    if (gone.length) broadcast({ type: "approval-gone", request_ids: gone });
   };
   const runServiceBuild = ({ id, name, text, modify }: any) => {
     const label = name || id;
@@ -378,7 +403,11 @@ export const createServices = ({
           id,
           text,
           seedDir,
-          version: nextVersion(id),
+          // After the running image and after every build of this service that still waits for an answer.
+          version: nextVersion(
+            id,
+            [...ctx.pending.values()].filter((p: any) => p.kind === "service" && p.svc?.id === id).map((p: any) => p.svc.image),
+          ),
           onProgress: (p: any) => broadcast({ type: "progress", phase: p.phase }),
         });
         if (!r.ok) {
@@ -392,13 +421,17 @@ export const createServices = ({
         throwIfCancelled(); // stopped by the owner: no swap, no approval card — the running version stays
         const envelope = r.envelope || { data: null, net: [], secrets: [] };
         const prev = getService(id);
-        if (modify && prev?.envelope && !envelopeBroadened(prev.envelope, envelope)) {
+        // A service from before the OS wrote the Dockerfile, whose own one was not the starter's (or is gone):
+        // what it installed or started may be missing from the new image, and the trial run would not notice.
+        const imageReplaced = modify && imageSetupReplaced(prev?.envelope, r.seedDockerfile);
+        if (modify && prev?.envelope && !imageReplaced && !envelopeBroadened(prev.envelope, envelope)) {
           // Same reach as the owner already approved → swap the code in, keep grants + settings.
           const l = await launchApprovedService(id, r.image, r.port, envelope, prev.dataPath || "/data");
           if (!l.ok) {
             broadcast({ type: "reply", text: tx("svc.newVersion.failed", { id, error: String(l.error).slice(0, 140) }) });
             return;
           }
+          dropWaiting(id);
           broadcast({ type: "service-change", id });
           await new Promise<any>((res) => setTimeout(res, 2500));
           logActivity("service", tx("svc.updated.log", { id }));
@@ -406,16 +439,31 @@ export const createServices = ({
           return;
         }
         const reqId = "svc_" + entities.ulid();
-        const bundleHash = createHash("sha256").update(JSON.stringify({ id, envelope })).digest("hex");
+        // The image too: the owner signs for THIS build (its tag is no other build's: nextVersion above).
+        const bundleHash = createHash("sha256")
+          .update(JSON.stringify({ id, envelope, image: r.image }))
+          .digest("hex");
+        // For the card of a change: which packages the running version does not have (the list itself is signed).
+        const newPackages = modify && prev?.envelope ? addedPackages(prev.envelope.packages, envelope.packages) : [];
+        dropWaiting(id);
         ctx.pending.set(reqId, {
           kind: "service",
           bundleHash,
-          svc: { id, image: r.image, port: r.port, envelope, dataPath: prev?.dataPath },
+          svc: { id, image: r.image, port: r.port, envelope, dataPath: prev?.dataPath, newPackages, imageReplaced },
         });
         logActivity("service", tx("svc.awaiting", { id }));
         broadcast({
           type: "job-result",
-          result: { status: "awaiting_approval", kind: "service", request_id: reqId, bundleHash, name: label, envelope },
+          result: {
+            status: "awaiting_approval",
+            kind: "service",
+            request_id: reqId,
+            bundleHash,
+            name: label,
+            envelope,
+            newPackages,
+            imageReplaced,
+          },
         });
       })
       .catch((e: any) => {
@@ -428,7 +476,7 @@ export const createServices = ({
       });
     return { tool: modify ? "modify_service" : "create_service", status: "building", id };
   };
-  // Build a custom backend SERVICE (Level 2): agent writes server+Dockerfile → rootless build →
+  // Build a custom backend SERVICE (Level 2): agent writes the server → rootless build →
   // probe-run + health-check (service-build.mjs). Background; reports over SSE. Owner approves to run.
   const startServiceBuild = (text: any, name: any) => {
     const id = slugify(name || String(text).slice(0, 30));

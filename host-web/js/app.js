@@ -568,6 +568,9 @@ export const subscribe = () => {
       // A background build finished — show its outcome (approval card, publish
       // toast, "exists → open", or failure) exactly as a sync result would.
       if (d.result) await handleResult(d.result);
+    } else if (d.type === "approval-gone") {
+      // A later build of the same service replaced these requests: their cards can no longer be answered.
+      for (const id of d.request_ids || []) document.querySelector(`[data-req="${CSS.escape(String(id))}"]`)?.remove();
     } else if (d.type === "version") {
       const m = await findInstalled(d.app);
       appReadyCard(d.app, m ? nameOf(m) : d.app); // "<app> đã sẵn sàng · Mở tile" (replaces the in-progress card)

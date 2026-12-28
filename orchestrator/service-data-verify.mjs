@@ -86,7 +86,7 @@ const post=(p,body)=>new Promise(res=>{const d=JSON.stringify(body);const r=http
     `${sockPath}:/run/pai/data.sock`,
     "-v",
     `${clientJs}:/client.js:ro`,
-    "docker.io/library/node:20-alpine",
+    "docker.io/library/node:24-alpine",
     "node",
     "/client.js",
   ]);
