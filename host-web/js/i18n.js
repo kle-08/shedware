@@ -887,8 +887,8 @@ export const I18N = {
   "trash.purge": { vi: "Xoá hẳn", en: "Delete for good" },
   "trash.purge.title": { vi: "Xoá hẳn “{name}”?", en: "Delete “{name}” for good?" },
   "trash.purge.body": {
-    vi: "Xoá app cùng tệp riêng, dữ liệu lưu trữ và gói ngữ cảnh của nó, ngay bây giờ. Không khôi phục được nữa. Bản ghi dữ liệu của nó vẫn ở trong Dữ liệu.",
-    en: "Deletes the app with its private files, its storage and its context pack, now. It cannot be restored after this. Its data records stay in Data.",
+    vi: "Xoá app cùng tệp riêng, dữ liệu lưu trữ và gói ngữ cảnh của nó, ngay bây giờ, cả bản sao trên các thiết bị đang kết nối. Không khôi phục được nữa. Vẫn còn: bản ghi dữ liệu của nó (trong Dữ liệu), bản sao lưu hằng đêm đã làm trước đó, và bản sao trên thiết bị đang không kết nối.",
+    en: "Deletes the app with its private files, its storage and its context pack, now, and the copies on the devices connected now. It cannot be restored after this. What stays: its data records (in Data), the nightly backups made before, and copies on devices not connected now.",
   },
   "trash.restored": { vi: "Đã khôi phục {name}", en: "Restored {name}" },
   "trash.restored.toast": { vi: "Đã khôi phục", en: "Restored" },

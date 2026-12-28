@@ -369,7 +369,10 @@ cannot restore by itself.
 with its files, its storage and its context pack, as the daily job removes them; another deleted app of the same id
 is not touched. An entry with no registry row (an app the shell served without one) is found by the install its
 moved manifest names. It goes through `purgeTrashed` (the same `emptyEntry` as `pruneTrash`) but never gives up:
-when the store refuses, the entry stays for another try and the owner is told. Records of data types are not touched; Settings → Data shows those.
+when the store refuses, the entry stays for another try and the owner is told. Records of data types are not touched; Settings → Data shows those. A restore of an entry whose things are being removed is refused meanwhile, and what an installed app uses
+(with or without a registry row) is never removed. The devices connected then are told to drop their copy of the
+app's storage (`storage-gone`, `clearAppStorage` in `host-web/js/store.js`), also when the daily job removes an app;
+a device not connected keeps its copy. The nightly backups made before keep the app's storage (`app_kv`).
 
 After 30 days the app can no longer be restored, and the daily `trash` job (`pruneTrash`) removes it: first its
 files, listing and deleting until nothing is listed (`nukeApp` in `storage/file.mjs`), then its storage and

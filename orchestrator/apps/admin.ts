@@ -167,6 +167,8 @@ export const createAppAdmin = ({
     const r: Record<string, any> = await purgeTrashed(db, entry, { forget });
     if (r.missing) return { ok: false, id, error: r.error };
     if (r.ok) logActivity("delete", tx("trash.purged", { id, files: r.files }));
+    // The devices' own copies of its storage (IndexedDB) go too, on those connected now (sandbox.js keeps them).
+    if (r.ok && r.name) broadcast({ type: "storage-gone", name: r.name });
     else logActivity("delete", tx("trash.purgeFailed", { id, error: String(r.error).slice(0, 160) }));
     broadcast({ type: "trash" });
     return r.ok

@@ -56,11 +56,12 @@ const pending = new Map();
 const ctx = { db, pending };
 const builds = createBuildControl();
 const settled = [];
+const sent = []; // what the admin broadcast
 const { handleDelete, handlePurge, handleRestore, handlePurgeApp, handleTrashList } = createAppAdmin({
   db,
   entities,
   storedLang: () => "en",
-  broadcast: () => {},
+  broadcast: (e) => sent.push(e),
   logActivity: () => {},
   orphanedTypes: () => [],
   patchShell: () => {},
@@ -236,6 +237,49 @@ ok(
   !handleRestore({ entry: diaryEntry, signature: signMsg(`restore:${diaryEntry}`) }).ok,
   "the one deleted for good can no longer be restored",
 );
+ok(
+  sent.some((e) => e.type === "storage-gone" && e.name === diaryName),
+  "the devices are told to drop their copy of its storage",
+  JSON.stringify(sent.filter((e) => e.type === "storage-gone")),
+);
+// A restore while its things are being removed is refused: the app would come back empty.
+{
+  install("slow");
+  await save("slow", "kept");
+  const slowName = storageFor(db, { app_id: "slow" });
+  await del("slow");
+  const entry = newest("slow");
+  let release;
+  const holding = new Promise((res) => (release = res));
+  const purging = purgeTrashed(db, entry, {
+    removeFiles: async () => {
+      await holding;
+      return { ok: true, deleted: 1 };
+    },
+    forget,
+  });
+  const during = handleRestore({ entry, signature: signMsg(`restore:${entry}`) });
+  release();
+  const after = await purging;
+  ok(!during.ok && !db.latestVersion("slow"), "a restore while it is being deleted for good is refused", JSON.stringify(during));
+  ok(after.ok && !db.appKvAll(slowName).length, "…and the delete goes through", JSON.stringify(after));
+}
+// The storage an app the shell serves with no row uses is never removed with an older deleted app of its id.
+{
+  const web = join(TEST_WEB_APPS, "plain");
+  const serve = () => {
+    mkdirSync(web, { recursive: true });
+    writeFileSync(join(web, "manifest.json"), JSON.stringify({ id: "plain" }));
+  };
+  serve();
+  await del("plain");
+  const older = newest("plain");
+  serve();
+  db.appKvSet("plain", "state", Buffer.from("in use"));
+  const r = await purgeTrashed(db, older, { forget });
+  ok(db.appKvAll("plain").length === 1, "an older deleted app does not take the storage of the row-less app in use", JSON.stringify(r));
+  rmSync(web, { recursive: true, force: true });
+}
 await handlePurgeApp({ entry: secondEntry, signature: signMsg(`delete-for-good:${secondEntry}`) });
 // An app the shell served with no registry row: its storage is found by the install its manifest names.
 {

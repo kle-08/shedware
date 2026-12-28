@@ -2,7 +2,7 @@
 // to an earlier version.
 // Moved out of pipeline.mjs verbatim (AUDIT.md Phase 4).
 import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
-import { storageName } from "../lib/app-storage.ts";
+import { storageFor, storageName } from "../lib/app-storage.ts";
 import { log } from "../lib/log.ts";
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, renameSync, rmSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -71,18 +71,37 @@ type EmptyOptions = { removeFiles?: (folder: string) => Promise<any>; store?: st
  * @param giveUp when the files are still refused: remove the entry all the same (the daily job's last try)
  * @returns removed: the entry is gone; error: why the files were not removed
  */
+/** Trash entries whose things are being removed now: a restore of one of them is refused meanwhile. */
+const emptying = new Set<string>();
+
 const emptyEntry = async (
   db: any,
   entry: string,
-  { removeFiles = nukeApp, store = storeId(loadR2()), forget = () => {} }: EmptyOptions,
+  opts: EmptyOptions,
   giveUp = false,
-): Promise<{ removed: boolean; files: number; left?: boolean; error?: string }> => {
+): Promise<{ removed: boolean; files: number; name?: string; left?: boolean; error?: string }> => {
+  if (emptying.has(entry)) return { removed: false, files: 0, error: "it is already being removed" };
+  emptying.add(entry);
+  try {
+    return await emptyNow(db, entry, opts, giveUp);
+  } finally {
+    emptying.delete(entry);
+  }
+};
+
+const emptyNow = async (
+  db: any,
+  entry: string,
+  { removeFiles = nukeApp, store = storeId(loadR2()), forget = () => {} }: EmptyOptions,
+  giveUp: boolean,
+): Promise<{ removed: boolean; files: number; name?: string; left?: boolean; error?: string }> => {
   const { store: kept = "" } = noteOf(entry);
   const row = entryRow(entry);
   const name = row ? storageName(row) : "";
-  const installed = row && db.latestVersion(row.app_id);
+  // In use by the app there is now under the id, with or without a registry row (lib/app-storage.ts storageFor).
+  const inUse = () => !!row && storageFor(db, { app_id: row.app_id }) === name;
   const shared =
-    (installed && storageName(installed) === name) ||
+    inUse() ||
     readdirSync(TRASH).some((other) => {
       const r = other !== entry && entryRow(other);
       return r && storageName(r) === name;
@@ -103,11 +122,13 @@ const emptyEntry = async (
       if (!giveUp) return { removed: false, files: 0, error: String(r.error || "the file store refused") };
       left = true;
     }
+    // Looked at again after the wait: what an installed app uses is never cleared.
+    if (inUse()) return { removed: false, files, error: "an installed app uses its storage" };
     db.appKvClear(name);
     forget(name);
   }
   rmSync(join(TRASH, entry), { recursive: true, force: true });
-  return { removed: true, files, ...(left ? { left } : {}) };
+  return { removed: true, files, ...(name && !shared ? { name } : {}), ...(left ? { left } : {}) };
 };
 
 /**
@@ -147,7 +168,9 @@ export const purgeTrashed = async (db: any, entry: string, opts: EmptyOptions = 
   if (!isTrashEntry(entry)) return { ok: false, missing: true, files: 0, error: t("trash.notFound", { id: String(entry) }) };
   try {
     const r = await emptyEntry(db, entry, opts);
-    return r.removed ? { ok: true, files: r.files } : { ok: false, files: 0, error: r.error || "the file store refused" };
+    return r.removed
+      ? { ok: true, files: r.files, name: r.name || "" }
+      : { ok: false, files: 0, error: r.error || "the file store refused" };
   } catch (e) {
     return { ok: false, files: 0, error: String((e as Error)?.message || e) };
   }
@@ -246,7 +269,9 @@ export const restoreApp = (db: any, id: any, pending: Map<any, any> = new Map(),
   if (isBuilding(id) || [...pending.values()].some((p) => p.spec?.id === id)) return { ok: false, error: t("trash.busy", { id }) };
   if (isInstalled(db, id)) return { ok: false, error: t("trash.exists", { id }) };
   rmSync(join(REGISTRY, id), { recursive: true, force: true }); // not an app (isInstalled)
-  // The entry the owner chose (one row of Settings → Trash, one card), else the one deleted last.
+  // The entry the owner chose (one row of Settings → Trash, one card), else the one deleted last. Not one whose
+  // things are being removed now (delete for good, the daily job).
+  if (emptying.has(entry || entries[0])) return { ok: false, error: t("trash.busy", { id }) };
   const src = join(TRASH, entry || entries[0]);
   let meta: Record<string, any> = {};
   try {

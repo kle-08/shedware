@@ -350,7 +350,13 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   scheduler.register("backup", 24 * 60 * 60 * 1000, runBackup);
   scheduler.register("nightly", 20 * 60 * 60 * 1000, runNightly, { hour: settings.num("PAI_NIGHTLY_HOUR") });
   scheduler.register("trash", 24 * 60 * 60 * 1000, async () => {
-    const r = await pruneTrash(db, { forget: contextStore.remove });
+    // What each removed app kept elsewhere: its context pack, and the devices' copies of its storage.
+    const r = await pruneTrash(db, {
+      forget: (name) => {
+        contextStore.remove(name);
+        broadcast({ type: "storage-gone", name });
+      },
+    });
     if (r.apps) logActivity("delete", tx("trash.emptied", r));
     if (r.left) logActivity("delete", tx("trash.filesLeft", { n: r.left }));
   });
