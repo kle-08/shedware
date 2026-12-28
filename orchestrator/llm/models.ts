@@ -1,0 +1,102 @@
+// Which model does which kind of work: the ONE place that knows (issue #185). Code that needs a model names the
+// kind of work, never a provider, a program or a model; `tests/architecture-test.mjs` refuses those names elsewhere.
+//
+// Two doors take a kind of work:
+//   ask   one request, text and pictures in, one answer out        llm/llm.mjs `complete({ work, … })`
+//   work  a task with tools and a folder, done by a CLI in the cage  llm/claude-once.ts, build/agent-runner.ts
+//
+// The choice, first that applies:
+//   1. providers.json `work.<kind>`: { model } on the default provider, or { provider, model, base_url, key_name }
+//   2. the default: PAI_LLM_PROVIDER and its companions, else providers.json `os`, else the Claude CLI
+// With the Claude CLI the model is the setting that belongs to the kind (KINDS). Another provider does not know
+// those names: its own configured model is used for every kind that has no line of its own.
+//
+// Not there yet: the second door always starts the `claude` program for work other than building, whatever the
+// provider (steps 2 to 4 of #185), and building has a program of its own to choose (PAI_BUILD_AGENT).
+import { existsSync, readFileSync } from "node:fs";
+import { paths } from "../config/paths.ts";
+import { settings } from "../config/settings.ts";
+
+/** Each kind of work → the setting that names its model for the Claude CLI, or that name itself. */
+const KINDS = {
+  chat: "PAI_MASTER_MODEL", // the assistant's plan of a turn
+  edit: "PAI_MASTER_MODEL", // changing one of the owner's files
+  build: "PAI_AGENT_MODEL", // writing an app, a service, a skin
+  "build-hard": "PAI_AGENT_MODEL_HARD", // …the last try of a build that keeps failing
+  design: "PAI_AGENT_MODEL", // a design mock
+  vision: "PAI_AGENT_MODEL", // judging a screenshot
+  browse: "PAI_AGENT_MODEL", // the assistant's browser
+  code: "PAI_AGENT_MODEL", // reading an app's code to answer the owner
+  data: "PAI_AGENT_MODEL", // edits of records, organizing files, writing an export
+  light: "PAI_LIGHT_MODEL", // reading an uploaded file, distilling memory
+  docs: "PAI_DOCS_MODEL", // looking up an API's documentation
+  research: "PAI_RESEARCH_MODEL", // web research
+  plain: "sonnet", // a short question that no setting is about
+  "app-fast": "haiku", // the `ai` capability, its two tiers
+  "app-smart": "sonnet",
+} as const;
+export type Work = keyof typeof KINDS;
+
+export type Choice = { provider: string; model?: string; base_url?: string; key_name?: string };
+
+const CLI = "claude-cli";
+
+/** providers.json, or {} (absent, or not JSON: the defaults then hold). */
+export const providersFile = (): any => {
+  const file = paths.keyDir("providers.json");
+  if (!existsSync(file)) return {};
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) || {};
+  } catch {
+    return {};
+  }
+};
+
+/** The default provider: the environment, else providers.json `os`, else the Claude CLI. */
+export const resolveOsProvider = (env: NodeJS.ProcessEnv = process.env): Choice => {
+  if (env.PAI_LLM_PROVIDER)
+    return {
+      provider: env.PAI_LLM_PROVIDER,
+      model: env.PAI_LLM_MODEL || undefined,
+      base_url: env.PAI_LLM_BASE_URL || undefined,
+      key_name: env.PAI_LLM_KEY_NAME || undefined,
+    };
+  const { os } = providersFile();
+  return os && os.provider ? os : { provider: CLI };
+};
+
+// The CLI's short names ("sonnet", "opus[1m]") mean nothing to an API. With no configured model they used to
+// be sent as the model id (AUDIT.md B4); now the provider's built-in default applies instead.
+const isCliShorthand = (m: unknown) => typeof m === "string" && /^(sonnet|opus|haiku|fable|default)(\[[^\]]*\])?$/i.test(m.trim());
+
+/** The effective model: the Claude CLI takes the caller's name; an API provider's configured model wins, and a name
+ *  of the CLI's is never sent to it. */
+export const effectiveModel = (provider: string, cfgModel?: string, callerModel?: string): string | undefined =>
+  provider === CLI ? callerModel || cfgModel || "sonnet" : cfgModel || (isCliShorthand(callerModel) ? undefined : callerModel);
+
+/** Does the program behind this kind of work search the web by itself? Another provider is given a search instead. */
+export const searchesWeb = (work: Work): boolean => choiceFor(work).provider === CLI;
+
+/** The name the Claude CLI is given for this kind of work. */
+export const cliModelFor = (work: Work): string => {
+  const own = providersFile().work?.[work];
+  if (own?.model && (own.provider || resolveOsProvider().provider) === CLI) return own.model;
+  const setting = KINDS[work];
+  // No setting is about a plain question: a model written down for the CLI as the default provider is its model.
+  const usual = resolveOsProvider();
+  if (work === "plain" && usual.provider === CLI && usual.model) return usual.model;
+  return setting.startsWith("PAI_") ? settings.str(setting) : setting;
+};
+
+/** The provider and the model for this kind of work. */
+export const choiceFor = (work: Work): Choice => {
+  if (!(work in KINDS)) throw new Error(`llm/models: "${work}" is not a kind of work`);
+  const base = resolveOsProvider();
+  const own = providersFile().work?.[work];
+  // A line that names another provider stands alone: the default's address and key are not that provider's.
+  const chosen: Choice = own?.provider && own.provider !== base.provider ? own : { ...base, ...(own || {}) };
+  return {
+    ...chosen,
+    model: chosen.provider === CLI ? cliModelFor(work) : effectiveModel(chosen.provider, chosen.model, cliModelFor(work)),
+  };
+};

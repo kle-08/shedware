@@ -5,7 +5,6 @@
 // reads PDFs / text / markdown / csv natively. No PDF-parsing library needed.
 import { jsonObjectIn } from "../lib/json-file.ts";
 import { osLang } from "../i18n/i18n.mjs";
-import { settings } from "../config/settings.ts";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -38,8 +37,7 @@ const extFor = (mime, name) =>
 
 // A light task (read / summarise a file or an image) on the cheap tier. The file comes from outside and may
 // carry instructions, so Read is the ONLY tool the model is given and the call runs in the jail.
-const runClaude = (cwd, prompt) =>
-  runClaudeOnce({ tag: "docread", prompt, model: settings.str("PAI_LIGHT_MODEL"), tools: ["Read"], cwd, timeoutMs: 120000 });
+const runClaude = (cwd, prompt) => runClaudeOnce({ tag: "docread", prompt, work: "light", tools: ["Read"], cwd, timeoutMs: 120000 });
 
 /** Index a freshly-uploaded file: look at it (image = vision, doc = read) and return
  * a short summary + tags, so it's searchable by CONTENT even when the filename is

@@ -46,7 +46,8 @@ const runClaude = (cwd, prompt, model) =>
   runClaudeOnce({
     tag: "file-edit",
     prompt,
-    model: model || settings.str("PAI_MASTER_MODEL"),
+    work: "edit",
+    ...(model ? { model } : {}),
     tools: ["Read", "Write", "Edit"],
     cwd,
     timeoutMs: settings.num("PAI_FILE_EDIT_MS"),

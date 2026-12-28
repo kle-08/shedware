@@ -5,7 +5,8 @@
 // answers with a field; for an API provider the vault is asked whether the key is there. It says whether a model
 // is SET UP, not whether the next call will work (an expired sign-in or a wrong key shows only in a call). When
 // it cannot tell, it says ready: a false alarm on every start would be worse than none.
-import { cliSignIn, loadSecret, resolveOsProvider } from "./llm.mjs";
+import { cliSignIn, loadSecret } from "./llm.mjs";
+import { choiceFor } from "./models.ts";
 
 /** `cli-missing`: no `claude` program. `signed-out`: it has no sign-in. `no-key`: the API provider's key is not in
  *  the vault. `unknown-provider`: PAI_LLM_PROVIDER or providers.json names one the OS does not have. */
@@ -23,7 +24,7 @@ const cliStatus = async (timeoutMs: number): Promise<ModelStatus> => {
 let asking: Promise<ModelStatus> | null = null;
 
 export const modelStatus = async (timeoutMs = 8000): Promise<ModelStatus> => {
-  const { provider, base_url, key_name } = resolveOsProvider();
+  const { provider, base_url, key_name } = choiceFor("chat");
   if (provider === "claude-cli") return (asking ??= cliStatus(timeoutMs).finally(() => (asking = null))); // several shells ask at once
   const has = (names: string[]) => names.some((n) => loadSecret(n));
   if (provider === "anthropic") return has(["anthropic", "ANTHROPIC", "ANTHROPIC_API_KEY"]) ? READY : no("no-key");

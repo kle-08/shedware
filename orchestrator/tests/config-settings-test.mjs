@@ -111,7 +111,10 @@ const used = new Set(
     [...readFileSync(join(HERE, f), "latin1").matchAll(/settings\.(?:raw|str|num|set)\("(PAI_[A-Z0-9_]+)"/g)].map((m) => m[1]),
   ),
 );
-const ELSEWHERE = new Set(); // every setting is read through `settings`
+// The models' settings are read by the kind of work they are for: the table in llm/models.ts names them.
+const ELSEWHERE = new Set(
+  [...readFileSync(join(HERE, "llm/models.ts"), "utf8").matchAll(/: "(PAI_[A-Z_]+_MODEL[A-Z_]*)"/g)].map((m) => m[1]),
+);
 const unused = Object.keys(SETTINGS).filter((k) => !used.has(k) && !ELSEWHERE.has(k));
 ok(unused.length === 0, `every listed setting is used${unused.length ? " — unused: " + unused.join(", ") : ""}`);
 ok(

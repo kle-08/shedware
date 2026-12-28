@@ -1,0 +1,51 @@
+# Which model does what
+
+Checked against the code on 2026-12-28. The work to make every feature run on any provider is issue #185; this page
+says what holds today.
+
+## One place decides
+
+`orchestrator/llm/models.ts` decides which provider and model does each **kind of work**. Code that needs a model
+names the kind (`chat`, `vision`, `light`, …), never a provider, a program or a model. `tests/architecture-test.mjs`
+fails when another module names one.
+
+The default provider is the first of:
+
+1. `PAI_LLM_PROVIDER`, with `PAI_LLM_MODEL`, `PAI_LLM_BASE_URL` and `PAI_LLM_KEY_NAME`;
+2. `os` in `providers.json`, in the key folder (`~/.config/pai-os`);
+3. the Claude CLI.
+
+```json
+{
+  "os": { "provider": "openai", "model": "some-model", "base_url": "http://127.0.0.1:11434/v1" },
+  "work": {
+    "vision": { "model": "a-model-that-sees" },
+    "light": { "provider": "anthropic", "model": "a-small-model" }
+  }
+}
+```
+
+`provider` is `claude-cli`, `anthropic` or `openai` (any server with OpenAI's interface, a local one too). A kind with
+no line in `work` follows the default. A line that names another provider stands alone: it gets neither the default's
+address nor its key. Keys are in the vault, never in this file; `key_name` says which.
+
+With the Claude CLI, the model of a kind with no line is a setting:
+
+| Kind of work | Setting | Used for |
+|---|---|---|
+| `chat`, `edit` | `PAI_MASTER_MODEL` | the plan of a turn; changing one of the owner's files |
+| `build`, `design`, `vision`, `browse`, `code`, `data` | `PAI_AGENT_MODEL` | building; design mocks; judging a screenshot; the assistant's browser; reading an app's code; edits of records, organizing files, exports |
+| `build-hard` | `PAI_AGENT_MODEL_HARD` | the last try of a build that keeps failing |
+| `light` | `PAI_LIGHT_MODEL` | reading an uploaded file; distilling memory |
+| `docs` | `PAI_DOCS_MODEL` | looking up an API's documentation |
+| `research` | `PAI_RESEARCH_MODEL` | web research |
+| `app-fast`, `app-smart` | `haiku`, `sonnet` | the `ai` capability's tiers; `tiers` in `providers.json` still wins |
+
+## What follows the choice today
+
+| | Another provider |
+|---|---|
+| The chat, memory, edits of records, organizing files, exports, `ai` in apps | follows |
+| Web research | follows, with a Tavily key |
+| Building | does not follow: `PAI_BUILD_AGENT=aider` and `PAI_BUILD_MODEL` choose it. A JavaScript app very likely fails there: `aider` is told to check with the Rust build command |
+| Design, judging screenshots, reading and editing files, the assistant's browser, reading an app's code, API documentation | do not follow: they start the `claude` program (`llm/claude-once.ts`) |

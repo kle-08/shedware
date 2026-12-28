@@ -43,6 +43,7 @@ Read in this order.
 | Page | | What it is |
 |---|---|---|
 | [chat-turn.md](chat-turn.md) | current | One message from start to end: what the master is shown, the plan it returns, the 56 tools and how each is checked and carried out, second passes, what is remembered between turns |
+| [models.md](models.md) | current | Which provider and model does each kind of work, where that is decided, and what does not follow the choice yet |
 | [tasks.md](tasks.md) | current | Recurring tasks the master runs on a schedule, and reminders |
 | [push.md](push.md) | current | How a notification reaches the owner's devices |
 
