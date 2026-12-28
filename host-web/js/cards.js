@@ -161,6 +161,10 @@ export const serviceApprovalCard = (res) => {
   }
   if (e.connector) lines.push(t("svc.conn", { name: e.connector }));
   if (e.config && Object.keys(e.config).length) lines.push(t("svc.config", { list: Object.keys(e.config).join(", ") }));
+  const p = e.packages || {};
+  if (p.direct?.length) lines.push(t("svc.npm", { list: p.direct.join(", ") }));
+  if (p.indirect?.length) lines.push(t("svc.npm.more", { n: p.indirect.length, list: p.indirect.join(", ") }));
+  if (p.system?.length) lines.push(t("svc.system", { list: p.system.join(", ") }));
   const intro = e.catalog
     ? t("svc.intro.catalog", { name: res.name || e.catalog, image: e.catalog })
     : t("svc.intro", { name: res.name || "" });

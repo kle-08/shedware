@@ -21,6 +21,7 @@ import { getMcpReg, loadMcps, missingSecrets as mcpMissingSecrets, secretNames a
 import { MESSAGES } from "../i18n/messages/server.mjs";
 import { missingProviderKeys, providerKeyName } from "../integrations/net.mjs";
 import { covered as bucketCovered } from "../runtime/service-bucket.mjs";
+import { addedPackages } from "../runtime/service-packages.ts";
 import { buildServiceApp, serviceReadiness } from "../build/service-build.mjs";
 import {
   SERVICE_CATALOG,
@@ -335,7 +336,7 @@ export const createServices = ({
     }
   };
 
-  // Build a custom backend SERVICE (Level 2): agent writes server+Dockerfile → rootless build →
+  // Build a custom backend SERVICE (Level 2): agent writes the server → rootless build →
   // run + health-check (service-build.mjs). Background; reports over SSE. Left RUNNING on success.
   const svcBuilding = new Set(); // service ids with a build in flight
   // Does `next` reach anything `prev` did not? (new secret / host / data type / connector name) →
@@ -403,6 +404,14 @@ export const createServices = ({
           await new Promise<any>((res) => setTimeout(res, 2500));
           logActivity("service", tx("svc.updated.log", { id }));
           broadcast({ type: "reply", text: tx("svc.updated", { report: serviceReport(await serviceState(id)) }) });
+          // Not a new permission, so not a new signature; but new code from others now runs with the old ones.
+          const added = addedPackages(prev.envelope.packages, envelope.packages);
+          if (added.length) {
+            const list = added.slice(0, 15).join(", ") + (added.length > 15 ? ", …" : "");
+            const text = tx("svc.packages.added", { id, n: added.length, list });
+            logActivity("service", text);
+            broadcast({ type: "reply", text });
+          }
           return;
         }
         const reqId = "svc_" + entities.ulid();
@@ -428,7 +437,7 @@ export const createServices = ({
       });
     return { tool: modify ? "modify_service" : "create_service", status: "building", id };
   };
-  // Build a custom backend SERVICE (Level 2): agent writes server+Dockerfile → rootless build →
+  // Build a custom backend SERVICE (Level 2): agent writes the server → rootless build →
   // probe-run + health-check (service-build.mjs). Background; reports over SSE. Owner approves to run.
   const startServiceBuild = (text: any, name: any) => {
     const id = slugify(name || String(text).slice(0, 30));

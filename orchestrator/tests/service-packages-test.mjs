@@ -1,0 +1,169 @@
+// What a custom service's image installs (runtime/service-packages.ts, issue #145): the OS's own Dockerfile, the
+// checks on the lock file, the list the owner is shown. `podman` is a stand-in: no container is started here
+// (service-image-test does it for real).   node orchestrator/tests/service-packages-test.mjs
+import "./test-env.mjs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  addedPackages,
+  badSystemPackages,
+  lockProblems,
+  packagesOf,
+  serviceDockerfile,
+  systemPackages,
+  unrunScripts,
+} from "../runtime/service-packages.ts";
+import { buildImage } from "../runtime/services.mjs";
+
+let pass = 0,
+  total = 0;
+const ok = (c, m, extra = "") => {
+  total++;
+  if (c) pass++;
+  console.log(`${c ? "ok   " : "FAIL "} ${m}${c || !extra ? "" : "  — " + extra}`);
+};
+const entry = (name, version, more = {}) => ({
+  version,
+  resolved: `https://registry.npmjs.org/${name}/-/${name.split("/").pop()}-${version}.tgz`,
+  integrity: "sha512-abc",
+  ...more,
+});
+const LOCK = {
+  packages: {
+    "": { dependencies: { express: "^5", nice: "npm:real@1" } },
+    "node_modules/express": entry("express", "5.1.0"),
+    "node_modules/ms": entry("ms", "2.1.3"),
+    "node_modules/express/node_modules/ms": entry("ms", "2.0.0"),
+    "node_modules/nice": { ...entry("real", "1.0.0"), name: "real" },
+    "node_modules/@x/win": entry("@x/win", "1.0.0", { os: ["win32"], optional: true }),
+    "node_modules/@x/tool": entry("@x/tool", "1.0.0", { os: ["!win32"], hasInstallScript: true }),
+    "node_modules/mocha": entry("mocha", "9.0.0", { dev: true }),
+  },
+};
+const withEntry = (path, e) => ({ packages: { ...LOCK.packages, [path]: e } });
+
+// ── the lock file ──
+ok(lockProblems(LOCK).length === 0, "packages from the registry, with hashes, pass", lockProblems(LOCK).join(" | "));
+for (const [what, path, e] of [
+  ["from another address", "node_modules/a", entry("a", "1.0.0", { resolved: "https://evil.example/a-1.0.0.tgz" })],
+  ["from git", "node_modules/a", { version: "1.0.0", resolved: "git+ssh://git@github.com/x/a.git#abc" }],
+  ["that is another package under a known name", "node_modules/express", entry("evil", "5.1.0")],
+  ["with no hash", "node_modules/a", entry("a", "1.0.0", { integrity: undefined })],
+  ["that is a local folder", "node_modules/a", { resolved: "../a", link: true }],
+])
+  ok(lockProblems(withEntry(path, e)).length === 1, `a package ${what} is refused`, JSON.stringify(lockProblems(withEntry(path, e))));
+ok(lockProblems({}).length === 1, "an empty lock file is no lock file");
+
+// ── what the owner is shown ──
+const list = packagesOf(LOCK, ["ffmpeg"]);
+ok(list.direct.join() === "express@5.1.0,real@1.0.0", "what the service asks for, an alias by its real name", list.direct.join());
+ok(
+  list.indirect.join() === "@x/tool@1.0.0,ms@2.0.0,ms@2.1.3",
+  "what those bring along, without dev packages and other systems' builds",
+  list.indirect.join(),
+);
+ok(unrunScripts(LOCK).join() === "@x/tool", "the packages whose install script was not run");
+ok(addedPackages(list, { ...list, direct: ["express@5.2.0", "real@1.0.0"] }).length === 0, "a new version is not a new package");
+ok(
+  addedPackages(list, { direct: [...list.direct, "@y/new@1.0.0"], indirect: list.indirect, system: ["ffmpeg", "git"] }).join() ===
+    "@y/new@1.0.0,git",
+  "a change that adds packages names them",
+);
+ok(addedPackages(undefined, list).length === 6 && addedPackages(list, undefined).length === 0, "nothing before; nothing now");
+
+// ── system packages and the Dockerfile ──
+ok(
+  systemPackages('port = 1\n[image]\npackages = ["ffmpeg", "git"] # x\n[config]\npackages = ["no"]').join() === "ffmpeg,git",
+  "[image] is read",
+);
+ok(systemPackages('[config]\npackages = ["no"]').length === 0, "…and no other section");
+ok(
+  badSystemPackages(["ffmpeg", "--allow-untrusted", "a;b", "/x.apk", "gtk+3.0"]).join() === "--allow-untrusted,a;b,/x.apk",
+  "options and paths are no names",
+);
+const docker = serviceDockerfile({ npm: true, system: [], port: 81 });
+ok(
+  /npm ci --ignore-scripts/.test(docker) && docker.lastIndexOf("RUN") < docker.indexOf("COPY . .") && /^ENV PORT=81$/m.test(docker),
+  "scripts are off, and nothing runs once the service's own files are in",
+);
+
+// ── buildImage, with a podman that notes what it is asked ──
+const base = mkdtempSync(join(tmpdir(), "pai-svcpkg-"));
+try {
+  const log = join(base, "calls");
+  const fake = join(base, "podman");
+  writeFileSync(join(base, "lock.json"), JSON.stringify(LOCK));
+  writeFileSync(
+    fake,
+    `#!/bin/bash
+echo "$@" >> ${log}
+if [ "$1" = run ]; then
+  for a in "$@"; do case "$a" in *:/work) w="\${a%:/work}";; esac; done
+  ls "$w" >> ${log}; cp ${base}/lock.json "$w/package-lock.json"
+fi
+if [ "$1" = build ]; then
+  while [ $# -gt 0 ]; do [ "$1" = -f ] && cp "$2" ${base}/used-dockerfile; shift; done
+fi
+`,
+  );
+  chmodSync(fake, 0o755);
+  process.env.PATH = `${base}:${process.env.PATH}`;
+  const src = join(base, "src");
+  const fresh = () => {
+    rmSync(src, { recursive: true, force: true });
+    mkdirSync(src);
+    writeFileSync(join(src, "service.toml"), "port = 9000\n");
+    writeFileSync(join(src, "server.js"), "");
+    writeFileSync(join(src, "Dockerfile"), "FROM evil\nRUN npm install\n");
+    writeFileSync(log, "");
+  };
+  fresh();
+  let r = await buildImage({ contextDir: src, id: "x" });
+  let used = readFileSync(join(base, "used-dockerfile"), "utf8");
+  ok(r.ok && !/evil|npm/.test(used) && /ENV PORT=9000/.test(used), "the agent's Dockerfile is not used", used);
+  ok(/--network none/.test(readFileSync(log, "utf8")), "with nothing to install the build has no network");
+  fresh();
+  writeFileSync(join(src, "package.json"), '{"dependencies":{"express":"^5"}}');
+  writeFileSync(join(src, ".npmrc"), "ignore-scripts=false\n");
+  const target = join(base, "owner-file");
+  writeFileSync(target, "OWNER");
+  r = await buildImage({ contextDir: src, id: "x" });
+  used = readFileSync(join(base, "used-dockerfile"), "utf8");
+  const calls = readFileSync(log, "utf8");
+  ok(r.ok && /npm ci --ignore-scripts/.test(used) && r.packages.direct.length === 2, "npm packages are locked, then installed", r.log);
+  ok(
+    /install --package-lock-only --ignore-scripts/.test(calls) && !/npmrc/.test(calls),
+    "the versions are resolved with package.json alone",
+  );
+  ok(existsSync(join(src, "package-lock.json")), "the lock file is kept with the source");
+  rmSync(join(src, "package-lock.json"));
+  symlinkSync(target, join(src, "package-lock.json"));
+  r = await buildImage({ contextDir: src, id: "x" });
+  ok(!r.ok && readFileSync(target, "utf8") === "OWNER", "a lock file that is a link is refused, and not written through", r.log);
+  fresh();
+  symlinkSync(target, join(src, "package.json"));
+  r = await buildImage({ contextDir: src, id: "x" });
+  ok(
+    !r.ok && !/ build /.test(" " + readFileSync(log, "utf8")) && lstatSync(join(src, "package.json")).isSymbolicLink(),
+    "so is a package.json",
+    r.log,
+  );
+  fresh();
+  writeFileSync(join(src, "package.json"), "{}");
+  writeFileSync(join(base, "lock.json"), JSON.stringify(withEntry("node_modules/a", { resolved: "git+https://x/a.git" })));
+  r = await buildImage({ contextDir: src, id: "x" });
+  ok(
+    !r.ok && /npm registry/.test(r.log) && !/^build /m.test(readFileSync(log, "utf8")),
+    "a refused package stops the build before the install",
+    r.log,
+  );
+  fresh();
+  writeFileSync(join(src, "service.toml"), '[image]\npackages = ["ok; rm -rf /"]\n');
+  r = await buildImage({ contextDir: src, id: "x" });
+  ok(!r.ok && !readFileSync(log, "utf8"), "a system package that is no name starts nothing", r.log);
+} finally {
+  rmSync(base, { recursive: true, force: true });
+}
+console.log(`\n${pass}/${total} passed`);
+process.exit(pass === total ? 0 : 1);

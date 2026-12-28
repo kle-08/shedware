@@ -1,5 +1,5 @@
-// Build a CUSTOM service app (Level 2): the agent (Claude Code) writes the server + Dockerfile in a
-// worktree, the orchestrator builds it (rootless podman) and runs + health-checks it, re-prompting
+// Build a CUSTOM service app (Level 2): the agent (Claude Code) writes the server in a worktree,
+// the orchestrator builds its image (rootless podman, with a Dockerfile of its own) and runs + health-checks it, re-prompting
 // the agent with the REAL build/run logs until it works. Mirrors the WASM buildVerify retry loop +
 // the self-check probe, but for containers.
 //
@@ -243,7 +243,7 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
         const b = await buildImage({ contextDir: dir, id, version });
         if (!b.ok) {
           lastErr = "build: " + b.log.slice(-300);
-          fix = `The image build FAILED:\n${b.log.slice(-1500)}\nFix the Dockerfile/code so \`podman build\` succeeds.`;
+          fix = `The image build FAILED:\n${b.log.slice(-1500)}\nFix package.json / service.toml / the code. The Dockerfile is the host's: one of yours is not read.`;
         } else {
           const port = parsePort(dir);
           onProgress({ phase: t("svc.phase.probe") });
@@ -262,6 +262,9 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
             await removeProbe(probeId);
             if (st.running && health >= 200 && health < 500 && ready.known) {
               const envelope = parseEnvelope(dir);
+              // What was installed is part of what the owner sees and signs (service-packages.ts).
+              const p = b.packages;
+              if (p.direct.length || p.indirect.length || p.system.length) envelope.packages = p;
               throwIfCancelled(); // the stored source is only replaced by a build the owner let finish
               saveServiceSource(id, dir);
               onProgress({ phase: t("svc.phase.awaiting") });
@@ -272,7 +275,7 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
               fix = `The server is up but has NO GET /readyz. Add it (see READINESS above): 200 {"ok":true} or 503 {"ok":false,"missing":[...env names]}, without calling any external API.`;
             } else {
               lastErr = `unhealthy (status=${st.status}, /healthz=${health}): ` + String(logs).slice(-200);
-              fix = `The container ran but is NOT healthy (status=${st.status}, GET /healthz returned ${health}). Logs:\n${String(logs).slice(-1500)}\nMake the server stay up and answer GET /healthz with 200.`;
+              fix = `The container ran but is NOT healthy (status=${st.status}, GET /healthz returned ${health}). Logs:\n${String(logs).slice(-1500)}\nMake the server stay up and answer GET /healthz with 200.${b.unrun.length ? ` Install scripts are never run here, so these packages may lack what theirs would have built or downloaded: ${b.unrun.join(", ")}. If one of them is the cause, use another package or none.` : ""}`;
             }
           }
         }

@@ -1,5 +1,5 @@
 # Service manifest. The builder sets these for the app it builds.
 name = "Service"
-# Internal port the server listens on (EXPOSE in Dockerfile should match).
+# Internal port the server listens on (server.js reads it from PORT).
 port = 8080
 # health = "/healthz"   # endpoint the orchestrator polls to confirm the container is up

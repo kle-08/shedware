@@ -13,9 +13,22 @@ import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, cpSync, readdirSync, statSync, lstatSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, cpSync, readdirSync, statSync, lstatSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readPlainFile } from "../lib/no-links.ts";
+import {
+  IMAGE_IGNORE,
+  NPM_FLAGS,
+  SERVICE_BASE,
+  badSystemPackages,
+  lockProblems,
+  packagesOf,
+  serviceDockerfile,
+  systemPackages,
+  unrunScripts,
+} from "./service-packages.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 
@@ -160,15 +173,68 @@ const freePort = () =>
   });
 
 /**
- * Build a local image from a context dir (Dockerfile inside). Rootless `podman build` runs each
- * RUN step (npm/pip install → arbitrary build-time code) inside ITS OWN container with NO host-fs
- * mount, so a malicious dep can't read the owner's keys/data — the build is sandboxed by podman.
- * @returns {Promise<{ok, tag, log}>}
+ * Resolve the packages of a service into its package-lock.json (service-packages.ts, step 1), in a container that
+ * is given package.json and the lock file and nothing else. Versions already in the lock file are kept while they
+ * satisfy package.json. No package's code is run.
+ * @returns {Promise<{ok: boolean, lock?: any, log?: string}>}
+ */
+const lockPackages = async (contextDir) => {
+  const work = mkdtempSync(join(tmpdir(), "pai-svc-lock-"));
+  const file = join(contextDir, "package-lock.json");
+  try {
+    writeFileSync(join(work, "package.json"), readPlainFile(join(contextDir, "package.json"), "utf8"));
+    if (lstatSync(file, { throwIfNoEntry: false })) writeFileSync(join(work, "package-lock.json"), readPlainFile(file, "utf8"));
+    const npm = ["npm", "install", "--package-lock-only", ...NPM_FLAGS];
+    const run = ["run", "--rm", "--pull=newer", "--memory", "1g", "--pids-limit", "256", "-v", `${work}:/work`, "-w", "/work"];
+    const r = await podman([...run, SERVICE_BASE, ...npm], settings.num("PAI_SVC_BUILD_MS"));
+    if (!r.ok) return { ok: false, log: "npm could not resolve the packages in package.json:\n" + (r.err || r.out).slice(-1500) };
+    const text = readPlainFile(join(work, "package-lock.json"), "utf8");
+    const lock = JSON.parse(text);
+    const problems = lockProblems(lock);
+    if (problems.length) return { ok: false, log: "These packages are refused:\n- " + problems.slice(0, 20).join("\n- ") };
+    rmSync(file, { force: true, recursive: true }); // whatever the agent left there, a link too
+    writeFileSync(file, text);
+    return { ok: true, lock };
+  } catch (e) {
+    return { ok: false, log: `package.json or package-lock.json cannot be used: ${String((e && e.message) || e).slice(0, 300)}` };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+};
+
+/**
+ * Build a service's image from its source. The Dockerfile is the OS's (service-packages.ts), whatever the source
+ * holds: no step of the build runs code of the agent's or of a package. The build has the network only when
+ * there is something to install.
+ * @returns {Promise<{ok: boolean, tag: string, log: string, packages?: import("./service-packages.ts").ServicePackages, unrun?: string[]}>}
  */
 export const buildImage = async ({ contextDir, id, version = "latest", memory = "2g" }) => {
   const tag = `localhost/pai-${id}:${version}`;
-  const r = await podman(["build", "-t", tag, "--memory", String(memory), "--pull=newer", contextDir], settings.num("PAI_SVC_BUILD_MS"));
-  return { ok: r.ok, tag, log: ((r.err || "") + "\n" + (r.out || "")).slice(-2000) };
+  let toml = "";
+  try {
+    toml = readPlainFile(join(contextDir, "service.toml"), "utf8");
+  } catch {
+    /* no manifest: no system packages */
+  }
+  const system = systemPackages(toml);
+  const bad = badSystemPackages(system);
+  if (bad.length) return { ok: false, tag, log: `[image] packages in service.toml: not a package name: ${bad.join(", ")}` };
+  const npm = !!lstatSync(join(contextDir, "package.json"), { throwIfNoEntry: false });
+  const locked = npm ? await lockPackages(contextDir) : { ok: true, lock: null };
+  if (!locked.ok) return { ok: false, tag, log: locked.log };
+  const own = mkdtempSync(join(tmpdir(), "pai-svc-image-"));
+  try {
+    writeFileSync(join(own, "Dockerfile"), serviceDockerfile({ npm, system, port: Number(toml.match(/port\s*=\s*(\d+)/)?.[1] || 8080) }));
+    writeFileSync(join(own, "ignore"), IMAGE_IGNORE);
+    const files = ["-f", join(own, "Dockerfile"), "--ignorefile", join(own, "ignore")];
+    const net = npm || system.length ? [] : ["--network", "none"];
+    const args = ["build", "-t", tag, "--memory", String(memory), "--pull=newer", ...net, ...files, contextDir];
+    const r = await podman(args, settings.num("PAI_SVC_BUILD_MS"));
+    const log = ((r.err || "") + "\n" + (r.out || "")).slice(-2000);
+    return { ok: r.ok, tag, log, packages: packagesOf(locked.lock, system), unrun: unrunScripts(locked.lock) };
+  } finally {
+    rmSync(own, { recursive: true, force: true });
+  }
 };
 
 // --- persisted registry: id -> {image, port, hostPort, memory, cpus, pids, enabled} ---

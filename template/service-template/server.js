@@ -1,6 +1,6 @@
 // PAI service starter (Node, no deps). The builder agent replaces the request handling with the
 // app's real server logic. Keep: listen on process.env.PORT, and a GET /healthz -> 200 so the
-// orchestrator can tell the container is up. Add deps via package.json if you need them.
+// orchestrator can tell the container is up. npm packages go in package.json; the host installs them.
 const http = require("http");
 const PORT = process.env.PORT || 8080;
 

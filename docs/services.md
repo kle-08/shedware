@@ -23,7 +23,7 @@ Read against the code on 2026-12-20. No container was run for this page. All pat
 | | Custom service | Catalog service |
 |---|---|---|
 | Asked for with | `create_service`, later `modify_service` | `add_backing_service` |
-| Code | Written by a build agent from `template/service-template` (Node, a `Dockerfile`, `service.toml`) | None. `docker.io/library/redis:7-alpine` or `docker.io/library/postgres:16-alpine` |
+| Code | Written by a build agent from `template/service-template` (Node, `service.toml`). The Dockerfile is the OS's | None. `docker.io/library/redis:7-alpine` or `docker.io/library/postgres:16-alpine` |
 | Built | `podman build`, then a probe run | Not built |
 | Envelope | Whatever its `service.toml` declares | No data, no hosts. Postgres: the secret `POSTGRES_PASSWORD` and the plain settings `POSTGRES_USER=pai`, `POSTGRES_DB=pai`. Redis: nothing, and no password |
 | First launch | After the owner's signature | After the owner's signature |
@@ -83,9 +83,24 @@ stored source remain.
 | # | Check | Function | On failure the agent gets |
 |---|---|---|---|
 | 1 | The envelope holds nothing the owner should never be asked to approve | `envelopeProblems` | The list of problems |
-| 2 | The image builds: `podman build --memory 2g --pull=newer`, at most `PAI_SVC_BUILD_MS` (10 minutes) | `buildImage` in `runtime/services.mjs` | The end of the build log |
+| 2 | The packages are locked and the image builds (below): `podman build --memory 2g --pull=newer`, at most `PAI_SVC_BUILD_MS` (10 minutes) | `buildImage` in `runtime/services.mjs` | The end of the build log |
 | 3 | The probe container starts | `startService` with `persist: false` | The start error |
 | 4 | After 3.5 seconds the container is running, `GET /healthz` answers with a status from 200 to 499, and `GET /readyz` does not answer 404 or 405 | `statusService`, `getHealth`, `serviceReadiness` | The status and the last 50 log lines |
+
+**What is installed.** The OS writes the Dockerfile (`runtime/service-packages.ts`, on `node:24-alpine`); one in
+the source is not read. The agent names what it needs:
+
+- npm packages in `package.json`. `buildImage` first resolves them into `package-lock.json`, in a container that
+  holds only those two files; versions already in the lock file are kept while they satisfy `package.json`. A
+  package that is not from the npm registry under its own name, or has no integrity hash, is refused. Then
+  `npm ci --ignore-scripts` installs exactly that. The lock file is stored with the source.
+- system programs by their Alpine package name: `[image]` `packages = ["ffmpeg"]` in `service.toml`. Their
+  versions are not pinned.
+
+The service's own files are copied in last and nothing runs after that, so no code of the agent's or of an npm
+package runs during the build. A package that compiles or downloads something in an install script does not
+work; the agent is told which ones have such a script when its service does not start. With nothing to install,
+the build has no network. The service is started with `node server.js`, with `PORT` set from `service.toml`.
 
 `envelopeProblems` refuses: a host that is not a plain host name or looks like a placeholder (`example`,
 `replace`, `your-`, `changeme`, …); a bucket grant with no prefix; a bucket grant together with a secret
@@ -123,7 +138,8 @@ names, and the fields `baseEnv`, `catalog` and `image`.
 `bundleHash`, the SHA-256 of the JSON text of `{id, envelope}`. The hash covers the service id and the
 envelope. It does not cover the image, the port or the code. The shell draws the card from the envelope
 (`serviceApprovalCard` in `host-web/js/cards.js`): one line per data list, the secret names, the hosts, the
-WebSocket hosts, the bucket prefixes, the connector name and the setting names. `GET /pending` lists what
+WebSocket hosts, the bucket prefixes, the connector name, the setting names and the packages with their
+versions (`envelope.packages`, so what is signed covers them). `GET /pending` lists what
 waits, so the card is drawn again after a reload. A pending entry does not expire.
 
 **The approval.** The device signs `<request id>:<bundleHash>:<decision>` and posts it to `/approvals`.
@@ -327,12 +343,12 @@ headline rows, as that page states them:
 
 | Claim | There |
 |---|---|
-| A service has no raw internet | Enforced (read). Holes: an existing network of that name that is not internal is accepted; the image build runs with the network on |
+| A service has no raw internet | Enforced (read). Hole: an existing network of that name that is not internal is accepted |
 | It reaches outside only through the OS, to approved hosts | Enforced (read). An approved host includes the names under it; a bucket socket is a second approved way out |
 | Services cannot reach each other | Not enforced. Containers on the internal network reach one another by name; the catalog's Redis has no password |
 | It gets only the secrets the owner approved, by name | Enforced (read). A service may ask for any vault name; the owner's reading of the card is the gate |
 | It does not run before the owner signs its envelope | Partly. With its grants: true. The code runs before, in the probe, and a modify that reaches nothing new replaces the code with no signature |
-| Only images from the catalog are run | For a catalog service. Nothing checks the base image of a built one |
+| Only images from the catalog are run | Enforced: the catalog's, or one built by the OS's Dockerfile |
 | A service's resources are bounded | Partly. Memory, CPU and processes; no disk limit, capabilities not dropped, filesystem not read-only |
 | Its page cannot call the API | Enforced (section 7 of that page) |
 
@@ -360,6 +376,7 @@ Also not built or not checked, from the sections above:
 | `services/services.ts` | `launchApprovedService`, `serviceState`, `serviceReport`, `runServiceBuild`, `envelopeBroadened`, `restartService`, `setServiceConfig`, `startCatalogService`, `resumeAllServices`, and the secret routes' handlers |
 | `services/sockets.ts` | The data, net and bucket sockets |
 | `runtime/services.mjs` | The `podman` calls: `ensureNetwork`, `buildImage`, `startService`, `stopService`, `statusService`, `serviceLogs`; `SERVICE_CATALOG`; the registry row; the source store |
+| `runtime/service-packages.ts` | The Dockerfile of a custom service, the checks on its lock file, the list of packages |
 | `runtime/service-bucket.mjs` | The bucket rules behind the bucket socket |
 | `build/service-build.mjs` | `buildServiceApp`, `parseEnvelope`, `envelopeProblems`, `serviceReadiness` |
 | `prompts/build/service.ts` | What the build agent is told |
