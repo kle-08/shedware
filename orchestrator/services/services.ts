@@ -19,7 +19,7 @@ import { loadConnectors } from "../integrations/connector-registry.mjs";
 import { readVaultSecret } from "../security/vault.ts";
 import { getMcpReg, loadMcps, missingSecrets as mcpMissingSecrets, secretNames as mcpSecretNames } from "../integrations/mcps.mjs";
 import { MESSAGES } from "../i18n/messages/server.mjs";
-import { missingProviderKeys, providerKeyName } from "../integrations/net.mjs";
+import { authSecretNames, missingProviderKeys, providerKeyName } from "../integrations/net.mjs";
 import { covered as bucketCovered } from "../runtime/service-bucket.mjs";
 import { addedPackages } from "../runtime/service-packages.ts";
 import { buildServiceApp, serviceReadiness } from "../build/service-build.mjs";
@@ -240,7 +240,7 @@ export const createServices = ({
   // through /secret/set, so the form can never overwrite an unrelated vault entry (OAuth tokens…).
   const serviceSecretNames = (id: any) => {
     const env = getService(id)?.envelope || {};
-    return [...new Set([...(env.secrets || []), ...(env.net || []).map(providerKeyName).filter(Boolean)])];
+    return [...new Set([...(env.secrets || []), ...(env.net || []).filter(providerKeyName).flatMap(authSecretNames)])];
   };
   const writeVaultSecret = (name: any, value: any) => {
     updateVault((cur) => {

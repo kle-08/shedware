@@ -64,7 +64,9 @@ export const vaultCatalog = ({ present, services = [], mcps = [], connectors = [
     // A catalog backing store (Postgres…) gets its password generated; replacing it by hand locks the store
     // out of its own data, so the name is shown but not editable — also for the services that share it.
     for (const n of env.secrets || []) add(n, user, { locked: env.catalog ? "generated" : null });
-    for (const h of env.net || []) add(providerKeyName(h), user);
+    // The spelling already in the vault, else the preferred one (as for an app's host below): the owner may have
+    // stored the key ahead of the service, and it must not read as unused.
+    for (const h of env.net || []) if (providerKeyName(h)) add(authSecretNames(h).find((n) => present.has(n)) || providerKeyName(h), user);
   }
   for (const rec of mcps) for (const n of mcpSecretNames(rec)) add(n, { kind: "connector", id: rec.id });
   for (const rec of connectors) {

@@ -185,9 +185,14 @@ try {
   await page.locator(".vault-new-form .secret-input").nth(0).fill("BROUGHT_KEY");
   await page.locator(".vault-new-form .secret-input").nth(1).fill(V3);
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "new-key.png") });
-  await page.locator(".vault-new-form .secret-input").nth(1).press("Enter");
+  await page.locator(".vault-new-form .secret-input").nth(1).focus();
+  await page.keyboard.down("Enter"); // held a little long: the key repeats once the dialog has the focus
+  await page.waitForTimeout(400);
+  for (let i = 0; i < 4; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
   const asked = page.getByText("Add the key “BROUGHT_KEY”?");
-  await asked.waitFor({ timeout: 4000 });
+  await asked.waitFor({ timeout: 4000 }).catch(() => {});
+  check("a held Enter opens the dialog and does not confirm it", (await asked.isVisible()) && vault().BROUGHT_KEY === undefined);
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "new-key-asked.png") });
   await page.evaluate(() =>
     [...document.querySelectorAll("button")].filter((b) => /^(confirm|ok|yes)/i.test(b.textContent)).forEach((b) => b.click()),

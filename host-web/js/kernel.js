@@ -121,6 +121,8 @@ const confirm = (title, detail, message, danger = false) =>
       resolve(val);
     };
     cancel.onclick = () => done(null);
+    // A key still held from what opened this dialog repeats on the button that has just taken the focus: not a press.
+    ok.addEventListener("keydown", (e) => e.repeat && e.preventDefault());
     ok.onclick = async (ev) => {
       // Only a real press by the owner signs. A click made by a script (`button.click()`, a dispatched event)
       // is not trusted by the browser and is ignored — so code running in this page cannot confirm for them.

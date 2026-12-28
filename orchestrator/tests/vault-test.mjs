@@ -132,6 +132,19 @@ check(
   "…nor under what is no name",
   ["", " A", "1KEY", "__proto__", "a b", "khoá", "x".repeat(101), "a/b", "A\nB"].every((n) => newNameProblem(n, []) === "format"),
 );
+{
+  // Stored ahead of the service under the provider's other name: it is the service's key, not a leftover.
+  const early = vaultCatalog({
+    present: new Map([["ELEVENLABS_API_KEY", "string"]]),
+    services: [{ id: "tts", envelope: { net: ["api.elevenlabs.io"] } }],
+  });
+  const row = early.find((x) => x.name === "ELEVENLABS_API_KEY");
+  check(
+    "a service's key stored under the provider's other name is listed as in use, and none as missing",
+    row?.set && row.locked === null && row.users[0]?.id === "tts" && !early.some((x) => x.name === "net:api.elevenlabs.io"),
+    JSON.stringify(row),
+  );
+}
 check("missing required keys sort first", items[0].required && !items[0].set, items[0].name);
 
 // ---- the endpoints ----
