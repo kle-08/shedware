@@ -26,11 +26,25 @@ const FIELDS = new Set(
 /** The longest wait a provider may ask for that is not taken for silence. */
 const WAIT_MAX_S = 15 * 60;
 
+/** The tools of this build among those of a request, each written again as a tool the program runs itself: what a
+ *  provider runs on its side is told by a `type` of its own, whatever its name. The program also offers a tool it was
+ *  told not to use, and lets the model use it: here it is not offered. */
+const ownTools = (tools: any[], provider: string, names: string[]) =>
+  provider === "anthropic"
+    ? tools
+        .filter((t) => (t?.type === undefined || t.type === "custom") && names.includes(t?.name))
+        .map(({ name, description, input_schema, cache_control }) => ({ name, description, input_schema, cache_control }))
+    : tools
+        .filter((t) => t?.type === "function" && names.includes(t.function?.name))
+        .map(({ function: { name, description, parameters, strict } }) => ({
+          type: "function",
+          function: { name, description, parameters, strict },
+        }));
+
 /** What is sent to the provider in place of the program's request. */
 const passedOn = (body: any, { model, provider }: { model: string; provider: string }, names: string[]) => {
   const out: any = Object.fromEntries(Object.entries(body).filter(([k]) => FIELDS.has(k)));
-  // The program offers a tool it was told not to use, and lets the model use it: here it is not offered.
-  if (Array.isArray(body.tools)) out.tools = body.tools.filter((t: any) => names.includes(String(t?.function?.name ?? t?.name)));
+  if (Array.isArray(body.tools)) out.tools = ownTools(body.tools, provider, names);
   if (!out.tools?.length) {
     delete out.tools;
     delete out.tool_choice;

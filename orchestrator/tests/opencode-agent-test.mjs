@@ -16,6 +16,7 @@ import {
   opencodeTools,
   selectBuildAgent,
 } from "../build/build-agents.mjs";
+import { buildServiceApp } from "../build/service-build.mjs";
 import { paths } from "../config/paths.ts";
 import { openModelDoor } from "../llm/model-door.ts";
 
@@ -133,6 +134,17 @@ ok(
 );
 ok(line({ type: "error", error: { type: "provider.auth", message: "bad key" } })?.result === "bad key", "an error is given as the reason");
 
+// ── a program that is not there ──
+const PATH0 = process.env.PATH;
+process.env.PATH = "/nowhere";
+const service = await buildServiceApp({ id: "test-service", text: "a service" });
+process.env.PATH = PATH0;
+ok(
+  !service.ok && /opencode is not installed/.test(service.error),
+  "a service is not made of the starter alone: the reason is given",
+  JSON.stringify(service),
+);
+
 // ── the door ──
 const seen = [];
 let answer = (res) => res.end("{}");
@@ -173,7 +185,7 @@ const tool = (name) => ({ type: "function", function: { name } });
 await ask({
   body: JSON.stringify({
     messages: [],
-    tools: [tool("read"), tool("write"), { type: "web_search" }],
+    tools: [tool("read"), tool("write"), { type: "web_search" }, { type: "router:web_search", name: "read", function: { name: "read" } }],
     stream: true,
     max_completion_tokens: 99999,
     models: ["dear/model"],
@@ -255,6 +267,36 @@ ok(
     () => true,
   ),
   "…and the door is gone",
+);
+// That API has one address: the request is caught before it leaves.
+writeFileSync(vault, JSON.stringify({ ANTHROPIC: "ANT-KEY" }));
+const other = await openModelDoor({ provider: "anthropic" }, { tools: ["read"] });
+const realFetch = globalThis.fetch;
+let sent = null;
+globalThis.fetch = async (url, init) => {
+  if (!String(url).startsWith("https://api.anthropic.com/")) return realFetch(url, init);
+  sent = { key: init.headers["x-api-key"], body: JSON.parse(init.body) };
+  return new Response("{}");
+};
+await fetch(`${other.url}/messages`, {
+  method: "POST",
+  headers: { "x-api-key": other.token },
+  body: JSON.stringify({
+    messages: [],
+    tools: [
+      { name: "read", input_schema: {} },
+      { type: "web_fetch_1", name: "read" },
+    ],
+    max_tokens: 128000,
+  }),
+});
+globalThis.fetch = realFetch;
+other.close();
+writeFileSync(vault, "{}");
+ok(
+  sent?.key === "ANT-KEY" && sent.body.tools.length === 1 && !sent.body.tools[0].type && sent.body.max_tokens === 32000,
+  "the same for the Messages API, which must be told a length",
+  JSON.stringify(sent),
 );
 const none = await openModelDoor({ provider: "anthropic" });
 ok(

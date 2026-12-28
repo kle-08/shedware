@@ -60,6 +60,9 @@ export const fixToolsFor = (spec: { runtime?: string }): string | undefined =>
 export const selfTestFor = (spec: { runtime?: string }): string =>
   spec.runtime === "graphics" ? GRAPHICS_SELF_TEST : SELF_TEST_INSTRUCTION;
 
+/** An error of a run that never began: trying again, or checking what it wrote, is of no use. */
+const notStarted = (message: string) => Object.assign(new Error(message), { notStarted: true });
+
 /** Run `claude -p` with an arbitrary prompt inside the worktree (restricted
  * tools, no key access). Used for the initial build and for feedback rounds.
  *
@@ -90,12 +93,12 @@ export const runAgentPrompt = async (
 ): Promise<any> => {
   const agent: any = selectBuildAgent();
   if (!agent.door) return runAgent(worktree, prompt, onProgress, model, tools, sandbox, cargoTarget, session);
-  if (!which(agent.name)) throw new Error(tr("agent.notInstalled", { name: agent.name }));
+  if (!which(agent.name)) throw notStarted(tr("agent.notInstalled", { name: agent.name }));
   // The model reached through a door that is open for this run alone (llm/model-door.ts).
   const choice = buildChoice(!!model && model === hardBuildModel(agent));
   const heard = { at: () => {} };
   const door = await openModelDoor(choice, { tools: agent.toolNames(tools), onActivity: () => heard.at() });
-  if (!door.ok) throw new Error(tr("agent.incomplete", { reason: door.error }));
+  if (!door.ok) throw notStarted(tr("agent.incomplete", { reason: door.error }));
   try {
     return await runAgent(worktree, prompt, onProgress, model, tools, sandbox, cargoTarget, session, {
       ...door,
@@ -196,7 +199,7 @@ const runAgent = (
         // Without its configuration this program would choose a model and its tools for itself.
         if (door) {
           cleanupHome();
-          return reject(new Error(tr("agent.incomplete", { reason: String(e?.message || e).slice(0, 200) })));
+          return reject(notStarted(tr("agent.incomplete", { reason: String(e?.message || e).slice(0, 200) })));
         }
         freshHome = null;
       }

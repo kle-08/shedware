@@ -204,6 +204,11 @@ const getHealth = (port) =>
     r.end();
   });
 
+/** What an agent run left is checked even when it failed. One that never began left the starter, which would pass. */
+const unlessNotStarted = (e) => {
+  if (e?.notStarted) throw e;
+};
+
 /**
  * Build + verify a custom service, WITHOUT granting it anything. The health check runs a THROWAWAY
  * probe container GRANTLESS (no secrets, no data/net socket) on the isolated internal network, so it
@@ -241,7 +246,7 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
       text += `\n\nAlso (added by the owner while this was being built): ${t}`;
     });
     await runAgentPrompt(dir, serviceBuildPrompt(text, "", modify), onProgress, undefined, TOOLS, true)
-      .catch(() => {})
+      .catch(unlessNotStarted)
       .finally(closeAmend);
     for (let round = 0; round < ROUNDS; round++) {
       throwIfCancelled(); // the agent rounds swallow their errors — a cancel stops here, before another build
@@ -301,10 +306,13 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
       }
       if (round >= ROUNDS - 1) break;
       onProgress({ phase: t("svc.phase.fix", { round: round + 2, total: ROUNDS }) });
-      await runAgentPrompt(dir, serviceBuildPrompt(text, fix, modify), onProgress, undefined, TOOLS, true).catch(() => {});
+      await runAgentPrompt(dir, serviceBuildPrompt(text, fix, modify), onProgress, undefined, TOOLS, true).catch(unlessNotStarted);
     }
     await removeProbe(probeId).catch(() => {});
     return { ok: false, error: lastErr };
+  } catch (e) {
+    if (!e?.notStarted) throw e;
+    return { ok: false, error: e.message };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
