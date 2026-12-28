@@ -4,6 +4,10 @@
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
 import {
   BROWSER_CANDIDATES,
+  FRAMES_AHEAD,
+  SEEN_WAIT_MS,
+  paceAllows,
+  paceSeen,
   HISTORY_MAX,
   MAX_TIMER_MS,
   TITLE_MAX,
@@ -203,6 +207,19 @@ ok(
   cursorKind('url("hand.png")') === "default" && cursorKind("x; background:red") === "default" && cursorKind(undefined) === "default",
   "anything else is the default pointer",
 );
+
+// ── a window is sent no more frames than it has shown (FRAMES_AHEAD) ──
+{
+  const p = { sent: [], owed: false };
+  const send = (n, at) => (paceAllows(p, at) ? (p.sent.push({ n, at }), true) : false);
+  ok(FRAMES_AHEAD === 2 && send(1, 0) && send(2, 30), "two frames go out before any is reported as shown");
+  ok(!send(3, 60) && !send(4, 90) && p.owed, "the next ones are held back, and the window is owed the newest");
+  ok(paceSeen(p, 1) === true && !p.owed && send(5, 100), "when it reports the first as shown, the newest goes out");
+  ok(!send(6, 110) && paceSeen(p, 5) === true && p.sent.length === 0, "a report of a later frame covers the earlier ones");
+  ok(paceSeen(p, 5) === false, "a report with nothing held back sends nothing");
+  ok(send(7, 200) && send(8, 210) && !send(9, 220), "(two more out, the third held)");
+  ok(send(10, 210 + SEEN_WAIT_MS + 1), "a frame never reported is counted as lost after a second: the stream does not stop");
+}
 
 console.log(`\n${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);

@@ -321,8 +321,24 @@ export const openBrowser = (which) => {
   // ── input: queued, sent in order; mouse moves between two sends collapse into the last one ──
   let queue = [];
   let sending = false;
+  // Moves and scrolling go out at most every INPUT_GAP_MS, and collapse while they wait: a finger gives 60 or more
+  // moves a second, and each one was a request of its own. A press, a release or a key goes at once, with what waits.
+  const INPUT_GAP_MS = 30;
+  let inputSentAt = 0;
+  let inputTimer = 0;
+  const light = (e) => e.t === "wheel" || (e.t === "mouse" && e.type === "mouseMoved");
   const flush = async () => {
     if (sending || !queue.length) return;
+    const wait = inputSentAt + INPUT_GAP_MS - performance.now();
+    if (wait > 0 && queue.every(light)) {
+      if (!inputTimer)
+        inputTimer = window.setTimeout(() => {
+          inputTimer = 0;
+          flush();
+        }, wait);
+      return;
+    }
+    inputSentAt = performance.now();
     sending = true;
     const events = queue;
     queue = [];
@@ -337,6 +353,9 @@ export const openBrowser = (which) => {
   const push = (ev) => {
     const last = queue[queue.length - 1];
     if (ev.t === "mouse" && ev.type === "mouseMoved" && last?.t === "mouse" && last.type === "mouseMoved") queue[queue.length - 1] = ev;
+    // Scrolling adds up: the page moves as far, in one step.
+    else if (ev.t === "wheel" && last?.t === "wheel" && last.modifiers === ev.modifiers)
+      queue[queue.length - 1] = { ...ev, dx: last.dx + ev.dx, dy: last.dy + ev.dy };
     else queue.push(ev);
     flush();
   };
@@ -603,6 +622,29 @@ export const openBrowser = (which) => {
       if (!closed && shown && !document.hidden) start();
     }, ms);
   };
+  // ── which frame is on screen, told to the server: it sends the next ones by that, not by what the connection takes ──
+  const viewer = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+  let frameNo = 0; // the frame given to the picture
+  let seenNo = 0; // …the last one it has drawn
+  let reporting = false;
+  const reportSeen = async () => {
+    if (reporting || !seenNo) return;
+    reporting = true;
+    const n = seenNo;
+    try {
+      await api("/browser/seen", { profile, v: viewer, n });
+    } catch {
+      /* the server is unreachable: it counts the frame as lost after a second and goes on */
+    }
+    reporting = false;
+    if (seenNo > n) reportSeen();
+  };
+  const drawn = () => {
+    seenNo = frameNo;
+    reportSeen();
+  };
+  img.addEventListener("load", drawn);
+  img.addEventListener("error", drawn); // a frame that cannot be drawn is done with too
   let closed = false;
   let failures = 0;
   let readyAt = 0;
@@ -611,7 +653,8 @@ export const openBrowser = (which) => {
     if (es || closed) return;
     // Its density in the address: if this window starts the browser, it draws at it (1x or 2x).
     const scale = Math.min(2, Math.round(window.devicePixelRatio || 1));
-    es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}&profile=${profile}`, { withCredentials: true }); // carries the session cookie
+    // `paced`: this window reports each frame it has shown (reportSeen), and is sent no more than it can show.
+    es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}&profile=${profile}&paced=${viewer}`, { withCredentials: true }); // carries the session cookie
     es.addEventListener("control", (e) => showControl(JSON.parse(e.data)));
     // The page's mouse pointer where the mouse is (the server looks it up; the picture itself carries none).
     es.addEventListener("cursor", (e) => {
@@ -621,6 +664,7 @@ export const openBrowser = (which) => {
     es.addEventListener("frame", (e) => {
       const f = JSON.parse(e.data);
       frame = { w: f.w, h: f.h };
+      frameNo = Number(f.n) || 0;
       img.src = "data:image/jpeg;base64," + f.d;
       note.hidden = true;
       failures = 0;

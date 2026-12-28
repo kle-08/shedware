@@ -439,6 +439,30 @@ const SESSION_FILES = ["Sessions", "Current Session", "Current Tabs", "Last Sess
  * by itself (an advert, an animation) gets IDLE_FPS. A window whose connection is slow gets fewer still (`write`).
  */
 export const ACTIVE_FPS = 30;
+/**
+ * A window that says which frames it has SHOWN (`POST /browser/seen`) is sent at most this many it has not shown
+ * yet. The connection alone does not tell: behind a proxy on this machine (tailscale serve) it always takes
+ * everything at once, and what a phone's link cannot carry piled up on the way. Seen with a link of 1.3 MB/s:
+ * the picture was 1.2 s late while a finger scrolled (30 frames a second are 2 MB/s) and later still after it.
+ */
+export const FRAMES_AHEAD = 2;
+/** A frame not reported as shown after this long is counted as lost (a report can fail, a hidden page shows none). */
+export const SEEN_WAIT_MS = 1000;
+export type Pace = { sent: Array<{ n: number; at: number }>; owed: boolean };
+/** May this window be sent another frame now? If not, it is owed the newest one when it reports. */
+export const paceAllows = (p: Pace, now: number): boolean => {
+  p.sent = p.sent.filter((f) => now - f.at < SEEN_WAIT_MS);
+  if (p.sent.length < FRAMES_AHEAD) return true;
+  p.owed = true;
+  return false;
+};
+/** The window has shown frame `n` (and so every earlier one). True when it is owed a newer frame. */
+export const paceSeen = (p: Pace, n: number): boolean => {
+  p.sent = p.sent.filter((f) => f.n > n);
+  const owed = p.owed;
+  p.owed = false;
+  return owed;
+};
 export const IDLE_FPS = 15;
 const ACTIVE_MS = 2000;
 /** Node fires a longer timer at once. */
@@ -512,8 +536,10 @@ export const createBrowser = ({
   const closingTabs = new Map<string, () => void>(); // tab id → told when it is gone
   let active: string | null = null;
   let casting = false;
-  const viewers = new Map<Res, { busy: boolean }>();
+  /** `pace`: only for a window that reports what it has shown (it gave an id in the stream's address). */
+  const viewers = new Map<Res, { busy: boolean; id?: string; pace?: Pace }>();
   let lastFrame = "";
+  let frameNo = 0;
   // The size can be lost when a page moves to a new renderer process (seen: a frame at the browser's own size
   // after the first load of a site, then nothing, the page being still). A frame at another size than the window's
   // has the size applied again and the stream started again, at most once a second.
@@ -837,12 +863,16 @@ export const createBrowser = ({
 
   /**
    * A frame of the tab on screen goes to every viewer that has taken in the last one. A viewer still sending the
-   * last one (a slow phone) is skipped, and gets the newest frame once it has caught up: it gets fewer frames,
-   * never a backlog, and it does not slow the others down.
+   * last one, or one that has not yet shown the frames it was sent (FRAMES_AHEAD), is skipped, and gets the newest
+   * frame once it has caught up: it gets fewer frames, never a backlog, and it does not slow the others down.
    */
   const write = (r: Res, line: string) => {
     const st = viewers.get(r);
     if (!st || st.busy) return;
+    if (st.pace && line === lastFrame) {
+      if (!paceAllows(st.pace, Date.now())) return;
+      st.pace.sent.push({ n: frameNo, at: Date.now() });
+    }
     if (r.write(line)) return;
     st.busy = true;
     r.once("drain", () => {
@@ -866,7 +896,8 @@ export const createBrowser = ({
     sendQuiet("Page.screencastFrameAck", { sessionId: p.sessionId }, session);
     if (session !== activeSession()) return;
     heal(Number(p.metadata?.deviceWidth), Number(p.metadata?.deviceHeight));
-    lastFrame = `event: frame\ndata: ${JSON.stringify({ w: p.metadata?.deviceWidth, h: p.metadata?.deviceHeight, d: p.data })}\n\n`;
+    frameNo++;
+    lastFrame = `event: frame\ndata: ${JSON.stringify({ w: p.metadata?.deviceWidth, h: p.metadata?.deviceHeight, n: frameNo, d: p.data })}\n\n`;
     if (waiting) return;
     const wait = sentAt + 1000 / fps() - Date.now();
     if (wait <= 0) flushFrame();
@@ -1248,7 +1279,9 @@ export const createBrowser = ({
   const handleStream = (req: any, res: any) => {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     res.write(": connected\n\n");
-    viewers.set(res, { busy: false });
+    // A window that will report the frames it shows names itself (`paced=<its own random id>`), and is paced by that.
+    const paced = new URL(String(req.url || "/"), "http://x").searchParams.get("paced") || "";
+    viewers.set(res, /^[A-Za-z0-9_-]{6,40}$/.test(paced) ? { busy: false, id: paced, pace: { sent: [], owed: false } } : { busy: false });
     if (idle) clearTimeout(idle);
     idle = null;
     const ping = setInterval(() => res.write(": ping\n\n"), 20000);
@@ -1333,6 +1366,17 @@ export const createBrowser = ({
 
   /** While the agent drives the assistant's browser, the owner's window only watches. */
   const agentDriving = () => ({ ok: false, error: tx("browser.agentDriving") });
+
+  /** POST /browser/seen: a window has shown frame `n`. It is sent the newest one if it was held back for this. */
+  const handleSeen = (body: any) => {
+    const n = Number(body?.n);
+    for (const [r, st] of viewers) {
+      if (!st.pace || st.id !== body?.v || !Number.isFinite(n)) continue;
+      if (paceSeen(st.pace, n) && lastFrame) write(r, lastFrame);
+      return { ok: true };
+    }
+    return { ok: false };
+  };
 
   /** POST /browser/input: the owner's mouse, wheel, keys and typed text, replayed in order on the tab on screen. */
   const handleInput = (body: any) => {
@@ -1485,6 +1529,7 @@ export const createBrowser = ({
 
   return {
     handleStream,
+    handleSeen,
     handleInput,
     handleDo,
     stop,

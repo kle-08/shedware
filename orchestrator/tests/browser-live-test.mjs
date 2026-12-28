@@ -154,8 +154,9 @@ const port = site.address().port;
 const at = (path) => `http://127.0.0.1:${port}${path}`;
 
 // ── a window (a fake response the stream writes to) ──
-const viewer = ({ stalled = false, scale = 1 } = {}) => {
-  const v = { req: Object.assign(new EventEmitter(), { url: `/browser/stream?scale=${scale}` }), text: "", frames: 0 };
+const viewer = ({ stalled = false, scale = 1, paced = "" } = {}) => {
+  const address = `/browser/stream?scale=${scale}${paced ? `&paced=${paced}` : ""}`;
+  const v = { req: Object.assign(new EventEmitter(), { url: address }), text: "", frames: 0 };
   v.res = {
     writeHead: () => {},
     write: (s) => {
@@ -437,6 +438,26 @@ try {
   ok(busyFps > 20 && busyFps <= 32, `while the owner uses it, it moves faster, up to 30 frames a second (${busyFps})`);
   ok(stuck.frames <= 2, "and it is not sent a backlog", String(stuck.frames));
   stuck.close();
+
+  // ── a window that reports what it has shown is sent no more than it shows, whatever its connection takes ──
+  const slow = viewer({ paced: "slow-phone-1" });
+  b.handleStream(slow.req, slow.res);
+  await sleep(300);
+  const slow0 = slow.frames;
+  await sleep(2000); // it reports nothing: two frames ahead, then one a second
+  const unreported = slow.frames - slow0;
+  ok(unreported >= 1 && unreported <= 5, `a window that shows nothing is not sent the page's 15 a second (${unreported} in 2 s)`);
+  const last = () => slow.events("frame").at(-1).n;
+  // It reports twice a second, each time the newest frame it has: two more may then go out.
+  const report = setInterval(() => b.handleSeen({ v: "slow-phone-1", n: last() }), 500);
+  await sleep(300);
+  const slow1 = slow.frames;
+  await sleep(2000);
+  clearInterval(report);
+  const reported = (slow.frames - slow1) / 2;
+  ok(reported >= 2 && reported <= 5, `…and gets what it reports as shown: two for each report (${reported} a second)`);
+  ok(b.handleSeen({ v: "nobody", n: 1 }).ok === false, "a report from no open window changes nothing");
+  slow.close();
 
   // ── dialogs ──
   w.text = "";
