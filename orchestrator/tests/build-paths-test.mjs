@@ -731,6 +731,64 @@ try {
       check("a flow that could not run starts no repair", repairs === 0, `${repairs} repairs`);
       check("…and is logged as not checked, not as OK", logged.includes("flow.unchecked") && !logged.includes("flow.ok"), logged.join(","));
     }
+
+    // The verdict on a flow from its two runs: a failure is believed only twice, a step that failed in either run
+    // counts, and only two runs whose shell never came up leave it unchecked.
+    {
+      const { judgeFlowRuns } = await import("../build/probes.ts");
+      const pass = { ok: true },
+        step = { ok: false, steps: [{ step: '{"click":"Save"}', ok: false, detail: "no element shows this text" }] },
+        unready = { ok: false, unready: true, error: "the shell was not ready in 30 s" };
+      check("a flow that passes at once passes", judgeFlowRuns(pass, null).kind === "pass");
+      check("a fail, then a pass, is flaky (no repair)", judgeFlowRuns(step, pass).kind === "flaky");
+      check("two failed steps are a failure", judgeFlowRuns(step, step).kind === "failure");
+      check(
+        "a failed step, then a run whose shell never came up, is still a failure",
+        judgeFlowRuns(step, unready).kind === "failure" && judgeFlowRuns(unready, step).kind === "failure",
+      );
+      check("only two runs whose shell never came up leave the flow unchecked", judgeFlowRuns(unready, unready).kind === "unchecked");
+    }
+
+    // A flow that failed once and then passed starts no repair but is logged; a repair after which the flows could
+    // not run is reported as still failing, not left at "fixing…".
+    {
+      let repairs = 0;
+      const logged = [],
+        said = [];
+      const make = (flowCheck) =>
+        createBuildFlow({
+          db,
+          ctx,
+          useAgent: true,
+          builder: async () => void repairs++,
+          inflight: new Set(),
+          builds: createBuildControl(),
+          entities: { workspaces: () => [] },
+          broadcast: () => {},
+          logActivity: (_kind, text) => logged.push(text),
+          sayDone: (t) => said.push(t),
+          notifyOwner: () => {},
+          statusText: (s) => s,
+          tx: (k) => k,
+          flowCheck,
+        });
+      await make(async () => ({ bad: false, ran: 1, failures: [], unchecked: [], flaky: [{ name: "f", reason: "r" }] })).verifyAndReport(
+        { id: base.id, isModify: true },
+        base.id,
+        "A",
+      );
+      check("a flaky flow starts no repair and is logged", repairs === 0 && logged.includes("flow.flaky"), logged.join(","));
+      await make(async () =>
+        repairs === 0
+          ? { bad: true, ran: 1, failures: [{ name: "f", reason: "r" }], unchecked: [], flaky: [] }
+          : { bad: false, ran: 1, failures: [], unchecked: [{ name: "f", reason: "the shell was not ready" }], flaky: [] },
+      ).verifyAndReport({ id: base.id, isModify: true }, base.id, "A");
+      check(
+        "a repair whose flows could not run afterwards is reported as still failing",
+        repairs === 1 && said.includes("flow.stillBad"),
+        `${repairs} repairs; ${said.join(",")}`,
+      );
+    }
     most = 0;
     await Promise.all([
       flow3.handleRequest({ kind: "create_app", text: "x", name: "lock-a" }),

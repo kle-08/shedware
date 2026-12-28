@@ -269,8 +269,10 @@ starts as a newly installed one would, with no storage and no records, and nothi
 Every wait is for a condition, with a ceiling: a working app goes on as soon as it is ready, and only one that never
 gets there is held for the whole ceiling. The run comes right after a build, on a server that may be busy, in a
 browser that starts cold. The shell, the app's window and then the app's first screen (anything shown in its frame:
-a view's elements, a graphics app's canvas) are each waited for up to 30 s (`PAI_FLOW_READY_MS`). A run that never
-gets that far prints `unready: true` with its `error`: the flow could not be checked. Then it works inside
+a view's elements, a graphics app's canvas) are each waited for up to 30 s (`PAI_FLOW_READY_MS`). A run whose shell
+never comes up prints `unready: true` with its `error`: the flow could not be checked. A window that does not
+open, an app that fails to start (the shell shows its error view in place of the frame) or one that shows nothing
+is a failure, as a broken step is. Then it works inside
 `.app-pane iframe.app-frame`:
 
 | Step | Browser behaviour |
@@ -362,8 +364,10 @@ of the first 5 flows, with the probe token and the fixture file, and parses the 
 output is not `ok` is run once more, and is a failure only when that run fails too: a failure starts a repair, a
 model call that changes the app, and one run on a busy server was not enough to believe it (a press on a tab that
 was there timed out, and the repair renamed the tab). A failure is named by its failing step and detail, or by the
-runner's error. A flow whose second run is `unready` (the shell or the app never came up) is not a failure: it is
-logged as not checked (`flow.unchecked`) and starts no repair. `verifyNow`
+runner's error; a step that failed in either run counts. A flow whose two runs are both `unready` (the shell never
+came up) is not a failure: it is logged as not checked (`flow.unchecked`) and starts no repair, unless a repair has
+already been made, which is then reported as still failing. A flow that fails once and then passes starts no repair
+and is logged (`flow.flaky`). `verifyNow`
 (`orchestrator/build/flow.ts`) then starts a repair: a `modify_app` request through `handleRequest`, marked
 internal, whose text quotes the first two failures and says to fix the action without removing a flow or
 loosening an assert. It does this up to `PAI_REVIEW_FIX_ROUNDS` times (default 1), only with a real agent and

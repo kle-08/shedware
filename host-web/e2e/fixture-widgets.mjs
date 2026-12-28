@@ -33,11 +33,13 @@ export const FIXTURE_DROP_APP = { id: "gate-drop", title: "Gate Drop", capabilit
 // A working app that is slow: its first screen comes 6 s after it starts, and a press shows its result a second
 // later (flow-run-test). Installed only when a test asks for it ({ slow: true }).
 export const FIXTURE_SLOW_APP = { id: "gate-slow", title: "Gate Slow" };
+// …and one that fails as it starts (the shell shows its error view): installed with it.
+export const FIXTURE_CRASH_APP = { id: "gate-crash", title: "Gate Crash" };
 
 /**
  * Install the fixture apps into the box, signed with the box's own key (made here if no orchestrator made it).
  * @param {{js?: boolean, graphics?: boolean, slow?: boolean}} [opts] js: also install the two JavaScript fixture apps;
- *   graphics: the graphics app; slow: the slow JavaScript app
+ *   graphics: the graphics app; slow: the slow JavaScript app and the one that fails as it starts
  * @returns {Promise<typeof FIXTURE_WIDGETS>}
  * @throws {Error} when the install would land outside the box
  */
@@ -71,7 +73,7 @@ export const installFixtureWidgets = async ({ js = false, graphics = false, slow
     const { packageJsApp } = await import("../../orchestrator/runtime/js-engine/package-app.ts");
     const apps = [
       ...(js ? [{ ...FIXTURE_JS_APP, capabilities: { storage: "own" } }, FIXTURE_DROP_APP] : []),
-      ...(slow ? [FIXTURE_SLOW_APP] : []),
+      ...(slow ? [FIXTURE_SLOW_APP, FIXTURE_CRASH_APP] : []),
     ];
     for (const app of apps) {
       const src = join(HERE, "fixtures", "apps", app.id);

@@ -2,7 +2,7 @@
 // fails makes the OS rebuild the app. So it must not fail a working app. Run on the box's own fixture app
 // (gate-play: an input, an Echo button, a counter).   node host-web/e2e/flow-run-test.mjs
 import { ISO_ENV } from "./iso.mjs";
-import { installFixtureWidgets, FIXTURE_APP, FIXTURE_SLOW_APP } from "./fixture-widgets.mjs";
+import { installFixtureWidgets, FIXTURE_APP, FIXTURE_SLOW_APP, FIXTURE_CRASH_APP } from "./fixture-widgets.mjs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -54,12 +54,25 @@ ok(
   "a slow working app passes: its first screen and its answer are waited for",
   JSON.stringify(slow.out),
 );
-// An app that shows nothing within the ceiling could not be checked: said as such (unready), not as a failed step.
-const unready = run([{ click: "Later +1" }], { app: FIXTURE_SLOW_APP.id, env: { PAI_FLOW_READY_MS: "2000" } });
+// Only a shell that never comes up leaves a flow unchecked. An app that shows nothing in time, one that fails as it
+// starts and one whose window does not open are failures, as a broken step is: they must reach a repair.
+const blank = run([{ click: "Later +1" }], { app: FIXTURE_SLOW_APP.id, env: { PAI_FLOW_READY_MS: "2000" } });
 ok(
-  unready.code === 1 && unready.out.unready === true && !(unready.out.steps || []).length,
-  "an app that shows nothing in time is reported as not checked, not as a broken step",
-  JSON.stringify(unready.out),
+  blank.code === 1 && !blank.out.unready && /showed nothing/.test(blank.out.error || ""),
+  "an app that shows nothing in time fails (it is not taken for a flow that could not run)",
+  JSON.stringify(blank.out),
+);
+const crash = run([{ click: "anything" }], { app: FIXTURE_CRASH_APP.id });
+ok(
+  crash.code === 1 && !crash.out.unready && /did not start/.test(crash.out.error || ""),
+  "an app that fails as it starts fails the flow",
+  JSON.stringify(crash.out),
+);
+const absentApp = run([{ click: "anything" }], { app: "no-such-app", env: { PAI_FLOW_READY_MS: "2000" } });
+ok(
+  absentApp.code === 1 && !absentApp.out.unready && /window did not open/.test(absentApp.out.error || ""),
+  "an app the shell cannot open fails the flow",
+  JSON.stringify(absentApp.out),
 );
 // …while a press on a text the app does not have still fails, as a step, and says there is no such element.
 const missing = run([{ click: "No such button" }], { env: { PAI_FLOW_STEP_MS: "2000" } });

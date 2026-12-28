@@ -25,9 +25,10 @@
 // cold. Each wait is for a condition, with a ceiling, never a fixed time: a working app goes on as soon as it is
 // ready, and only one that never gets there is held for the whole ceiling. The app is ready when its frame shows
 // anything (a view's first screen, a graphics app's canvas). A press waits for its element; `expect` and
-// `expectGone` look again until the text is there (or gone). A failure that says the app or the shell never
-// came up is `unready` in the output: the flow could not be checked, which is not a fault of the app
-// (probes.ts probeFlows). PAI_FLOW_READY_MS and PAI_FLOW_STEP_MS lower the ceilings for the runner's own test.
+// `expectGone` look again until the text is there (or gone). Only a shell that never came up is `unready` in the
+// output: the flow could not be checked, which is not a fault of the app (probes.ts probeFlows). An app whose
+// window does not open, that fails to start or that shows nothing is a failure, as a broken step is.
+// PAI_FLOW_READY_MS and PAI_FLOW_STEP_MS lower the ceilings for the runner's own test.
 import { launchBrowser } from "./browser.mjs";
 import { createProbeGuard } from "./probe-guard.mjs";
 import { spawn } from "node:child_process";
@@ -85,7 +86,7 @@ const page = await ctx.newPage();
 const out = { appId, mode };
 let ok = false;
 try {
-  // The shell and the app's window: a run that never gets this far could not check anything.
+  // The shell: a run that never gets this far could not check anything.
   const unready = (what) => Object.assign(new Error(what), { unready: true });
   await page.goto(`http://localhost:${port}`, { waitUntil: "load", timeout: READY_MS }).catch((e) => {
     throw unready("the shell did not load: " + why(e));
@@ -100,15 +101,32 @@ try {
     .locator(".app-pane")
     .waitFor({ timeout: READY_MS })
     .catch(() => {
-      throw unready(`the app's window did not open in ${READY_MS / 1000} s`);
+      // The shell was ready: a window that does not open is the app's (not installed, not readable).
+      throw new Error(`the app's window did not open in ${READY_MS / 1000} s`);
     });
   const frame = page.frameLocator(".app-pane iframe.app-frame");
   // The app's first screen: anything shown in its frame. A frame busy starting the app does not answer at all,
   // so each look is bounded by what is left of the ceiling.
+  // An app that fails to start has its frame replaced by the shell's error view: a failure, with what it says.
   const readyBy = Date.now() + READY_MS;
+  let noFrameSince = 0;
   for (;;) {
     const left = readyBy - Date.now();
-    if (left <= 0) throw unready(`the app showed nothing in ${READY_MS / 1000} s`);
+    if (left <= 0) throw new Error(`the app showed nothing in ${READY_MS / 1000} s`);
+    if (!(await page.locator(".app-pane iframe.app-frame").count())) {
+      noFrameSince ||= Date.now();
+      if (Date.now() - noFrameSince > 2000) {
+        const said = (
+          await page
+            .locator(".app-pane")
+            .innerText()
+            .catch(() => "")
+        )
+          .replace(/\s+/g, " ")
+          .trim();
+        throw new Error("the app did not start: " + (said.slice(0, 200) || "its window has no frame"));
+      }
+    } else noFrameSince = 0;
     const shown = await Promise.race([
       frame
         .locator("body *:visible")

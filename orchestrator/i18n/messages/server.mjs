@@ -748,6 +748,10 @@ export const MESSAGES = {
     vi: "Mình không tra được lúc này (lỗi phía hệ thống, không phải do câu hỏi). Bạn thử hỏi lại sau nhé.",
     en: "I could not look that up right now (a problem on the system's side, not with the question). Please ask again in a moment.",
   },
+  "flow.flaky": {
+    vi: "{name}: flow lỗi một lần rồi chạy lại thì qua — {detail}",
+    en: "{name}: a flow failed once, then passed when run again — {detail}",
+  },
   "flow.unchecked": {
     vi: "{name}: chưa chạy xong bước kiểm thao tác ({error}) — app đã cài nhưng chưa được kiểm phần bấm/nhập.",
     en: "{name}: the interaction check did not finish ({error}) — the app is installed but its buttons and inputs were not checked.",

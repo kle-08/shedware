@@ -200,24 +200,48 @@ export const probeFunctional = async (id: any, expect: any) => {
   }
 };
 
+/** Why one run of flow-run.mjs failed: its failing step and detail, else the runner's error. */
+const flowReason = (out: Record<string, any>) => {
+  const fail = (out.steps || []).find((s: any) => !s.ok);
+  return fail ? t("flow.stepFailed", { step: fail.step, detail: fail.detail || t("flow.failedWord") }) : out.error || t("flow.error");
+};
+
+/**
+ * The verdict on a flow from its runs (flow-run.mjs output): `second` is null when the first passed. A failure
+ * needs both runs to fail, and a step that failed in either run counts; only two runs whose shell never came up
+ * (`unready`) leave the flow unchecked; a fail then a pass is flaky, which starts no repair.
+ */
+export const judgeFlowRuns = (
+  first: Record<string, any>,
+  second: Record<string, any> | null,
+): { kind: "pass" | "flaky" | "unchecked" | "failure"; reason: string } => {
+  if (first.ok) return { kind: "pass", reason: "" };
+  if (second?.ok) return { kind: "flaky", reason: flowReason(first) };
+  const other = second || first;
+  if (first.unready && other.unready) return { kind: "unchecked", reason: String(other.error || t("flow.error")).slice(0, 200) };
+  return { kind: "failure", reason: flowReason(other.unready ? first : other) };
+};
+
 /**
  * Replay the app's authored interaction flows (host-web/apps/<id>/flows.json) by DRIVING the real app
  * headless (flow-run.mjs → Playwright: fill/click/expect inside the app iframe). A flow that passed on
  * create but FAILS after a modify = an interaction regression. Returns {ran, bad, failures, unchecked}, each a list of
- * {name, reason}: `failures` failed twice in a row; `unchecked` could not run (the shell or the app never came up).
+ * {name, reason}: `failures` failed twice in a row; `unchecked` could not run either time (the shell never came up);
+ * `flaky` failed once, then passed.
  */
 export const probeFlows = async (id: any) => {
   const fp = join(WEB_APPS, id, "flows.json");
-  if (!existsSync(fp)) return { ran: 0, bad: false, failures: [], unchecked: [] };
+  if (!existsSync(fp)) return { ran: 0, bad: false, failures: [], unchecked: [], flaky: [] };
   let flows = [];
   try {
     const j = JSON.parse(readFileSync(fp, "utf8"));
     flows = Array.isArray(j) ? j : j.flows || [];
   } catch {
-    return { ran: 0, bad: false, failures: [], unchecked: [] };
+    return { ran: 0, bad: false, failures: [], unchecked: [], flaky: [] };
   }
   const failures = [];
   const unchecked = [];
+  const flaky = [];
   for (const f of flows.slice(0, 5)) {
     const once = async () => {
       try {
@@ -244,22 +268,14 @@ export const probeFlows = async (id: any) => {
     // A failure is believed only when a second run fails too: a flow that fails a repair follows it, and the
     // repair is a model call that changes the app. Run right after a build, on a busy server, once was not enough
     // (anh-hung-dai-viet, 2026-12-28: a press on a tab that was there timed out, and a repair renamed the tab).
-    let out = await once();
-    if (!out.ok) out = await once();
-    if (out.ok) continue;
-    // The shell or the app never came up (flow-run.mjs `unready`): the flow could not be checked. Said so, and
-    // not handed to a repair.
-    if (out.unready) {
-      unchecked.push({ name: f.name || "flow", reason: String(out.error || t("flow.error")).slice(0, 200) });
-      continue;
-    }
-    const fail = (out.steps || []).find((s: any) => !s.ok);
-    failures.push({
-      name: f.name || "flow",
-      reason: fail ? t("flow.stepFailed", { step: fail.step, detail: fail.detail || t("flow.failedWord") }) : out.error || t("flow.error"),
-    });
+    const first = await once();
+    const v = judgeFlowRuns(first, first.ok ? null : await once());
+    const entry = { name: f.name || "flow", reason: v.reason };
+    if (v.kind === "flaky") flaky.push(entry);
+    else if (v.kind === "unchecked") unchecked.push(entry);
+    else if (v.kind === "failure") failures.push(entry);
   }
-  return { ran: flows.length, bad: failures.length > 0, failures, unchecked };
+  return { ran: flows.length, bad: failures.length > 0, failures, unchecked, flaky };
 };
 
 /** True if the app opts into the 1s timer tick (manifest tick=true, or its code consumes source=timer/event=tick). */
