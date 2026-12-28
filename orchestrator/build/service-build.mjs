@@ -14,7 +14,7 @@
 import { REPO } from "../config/paths.ts";
 import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { readPlainFile } from "../lib/no-links.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -219,8 +219,12 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
   // A service from before the OS wrote the Dockerfile: was its own one the starter's ("plain"), or did it
   // install or start something of its own ("own") that the new image may lack? The caller asks the owner then.
   let seedDockerfile = "none";
+  let oldDockerfile = null;
   try {
-    if (seedDir) seedDockerfile = oldDockerfileIsPlain(readPlainFile(join(seedDir, "Dockerfile"), "utf8")) ? "plain" : "own";
+    if (seedDir) {
+      oldDockerfile = readPlainFile(join(seedDir, "Dockerfile"), "utf8");
+      seedDockerfile = oldDockerfileIsPlain(oldDockerfile) ? "plain" : "own";
+    }
   } catch {
     /* no Dockerfile in the stored source, or not a plain file */
   }
@@ -275,7 +279,11 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
               const p = b.packages;
               if (p.direct.length || p.indirect.length || p.system.length) envelope.packages = p;
               envelope.built = "os"; // its image is the OS's own (runtime/service-packages.ts)
-              rmSync(join(dir, "Dockerfile"), { force: true, recursive: true }); // an old one: not read, not kept
+              // An old service's own Dockerfile is not read, and it stays in the stored source as it was, whatever
+              // the agent did with it: the source is saved before the owner answers, and after a "no" it is the
+              // only record of what the image that goes on running had.
+              rmSync(join(dir, "Dockerfile"), { force: true, recursive: true });
+              if (oldDockerfile !== null) writeFileSync(join(dir, "Dockerfile"), oldDockerfile);
               throwIfCancelled(); // the stored source is only replaced by a build the owner let finish
               saveServiceSource(id, dir);
               onProgress({ phase: t("svc.phase.awaiting") });

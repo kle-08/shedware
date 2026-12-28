@@ -165,7 +165,11 @@ not equal to, or under, an approved host), a data type in `read`, `write` or `su
 another bucket, a bucket prefix the approved ones do not cover, or a package (npm or system) the approved
 version did not have, by name: the card then says which are new. A service built before the OS wrote the
 Dockerfile is signed again at its first change, unless its own Dockerfile was the starter's: the card says that
-its runtime is replaced. A new version of a package it had does not
+its runtime is replaced. Its old Dockerfile stays in the stored source, unread.
+
+A build of a service takes back the requests of its earlier builds that still wait (`waitingRequestsOf`; the shell
+removes their cards on `approval-gone`): it started from the source they left, and answering an old one later
+would put the service back on an older image. A new version of a package it had does not
 count. Otherwise `runServiceBuild` launches the
 new image at once with the new envelope and reports "updated". A change of settings names or defaults does
 not count.
@@ -354,7 +358,7 @@ headline rows, as that page states them:
 | Services cannot reach each other | Not enforced. Containers on the internal network reach one another by name; the catalog's Redis has no password |
 | It gets only the secrets the owner approved, by name | Enforced (read). A service may ask for any vault name; the owner's reading of the card is the gate |
 | It does not run before the owner signs its envelope | Partly. With its grants: true. The code runs before, in the probe, and a modify that reaches nothing new replaces the code with no signature |
-| Only images from the catalog are run | Enforced: the catalog's, or one built by the OS's Dockerfile |
+| Only images from the catalog are run | Partly: the catalog's, or one built by the OS's Dockerfile. A service built before 2026-12-27 runs the image its own Dockerfile made until it is changed |
 | A service's resources are bounded | Partly. Memory, CPU and processes; no disk limit, capabilities not dropped, filesystem not read-only |
 | Its page cannot call the API | Enforced (section 7 of that page) |
 

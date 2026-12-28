@@ -51,7 +51,11 @@ require("http").createServer((q, s) => s.end(String(ms("1s")))).listen(process.e
   ok(a.ok, "the image builds", a.log);
   ok(inside(a.tag, "ls / | grep RAN; echo done") === "done", "neither the agent's Dockerfile nor the service's own install script ran");
   ok(inside(a.tag, "head -c 2 node_modules/esbuild/bin/esbuild") === "#!", "nor a package's: esbuild's file is as published");
-  ok(a.unrun.join() === "esbuild", "…and the build names it", a.unrun.join());
+  ok(
+    a.unrun.join() === "esbuild" && a.packages.noScript.join() === "esbuild",
+    "…and the build names it, for the agent and for the owner",
+    a.unrun.join(),
+  );
   ok(a.packages.direct.length === 2 && a.packages.indirect.length === 1, "the list holds what is installed", JSON.stringify(a.packages));
   const lock = readFileSync(join(src, "package-lock.json"), "utf8");
   // An older version that still satisfies package.json, as if the registry had moved on since.

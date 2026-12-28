@@ -28,7 +28,7 @@ export const serviceBuildPrompt = (text: string, extra: string, modify = false) 
     `  entry is server.js here, in JavaScript; nothing else is started). The host writes the Dockerfile and`,
     `  installs what you name. A Dockerfile here is NOT read. An older service may still hold one: whatever it`,
     `  installed (apk add …) or started (another CMD) is gone unless you name it as below and make server.js`,
-    `  the entry; then delete that Dockerfile.`,
+    `  the entry. Leave that Dockerfile as it is: the host keeps it as the record of what the old image had.`,
     `  • npm packages: package.json "dependencies". Published versions from the npm registry only (no git, URL or`,
     `    file: dependency). The host makes package-lock.json. INSTALL SCRIPTS ARE NEVER RUN: a package that`,
     `    compiles or downloads something when installed does not work. The owner is shown the full list, so take`,

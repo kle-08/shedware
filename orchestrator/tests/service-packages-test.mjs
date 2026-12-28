@@ -118,6 +118,15 @@ ok(
   list.indirect.join(),
 );
 ok(unrunScripts(LOCK).join() === "@x/tool", "the packages whose install script was not run");
+ok(
+  list.noScript.join() === "@x/tool" && !("noScript" in packagesOf({ packages: { "": {}, "node_modules/ms": entry("ms", "2.1.3") } })),
+  "…are on the owner's list",
+);
+ok(
+  unrunScripts(withEntry("node_modules/@x/other-os", entry("@x/other-os", "1.0.0", { os: ["win32"], hasInstallScript: true }))).join() ===
+    "@x/tool",
+  "…but not one that is not installed on this system",
+);
 ok(addedPackages(list, { ...list, direct: ["express@5.2.0", "real@1.0.0"] }).length === 0, "a new version is not a new package");
 ok(
   addedPackages(list, { direct: [...list.direct, "@y/new@1.0.0"], indirect: list.indirect, system: ["ffmpeg", "git"] }).join() ===

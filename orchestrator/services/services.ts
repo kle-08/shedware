@@ -82,6 +82,14 @@ export const envelopeBroadened = (prev: any = {}, next: any = {}) => {
 export const imageSetupReplaced = (approved: any, seedDockerfile: unknown): boolean =>
   !!approved && approved.built !== "os" && seedDockerfile !== "plain";
 
+/**
+ * The requests of this service that wait for the owner, by id. A build that comes after them holds what they
+ * held (it started from the source they left), so their cards are taken back: answering an old one later would
+ * put the service back on an older image.
+ */
+export const waitingRequestsOf = (pending: Iterable<[string, any]>, id: string): string[] =>
+  [...pending].filter(([, p]) => p?.kind === "service" && p.svc?.id === id && /^localhost\//.test(p.svc.image || "")).map(([key]) => key);
+
 export const createServices = ({
   db,
   entities,
@@ -365,6 +373,12 @@ export const createServices = ({
   // Build a custom backend SERVICE (Level 2): agent writes the server → rootless build →
   // run + health-check (service-build.mjs). Background; reports over SSE. Left RUNNING on success.
   const svcBuilding = new Set(); // service ids with a build in flight
+  /** Take back the cards of this service's earlier builds (waitingRequestsOf), on every device. */
+  const dropWaiting = (id: string) => {
+    const gone = waitingRequestsOf(ctx.pending.entries(), id);
+    for (const key of gone) ctx.pending.delete(key);
+    if (gone.length) broadcast({ type: "approval-gone", request_ids: gone });
+  };
   const runServiceBuild = ({ id, name, text, modify }: any) => {
     const label = name || id;
     if (svcBuilding.has(id))
@@ -417,6 +431,7 @@ export const createServices = ({
             broadcast({ type: "reply", text: tx("svc.newVersion.failed", { id, error: String(l.error).slice(0, 140) }) });
             return;
           }
+          dropWaiting(id);
           broadcast({ type: "service-change", id });
           await new Promise<any>((res) => setTimeout(res, 2500));
           logActivity("service", tx("svc.updated.log", { id }));
@@ -430,6 +445,7 @@ export const createServices = ({
           .digest("hex");
         // For the card of a change: which packages the running version does not have (the list itself is signed).
         const newPackages = modify && prev?.envelope ? addedPackages(prev.envelope.packages, envelope.packages) : [];
+        dropWaiting(id);
         ctx.pending.set(reqId, {
           kind: "service",
           bundleHash,

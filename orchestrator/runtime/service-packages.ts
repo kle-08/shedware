@@ -39,7 +39,8 @@ export const versionAfter = (images: Array<string | null | undefined>): string =
   String(Math.max(0, ...images.map((image) => Number(String(image || "").match(/:(\d+)$/)?.[1] || 0))) + 1);
 
 /** What the owner is shown: `name@version`, those the service asks for itself and those they bring along. */
-export type ServicePackages = { direct: string[]; indirect: string[]; system: string[] };
+/** `noScript`: those installed without running the install script they have (it may have built or fetched a part). */
+export type ServicePackages = { direct: string[]; indirect: string[]; system: string[]; noScript?: string[] };
 type LockEntry = {
   name?: string;
   version?: string;
@@ -132,14 +133,20 @@ export const packagesOf = (lock: any, system: string[] = []): ServicePackages =>
     const id = `${nameOf(path, e)}@${e.version}`;
     (path.startsWith("node_modules/") && asked.has(path.slice("node_modules/".length)) ? direct : indirect).add(id);
   }
-  return { direct: [...direct].sort(), indirect: [...indirect].filter((x) => !direct.has(x)).sort(), system: [...system].sort() };
+  const noScript = unrunScripts(lock);
+  return {
+    direct: [...direct].sort(),
+    indirect: [...indirect].filter((x) => !direct.has(x)).sort(),
+    system: [...system].sort(),
+    ...(noScript.length ? { noScript } : {}),
+  };
 };
 
-/** Installed packages whose install script was not run, for the agent when its service does not start. */
+/** Installed packages whose install script was not run: for the owner's card, and for the agent when its service does not start. */
 export const unrunScripts = (lock: any): string[] => [
   ...new Set(
     entries(lock)
-      .filter(([path, e]) => path && !e.dev && e.hasInstallScript)
+      .filter(([path, e]) => path && !e.dev && e.hasInstallScript && fits(e.os, "linux") && fits(e.cpu, process.arch))
       .map(([path, e]) => nameOf(path, e)),
   ),
 ];

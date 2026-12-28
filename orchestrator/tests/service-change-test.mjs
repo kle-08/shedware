@@ -8,7 +8,7 @@ import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/server.mjs";
 import { serviceBuildPrompt } from "../prompts/build/service.ts";
 import { nextVersion } from "../runtime/services.mjs";
-import { imageSetupReplaced } from "../services/services.ts";
+import { imageSetupReplaced, waitingRequestsOf } from "../services/services.ts";
 
 let pass = 0,
   total = 0;
@@ -22,7 +22,7 @@ const ok = (c, m, extra = "") => {
 for (const modify of [false, true]) {
   const p = serviceBuildPrompt("x", "", modify);
   ok(
-    /Node 24 on Alpine/.test(p) && /node server\.js/.test(p) && /A Dockerfile here is NOT read/.test(p),
+    /Node 24 on Alpine/.test(p) && /node server\.js/.test(p) && /A Dockerfile here is NOT read/.test(p) && /Leave that Dockerfile/.test(p),
     `${modify ? "a change" : "a new service"} is told what the container is and how it is started`,
   );
 }
@@ -47,6 +47,33 @@ ok(
   !imageSetupReplaced({ ...old, built: "os" }, "none") && !imageSetupReplaced(undefined, "own"),
   "a service the OS built, or a new one: not asked for that",
 );
+
+// ── a later build takes back the requests of the earlier ones ──
+{
+  const waiting = new Map([
+    ["svc_1", { kind: "service", svc: { id: ID, image: `localhost/pai-${ID}:2` } }],
+    ["svc_2", { kind: "service", svc: { id: "other", image: "localhost/pai-other:2" } }],
+    ["svc_3", { kind: "service", svc: { id: ID, image: "docker.io/library/redis:7-alpine" } }],
+    ["app_1", { kind: "app", spec: { id: ID } }],
+    ["svc_4", { kind: "service", svc: { id: ID, image: `localhost/pai-${ID}:3` } }],
+  ]);
+  ok(
+    waitingRequestsOf(waiting.entries(), ID).join() === "svc_1,svc_4",
+    "the builds of this service, not another's, a catalog one's or an app's",
+  );
+}
+{
+  const src = readFileSync(new URL("../services/services.ts", import.meta.url), "utf8");
+  ok(
+    (src.match(/^\s+dropWaiting\(id\);$/gm) || []).length === 2,
+    "(read) they are taken back when a newer build runs at once, and when it waits itself",
+  );
+  const build = readFileSync(new URL("../build/service-build.mjs", import.meta.url), "utf8");
+  ok(
+    /if \(oldDockerfile !== null\) writeFileSync\(join\(dir, "Dockerfile"\), oldDockerfile\);/.test(build),
+    "(read) an old Dockerfile is put back in the source that is saved",
+  );
+}
 
 // ── the build reports which Dockerfile the stored source held, and marks its envelope ──
 {
