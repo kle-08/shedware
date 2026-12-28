@@ -97,6 +97,9 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   the keys any more. A phone allows that only while the finger is there, so the window is told beforehand where the
   fields on the screen are (the stream's `fields` event, looked up every 0.4 s while a touch screen shows the page). A
   field inside a frame of another site is not seen: the ⌨ button opens the keyboard for it.
+  Sliders (`input type=range`, `role="slider"`: YouTube's seek bar is one) are told the same way: a finger that starts
+  on one and goes along it drags it, across it the page scrolls. One that the page draws without saying what it is,
+  the browser's own video controls, and one in a frame of another site are not seen: there a drag scrolls, a tap still jumps.
 - **Keys:** every key press is sent as one, letters and Space included (Space scrolls, a site's one-key shortcuts
   work). On a Mac, Cmd is sent as Ctrl. AltGr (which Windows reports as Ctrl+Alt) types its character. An accent
   key is left to the device, and the letter it makes is sent. What an input method composes (Telex, a phone keyboard, which composes

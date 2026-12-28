@@ -299,7 +299,22 @@ ok(
 // ── where a page can be typed into: only numbers pass, and not many ──
 {
   const f = fieldsOf({ f: [[1, 2, 3, 4], ["1", 2, 3, 4], [1, 2, 3], [1, 2, NaN, 4], "x", null], on: "yes" });
-  ok(JSON.stringify(f) === '{"f":[[1,2,3,4]],"on":false}', "what a page says of its fields is cut down to places", JSON.stringify(f));
+  ok(
+    JSON.stringify(f) === '{"f":[[1,2,3,4]],"s":[],"on":false}',
+    "what a page says of its fields is cut down to places",
+    JSON.stringify(f),
+  );
+  ok(
+    JSON.stringify(
+      fieldsOf({
+        s: [
+          [1, 2, 3, 4, 0],
+          [1, 2, 3, 4],
+        ],
+      }).s,
+    ) === "[[1,2,3,4,0]]",
+    "a slider's place says which way it goes too",
+  );
   ok(
     fieldsOf(null).f.length === 0 && fieldsOf({ f: Array(500).fill([1, 2, 3, 4]), on: null }).f.length === 60,
     "no answer is no field; at most sixty",
