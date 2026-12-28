@@ -7,14 +7,13 @@
 //         …that needs the web                                      llm/ask-web.ts `askWithWeb({ work, … })`
 //   work  a task with tools and a folder, done by a CLI in the cage  llm/claude-once.ts, build/agent-runner.ts
 //         …with tools of ours alone, for a provider without a CLI    llm/tool-loop.ts `workWithTools({ work, … })`
+//         …building, for such a provider: a CLI that belongs to none   build/build-agents.mjs, llm/model-door.ts
 //
 // The choice, first that applies:
 //   1. providers.json `work.<kind>`: { model } on the default provider, or { provider, model, base_url, key_name }
 //   2. the default: PAI_LLM_PROVIDER and its companions, else providers.json `os`, else the Claude CLI
 // With the Claude CLI the model is the setting that belongs to the kind (KINDS). Another provider does not know
 // those names: its own configured model is used for every kind that has no line of its own.
-//
-// Not there yet: building has a program of its own to choose (PAI_BUILD_AGENT; step 4 of #185).
 import { existsSync, readFileSync } from "node:fs";
 import { paths } from "../config/paths.ts";
 import { settings } from "../config/settings.ts";
@@ -42,6 +41,9 @@ export type Work = keyof typeof KINDS;
 export type Choice = { provider: string; model?: string; base_url?: string; key_name?: string | null };
 
 const CLI = "claude-cli";
+
+/** The model of a provider for which none is written down. */
+export const usualModel = (provider: string): string => (provider === "anthropic" ? "claude-sonnet-5" : "gpt-4o");
 
 const OPENAI_KEYS = ["OPENAI", "OPENAI_API_KEY", "openai"];
 /** The vault names tried for a server with OpenAI's interface: the named key alone, or, with none named (or one of
@@ -87,6 +89,9 @@ export const searchesWeb = (work: Work): boolean => choiceFor(work).provider ===
 
 /** Does it open files in a folder by itself (llm/claude-once.ts)? Another provider is sent what it is to read. */
 export const opensFiles = (work: Work): boolean => choiceFor(work).provider === CLI;
+
+/** Does the Claude CLI do this kind of work? */
+export const byClaudeCli = (work: Work): boolean => choiceFor(work).provider === CLI;
 
 /** The name the Claude CLI is given for this kind of work. */
 export const cliModelFor = (work: Work): string => {

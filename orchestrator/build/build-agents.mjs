@@ -5,10 +5,11 @@
 // it needs. The SPAWN + bwrap confinement stays SHARED in builder.mjs (runAgentPrompt), so NO adapter can
 // run unconfined — the one security invariant. The output GATES (diff-scope, fuzz, flow) are agent-agnostic
 // (they check the RESULT), so any agent's output is checked identically — that's what makes swapping safe.
-// Select with PAI_BUILD_AGENT (default "claude"). Adding an agent = one entry here.
+// Which one: the provider chosen for building decides (llm/models.ts), the Claude CLI its own program, any other
+// provider `opencode`. PAI_BUILD_AGENT overrides it. Adding an agent = one entry here.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { cliModelFor } from "../llm/models.ts";
+import { byClaudeCli, choiceFor, cliModelFor, providersFile, usualModel } from "../llm/models.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 
@@ -20,12 +21,48 @@ const t = makeT(MESSAGES);
 //   home                                          "claude" = seed a writable ~/.claude copy (auth+settings);
 //                                                 "fresh"  = a bare writable HOME dir (aider/codex session);
 //                                                 null     = none.
+//   stdin                                         true = the prompt goes in on stdin (args() is not given it)
+//   door                                          true = it reaches the model through llm/model-door.ts: it is given
+//                                                 an address and a token for this run, never the provider's key
+//   toolNames(tools)                              …and is offered these of its tools there
+//   files({ door, provider, model, tools })       what is written into its fresh home before it starts
+//   env(home)                                     what is added to its environment
 // The agent's stream must not go quiet while it WRITES. Without this flag the CLI prints one line per finished
 // message: an agent writing a large file in one step printed nothing for minutes, and the runner, which takes
 // five minutes of silence for a hung process, killed a build that was working (a 20-hero game, 2026-12-18:
 // "timeout" after exactly five quiet minutes, nothing built, the tokens paid for). With it the CLI prints a
 // line for every chunk as it is written; parseLine ignores those lines, the quiet clock sees them.
 const PARTIAL = "--include-partial-messages";
+
+/** The version of `opencode` this was tried with. Its interface changes between versions. */
+export const OPENCODE_VERSION = "2.6.7";
+
+const OPENCODE_TOOLS = { Read: ["read", "glob", "grep"], Write: ["write"], Edit: ["edit"] };
+/** The names of opencode's tools that a build's tools stand for. Its permission to edit lets it write whole files too
+ *  (seen with 2.6.7), so the door offers the model these alone. */
+export const opencodeTools = (tools) =>
+  String(tools || "")
+    .split(",")
+    .flatMap((name) => (/^Bash\([^:)]+:\*\)$/.test(name.trim()) ? ["shell"] : OPENCODE_TOOLS[name.trim()] || []))
+    .filter((name, i, all) => all.indexOf(name) === i);
+
+/** A build's tools, as they are written for the Claude CLI ("Read,Edit,Bash(node:*)"), as opencode's permissions. */
+export const opencodePermissions = (tools) => {
+  const allow = (action, resource = "*") => ({ action, resource, effect: "allow" });
+  return [
+    { action: "*", resource: "*", effect: "deny" },
+    // Where it may write is the cage's to say; the OS's own tools, which it runs, lie outside the app's folder.
+    allow("external_directory"),
+    ...String(tools || "")
+      .split(",")
+      .flatMap((name) => {
+        const command = /^Bash\(([^:)]+):\*\)$/.exec(name.trim())?.[1];
+        return command
+          ? [allow("shell", command), allow("shell", `${command} *`)]
+          : (OPENCODE_TOOLS[name.trim()] || []).map((a) => allow(a));
+      }),
+  ];
+};
 
 export const BUILD_AGENTS = {
   // Claude Code — byte-for-byte the previous inline invocation (behaviour preserved; see build-agents-test).
@@ -175,10 +212,88 @@ export const BUILD_AGENTS = {
       return null;
     },
   },
+  // opencode (github anomalyco/opencode), a coding agent that belongs to no provider: any model that can call tools,
+  // for every kind of app. Tried with the version in OPENCODE_VERSION (issue #185, step 4). It prints one JSON line
+  // for each finished step. Its permissions keep it to the tools a build is given; the cage is what holds it.
+  opencode: {
+    name: "opencode",
+    stdin: true,
+    door: true,
+    toolNames: opencodeTools,
+    args: () => ["run", "--standalone", "--format", "json"],
+    home: "fresh",
+    env: (home) => ({
+      // Its files stay in the throwaway home, whatever the owner's own XDG folders are.
+      XDG_CONFIG_HOME: join(home, ".config"),
+      XDG_DATA_HOME: join(home, ".local", "share"),
+      XDG_STATE_HOME: join(home, ".local", "state"),
+      XDG_CACHE_HOME: join(home, ".cache"),
+      // The rules of a build are in its prompt. Those of this repository, above the worktree, are for its developers.
+      OPENCODE_DISABLE_CLAUDE_CODE: "1",
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+    }),
+    files: ({ door, provider, model, tools }) => ({
+      ".config/opencode/opencode.json": JSON.stringify({
+        update: "disable",
+        // One name for whatever model it is: the door puts the real one in (some have a "/" in them).
+        model: "os/model",
+        providers: {
+          os: {
+            name: "OS",
+            package: `@opencode/ai/providers/${provider === "anthropic" ? "anthropic" : "openai-compatible"}`,
+            settings: { baseURL: door.url, apiKey: door.token },
+            models: { model: { name: model } },
+          },
+        },
+        agents: { title: { disabled: true } }, // it sent the whole prompt once more, for a title nobody reads
+        permissions: opencodePermissions(tools),
+      }),
+    }),
+    parseLine: (line) => {
+      let ev;
+      try {
+        ev = JSON.parse(line);
+      } catch {
+        return null;
+      }
+      if (ev?.type === "error") {
+        const reason = String(ev.error?.message || ev.error?.type || "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 200);
+        return reason ? { result: reason } : null;
+      }
+      const part = ev?.type === "tool_use" ? ev.part : null;
+      if (!part || part.state?.status === "error") return null;
+      const input = part.state?.input || {};
+      const file = String(input.path || "")
+        .split("/")
+        .pop();
+      if (part.tool === "shell")
+        return {
+          phase: t("agent.run", {
+            cmd: String(input.command || "")
+              .replace(/\s+/g, " ")
+              .slice(0, 50),
+          }),
+        };
+      if (part.tool === "write" || part.tool === "edit") return { phase: t("agent.edit", { file }) };
+      if (part.tool === "read" && file) return { phase: t("agent.read", { file }) };
+      if (part.tool === "grep" || part.tool === "glob") return { phase: t("agent.search") };
+      return null;
+    },
+  },
 };
 
-/** Pick the configured build agent (default claude). Unknown value → claude (never silently a bad agent). */
-export const selectBuildAgent = (env = process.env) => BUILD_AGENTS[env.PAI_BUILD_AGENT] || BUILD_AGENTS.claude;
+/** The build agent: the one named in PAI_BUILD_AGENT, else the one that goes with the provider chosen for building. */
+export const selectBuildAgent = (env = process.env) =>
+  (Object.hasOwn(BUILD_AGENTS, env.PAI_BUILD_AGENT || "") && BUILD_AGENTS[env.PAI_BUILD_AGENT]) ||
+  (byClaudeCli("build") ? BUILD_AGENTS.claude : BUILD_AGENTS.opencode);
+
+/** The provider and model of a build run, for an agent that goes through the door. A stronger model for the last try
+ *  counts only when one is written down for it, and for an API: else it is the one that builds, not the default. */
+export const buildChoice = (hard = false) =>
+  choiceFor(hard && providersFile().work?.["build-hard"] && !byClaudeCli("build-hard") ? "build-hard" : "build");
 
 // Provider → the env var the agent SDK reads + the vault key names we accept for it. claude needs none (it
 // uses the seeded Claude-Code login, not an API key); ollama/local needs none. The key is read from the vault
@@ -194,7 +309,7 @@ const PROVIDER_KEY = [
 /** Extra env for the confined agent spawn: the provider API key for a non-claude agent, read from the vault
  *  via `loadSecret(name)`. {} for claude, ollama/local, or a provider with no stored key. */
 export const buildAgentEnv = (agent, model, loadSecret) => {
-  if (!agent || agent.name === "claude") return {};
+  if (!agent || agent.name === "claude" || agent.door) return {};
   const p = PROVIDER_KEY.find((x) => String(model || "").startsWith(x.prefix));
   if (!p) return {}; // ollama/* (local, no key) or unknown provider
   for (const vk of p.vault) {
@@ -211,9 +326,16 @@ export const buildAgentModel = (agent, env = process.env) =>
     ? env === process.env
       ? cliModelFor("build")
       : env.PAI_AGENT_MODEL || "sonnet"
-    : env.PAI_BUILD_MODEL || env.PAI_AGENT_MODEL || "sonnet";
+    : agent.door
+      ? modelOf(buildChoice())
+      : env.PAI_BUILD_MODEL || env.PAI_AGENT_MODEL || "sonnet";
+const modelOf = (choice) => choice.model || usualModel(choice.provider);
 /** The model of the last try of a build that keeps failing. Another agent than claude takes
  *  PAI_AGENT_MODEL_HARD only when it is set: the default is a name of the Claude CLI's, which that agent does not
  *  know, so the try was lost. */
 export const hardBuildModel = (agent = selectBuildAgent(), env = process.env) =>
-  agent.name === "claude" ? cliModelFor("build-hard") : env.PAI_AGENT_MODEL_HARD || buildAgentModel(agent, env);
+  agent.name === "claude"
+    ? cliModelFor("build-hard")
+    : agent.door
+      ? modelOf(buildChoice(true))
+      : env.PAI_AGENT_MODEL_HARD || buildAgentModel(agent, env);

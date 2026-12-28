@@ -11,6 +11,10 @@ export const MESSAGES = {
     en: "bwrap (the OS sandbox) is unavailable — refusing to run a build agent that is not confined. Install 'bubblewrap' on the VM.",
   },
   "agent.incomplete": { vi: "builder không hoàn tất: {reason}", en: "the builder did not finish: {reason}" },
+  "agent.notInstalled": {
+    vi: "chưa cài {name}, chương trình viết app cho hãng model đang chọn (xem docs/models.md)",
+    en: "{name} is not installed; it writes the apps with the model provider that is chosen (see docs/models.md)",
+  },
   "agent.abnormalExit": { vi: "thoát bất thường (mã {code})", en: "exited abnormally (code {code})" },
   "agent.stopped.hard": {
     vi: "builder bị dừng vì hết thời gian cho một lượt chạy ({minutes} phút)",

@@ -13,9 +13,9 @@ services:
       # downloads (rustup returned a non-standard error). Build on the host network, which works.
       network: host
       args:
-        # Set "true" to bundle aider (the non-Claude build agent, ~0.9GB) for OpenAI/Ollama app builds.
+        # Set "true" to bundle opencode (~0.3GB), which writes the apps with any other model backend.
         # Leave "false" when using the default Claude backend.
-        INSTALL_AIDER: "false"
+        INSTALL_OPENCODE: "false"
     image: pai-os:local
     ports:
       - "127.0.0.1:8787:8787"   # PWA (open this in the browser)

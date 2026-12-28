@@ -50,7 +50,7 @@ Not enforced, and the largest things to know:
   carries a picture or web findings may trigger any action that needs no signature (section 5).
 - **A scheduled run of an app** has the orchestrator process's privileges; only the capability imports it is
   handed limit it (section 6).
-- **The build agent has the network** and a copy of the owner's model sign-in (section 2).
+- **The build agent has the network** and, with the Claude CLI, a copy of the owner's model sign-in (section 2).
 - **A skin is as trusted as the shell** (section 10).
 
 ## 1. Apps running in the shell
@@ -102,7 +102,7 @@ component's imports do not apply to it.
 | The compiled component is examined in the cage too | ◐ since 2026-12-27 | Caged, with the network off, shown only the folder that holds the component: `wasm-tools`, `jco` and the test host, which executes it (`build/toolchain.ts` `examine`; the later deep check in `build/improver.mjs` `runFuzzScan`, which runs nothing where no cage can be made and says so per app). Before, they ran as the orchestrator, and the test host quoted the target of a link in a bundle. `tests/caged-build-test`. NOT caged: the trial runs of the build (`runtime/playtest-worker.mjs`: `deriveSmokeScript`, `runPlaytest`, the probe) and the scheduled runs of an installed app (`runtime/sched-worker.mjs`) load the `app.js` that `jco` wrote and compile the agent's WebAssembly in a worker thread of the orchestrator, with Node's full access. A hole in V8's WebAssembly engine, or a hostile `app.js` from a `jco` that was subverted by its input, runs as the owner |
 | It cannot reach local services | ◐ | `/run` is not shown: no Docker socket, session bus, keyring or SSH agent. But a cage with the network on shares the host's network: loopback ports and abstract sockets are reachable (seen from inside a cage: the orchestrator's `/health` answered, X11's sockets were visible). Service containers listen on loopback |
 | It cannot send data out | ✘ | The network is on (it must reach the model). What it could send is what it is shown: its worktree, the toolchains, the OS source |
-| It does not hold the owner's model credentials | ✘ | A copy of the model CLI's sign-in and settings is placed in its cage so the CLI can run: `orchestrator/lib/claude-home.ts`. The caged one-shot calls (file reader, code reader, critics, web reader) get the same copy, and the file and code readers have the Read tool. The code reader's answer has the sign-in's values and key-shaped strings removed before the master sees it (`master/code-reader.ts`, `code-reader-test`); a value split or encoded would pass |
+| It does not hold the owner's model credentials | ✘ with the Claude CLI; ✔ with `opencode`, since 2026-12-28 | With another provider the program is given an address on 127.0.0.1 and a token, both good for one run; the orchestrator adds the key and passes on nothing but a conversation with the chosen model, with the tools of that build (`llm/model-door.ts`; `tests/opencode-agent-test`, `tests/opencode-caged-test`: nothing in the cage holds the key, nor a Claude sign-in from the environment). `aider` is given the key in its environment. With the Claude CLI: a copy of the model CLI's sign-in and settings is placed in its cage so the CLI can run: `orchestrator/lib/claude-home.ts`. The caged one-shot calls (file reader, code reader, critics, web reader) get the same copy, and the file and code readers have the Read tool. The code reader's answer has the sign-in's values and key-shaped strings removed before the master sees it (`master/code-reader.ts`, `code-reader-test`); a value split or encoded would pass |
 | What it builds is checked before install | ◐ | Import check, fuzz or a smoke run, a check that the change stayed within source and manifest, probes: `build/pipeline.mjs` `buildVerify`. The change-scope check runs on the first pass only (the compile guard above covers what matters in later rounds); a JavaScript app gets one smoke run, not the fuzz |
 
 ## 3. Every other model call
@@ -237,7 +237,7 @@ has no `podman`: the tier does not exist there.
 8. Budget, models and task approval need only a session (section 4).
 9. The frame can send GETs to any orchestrator path; the export's `<style>` can be closed (section 1).
 10. A turn that carries untrusted content dispatches every action (section 5): stated, not gated.
-11. The build agent holds a copy of the model sign-in, and the file and code readers can read it (section 2).
+11. With the Claude CLI the build agent holds a copy of the model sign-in, and the file and code readers can read it (section 2).
 12. Every master turn may be kept by the model CLI under its own folder, pictures included: its calls do not
     pass `--no-session-persistence`. Not confirmed either way.
 

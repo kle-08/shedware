@@ -33,7 +33,7 @@ listener() {
 # The folders the OS needs on its PATH, and no others: where each command it runs lives, then the system's.
 # The installing shell's whole PATH used to be copied, with whatever else was on it (a project folder, say):
 # anything executable there was then on the path of every build.
-TOOLS="claude cargo rustc rustup cargo-component wasm-tools jco npm npx bwrap pasta podman ffmpeg google-chrome chromium python3 git"
+TOOLS="claude opencode cargo rustc rustup cargo-component wasm-tools jco npm npx bwrap pasta podman ffmpeg google-chrome chromium python3 git"
 service_path() {
   local out="" dir cmd
   add() {
