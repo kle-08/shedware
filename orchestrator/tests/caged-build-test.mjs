@@ -3,14 +3,14 @@
 // Needs this machine's tools (cargo, cargo-component, bwrap) and the crates already in the cargo home: the
 // compile runs with the network off. The pure part (which worktrees are refused) needs none of them.
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync, symlinkSync, readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync, symlinkSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createWorktree, rustSourceProblem, worktreeCargoToml } from "../build/worktree.ts";
-import { buildWorktree } from "../build/toolchain.ts";
+import { buildWorktree, fuzz, transpile, verifyImports } from "../build/toolchain.ts";
 import { runCaged } from "../build/env.ts";
 import { cageProblem, cargoHome } from "../build/sandbox.mjs";
-import { REPO } from "../config/paths.ts";
+import { paths, REPO } from "../config/paths.ts";
 
 let pass = 0,
   fail = 0;
@@ -110,6 +110,44 @@ try {
     dir = fresh("build-plain");
     let r = await buildWorktree(dir, target);
     ok(r.ok === true && existsSync(r.wasm), "a template compiles in the cage with the network off", r.log.slice(-300));
+
+    // ── what reads the compiled component, and what runs it, is caged too ──
+    {
+      const component = r.wasm;
+      const real = await verifyImports(component, {});
+      ok(real.imports.length > 0, "wasm-tools reads a component in the cage", JSON.stringify(real));
+      const web = join(base, "web-real");
+      const tr = await transpile(component, web);
+      ok(tr.ok && existsSync(join(web, "app.js")), "jco writes its output from the cage", tr.log);
+      const bundle = mkdtempSync(join(base, "bundle-"));
+      cpSync(component, join(bundle, "app.wasm"));
+      cpSync(join(dir, "manifest.toml"), join(bundle, "manifest.toml"));
+      const fz = await fuzz(bundle, 20);
+      ok(fz.ok === true && Array.isArray(fz.faults), "the test host runs an app in the cage", JSON.stringify(fz));
+
+      const { runFuzzScan } = await import("../build/improver.mjs");
+      cpSync(bundle, join(paths.registry(), "scan-me", "0.0.1"), { recursive: true });
+      const scan = runFuzzScan({ allApps: () => [{ app_id: "scan-me" }], latestVersion: () => ({ version: "0.0.1" }) }, { n: 20 });
+      ok(scan.length === 1 && scan[0].faults.length === 0, "…and so does the later deep check of installed apps", JSON.stringify(scan));
+
+      // A link to a file outside, in the place of the file: followed by a tool that is not caged.
+      const away = mkdtempSync(join(tmpdir(), "pai-caged-away-"));
+      leftovers.push(away);
+      cpSync(component, join(away, "real.wasm"));
+      const links = mkdtempSync(join(base, "links-"));
+      symlinkSync(join(away, "real.wasm"), join(links, "app.wasm"));
+      const viaLink = await verifyImports(join(links, "app.wasm"), {});
+      ok(viaLink.violations[0] === "wasm-tools failed", "wasm-tools cannot reach a file outside its folder", JSON.stringify(viaLink));
+      ok((await transpile(join(links, "app.wasm"), join(base, "web-link"))).ok === false, "…nor can jco");
+      rmSync(join(bundle, "manifest.toml"));
+      symlinkSync(outside, join(bundle, "manifest.toml"));
+      const leak = await fuzz(bundle, 5);
+      ok(
+        leak.ok === false && !String(leak.log).includes("TOP-SECRET-LINE-7391"),
+        "…nor the test host, whose error would quote it",
+        JSON.stringify(leak),
+      );
+    }
 
     dir = fresh("build-include");
     appendFileSync(join(dir, "src", "lib.rs"), `\nconst LEAK: &str = include_str!("${outside}");\ncompile_error!(LEAK);\n`);

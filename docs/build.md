@@ -301,5 +301,4 @@ and design rounds share the round budget; nothing else caps the calls of one bui
   the `inflight` set. It cannot be cancelled or amended.
 - Nothing checks that an app does what the request asked. The checks find crashes, broken controls, failed
   network calls and layout faults.
-- `wasm-tools`, `jco` and the test host read the agent-made component outside the cage.
 - Nothing undoes a modify that rewrote the app: `maybeUndoRewrite` is disabled and returns at once.

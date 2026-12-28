@@ -11,11 +11,15 @@ import { log } from "../lib/log.ts";
 import { readJsonOr } from "../lib/json-file.ts";
 import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { LEGACY_NS } from "../runtime/capabilities.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { REPO } from "./pipeline.mjs";
+import { HOST_TEST } from "./env.ts";
+import { wrapCommand } from "./sandbox.mjs";
+import { agentEnv } from "../lib/child-env.ts";
 import { runClaudeOnce } from "../llm/claude-once.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
@@ -26,7 +30,6 @@ const t = makeT(MESSAGES);
 const WEB_APPS = paths.webApps();
 const REGISTRY = paths.registry();
 const REPORTS = join(REGISTRY, "reports.log");
-const HOST_TEST = join(REPO, "host-test", "target", "release", "host-test");
 /** Was this bundle built under the protocol's old name? (its transpiled entry names the interfaces it imports) */
 const legacyBundle = (bundle) => {
   try {
@@ -91,7 +94,15 @@ export const runFuzzScan = (db, { n = 3000, force = false } = {}) => {
     const bundle = join(REGISTRY, a.app_id, row.version);
     let faults = [];
     if (existsSync(join(bundle, "app.wasm"))) {
-      const r = spawnSync(HOST_TEST, ["fuzz", bundle, "--n", String(n)], { encoding: "utf8", timeout: 120000 });
+      // In the cage, as before the install (toolchain.ts `examine`): the test host executes the app.
+      const cwd = mkdtempSync(join(tmpdir(), "pai-examine-"));
+      const w = wrapCommand(HOST_TEST, ["fuzz", bundle, "--n", String(n)], { dir: cwd, net: false, extraRo: [bundle] });
+      const r = w.sandboxed ? spawnSync(w.cmd, w.args, { cwd, env: agentEnv(), encoding: "utf8", timeout: 120000 }) : null;
+      rmSync(cwd, { recursive: true, force: true });
+      if (!r) {
+        log.warn("build/improver", `the apps were not checked again: ${w.reason}`);
+        break; // no cage on this machine: nothing is run, and nothing is remembered as a fault
+      }
       try {
         faults = JSON.parse(r.stdout).faults || [];
       } catch {

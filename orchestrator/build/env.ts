@@ -64,7 +64,7 @@ export const releaseTarget = (dir: any) => {
 
 /**
  * Run a tool on what a build agent wrote, INSIDE the cage: network off, the whole disk as the agent itself saw
- * it (no home, no vault, no data of the OS), writing only in `cwd` and in what `rw` names. The environment is
+ * it (no home, no vault, no data of the OS) and what `ro` names, writing only in `cwd` and in what `rw` names. The environment is
  * the agent's (lib/child-env.ts), without the orchestrator's secrets.
  *
  * `run` below starts the tool as the orchestrator itself. That is right for the OS's own tools on its own
@@ -79,14 +79,15 @@ export const runCaged = (
   {
     env = {},
     rw = [],
+    ro = [],
     overlay = [],
     timeoutMs = 30 * 60 * 1000,
-  }: { env?: Record<string, string>; rw?: string[]; overlay?: string[]; timeoutMs?: number } = {},
+  }: { env?: Record<string, string>; rw?: string[]; ro?: string[]; overlay?: string[]; timeoutMs?: number } = {},
 ) =>
   new Promise<any>((resolve) => {
-    const w: any = wrapCommand(cmd, args, { dir: cwd, net: false, extraRw: rw, overlay } as any);
+    const w: any = wrapCommand(cmd, args, { dir: cwd, net: false, extraRw: rw, extraRo: ro, overlay } as any);
     if (!w.sandboxed)
-      return resolve({ ok: false, stdout: "", stderr: w.reason || "the sandbox (bwrap) is not available, so nothing was compiled" });
+      return resolve({ ok: false, stdout: "", stderr: w.reason || "the sandbox (bwrap) is not available, so nothing was run" });
     const p = spawn(w.cmd, w.args, { cwd, env: agentEnv(env), stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
