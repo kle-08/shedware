@@ -55,6 +55,7 @@ const PRECACHE = [
   "js/chat.js",
   "js/design-pane.js",
   "js/browser-pane.js",
+  "js/model-notice.js",
   "js/device.js",
   "js/devices-ui.js",
   "js/dom.js",

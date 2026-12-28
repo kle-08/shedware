@@ -28,7 +28,7 @@ const ensureRailSettings = () => {
   btn.type = "button";
   btn.title = t("set.title");
   btn.setAttribute("aria-label", t("set.title"));
-  btn.onclick = openSettings;
+  btn.onclick = () => openSettings();
   rail.append(add, btn);
 };
 

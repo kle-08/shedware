@@ -1,6 +1,7 @@
 // The HTTP server of the orchestrator: CORS, the reverse proxy to service containers, and every route.
 // Each route only unpacks the request and calls a handler that lives in its own module.
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3). docs/routes.md lists the routes and what each checks.
+import { modelStatus } from "../llm/model-status.ts";
 import type { createActivity } from "../activity/log.ts";
 import type { createApprovals } from "../approvals/approvals.ts";
 import type { createAppAdmin } from "../apps/admin.ts";
@@ -663,6 +664,8 @@ export const createHttpServer = ({
       const b = await body();
       return send(200, await runner.runScheduled(need(b, "app_id")));
     },
+    // Is a model set up for the assistant (llm/model-status.ts)? No model is called.
+    "GET /model/status": async ({ send }) => send(200, { ok: true, model: await modelStatus() }),
     "GET /settings/models": async ({ send }) => send(200, handleGetModels()),
     "POST /settings/models": async ({ body, send }) => send(200, handleSetModels(await body())),
     // The owner's choice of image model, and which providers have a key (docs/graphics.md). Never the key.

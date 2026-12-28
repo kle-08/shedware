@@ -179,7 +179,8 @@ const callClaudeCli = (prompt, model, timeoutMs, system = "", images = []) =>
       if (code !== 0)
         return resolve({
           ok: false,
-          error: `provider exited ${code}${signal ? `/${signal}` : ""}: ${(err || out).slice(-200) || "(no output)"}`,
+          // The CLI says why in its result ("Not logged in · …"), in the middle of a long JSON line.
+          error: `provider exited ${code}${signal ? `/${signal}` : ""}: ${String(cliStreamResult(out)?.result || err || out).slice(-200) || "(no output)"}`,
         });
       if (stream) {
         const j = cliStreamResult(out);
@@ -194,6 +195,33 @@ const callClaudeCli = (prompt, model, timeoutMs, system = "", images = []) =>
         resolve({ ok: true, text: j.result || "" });
       } catch {
         resolve({ ok: true, text: out });
+      }
+    });
+  });
+
+/**
+ * The CLI's own word on its sign-in (`claude auth status`; no model is called), in the environment a call gets, so
+ * a key in it counts. "unknown": an older CLI without this command, an answer that cannot be read, or none in time.
+ * @param {number} timeoutMs
+ * @returns {Promise<"in"|"out"|"missing"|"unknown">}
+ */
+export const cliSignIn = (timeoutMs) =>
+  new Promise((resolve) => {
+    const p = spawn("claude", ["auth", "status"], { env: agentEnv(), stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    const timer = setTimeout(() => p.kill("SIGKILL"), timeoutMs);
+    p.stdout.on("data", (d) => (out = (out + d).slice(0, 20000)));
+    p.on("error", (e) => {
+      clearTimeout(timer);
+      resolve(/** @type {NodeJS.ErrnoException} */ (e).code === "ENOENT" ? "missing" : "unknown");
+    });
+    p.on("close", () => {
+      clearTimeout(timer);
+      try {
+        const { loggedIn } = JSON.parse(out);
+        resolve(loggedIn === false ? "out" : loggedIn ? "in" : "unknown");
+      } catch {
+        resolve("unknown");
       }
     });
   });
