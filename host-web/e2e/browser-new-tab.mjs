@@ -133,6 +133,12 @@ try {
   await page.locator(".br-hist-clear").tap();
   ok(await until(async () => !(await names()).length), "a cleared history leaves no sites there");
   await page.locator(".br-hist-head .icon-btn").tap();
+  await page.locator(".br-kb").tap();
+  ok(
+    await page.evaluate(() => document.activeElement?.classList.contains("br-new-box")),
+    "the keyboard button types into its box, not into the page under it",
+  );
+  await page.evaluate(() => document.activeElement.blur());
   // The connection goes: the message covers the page, and nothing under it can be pressed.
   await page.route("**/browser/stream*", (route) => route.abort());
   await ctx.setOffline(true);
@@ -155,7 +161,10 @@ try {
   await desk.click("#browser-btn");
   await desk.locator(".br-new-box").waitFor({ timeout: 8000 });
   await desk.waitForTimeout(500);
-  await desk.click(".br-new-box");
+  ok(
+    await until(() => desk.evaluate(() => document.activeElement?.classList.contains("br-new-box"))),
+    "on a computer, what is typed at once goes into the box",
+  );
   await desk.keyboard.type(`127.0.0.1:${port}/keys`);
   await desk.keyboard.press("Enter");
   await until(() => got.includes("127.0.0.1/keys"));

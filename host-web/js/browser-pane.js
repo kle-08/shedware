@@ -135,7 +135,7 @@ export const openBrowser = (which) => {
   kb.setAttribute("aria-label", t("br.keyboard"));
   kb.onclick = () => {
     opened = false; // asked for by hand: it stays until the owner closes it
-    keys.focus({ preventScroll: true });
+    (fresh.hidden ? keys : fresh.querySelector(".br-new-box") || keys).focus({ preventScroll: true });
   };
   bar.append(back, fwd, reload, addr, sugg, histBtn, kb);
   bar.onsubmit = (e) => {
@@ -189,11 +189,16 @@ export const openBrowser = (which) => {
     else keys.focus({ preventScroll: true });
   };
   const sites = el("div", "br-new-sites");
+  /** What would be typed into the page goes into the box that covers it (once no message covers that in turn). */
+  const boxTakesKeys = () => {
+    if (!fresh.hidden && !fresh.inert && document.activeElement === keys)
+      fresh.querySelector(".br-new-box")?.focus({ preventScroll: true });
+  };
   const drawSites = async () => {
     const wanted = freshFor;
     sites.replaceChildren();
     if (!wanted || wanted.endsWith(" private")) return; // a private tab does not show where the owner has been
-    const r = await act({ op: "history", q: "", limit: 200 }, true);
+    const r = await act({ op: "history", q: "", limit: 500 }, true);
     if (freshFor !== wanted) return;
     sites.replaceChildren();
     const seen = new Set();
@@ -231,6 +236,7 @@ export const openBrowser = (which) => {
       if (box.value.trim()) goFresh(box.value);
     };
     fresh.replaceChildren(form, sites);
+    boxTakesKeys();
     drawSites();
   };
   stage.append(img, keys, fresh, note, dialog, histPanel);
@@ -897,7 +903,10 @@ export const openBrowser = (which) => {
       frameNo = Number(f.n) || 0;
       img.src = "data:image/jpeg;base64," + f.d;
       note.hidden = true;
-      fresh.inert = false;
+      if (fresh.inert) {
+        fresh.inert = false;
+        boxTakesKeys();
+      }
       failures = 0;
     });
     es.addEventListener("tabs", (e) => renderTabs(JSON.parse(e.data).tabs || []));
