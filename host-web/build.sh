@@ -56,18 +56,5 @@ echo "wrote $REG"
 node ../orchestrator/sign-web-app.mjs "$APPS" good-app
 [ -d "$APPS/good-app-nostore" ] && node ../orchestrator/sign-web-app.mjs "$APPS" good-app-nostore
 
-# Flappy (tier "canvas" demo), built from template/flappy.
-( cd ../template/flappy && cargo component build --release >/dev/null 2>&1 )
-FLAPPY=../template/flappy/target/wasm32-wasip1/release/app.wasm
-if [ -f "$FLAPPY" ]; then
-  rm -rf "$APPS/flappy"; mkdir -p "$APPS/flappy"
-  jco transpile "$FLAPPY" --instantiation async --name app -o "$APPS/flappy" >/dev/null
-  cat > "$APPS/flappy/manifest.json" <<'J'
-{"id":"flappy","name":{"en":"Flappy","vi":"Flappy"},"version":"0.1.0","tier":"cards","capabilities":{"storage":"own","notify":false,"canvas":true}}
-J
-  node ../orchestrator/sign-web-app.mjs "$APPS" flappy
-  echo "published flappy (canvas demo)"
-fi
-
-# Rebuild the registry from everything in apps/ (incl. flappy).
+# Rebuild the registry from everything in apps/.
 node -e "import('../orchestrator/pipeline.mjs').then(m=>m.regenWebRegistry())"
