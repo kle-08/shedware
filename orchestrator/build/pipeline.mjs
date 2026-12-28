@@ -975,7 +975,7 @@ const buildRequest = async (ctx, request, id, builderIn, { onProgress } = {}) =>
     spec.devMemory = recentMemory(id); // cross-session memory (leg 2): what past edits tried + why
     // Continue the conversation that built the version being modified, when it is recent enough (leg: resume).
     if (prev) {
-      const rs = resumableSession(REPO, id, prev.version, spec.runtime);
+      const rs = resumableSession(id, prev.version, spec.runtime);
       if (rs) spec.resume = rs;
     }
   }
