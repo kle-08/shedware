@@ -104,6 +104,7 @@ const FAST = [
   "design-promote-test",
   "manifest-tier-test",
   "connector-check-test",
+  "connector-trial-test",
   "connector-tools-test",
   "skin-apply-test",
   "skin-delete-test",

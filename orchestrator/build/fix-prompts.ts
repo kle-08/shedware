@@ -5,7 +5,7 @@ import { rmSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { t, run } from "../build/env.ts";
-import { exploreTranscript } from "../build/probes.ts";
+import { connectorLines, exploreTranscript } from "../build/probes.ts";
 import { fuzz } from "../build/toolchain.ts";
 import { runClaudeOnce } from "../llm/claude-once.ts";
 import { settings } from "../config/settings.ts";
@@ -123,6 +123,23 @@ export const fetchApiDocs = async (host: any, errCtx: any) => {
   }
 };
 
+/**
+ * For a NEW app whose connector calls are wrong, before the owner approved it. Only those: until the approval the OS
+ * refuses everything else the app asks for, so what its screen or its network said then is no fault of its code.
+ */
+export const connectorFixInstruction = (v: any, runtime: any) => {
+  const srcFile = runtime === "js" ? "src/app.js" : "src/lib.rs";
+  return [
+    `The app BUILDS and passes fuzz, but when it was RUN a connector call it makes was refused. Here is how each went`,
+    `(observed, not guessed; nothing was sent to the service, because the owner has not approved the app yet):`,
+    ...connectorLines(v),
+    ``,
+    `Correct the calls that FAILED in ${srcFile}, and in manifest.toml if it declares the wrong connector or tools: the`,
+    `tool's name, its arguments, the form of the op, by the reason above and the connector's tools you were given.`,
+    `NEVER remove the connector or its feature. Leave everything else in the app as it is.`,
+  ].join("\n");
+};
+
 export const functionalFixInstruction = (v: any, expect: any, runtime: any, docs = "") => {
   const isJs = runtime === "js";
   const srcFile = isJs ? "src/app.js" : "src/lib.rs";
@@ -134,6 +151,7 @@ export const functionalFixInstruction = (v: any, expect: any, runtime: any, docs
         ? `- Network: it called net, status ${v.net2xx ? "2xx" : "NOT 2xx " + (v.netError || "")}. Response body (first 1200 chars):\n${v.netBody.slice(0, 1200)}`
         : `- Network: the app made NO network request this run.`
       : "",
+    ...connectorLines(v),
     `- What the UI showed the user: "${v.viewText.slice(0, 400)}"`,
     v.appError ? `- Runtime error: ${v.appError.slice(0, 300)}` : "",
     (v.steps || []).length ? `- Then each control was pressed once, like a user would. What happened:\n${exploreTranscript(v)}` : "",
@@ -148,6 +166,13 @@ export const functionalFixInstruction = (v: any, expect: any, runtime: any, docs
     `  :"°C"}} comes BEFORE {"current":{"temperature_2m":20.3}}). A flat search for "temperature_2m" hits`,
     `  the "°C" string first → 0. FIND THE PARENT OBJECT FIRST (locate \`"current":{\`), then extract each`,
     `  field from within that slice. Fix the parse so the real numbers render.`,
+    ...(connectorLines(v).length
+      ? [
+          `- A connector call that FAILED: correct the call itself (the tool's name, its arguments, the form of the op) by`,
+          `  the reason above and the connector's tools you were given. One that was ANSWERED while the UI says it could not`,
+          `  load: the app reads the answer wrongly; go by its shape above, from the event's "result" down (a "JSON text" is a string: parse it). NEVER remove the connector or its feature.`,
+        ]
+      : []),
     `- DO NOT "fix" this by removing the net capability, deleting the net::get call, or replacing the`,
     `  feature with a "cần quyền"/"chưa hỗ trợ"/"not supported" message. The app MUST keep fetching`, // i18n-ok: quotes the notices a lazy fix puts in the app, in both languages
     `  and MUST render the real data it gets back.`,

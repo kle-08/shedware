@@ -54,7 +54,8 @@ export const createMcpClient = ({ command, args = [], env = {}, home, read = [],
         const p = pending.get(msg.id);
         pending.delete(msg.id);
         clearTimeout(p.timer);
-        if (msg.error) p.reject(new Error(String(msg.error.message || "mcp error")));
+        // fromServer: the server took the request and refused it (not a timeout, not a dead process)
+        if (msg.error) p.reject(Object.assign(new Error(String(msg.error.message || "mcp error")), { fromServer: true }));
         else p.resolve(msg.result);
       }
       // server notifications / server→client requests: ignored for our read-call use.

@@ -1,6 +1,7 @@
 // Connectors (docs/design/connector.md): external services an app reaches only through the OS. Registration is owner-signed; each call is checked against the app's declared connector capability.
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3).
 import { rowCaps } from "../lib/app-caps.ts";
+import { okAppId } from "../lib/app-id.ts";
 import type { CoreDeps } from "../types/os.ts";
 import { writeJsonAtomic } from "../lib/json-file.ts";
 import { isPaired, verifyDevice } from "../security/devices.ts";
@@ -10,6 +11,7 @@ import { request as httpRequest } from "node:http";
 import { connectorGrants } from "../runtime/capabilities.mjs";
 import { paths } from "../config/paths.ts";
 import { handleMcpConnectorOp } from "./connector-mcp.mjs";
+import { callName, shapeOf, type ConnectorTrial } from "./connector-trial.ts";
 import { callService as connectorCallService } from "./connector-client.mjs";
 import {
   methodAllowed as connMethodAllowed,
@@ -53,11 +55,13 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
   // /connector/register is a small follow-up.
   const MCP_REGISTRY = paths.registry("mcp.json");
   const CONNECTORS_REGISTRY = paths.registry("connectors.json");
-  const appConnectorCap = (appId: any, name: any) => {
+  /** What the app the shell serves now asks for (a preview, during a build); null when there is none. */
+  const previewCaps = (appId: string) => (okAppId(appId) && readJsonOr(paths.webApps(appId, "manifest.json"), null)?.capabilities) || null;
+  const appConnectorCap = (appId: any, name: any, asked: any = null) => {
     const row = appId ? db.latestVersion(appId) : null;
     let caps = {};
     try {
-      caps = rowCaps(row);
+      caps = asked || rowCaps(row);
     } catch {
       /* not there or not valid JSON: keep the default */
     }
@@ -325,41 +329,49 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
     logActivity("connector", tx("connector.removed", { id }));
     return { ok: true, id };
   };
-  const handleConnectorOp = async (body: any) => {
-    const appId = String(body.app_id || "");
-    const name = String(body.connector || "");
-    const ac: any = appConnectorCap(appId, name);
-    if (ac.error) return { ok: false, error: ac.error };
-    let op: Record<string, any> = {};
-    try {
-      op = JSON.parse(body.op || "{}");
-    } catch {
-      return { ok: false, error: tx("err.connector.opJson") };
-    }
+  /**
+   * Route one op to the backend of a connector and enforce what it allows. `maySend` (a trial run only) is asked
+   * before a call that passed every check is sent. `stage`: see handleMcpConnectorOp.
+   */
+  const callConnector = async (
+    cap: any,
+    name: string,
+    op: Record<string, any>,
+    maySend: ((call: { tool?: any; method?: string }) => boolean) | null = null,
+  ): Promise<{ ok: boolean; result?: any; error?: string; tools?: any; unsent?: boolean; stage?: string }> => {
     const mcpRec = getMcpReg(MCP_REGISTRY, name);
     if (mcpRec) {
-      const r = await handleMcpConnectorOp({ rec: mcpRec, appAllow: ac.cap.allow, op });
-      return r.ok ? { ok: true, result: r.result ?? null, tools: r.tools } : { ok: false, error: r.error };
+      return handleMcpConnectorOp({
+        rec: mcpRec,
+        appAllow: cap.allow,
+        op,
+        ...(openMcp ? { open: openMcp } : {}),
+        ...(maySend ? { maySend: (tool: any) => maySend({ tool }) } : {}),
+      } as any);
     }
+    const unsent = { ok: true, result: null, unsent: true };
+    // An answer with a status is the service's own; without one it was never reached.
+    const answered = (r: any) => ({
+      ok: r.ok,
+      result: { status: r.status, body: r.body },
+      error: r.error,
+      stage: r.status ? "call" : "open",
+    });
     const httpRec = getConnectorReg(CONNECTORS_REGISTRY, name);
     if (httpRec) {
       const resolved = resolveConnectorCfg(httpRec);
-      if (!resolved.ok) return { ok: false, error: resolved.error };
+      if (!resolved.ok) return { ok: false, error: resolved.error, stage: "open" };
       const method = String(op.method || "GET"),
         path = String(op.path || "");
       if (!connMethodAllowed(httpRec.allow, method) || !connPathAllowed(httpRec.allow, path))
         return { ok: false, error: tx("err.connector.notAllowed") };
-      const r = await (connectorCallService as any)(resolved.cfg, {
-        method,
-        path,
-        query: op.query,
-        body: op.body,
-        contentType: op.content_type,
-      });
+      if (maySend && !maySend({ method })) return unsent;
       // Return the HTTP payload under `result` (NOT `body`) — the client bridge (sandbox.js → on_event)
       // forwards only `result`/`error`, same shape as the MCP path. `result` carries {status, body} so the
       // app can branch on the HTTP status and parse the body itself. A non-2xx is still ok:false.
-      return { ok: r.ok, result: { status: r.status, body: r.body }, error: r.error };
+      return answered(
+        await (connectorCallService as any)(resolved.cfg, { method, path, query: op.query, body: op.body, contentType: op.content_type }),
+      );
     }
     // A connector can also be one of the OS's OWN services: an approved service that declared
     // [connector] name="<id>" is reachable by apps holding that connector cap, through the same
@@ -369,10 +381,85 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
       const method = String(op.method || "GET").toUpperCase(),
         path = String(op.path || "");
       if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) return { ok: false, error: tx("err.method.invalid") };
-      const r = await callLocalService(svc.hostPort, { method, path, query: op.query, body: op.body, contentType: op.content_type });
-      return { ok: r.ok, result: { status: r.status, body: r.body }, error: r.error };
+      if (maySend && !maySend({ method })) return unsent;
+      return answered(await callLocalService(svc.hostPort, { method, path, query: op.query, body: op.body, contentType: op.content_type }));
     }
-    return { ok: false, error: tx("err.connector.unregistered.named", { name }) };
+    // "open": the owner removed it, which no edit of the app can mend
+    return { ok: false, error: tx("err.connector.unregistered.named", { name }), stage: "open" };
+  };
+  const opOf = (body: any): Record<string, any> | null => {
+    try {
+      const op = JSON.parse(body.op || "{}");
+      return op && typeof op === "object" ? op : null;
+    } catch {
+      return null;
+    }
+  };
+  const handleConnectorOp = async (body: any) => {
+    const name = String(body.connector || "");
+    const ac: any = appConnectorCap(String(body.app_id || ""), name);
+    if (ac.error) return { ok: false, error: ac.error };
+    const op = opOf(body);
+    if (!op) return { ok: false, error: tx("err.connector.opJson") };
+    const r = await callConnector(ac.cap, name, op);
+    if (getMcpReg(MCP_REGISTRY, name)) return r.ok ? { ok: true, result: r.result ?? null, tools: r.tools } : { ok: false, error: r.error };
+    return r.result === undefined ? { ok: r.ok, error: r.error } : { ok: r.ok, result: r.result, error: r.error };
+  };
+  /**
+   * The same op, from the trial run of an app (host-web/e2e/probe-guard.mjs) and not from the owner. Everything that
+   * can refuse it is asked, so a wrong call fails here as it would on the owner's screen. It is SENT only when it
+   * just reads (a GET, or a tool its server marks `readOnlyHint`) and the owner has approved the app with this
+   * connector. `trial` is what the build and the owner are told (integrations/connector-trial.ts); the rest is the
+   * app's answer.
+   */
+  const handleConnectorTry = async (body: any): Promise<{ ok: boolean; result?: any; error?: string; trial: ConnectorTrial }> => {
+    const name = String(body.connector || "");
+    const appId = String(body.app_id || "");
+    const op = opOf(body);
+    const trial = { connector: /^[\w.-]{1,64}$/.test(name) ? name : "…", what: callName(op || {}) };
+    const refused = (error: string | undefined) => ({
+      ok: false,
+      error,
+      trial: { ...trial, outcome: "failed" as const, refused: true, reason: String(error || "").slice(0, 300) },
+    });
+    // The service's own words may quote the owner's data: the app gets them, the build is told only that it failed.
+    const failed = (r: any, reason: string) => ({
+      ok: r.ok,
+      result: r.result,
+      error: r.error,
+      trial: { ...trial, outcome: "failed" as const, heard: true, reason },
+    });
+    // A new app has no registry row before its approval: what its manifest asks for is what the owner will be asked.
+    const approved = !!db.latestVersion(appId);
+    // The preview of a change may ask for less than the installed version was granted: it must do with that.
+    const asked = previewCaps(appId);
+    const ac: any = appConnectorCap(appId, name, approved ? null : asked || {});
+    const own: any = approved && asked ? appConnectorCap(appId, name, asked) : ac;
+    if (ac.error || own.error) return refused(ac.error || own.error);
+    if (!op) return refused(tx("err.connector.opJson"));
+    if (op.action === "call" && !toolAllowed(own.cap.allow, String(op.tool || "")))
+      return refused(`tool "${String(op.tool || "").slice(0, 80)}" is outside the app's declared allow`);
+    const r = await callConnector(
+      ac.cap,
+      name,
+      op,
+      ({ tool, method }) => approved && (tool ? tool.annotations?.readOnlyHint === true : String(method).toUpperCase() === "GET"),
+    );
+    // An error, which an app has to handle anyway: an empty answer is one no service gives, and apps fail on it.
+    if (r.unsent) return { ok: false, result: null, error: tx("trial.notSent"), trial: { ...trial, outcome: "unsent" } };
+    if (r.ok && op.action === "list") return { ok: true, result: null, trial: { ...trial, outcome: "none" } };
+    const status = Number(r.result?.status) || 0;
+    // Not reached, not signed in, over a limit, or down: the app is not at fault, and an edit would not help.
+    if (!r.ok && (r.stage === "open" || [401, 403, 408, 429].includes(status) || status >= 500))
+      return { ok: false, result: r.result, error: r.error, trial: { ...trial, outcome: "unavailable", heard: true } };
+    if (!r.ok && r.stage === "call") return failed(r, status ? tx("trial.status", { status }) : tx("trial.toolError"));
+    if (!r.ok) return refused(r.error);
+    if (r.result?.isError === true) return failed(r, tx("trial.toolError"));
+    return {
+      ok: true,
+      result: r.result ?? null,
+      trial: { ...trial, outcome: "read", heard: true, shape: shapeOf(r.result).slice(0, 900) },
+    };
   };
   // One bounded HTTP call to a service container (text response ≤ 1 MiB, ≤ 110s).
   const callLocalService = (hostPort: any, { method, path, query = "", body = "", contentType }: any) =>
@@ -424,5 +511,6 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
     handleConnectorTools,
     handleConnectorRemove,
     handleConnectorOp,
+    handleConnectorTry,
   };
 };

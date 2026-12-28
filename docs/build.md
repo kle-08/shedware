@@ -145,10 +145,19 @@ and fails on a throw, a freeze, or a first screen that is not a view.
   round. If it still fails on the last round the build passes anyway. See [playtest.md](playtest.md).
 - *Browser probe* (`probeRuntime`): the bundle is installed as a preview (`probeInstall`, after
   `snapshotInstall` saved the current install) and `host-web/e2e/explore.mjs` presses each control once.
-  `functionalFailure` fails it on a failed network call, a runtime error, a "permission needed" screen, a
+  `functionalFailure` fails it on a failed network call, on a connector call the OS
+  refuses, or one the service refused when none was answered (`connectorFailure`; not after one that was not sent),
+  on a "could not load" screen though the connector answered, a runtime error, a "permission needed" screen, a
   blank screen, a press that breaks, or real data shown as zeros. A probe that could not run counts as a
   pass. A pass with suspicious findings (cut text, broken images) gives the agent one review round
   (`exploreReviewInstruction`); the passing bundle is kept and used if that round breaks the build.
+
+**Before step 11, a new app that holds a connector** is run once on its preview (`connectorPass`). Only its
+connector calls are judged, and none is sent: the owner has not approved it yet. A wrong call sends the agent
+back, at most twice and never on the last round. The bundle is kept first, here and when a change to an installed
+app is run, so a connector alone never makes a build fail. After the approval the check of the install runs it again, now
+with the calls that only read sent for real, repairs what fails, and tells the owner what could not be tried
+(`untriedLines` in `build/decisions.ts`; [playtest.md](playtest.md) section 4.3).
 
 **Step 11.** For a new app built by a real agent, `designPass` installs the preview and `reviewApp`
 (`build/improver.mjs`) takes a screenshot and asks a model for layout notes. With notes, the agent gets one

@@ -17,6 +17,7 @@ const SET = [
   "app-drag-test",
   "file-thumb-test",
   "probe-guard-test",
+  "connector-trial",
   "sw-test",
   "preview-smoke",
   "shell-tour",

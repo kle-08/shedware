@@ -4,8 +4,9 @@
 // so anything that breaks on the second step (a tab that comes back empty, a button that throws) shipped.
 //
 // SAFE BY CONSTRUCTION: the probe runs against the owner's installed app, so every WRITE to the orchestrator
-// (storage, data commits, files, connectors, chat…) is answered locally with a fake OK and never sent. Reads
-// pass through. net/ai responses are recorded to a fixture file and replayed on later runs (no quota burn).
+// (storage, data commits, files, chat…) is answered locally with a fake OK and never sent. Reads pass through.
+// net/ai responses are recorded to a fixture file and replayed on later runs (no quota burn). Connector calls are
+// tried by the orchestrator, which sends only those that just read (probe-guard.mjs).
 // Usage: node explore.mjs <appId> <outPng> [--fixtures <file.json>] [--max <n>]
 import { launchBrowser } from "./browser.mjs";
 import { createProbeGuard } from "./probe-guard.mjs";
@@ -42,8 +43,30 @@ const port = await new Promise((res, rej) => {
 });
 
 const browser = await launchBrowser();
+let connectorCalls = []; // since the last step
+let heard = false; // the app has the words of a connected service: what it shows may be the owner's data
+const values = new Set(); // the texts it was answered with; they stay in this process
+const collect = (v, key = "") => {
+  if (values.size >= 500) return;
+  if (typeof v === "string") {
+    try {
+      const inner = JSON.parse(v);
+      if (inner && typeof inner === "object") return collect(inner);
+    } catch {}
+    const s = v.replace(/\s+/g, " ").trim().slice(0, 60);
+    if (s.length >= 5 && !/^(type|status|role|kind|mimeType)$/.test(key)) values.add(s);
+  } else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) collect(x, k);
+};
 const guard = createProbeGuard({
   fixtures,
+  connectors: {
+    appId,
+    onCall: (trial, answer) => {
+      connectorCalls.push(trial);
+      heard ||= !!trial.heard;
+      if (trial.outcome === "read") collect(answer.result);
+    },
+  },
   onRecord: () => {
     fixturesDirty = true;
   },
@@ -69,6 +92,13 @@ const openApp = async () => {
       .close()
       .catch(() => {});
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 }, deviceScaleFactor: 1 });
+  // A test box points the shell at its own orchestrator (as in shot.mjs; unset in normal use).
+  if (process.env.PAI_SHOT_ORCH)
+    await ctx.addInitScript((u) => {
+      try {
+        localStorage.setItem("orchUrl", u);
+      } catch {}
+    }, process.env.PAI_SHOT_ORCH);
   await ctx.route("**/*", guard);
   page = await ctx.newPage();
   await page.goto(`http://localhost:${port}`, { waitUntil: "load" });
@@ -176,13 +206,31 @@ const settle = async (f) => {
   }
 };
 
-const out = { ok: false, cap: [], steps: [], dom: null, error: null };
+/** Wait for the connector calls that have no answer yet, at most 20 s, and for the app to show it. */
+const connectorsAnswered = async () => {
+  if (!guard.waiting()) return;
+  for (let i = 0; i < 80 && guard.waiting(); i++) await sleep(250);
+  if (guard.waiting()) connectorCalls.push({ outcome: "unavailable" });
+  await sleep(700);
+};
+/** Does the screen show something the connector answered with? Then its other words may be the owner's too. */
+const showsAnswer = (text) => [...values].some((v) => text.includes(v));
+const takeConnectorCalls = () => {
+  const calls = connectorCalls;
+  connectorCalls = [];
+  return calls;
+};
+
+const out = { ok: false, cap: [], steps: [], connector: [], dom: null, error: null };
 try {
   await openApp();
+  await connectorsAnswered();
   let frame = await appFrame();
   const home = await snapshot(frame);
   out.dom = { clipped: home.clipped, deadCopy: home.deadCopy, brokenImgs: home.brokenImgs, overflowX: home.overflowX };
   out.homeText = home.text.slice(0, 2000);
+  out.connector = takeConnectorCalls(); // what the app called before anything was pressed
+  out.showsAnswer = showsAnswer(home.text);
   try {
     await page.locator(".app-pane").screenshot({ path: outPath });
   } catch {}
@@ -219,6 +267,8 @@ try {
       reopens++;
       await drainCap();
       await openApp();
+      await connectorsAnswered();
+      takeConnectorCalls(); // it asks again for what it asked for at first
       capSeen = 0;
       await drainCap();
       frame = await appFrame();
@@ -236,6 +286,7 @@ try {
       }, a.act)
       .catch(() => {});
     await settle(frame);
+    await connectorsAnswered();
     frame = await appFrame();
     const after = await snapshot(frame);
     const fresh = await drainCap();
@@ -250,6 +301,8 @@ try {
         .filter((c) => c.kind === "net")
         .map((c) => ({ url: c.url, ok: !!c.ok, status: c.status, error: c.error || null, body: String(c.body || "").slice(0, 160) })),
       ai: fresh.filter((c) => c.kind === "ai").length,
+      connector: takeConnectorCalls(),
+      showsAnswer: showsAnswer(after.text),
       errors: fresh.filter((c) => c.kind === "error").map((c) => String(c.message || "").slice(0, 200)),
       clipped: after.clipped,
       deadCopy: after.deadCopy,
@@ -262,6 +315,7 @@ try {
   out.error = String(e).split("\n")[0];
 } finally {
   out.cap = allCap;
+  out.heard = heard;
   try {
     writeFileSync(outPath + ".explore.json", JSON.stringify(out));
   } catch {}

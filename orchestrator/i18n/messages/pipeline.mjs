@@ -61,6 +61,14 @@ export const MESSAGES = {
     vi: "giao diện báo thiếu quyền / cap bị gỡ (hoặc thay tính năng bằng thông báo 'cần quyền/chưa hỗ trợ'): {text}",
     en: "the UI reports a missing permission / a removed capability (or a feature replaced with a 'permission needed/not supported' notice): {text}",
   },
+  "func.connectorFailed": {
+    vi: "gọi connector {name} không được ({what}): {reason}",
+    en: "the call to connector {name} failed ({what}): {reason}",
+  },
+  "func.connectorUnread": {
+    vi: "connector đã trả dữ liệu về nhưng giao diện báo không tải được",
+    en: "the connector returned its data, yet the UI says it could not load",
+  },
   "func.blank": { vi: "giao diện trống", en: "blank UI" },
   "func.tried": { vi: "dùng thử: {findings}", en: "when used: {findings}" },
   "func.parse": {

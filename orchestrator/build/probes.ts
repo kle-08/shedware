@@ -98,6 +98,52 @@ export const exploreTranscript = (v: any, max = 12) => {
   return lines.join("\n");
 };
 
+/** A screen that says its data did not come. Only believed when the OS knows that the data did (connectorUnread). */
+const LOAD_FAILED =
+  /không (?:thể )?(?:tải|kết nối|lấy) (?:được|dữ liệu)|không thể tải|tải thất bại|lỗi kết nối|(?:could ?n[o'’]t|can(?:no|['’])t|failed to|unable to) (?:load|connect|fetch|get)|connection (?:error|failed)|something went wrong/i; // i18n-ok: matches what an app's UI shows, in either language
+
+/**
+ * Take the owner's data out of what a run recorded, once a connector was read for real in it: from then on any text
+ * on the app's screen, a control's name included, may be a mail or a contact, and this record goes to the build agent.
+ * What stays: which control was pressed (by its number), sizes, how each call went, the shape of each answer.
+ * Pure + exported (tested).
+ */
+export const withoutOwnerData = (ex: any): any => {
+  // The engine's own messages name code, and stay. An app can put anything in the text of an error it throws.
+  const errorOf = (s: any) =>
+    String(s || "").match(
+      /(?:\w*Error: )?(?:cannot read propert(?:y|ies) (?:'[\w$]{1,40}' )?of (?:undefined|null)|(?:'?[\w$.]{1,60}'? is )?not a function|'?[\w$]{1,40}'? is not defined|unexpected (?:token|end of (?:input|JSON input|string))|stack overflow|out of memory|unreachable)/i,
+    )?.[0] || "an error (its text is not shown: it may hold the owner's data)";
+  const hidden = "(not shown: it may hold the owner's data)";
+  const many = (list: any) => (list || []).map(() => hidden);
+  const origin = (url: any) => {
+    try {
+      return new URL(String(url)).origin;
+    } catch {
+      return "";
+    }
+  };
+  const net = (n: any) => ({ ...n, url: origin(n.url), body: n.body ? hidden : "", error: n.error ? hidden : n.error });
+  return {
+    ...ex,
+    homeText: hidden,
+    dom: ex.dom ? { ...ex.dom, clipped: many(ex.dom.clipped), deadCopy: many(ex.dom.deadCopy) } : ex.dom,
+    cap: (ex.cap || []).map((c: any) =>
+      c.kind === "net" ? net(c) : c.kind === "error" ? { ...c, message: errorOf(c.message) } : { kind: c.kind, ok: c.ok },
+    ),
+    steps: (ex.steps || []).map((st: any, i: number) => ({
+      ...st,
+      click: `control ${i + 1}`,
+      act: undefined,
+      text: st.skipped ? undefined : hidden,
+      net: (st.net || []).map(net),
+      errors: (st.errors || []).map(errorOf),
+      clipped: many(st.clipped),
+      deadCopy: many(st.deadCopy),
+    })),
+  };
+};
+
 /** Run the installed app headless AND USE IT (explore.mjs: press each control once, record screen/net/errors
  *  after each press; orchestrator writes are faked, net/ai replayed from REGISTRY/<id>/.netfix.json so repeat
  *  probes burn no quota). Falls back to the passive shot.mjs capture shape if the explore run produced nothing. */
@@ -114,7 +160,41 @@ export const probeRuntime = async (id: any) => {
     /* not there or not valid JSON: keep the default */
   }
   rmSync(out + ".explore.json", { force: true });
+  rmSync(out, { force: true }); // the picture shows what the app read for the owner, and nothing uses it
   if (!ex || !ex.ok) throw new Error("explore probe failed: " + ((ex && ex.error) || "no output")); // infra hiccup → callers treat as "not broken"
+  return verdictOf(ex);
+};
+
+/** What a run recorded, as the build judges it. Pure + exported (tested). */
+export const verdictOf = (raw: any) => {
+  // Each screen, with the connector calls that led to it.
+  const screens = [{ text: raw.homeText, connector: raw.connector, showsAnswer: raw.showsAnswer }, ...(raw.steps || [])];
+  const connector = screens.flatMap((s: any) => s.connector || []);
+  // Only here is a "could not load" screen a fault of the app for certain: everything it asked for came, and none of
+  // it is on the screen. (With some of it there, the words may be a mail's.)
+  const connectorUnread = screens.some((s: any) => {
+    const calls = (s.connector || []).filter((c: any) => c.outcome !== "none");
+    return calls.length > 0 && calls.every((c: any) => c.outcome === "read") && !s.showsAnswer && LOAD_FAILED.test(String(s.text || ""));
+  });
+  const seen = judged(raw);
+  // Judged on what was on the screen, handed on without it.
+  const out =
+    raw.heard || connector.some((c: any) => c.heard)
+      ? {
+          ...judged(withoutOwnerData(raw)),
+          errorState: seen.errorState && !raw.showsAnswer,
+          blank: seen.blank,
+          parseBroken: parseLooksBroken(seen),
+          overQuota: capExceeded(seen),
+        }
+      : seen;
+  // A call that was not sent, or a service that is not signed in, is told to the app as an error: a screen that then
+  // speaks of a permission says what is so.
+  const excused = (raw.connector || []).some((c: any) => c.outcome === "unsent" || c.outcome === "unavailable");
+  return { ...out, errorState: out.errorState && !excused, connector, connectorUnread };
+};
+
+const judged = (ex: any): any => {
   const cap = ex.cap || [];
   const nets = cap.filter((c: any) => c.kind === "net");
   const ok2xx = nets.find((n: any) => n.ok && n.status >= 200 && n.status < 300);
@@ -175,14 +255,46 @@ export const parseLooksBroken = (v: any) => {
 export const capExceeded = (v: any) =>
   /quá trần|vượt trần|over the limit|cap exceeded|daily (?:cap|limit)|rate.?limit|\b429\b/i.test(`${v.netError} ${v.netBody}`); // i18n-ok: matches the server's quota error in either language
 
+/**
+ * What is wrong with an app's use of its connectors, or null. A call the OS itself refuses is always wrong. One the
+ * service answered with an error may be for something that is not there, when another was answered. After a call that
+ * was not sent, or a service that was down, the app has nothing to go on with, so what fails then may only follow.
+ */
+export const connectorFailure = (v: any): string | null => {
+  const calls = v.connector || [];
+  const stop = calls.findIndex((c: any) => c.outcome === "unsent" || c.outcome === "unavailable");
+  const failed = (stop < 0 ? calls : calls.slice(0, stop)).filter((c: any) => c.outcome === "failed");
+  const wrong = failed.find((c: any) => c.refused) || (calls.some((c: any) => c.outcome === "read") ? null : failed[0]);
+  if (wrong) return t("func.connectorFailed", { name: wrong.connector, what: wrong.what, reason: wrong.reason });
+  return v.connectorUnread ? t("func.connectorUnread") : null;
+};
+
+/** How each connector call of a run went, for the build agent: never what was in an answer. */
+export const connectorLines = (v: any): string[] => [
+  ...new Set<string>(
+    (v.connector || []).map((c: any) => {
+      const how: Record<string, string> = {
+        read: `answered. The event's "result" has this SHAPE (its text is the owner's data and is not shown): ${c.shape}`,
+        unsent: "a call the app may make; it was not sent in this test, and the app was told so with an error",
+        failed: `FAILED: ${c.reason}`,
+        unavailable: "the service could not be used just now; not the app's fault",
+        none: "answered; the app is not given the list",
+      };
+      return `- Connector "${c.connector}", ${c.what}: ${how[c.outcome]}`;
+    }),
+  ),
+];
+
 export const functionalFailure = (v: any, expect: any) => {
-  if (capExceeded(v)) return { bad: false, reason: t("func.quota") };
+  if (v.overQuota || capExceeded(v)) return { bad: false, reason: t("func.quota") };
   if (expect.net && v.calledNet && !v.net2xx) return { bad: true, reason: t("func.netFailed", { error: v.netError || t("net.not2xx") }) };
   if (v.appError) return { bad: true, reason: t("func.runtimeError", { error: v.appError.slice(0, 120) }) };
+  const connector = connectorFailure(v);
+  if (connector) return { bad: true, reason: connector };
   if (v.errorState) return { bad: true, reason: t("func.errorState", { text: v.viewText.slice(0, 120) }) };
   if (v.blank) return { bad: true, reason: t("func.blank") };
   if ((v.hard || []).length) return { bad: true, reason: t("func.tried", { findings: v.hard.slice(0, 2).join("; ") }) };
-  if (parseLooksBroken(v)) return { bad: true, reason: t("func.parse") };
+  if (v.parseBroken || parseLooksBroken(v)) return { bad: true, reason: t("func.parse") };
   return { bad: false };
 };
 

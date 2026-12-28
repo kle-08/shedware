@@ -5,6 +5,9 @@
 //     once and recorded (no quota burnt on every run);
 //   - net::request with any method but GET is NEVER sent — it would really happen at the other end. The app
 //     is told it went through, with an empty answer;
+//   - a connector call is tried (POST /connector/try) by the one check that asks for it (`connectors`), for its own app: the
+//     orchestrator refuses a wrong call as it would for real, and sends only a call that just reads, for an app the
+//     owner approved. Its answers are kept for this run only, never written down;
 //   - every other POST (storage, data commits, files, connectors, chat, pairing…) is answered with a fake OK
 //     and never reaches the orchestrator.
 // `blank: true` also answers the app's own READS of its data and storage with "nothing there": the app starts
@@ -47,11 +50,17 @@ const json = (route, obj) => route.fulfill({ status: 200, contentType: "applicat
  * @param {Record<string, {ts:number, res:any}>} [o.fixtures] recorded answers; new ones are added to it
  * @param {boolean} [o.blank] answer the app's reads of its own data and storage with "nothing there"
  * @param {() => void} [o.onRecord] called when a new answer was recorded into `fixtures`
+ * @param {{appId: string, onCall: (trial: Object, answer: Object) => void}} [o.connectors] try the connector calls of
+ *   this app, and be told how each one went (orchestrator/integrations/connector-trial.ts). Without it, and for every
+ *   other app on the page (the owner's widgets), they are faked like any other POST
  * @returns {(route: import("playwright").Route) => Promise<void>}
  */
-export const createProbeGuard =
-  ({ fixtures = {}, blank = false, onRecord = () => {} } = {}) =>
-  async (route) => {
+export const createProbeGuard = ({ fixtures = {}, blank = false, onRecord = () => {}, connectors = null } = {}) => {
+  const tried = new Map(); // a connector call that was read for real → its answer, for the rest of this run
+  let heard = false; // the app has the words of a connected service: what it asks from then on may quote the owner's data
+  const afterwards = {}; // …so those answers are kept for this run only, not in `fixtures`, which is a file
+  let waiting = 0;
+  const guard = async (route) => {
     const req = route.request();
     // fallback, not continue: the next handler (browser.mjs) adds the probe token the orchestrator asks for.
     if (req.method() !== "POST") return route.fallback();
@@ -67,14 +76,14 @@ export const createProbeGuard =
     if (hit(READ_PATHS)) return route.fallback();
     // Answer from the recorded fixture when there is a fresh one, else ask for real once and record it.
     const replay = async (key, isNet) => {
-      const fx = fixtures[key];
+      const fx = afterwards[key] || fixtures[key];
       if (fx && Date.now() - (fx.ts || 0) < FIX_TTL_MS) return json(route, fx.res);
       try {
         const r = await route.fetch({ headers: probeHeaders(req.url(), req.headers()) });
         const res = await r.json();
         if (res && res.ok && (!isNet || (res.status >= 200 && res.status < 300))) {
-          fixtures[key] = { ts: Date.now(), res };
-          onRecord();
+          (heard ? afterwards : fixtures)[key] = { ts: Date.now(), res };
+          if (!heard) onRecord();
         }
         return json(route, res);
       } catch (e) {
@@ -95,5 +104,29 @@ export const createProbeGuard =
     }
     const rp = hit(REPLAY_PATHS);
     if (rp) return replay(rp + "|" + (body.url || body.prompt || ""), rp === "/net/get");
+    if (connectors && body.app_id === connectors.appId && path.endsWith("/connector/op")) {
+      const key = JSON.stringify([body.app_id, body.connector, body.op]);
+      let answer = tried.get(key);
+      if (!answer) {
+        waiting++;
+        try {
+          const url = req.url().replace(/\/connector\/op$/, "/connector/try");
+          answer = await (await route.fetch({ url, headers: probeHeaders(url, req.headers()) })).json();
+        } catch {
+          answer = { ok: false, error: "the check could not reach the orchestrator", trial: { outcome: "unavailable" } };
+        } finally {
+          waiting--;
+        }
+        if (answer.trial?.outcome === "read") tried.set(key, answer);
+      }
+      const { trial, ...rest } = answer;
+      if (trial?.heard) heard = true;
+      connectors.onCall(trial || { outcome: "unavailable" }, rest);
+      return json(route, rest);
+    }
     return json(route, { ok: true, results: [], probe: true }); // a write → never reaches the orchestrator
   };
+  /** How many connector calls have no answer yet. A tool server is started for each, which can take seconds. */
+  guard.waiting = () => waiting;
+  return guard;
+};

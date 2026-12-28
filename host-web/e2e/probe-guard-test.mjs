@@ -64,6 +64,33 @@ ok(d.fetched === 0 && d.fulfilled?.body === "LIVE", "…and answered from the re
 d = await run(rec, "POST", "/net/get", { url: "https://api.example.com/fail" }, { ok: true, status: 500, body: "boom" });
 ok(d.fetched === 1 && !fixtures["/net/get|https://api.example.com/fail"], "a failed network answer is not recorded");
 
+// connector calls: faked, unless the check asks for them to be tried; then the orchestrator decides.
+d = await run(plain, "POST", "/connector/op", { app_id: "a", connector: "mail", op: "{}" });
+ok(d.fulfilled?.probe === true && d.fetched === 0, "a connector call is not sent by a check that does not ask for it");
+{
+  const told = [];
+  const kept = {};
+  const g = createProbeGuard({ fixtures: kept, connectors: { appId: "a", onCall: (x) => told.push(x.outcome) } });
+  const ask = (op, answer) => run(g, "POST", "/connector/op", { app_id: "a", connector: "mail", op }, answer);
+  const unsent = await ask("1", { ok: true, result: null, trial: { outcome: "unsent" } });
+  ok(unsent.fetched === 1 && !("trial" in unsent.fulfilled), "one that does has it tried, and the app is not told so");
+  await run(g, "POST", "/ai/ask", { prompt: "before" });
+  const other = await run(g, "POST", "/connector/op", { app_id: "widget", connector: "mail", op: "1" });
+  ok(other.fetched === 0 && told.length === 1, "another app on the page (a widget) is not tried, nor counted");
+  const read = { ok: true, result: "a mail", trial: { outcome: "read", heard: true } };
+  await ask("2", read);
+  const again = await ask("2", read);
+  ok(
+    again.fetched === 0 && again.fulfilled.result === "a mail" && told.join() === "unsent,read,read",
+    "what was read is asked for once in a run",
+    told.join(),
+  );
+  await run(g, "POST", "/ai/ask", { prompt: "sum up: a mail" });
+  const twice = await run(g, "POST", "/ai/ask", { prompt: "sum up: a mail" });
+  ok(twice.fetched === 0 && twice.fulfilled?.body === "LIVE", "what the app asks afterwards is asked once in a run too");
+  ok(Object.keys(kept).join() === "/ai/ask|before", "neither it nor what the app asks afterwards is recorded", Object.keys(kept).join());
+}
+
 // blank: the app starts as a newly installed one.
 const blank = createProbeGuard({ blank: true });
 d = await run(blank, "POST", "/data/query", { filter: { type: "trip" } });
