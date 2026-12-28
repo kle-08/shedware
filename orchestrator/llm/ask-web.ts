@@ -5,7 +5,7 @@
 // with no tool, so a page can tell it nothing that it could act on.
 import { runClaudeOnce, type OnceOptions, type OnceResult } from "./claude-once.ts";
 import { quoted } from "./ask-files.ts";
-import { complete, loadSecret } from "./llm.mjs";
+import { complete, failureOf, loadSecret } from "./llm.mjs";
 import { type Work, searchesWeb } from "./models.ts";
 
 export type Found = { title: string; url: string; content: string; raw: string };
@@ -36,7 +36,7 @@ export const searchTavily = async (
     });
     data = await r.json();
   } catch (e) {
-    return { ok: false, error: "tavily request failed: " + String(e) };
+    return { ok: false, error: "tavily request failed: " + failureOf(e) };
   }
   // A wrong key or a used-up plan is not "no results".
   const wrong = data?.detail?.error ?? data?.detail;
@@ -57,8 +57,12 @@ const PAGE_MAX = 40_000;
 const PAGES_MAX = 120_000;
 
 /** Names of machines at home or in an office: no search service knows them, nor should it hear of them. */
-const PRIVATE = /(^|\.)(local|lan|internal|intranet|home|corp|localdomain|arpa|test|invalid)$/i;
-export const publicHosts = (hosts: string[]): string[] => hosts.filter((h) => h.includes(".") && !PRIVATE.test(h));
+const PRIVATE = /(^|\.)(local|lan|internal|intranet|home|corp|localdomain|arpa|test|invalid|ts\.net)$/i;
+/** The names among these that the public web knows, plain: no port, no address in numbers. */
+export const publicHosts = (hosts: string[]): string[] =>
+  hosts
+    .map((h) => h.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.+$/, ""))
+    .filter((h) => /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*$/.test(h) && !PRIVATE.test(h));
 
 export type AskWebOptions = Pick<OnceOptions, "tag" | "prompt" | "tools" | "cwd" | "timeoutMs"> & {
   work: Work;

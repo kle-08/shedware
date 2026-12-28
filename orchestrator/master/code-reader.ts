@@ -55,6 +55,9 @@ export const copyAppSource = (versionDir: string, to: string): number => {
   return files;
 };
 
+/** A file's name as it may stand in a prompt. The app's builder chose it, and it could be a sentence. */
+const plainName = (name: string): string => (/^[A-Za-z0-9._/@+-]{1,120}$/.test(name) ? name : "a file with an unusual name");
+
 /** Where an app begins: given first, whatever else there is. */
 const ENTRY = /^src\/(app|main|index|lib)\.(js|mjs|ts|rs)$/;
 
@@ -67,7 +70,7 @@ export const sourceGiven = (dir: string, max = TEXT_MAX): { text: string; leftOu
   const files = readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile())
     .map((e) => relative(dir, join(e.parentPath, e.name)))
-    .map((name) => ({ name, text: textOf(readFileSync(join(dir, name))) }));
+    .map((name) => ({ name: plainName(name), text: textOf(readFileSync(join(dir, name))) }));
   const rank = (n: string) => (ENTRY.test(n) ? 0 : n.startsWith("src") ? 1 : n.endsWith(".md") ? 3 : 2);
   files.sort((a, b) => rank(a.name) - rank(b.name) || (a.text?.length ?? 0) - (b.text?.length ?? 0) || a.name.localeCompare(b.name));
   const given: string[] = [];
