@@ -91,7 +91,7 @@ no app reads the list of the owner's files. Creating, patching and archiving a r
 ### The summary
 
 `describeFile` (`llm/docread.mjs`) fetches the bytes, writes them as `doc.<ext>` in a new temporary folder,
-and makes one model call through `runClaudeOnce` (`llm/claude-once.ts`): model `PAI_LIGHT_MODEL` (default
+and makes one model call through `askAboutFiles` (`llm/ask-files.ts`): model `PAI_LIGHT_MODEL` (default
 `haiku`), the `Read` tool only, in the cage with the network on, 120 seconds. The extension comes from the
 declared type for PDF, text, Markdown, CSV and JSON, else from the file's name, else `bin`. The model returns
 JSON with a summary and tags; `handleUpload` patches them onto the record and broadcasts again. When the call
@@ -131,11 +131,13 @@ base64; the master still has no tool.
 A picture that is not shown stays an attached file; `read_file` still works on it.
 `tests/shown-pictures-test.mjs` covers this.
 
-### What runs caged
+#With another provider than the Claude CLI, reading and editing go another way: [models.md](models.md).
+
+## What runs caged
 
 | Step | Program | Network | Tools or limits | Function |
 |---|---|---|---|---|
-| Summary, and `read_file` | the model CLI | on | `Read` only; `PAI_LIGHT_MODEL`; 120 s | `runClaude` in `llm/docread.mjs` |
+| Summary, and `read_file` | the model CLI | on | `Read` only; `PAI_LIGHT_MODEL`; 120 s | `askAbout` in `llm/docread.mjs` |
 | `edit_file`, and writing a script | the model CLI | on | `Read`, `Write`, `Edit`; `PAI_MASTER_MODEL`; `PAI_FILE_EDIT_MS` (180 s) | `runClaude` in `storage/file-edit.mjs` |
 | Running the script | `sh run.sh` | off | `PAI_FILE_PROCESS_MS` (180 s) | `runScriptSandboxed` |
 | Making a picture ready to show | `ffmpeg` | off | 30 s | `fitPicture` |

@@ -20,7 +20,7 @@ import { agentEnv } from "../lib/child-env.ts";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { logUsage } from "./llm.mjs";
+import { WENT_SILENT, logUsage } from "./llm.mjs";
 import { type Work, cliModelFor } from "./models.ts";
 import { wrapCommand } from "../build/sandbox.mjs";
 import { COMPONENT_SYSTEM } from "../prompts/system.ts";
@@ -108,8 +108,7 @@ export const onceArgs = (
 /** The most of a call's output kept: the result line is the last one, and a few megabytes hold it. */
 export const OUT_KEEP = 8 * 1024 * 1024;
 
-/** How the error of a call that was stopped for its silence begins: a caller tells it from other failures by this. */
-export const WENT_SILENT = "stopped: it printed nothing";
+export { WENT_SILENT };
 
 /** The result object among the lines the CLI printed as it worked, or null. */
 export const resultLine = (out: string): any => {
