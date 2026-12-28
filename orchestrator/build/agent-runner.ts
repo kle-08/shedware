@@ -433,13 +433,14 @@ export const runAgentPrompt = (
 // starts soon after, on the very version that conversation produced, CONTINUES it: the agent already
 // knows the app's code and why it is shaped that way, so it skips the cold re-read. Anything off (too
 // old, another version published since, a different runtime, the transcript missing) → a normal fresh agent.
-export const SESSIONS = (repoRoot: any) => join(repoRoot, "orchestrator", "registry", ".sessions");
+/** Under the registry this orchestrator was told to use: a staging copy or a test box keeps its own. */
+export const sessionsDir = (...segs: string[]) => paths.registry(".sessions", ...segs);
 
 export const RESUME_MAX_MS = settings.num("PAI_AGENT_RESUME_MS"); // inside the prompt-cache window
 
-export const storeSession = (repoRoot: any, spec: any, { id, file }: any) => {
+export const storeSession = (spec: any, { id, file }: any) => {
   try {
-    const dir = join(SESSIONS(repoRoot), spec.id);
+    const dir = sessionsDir(spec.id);
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
     copyFileSync(file, join(dir, "session.jsonl"));
@@ -451,16 +452,15 @@ export const storeSession = (repoRoot: any, spec: any, { id, file }: any) => {
 
 /**
  * The saved conversation a modify of `appId` may continue, or null.
- * @param {string} repoRoot
  * @param {string} appId
  * @param {string} currentVersion the version being modified (must be the one that conversation built)
  * @param {string} runtime "js" | "rust"
  * @returns {{id:string, file:string, version:string}|null}
  */
-export const resumableSession = (repoRoot: any, appId: any, currentVersion: any, runtime: any) => {
+export const resumableSession = (appId: any, currentVersion: any, runtime: any) => {
   if (settings.raw("PAI_AGENT_RESUME") === "off") return null;
   try {
-    const dir = join(SESSIONS(repoRoot), appId);
+    const dir = sessionsDir(appId);
     const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
     const file = join(dir, "session.jsonl");
     if (!/^[0-9a-f-]{8,64}$/i.test(meta.id) || !existsSync(file) || statSync(file).size > 32 * 1024 * 1024) return null;
@@ -473,7 +473,7 @@ export const resumableSession = (repoRoot: any, appId: any, currentVersion: any,
 };
 
 export const agentBuilder = async (spec: any, worktree: any, repoRoot: any, onProgress: (p: any) => void = () => {}, targetDir: any) => {
-  const session: any = { onSession: (s: any) => storeSession(repoRoot, spec, s) };
+  const session: any = { onSession: (s: any) => storeSession(spec, s) };
   const jsTools = spec.isModify ? "Read,Edit,Bash(node:*)" : "Read,Write,Edit,Bash(node:*)"; // node = agent-try only
   if (spec.runtime !== "js" && spec.runtime !== "graphics") {
     // Rust apps: the API reference travels with the worktree (resumed or fresh). A JS or graphics template brings its own.

@@ -14,7 +14,9 @@ import { amendmentPrompt } from "../prompts/build/rounds.ts";
 import { BUILD_AGENTS } from "../build/build-agents.mjs";
 import { validatePlan } from "../master/master.mjs";
 import { resumableSession } from "../build/builder.mjs";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { storeSession } from "../build/agent-runner.ts";
+import { REPO } from "../config/paths.ts";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -227,28 +229,45 @@ const fakeAgent = (accept = true) => {
 
 // ── Session resume: which saved conversation a modify may continue ──────────────────────────────
 {
+  // Under the registry this orchestrator was told to use, asked for at each call (issue #51: it was always the source
+  // tree's, so a build in staging left its sessions in the checkout).
   const root = mkdtempSync(join(tmpdir(), "pai-sess-"));
-  const dir = join(root, "orchestrator", "registry", ".sessions", "notes");
+  const registryWas = process.env.PAI_REGISTRY_DIR;
+  process.env.PAI_REGISTRY_DIR = root;
+  const dir = join(root, ".sessions", "notes");
   mkdirSync(dir, { recursive: true });
   const sid = "410b8343-fed2-487f-a644-9451836d22e4";
   const meta = (m) =>
     writeFileSync(join(dir, "meta.json"), JSON.stringify({ id: sid, version: "0.1.4", runtime: "js", at: Date.now(), ...m }));
   meta({});
-  ok("R1 no transcript file → nothing to resume", resumableSession(root, "notes", "0.1.4", "js") === null);
+  ok("R1 no transcript file → nothing to resume", resumableSession("notes", "0.1.4", "js") === null);
   writeFileSync(join(dir, "session.jsonl"), "{}\n");
-  const r = resumableSession(root, "notes", "0.1.4", "js");
+  const r = resumableSession("notes", "0.1.4", "js");
   ok("R2 same version + runtime, recent → resumable", !!r && r.id === sid && r.version === "0.1.4" && r.file.endsWith("session.jsonl"));
-  ok("R3 another version was published since → fresh agent", resumableSession(root, "notes", "0.1.5", "js") === null);
-  ok("R4 runtime differs → fresh agent", resumableSession(root, "notes", "0.1.4", "rust") === null);
-  ok("R5 unknown app → null (no throw)", resumableSession(root, "ghost", "0.1.0", "js") === null);
+  ok("R3 another version was published since → fresh agent", resumableSession("notes", "0.1.5", "js") === null);
+  ok("R4 runtime differs → fresh agent", resumableSession("notes", "0.1.4", "rust") === null);
+  ok("R5 unknown app → null (no throw)", resumableSession("ghost", "0.1.0", "js") === null);
   meta({ at: Date.now() - 3 * 60 * 60 * 1000 });
-  ok("R6 too old (outside the cache window) → fresh agent", resumableSession(root, "notes", "0.1.4", "js") === null);
+  ok("R6 too old (outside the cache window) → fresh agent", resumableSession("notes", "0.1.4", "js") === null);
   meta({ id: "../../etc/passwd" });
-  ok("R7 a malformed session id is never passed to the CLI", resumableSession(root, "notes", "0.1.4", "js") === null);
+  ok("R7 a malformed session id is never passed to the CLI", resumableSession("notes", "0.1.4", "js") === null);
   meta({});
   process.env.PAI_AGENT_RESUME = "off";
-  ok("R8 PAI_AGENT_RESUME=off disables it", resumableSession(root, "notes", "0.1.4", "js") === null);
+  ok("R8 PAI_AGENT_RESUME=off disables it", resumableSession("notes", "0.1.4", "js") === null);
   delete process.env.PAI_AGENT_RESUME;
+  {
+    const said = join(root, "said.jsonl");
+    writeFileSync(said, "{}\n");
+    storeSession({ id: "kept-here", version: "0.0.1", runtime: "js" }, { id: sid, file: said });
+    const kept = join(root, ".sessions", "kept-here", "session.jsonl");
+    ok(
+      "R11 a build's session is written under the registry in use, not the source tree's",
+      existsSync(kept) && !existsSync(join(REPO, "orchestrator", "registry", ".sessions", "kept-here")),
+    );
+    ok("R12 …and is found there", resumableSession("kept-here", "0.0.1", "js")?.file === kept);
+  }
+  if (registryWas === undefined) delete process.env.PAI_REGISTRY_DIR;
+  else process.env.PAI_REGISTRY_DIR = registryWas;
   const live = BUILD_AGENTS.claude.live;
   const a = live.args({ model: "sonnet", tools: "Read", resume: sid });
   ok(
