@@ -142,7 +142,7 @@ export const createAppAdmin = ({
     if (!isPaired()) return { ok: false, error: "no paired device" };
     const entry = String(body?.entry || "");
     if (!isTrashEntry(entry)) return { ok: false, error: tx("trash.notFound", { id: entry }) };
-    if (!verifyDevice(`restore:${entry}`, body?.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`restore:${entry}`, body?.signature)) return badSignature();
     const id = entry.slice(0, entry.lastIndexOf("@"));
     const r = restoreApp(db, id, pending, entry);
     if (!r.ok) return r;
@@ -163,7 +163,7 @@ export const createAppAdmin = ({
     if (!isPaired()) return { ok: false, error: "no paired device" };
     const entry = String(body?.entry || "");
     if (!isTrashEntry(entry)) return { ok: false, error: tx("trash.notFound", { id: entry }) };
-    if (!verifyDevice(`delete-for-good:${entry}`, body?.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`delete-for-good:${entry}`, body?.signature)) return badSignature();
     const id = entry.slice(0, entry.lastIndexOf("@"));
     const r: Record<string, any> = await purgeTrashed(db, entry, { forget });
     if (r.missing) return { ok: false, id, error: r.error };

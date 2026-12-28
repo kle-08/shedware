@@ -123,7 +123,7 @@ const postDelete = async (appId) => api("/delete", { app_id: appId, signature: a
  */
 export const trashRequest = async (path, entry, message, signature) => {
   let r = await api(path, { entry, signature });
-  if (!r.ok && /device signature/i.test(r.error || "")) {
+  if (isBadSignature(r)) {
     await rePairDevice(ORCH_URL);
     r = await api(path, { entry, signature: await OS.sign(message) });
   }
