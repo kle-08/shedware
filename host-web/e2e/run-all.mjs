@@ -55,6 +55,7 @@ const SET = [
   "browser-pace",
   "browser-keyboard",
   "browser-slider",
+  "browser-new-tab",
   "model-notice",
 ];
 /** Asserting scripts that do not pass today and were not written off yet (AUDIT.md B39). */

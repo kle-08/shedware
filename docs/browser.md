@@ -93,6 +93,8 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   pointer over a field or text), at most ten times a second while the mouse moves, and the window shows it over
   the picture: a hand over a link, a text bar over a field. Only CSS pointer keywords pass; a page's own picture
   of a pointer is shown as the keyword after it, or the default. Not inside a frame of another site.
+- **New tab:** the shell draws it over the empty page: a search box (what is typed goes the way of the address bar) and
+  the eight sites opened lately, from the history. A private tab shows only the box. Nothing is loaded for it.
 - **Touch:** a tap clicks, a drag scrolls. A tap on a field opens the phone's keyboard, and it closes when no field has
   the keys any more. A phone allows that only while the finger is there, so the window is told beforehand where the
   fields on the screen are (the stream's `fields` event, looked up every 0.4 s while a touch screen shows the page). A

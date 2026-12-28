@@ -176,7 +176,51 @@ export const openBrowser = (which) => {
   dialog.hidden = true;
   const histPanel = el("div", "br-history");
   histPanel.hidden = true;
-  stage.append(img, keys, note, dialog, histPanel);
+  // ── a new tab: a search box and the sites opened lately, over the empty page (drawn here, nothing is loaded) ──
+  const fresh = el("div", "br-new");
+  fresh.hidden = true;
+  let freshFor = ""; // the tab it was last drawn for: it is not drawn again under the owner's hands
+  const LATELY = 8;
+  const drawFresh = async (tab) => {
+    const wanted = profile === "owner" && tab?.url === "about:blank" ? `${tab.id}${tab.private ? " private" : ""}` : "";
+    fresh.hidden = !wanted;
+    if (!wanted || wanted === freshFor) return void (freshFor = wanted);
+    freshFor = wanted;
+    const form = el("form", "br-new-form");
+    const box = el("input", "br-new-box");
+    box.type = "search";
+    box.enterKeyHint = "search";
+    box.autocapitalize = "off";
+    box.placeholder = t("br.address");
+    box.setAttribute("aria-label", t("br.address"));
+    form.append(box);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (!box.value.trim()) return;
+      act({ op: "go", url: box.value });
+      box.blur();
+    };
+    const sites = el("div", "br-new-sites");
+    fresh.replaceChildren(form, sites);
+    if (tab.private) return; // a private tab does not show where the owner has been
+    const r = await act({ op: "history", q: "", limit: 200 }, true);
+    if (freshFor !== wanted) return;
+    const seen = new Set();
+    for (const v of r?.visits || []) {
+      if (!URL.canParse(v.url)) continue;
+      const { origin, hostname } = new URL(v.url);
+      if (seen.has(origin) || seen.size >= LATELY) continue;
+      seen.add(origin);
+      const name = hostname.replace(/^www\./, "");
+      const b = el("button", "br-new-site");
+      b.type = "button";
+      b.title = origin;
+      b.append(el("span", "br-new-letter", name.charAt(0).toUpperCase()), el("span", "br-new-name", name));
+      b.onclick = () => act({ op: "go", url: origin });
+      sites.append(b);
+    }
+  };
+  stage.append(img, keys, fresh, note, dialog, histPanel);
   // The assistant's browser: what it is doing, or what it asks the owner to do.
   const banner = el("div", "br-banner");
   banner.hidden = true;
@@ -712,6 +756,7 @@ export const openBrowser = (which) => {
     addr.focus({ preventScroll: true });
   };
   const renderTabs = (list) => {
+    drawFresh(list.find((tab) => tab.active));
     tabsRow.replaceChildren();
     for (const tab of list) {
       const b = el("div", "br-tab" + (tab.active ? " active" : "") + (tab.private ? " private" : ""));
@@ -956,6 +1001,8 @@ export const openBrowser = (which) => {
     panel.classList.toggle("br-master", p === "master");
     if (p === profile) return;
     stopGlide();
+    fresh.hidden = true;
+    freshFor = "";
     fields = [];
     sliders = [];
     queue = []; // what waits to be sent was meant for the other browser
