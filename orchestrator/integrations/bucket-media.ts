@@ -11,6 +11,7 @@ import { getStream as bucketGetStream } from "./bucket-client.mjs";
 import { normalizeReg, prefixAllowed, regHash, saveBucketReg } from "./bucket-registry.mjs";
 import { paths } from "../config/paths.ts";
 import { verifyWith } from "../security/keys.mjs";
+import { badSignature } from "../lib/fail.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "logActivity" | "tx"> & {
@@ -85,7 +86,7 @@ export const createBucketMedia = ({ ctx, logActivity, mediaSecret, safeKey, BUCK
     if (!isPaired()) return { ok: false, error: "no paired device" };
     const norm: any = normalizeReg(body.record || body);
     if (!norm.ok) return { ok: false, error: norm.error };
-    if (!verifyDevice(`register-bucket:${regHash(norm.rec)}`, body.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`register-bucket:${regHash(norm.rec)}`, body.signature)) return badSignature();
     saveBucketReg(BUCKETS_REGISTRY, norm.rec);
     logActivity("bucket", tx("bucket.registered", { id: norm.rec.id, bucket: norm.rec.bucket }));
     return { ok: true, id: norm.rec.id };

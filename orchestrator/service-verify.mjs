@@ -71,6 +71,7 @@ try {
   const sec = await sh("podman", ["exec", `pai-svc-${ID}`, "sh", "-c", `cat ${join(paths.keyDir(), "secrets.json")} 2>&1`]);
   check(
     "container can't read owner secret",
+    // error-text-ok: the shell's own words inside the container (a verify script, not a decision of the OS)
     /No such file|not found|can't open/i.test(sec.out + sec.err),
     (sec.out + sec.err).split("\n")[0],
   );

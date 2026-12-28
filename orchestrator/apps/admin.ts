@@ -13,6 +13,7 @@ import { setOsLang } from "../i18n/i18n.mjs";
 import { verifyWith } from "../security/keys.mjs";
 import { deleteApp, isTrashEntry, listTrash, purgeTrashed, restoreApp } from "../build/pipeline.mjs";
 import { purgeAll } from "../storage/purge.mjs";
+import { badSignature } from "../lib/fail.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sayDone" | "tx"> & {
@@ -52,7 +53,7 @@ export const createAppAdmin = ({
 }: Deps) => {
   const handleDelete = async (body: any) => {
     if (!isPaired()) return { ok: false, error: "no paired device" };
-    if (!verifyDevice(`delete:${body.app_id}`, body.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`delete:${body.app_id}`, body.signature)) return badSignature();
     // Capture the app's data types BEFORE deletion so we can flag any that go orphaned after.
     let appTypes: any[] = [];
     try {
@@ -102,7 +103,7 @@ export const createAppAdmin = ({
   // (device-signed, same as delete). Keeps R2 backups/.
   const handlePurge = async (body: any) => {
     if (!isPaired()) return { ok: false, error: "no paired device" };
-    if (!verifyDevice("purge:all", body.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice("purge:all", body.signature)) return badSignature();
     const prevLang = storedLang();
     // The approval cards of apps go too: what they would install is part of what is wiped, and a card that stays keeps
     // a new app of its name from being built.
@@ -141,7 +142,7 @@ export const createAppAdmin = ({
     if (!isPaired()) return { ok: false, error: "no paired device" };
     const entry = String(body?.entry || "");
     if (!isTrashEntry(entry)) return { ok: false, error: tx("trash.notFound", { id: entry }) };
-    if (!verifyDevice(`restore:${entry}`, body?.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`restore:${entry}`, body?.signature)) return badSignature();
     const id = entry.slice(0, entry.lastIndexOf("@"));
     const r = restoreApp(db, id, pending, entry);
     if (!r.ok) return r;
@@ -162,7 +163,7 @@ export const createAppAdmin = ({
     if (!isPaired()) return { ok: false, error: "no paired device" };
     const entry = String(body?.entry || "");
     if (!isTrashEntry(entry)) return { ok: false, error: tx("trash.notFound", { id: entry }) };
-    if (!verifyDevice(`delete-for-good:${entry}`, body?.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`delete-for-good:${entry}`, body?.signature)) return badSignature();
     const id = entry.slice(0, entry.lastIndexOf("@"));
     const r: Record<string, any> = await purgeTrashed(db, entry, { forget });
     if (r.missing) return { ok: false, id, error: r.error };

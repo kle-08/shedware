@@ -145,14 +145,20 @@ const callClaudeCli = (prompt, model, timeoutMs, system = "", images = []) =>
       if (timedOut)
         return resolve({
           ok: false,
+          code: "timed_out",
           error: `provider timeout (killed after ${Math.round(timeoutMs / 1000)}s, no output — model overloaded/rate-limited?)`,
         });
-      if (code !== 0)
+      if (code !== 0) {
+        // The CLI says why in its result ("Not logged in · …"), in the middle of a long JSON line.
+        const said = String(cliStreamResult(out)?.result || err || out).slice(-200) || "(no output)";
+        // The provider timed out, in the CLI's words: read here only, as its code.
+        const late = /timed out|timeout/i.test(said); // error-text-ok: the model CLI's words
         return resolve({
           ok: false,
-          // The CLI says why in its result ("Not logged in · …"), in the middle of a long JSON line.
-          error: `provider exited ${code}${signal ? `/${signal}` : ""}: ${String(cliStreamResult(out)?.result || err || out).slice(-200) || "(no output)"}`,
+          ...(late ? { code: "timed_out" } : {}),
+          error: `provider exited ${code}${signal ? `/${signal}` : ""}: ${said}`,
         });
+      }
       if (stream) {
         const j = cliStreamResult(out);
         if (!j) return resolve({ ok: false, error: "the model call ended without a result" });
@@ -241,12 +247,14 @@ export const openAiContent = (prompt, images) =>
     ? [...images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime};base64,${i.data}` } })), { type: "text", text: prompt }]
     : prompt;
 
-/** How the error of a call that was stopped for its silence begins: a caller tells it from other failures by this. */
+/** How the error of a call that was stopped for its silence begins. A caller tells it from other failures by its
+ *  code, went_silent (lib/fail.ts), not by these words. */
 export const WENT_SILENT = "stopped: it printed nothing";
 
 /** What went wrong with a request, in words that may be shown. `fetch` quotes a header it refuses, key and all: a key
  *  pasted with a line break in it was printed whole. */
 export const failureOf = (e) =>
+  // error-text-ok: fetch's own words for a header it refuses
   /header/i.test(String(e?.message))
     ? "a key in the vault holds characters that no key has (a line break, perhaps): enter it again"
     : String(e);
@@ -325,8 +333,9 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     if (!got.end) return { ok: false, error: `the answer from ${where} broke off` };
     return got.text ? { ok: true, text: got.text } : { ok: false, error: `no text from ${where}` };
   } catch (e) {
-    if (silent) return { ok: false, error: `${WENT_SILENT} for ${Math.round(idleMs / 1000)}s` };
-    return { ok: false, error: e.name === "AbortError" ? "provider timeout" : failureOf(e) };
+    if (silent) return { ok: false, code: "went_silent", error: `${WENT_SILENT} for ${Math.round(idleMs / 1000)}s` };
+    if (e.name === "AbortError") return { ok: false, code: "timed_out", error: "provider timeout" };
+    return { ok: false, error: failureOf(e) };
   } finally {
     clearTimeout(total);
     clearTimeout(idle);

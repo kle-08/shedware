@@ -340,7 +340,7 @@ try {
     const withRun = (r) => fuzzGraphicsPackage(built.bundleDir, async () => r);
     const fine = await withRun({ ran: true, launched: true, errors: [], blank: false });
     check("a run that started and drew passes", fine.ok && !fine.unchecked);
-    const dead = await withRun({ ran: true, launched: false, errors: ["launch-error: boom"], logs: ["info: hi"] });
+    const dead = await withRun({ ran: true, launched: false, threw: true, errors: ["launch-error: boom"], logs: ["info: hi"] });
     check(
       "a run that did not start fails, with the error and the log",
       !dead.ok && dead.bad.join() === "instantiation_error" && /boom/.test(dead.log) && /hi/.test(dead.log),
@@ -354,6 +354,11 @@ try {
       noBrowser.ok && /no Chrome/.test(noBrowser.unchecked),
     );
     check("a run with nothing wrong has nothing to say", renderProblem({ ran: true, launched: true, errors: [], blank: false }) === "");
+    // Told by the run's code (hung), not by the words of its error (issue #140).
+    const hung = renderProblem({ ran: true, launched: false, hung: true, errors: ["launch-error: anything at all"] });
+    check("an app the page stopped for not answering is told so", /answered nothing in that time/.test(hung), hung);
+    const reworded = renderProblem({ ran: true, launched: false, errors: ["launch-error: stopped: the app did not answer 10 checks"] });
+    check("…by its code: the same words without it are not taken for it", !/answered nothing in that time/.test(reworded), reworded);
   }
 } finally {
   cleanupTestDirs();

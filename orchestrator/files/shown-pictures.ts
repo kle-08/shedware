@@ -42,9 +42,13 @@ export const pictureKind = (bytes: Buffer): { mime: string; ext: string } | null
   return null;
 };
 
-/** The scaler could not be started at all (no ffmpeg, no cage), as opposed to: it ran and refused this file. */
+/**
+ * The scaler could not be started at all (no ffmpeg, no cage), as opposed to: it ran and refused this file. No cage
+ * is said by the runner itself (code -1, build/sandbox.mjs sandboxRun). A missing ffmpeg inside it is an outside
+ * error: the cage's own words when it could not run the command, read here only (issue #140).
+ */
 const couldNotRun = (r: { ok: boolean; code?: number; err?: string }): boolean =>
-  !r.ok && (r.code === -1 || /execvp|No such file or directory.*ffmpeg|not available|cannot run a cage/i.test(String(r.err || "")));
+  !r.ok && (r.code === -1 || /execvp|No such file or directory.*ffmpeg/i.test(String(r.err || ""))); // error-text-ok: bwrap's words
 
 /**
  * The picture, ready to send: decoded once and written again by ffmpeg, scaled so its longest side is at most

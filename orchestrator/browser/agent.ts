@@ -28,6 +28,7 @@ import { createPageTools, type Driver, type StepDetail } from "./page-tools.ts";
 import { startMcpServer } from "./mcp-http.ts";
 import { isTaskId, listTasks, openWorkspace, pruneTasks, readTask, writeTask } from "./workspace.ts";
 import { browsePrompt } from "../prompts/master/browse.ts";
+import { badSignature } from "../lib/fail.ts";
 
 export type RunStatus = "proposed" | "running" | "waiting_owner" | "done" | "failed" | "stopped" | "dismissed";
 /** A step as the card shows it: the tool and what it acted on, as data the shell puts into words. */
@@ -376,7 +377,7 @@ export const createBrowserAgent = ({
     if (op === "decide") {
       if (r.status !== "proposed") return { ok: false, error: tx("browse.notWaiting") };
       const decision = body.decision === "approve" ? "approve" : "dismiss";
-      if (!verify(`browse:${r.id}:${decision}`, String(body.signature || ""))) return { ok: false, error: "bad device signature" };
+      if (!verify(`browse:${r.id}:${decision}`, String(body.signature || ""))) return badSignature();
       if (decision === "dismiss") {
         r.status = "dismissed";
         emit(r, true);

@@ -26,6 +26,7 @@ A page in Vietnamese is marked (vi). Design notes written before a thing was bui
 | [security-claims.md](security-claims.md) | current | Every security claim against the code that enforces it, or "not enforced"; who the project protects against |
 | [configuration.md](configuration.md) | generated | Every setting and where things are kept. Omits the model-backend variables (see `.env.example`) |
 | [routes.md](routes.md) | generated | Every HTTP route and the check it passes |
+| [error-codes.md](error-codes.md) | current | The `code` an error carries for code to decide on, who gives it and who reads it |
 
 ## How it works
 

@@ -3,7 +3,7 @@
 import { t, setLang } from "./i18n.js";
 import { OS } from "./kernel.js";
 import { S } from "./state.js";
-import { ORCH_URL, api, rePairDevice } from "./api.js";
+import { api, isBadSignature, ORCH_URL, rePairDevice } from "./api.js";
 import { sha256Hex } from "./app-host.js";
 import { renderSkinList, shellId } from "./app.js";
 import { $, el, toast } from "./dom.js";
@@ -300,7 +300,7 @@ const renderDataBrowser = (container) => {
 const signedSecret = async (path, payload, message) => {
   const send = async () => api(path, { ...payload, signature: await OS.sign(message) });
   let res = await send();
-  if (res && !res.ok && /device signature/i.test(res.error || "")) {
+  if (isBadSignature(res)) {
     await rePairDevice(ORCH_URL);
     res = await send();
   }
@@ -322,7 +322,11 @@ const renderVault = async (container) => {
   const fail = (e) =>
     toast(
       t("keys.err"),
-      /subtle|digest|importKey/i.test(String(e)) ? t("keys.nosign") : String((e && e.error) || (e && e.message) || e || "?"),
+      // This browser cannot sign: no WebCrypto here, or no Ed25519 in it. Told by what the browser has and the kind
+      // of its error, not by the error's words (issue #140).
+      !globalThis.crypto?.subtle || (e && e.name === "NotSupportedError")
+        ? t("keys.nosign")
+        : String((e && e.error) || (e && e.message) || e || "?"),
     );
   // A key the owner already holds, before anything asks for its name. The kernel's own dialog names it and signs.
   const newKey = () => {
@@ -363,7 +367,7 @@ const renderVault = async (container) => {
         const signature = await OS.confirm(t("keys.new.confirm", { name: asked.name }), t("keys.new.body"), message);
         if (!signature) return;
         let res = await api("/secret/set", { ...asked, signature });
-        if (res && !res.ok && /device signature/i.test(res.error || "")) {
+        if (isBadSignature(res)) {
           await rePairDevice(ORCH_URL);
           res = await api("/secret/set", { ...asked, signature: await OS.sign(message) }); // (confirmed just now)
         }

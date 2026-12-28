@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { paths } from "../config/paths.ts";
 import { verifyWith } from "../security/keys.mjs";
 import { capsAdded, finalizeApproval } from "../build/pipeline.mjs";
+import { badSignature } from "../lib/fail.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "broadcast" | "logActivity" | "tx"> & {
@@ -87,7 +88,7 @@ export const createApprovals = ({
     // the AI-built service WITH its grants (data/net sockets + secrets). Nothing ran before this.
     if (pending.kind === "service") {
       const msg = `${body.request_id}:${pending.bundleHash}:${body.decision}`;
-      if (!verifyDevice(msg, body.signature)) return { ok: false, error: "bad device signature" };
+      if (!verifyDevice(msg, body.signature)) return badSignature();
       ctx.pending.delete(body.request_id);
       if (body.decision !== "approve") {
         logActivity("service", tx("svc.rejected", { id: pending.svc.id }));

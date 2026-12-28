@@ -768,6 +768,11 @@ export const createPageTools = ({
     worlds.set(s, w);
     return w;
   };
+  /**
+   * Is this the error of a world that is gone (a new page, a context destroyed), to be made again? The browser's
+   * error codes are generic, so its words are read, here only (issue #140); "not the agent's world" is ours.
+   */
+  const worldGone = (e: any) => /context|__paiAgent|undefined|agent's world/i.test(String(e?.message || e)); // error-text-ok: the browser's words
   /** Call the page script: `call` is an expression on `__paiAgent`. A world that is gone (a new page) is made again once. */
   const inPage = async (call: string): Promise<any> => {
     if (call !== "mask(false)") live(); // the covers of a screenshot are taken off all the same
@@ -782,7 +787,7 @@ export const createPageTools = ({
           throw new Error(String(r.exceptionDetails.exception?.description || r.exceptionDetails.text || "page error"));
         return r.result?.value;
       } catch (e: any) {
-        if (attempt >= 1 || !/context|__paiAgent|undefined|agent's world/i.test(String(e?.message || e))) throw e;
+        if (attempt >= 1 || !worldGone(e)) throw e;
       }
     }
   };

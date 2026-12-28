@@ -151,7 +151,8 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
         break;
       case "launch-error":
       case "app-error":
-        handlers.onError && handlers.onError(m.message, m.type);
+        // `code`: why the frame's page stopped the app (app_hung), when it did.
+        handlers.onError && handlers.onError(m.message, m.type, m.code);
         break;
       case "log":
         handlers.onLog && handlers.onLog(m);

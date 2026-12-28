@@ -2,7 +2,7 @@
 // Part of the shell presentation; split out of app.js verbatim (AUDIT.md Phase 6).
 import { t } from "./i18n.js";
 import { OS } from "./kernel.js";
-import { ORCH_URL, api, rePairDevice } from "./api.js";
+import { api, isBadSignature, ORCH_URL, rePairDevice } from "./api.js";
 import { fmtTs, sysLine } from "./chat.js";
 import { $, el, toast } from "./dom.js";
 import { nameOf, renderLauncher } from "./launcher.js";
@@ -123,7 +123,7 @@ const postDelete = async (appId) => api("/delete", { app_id: appId, signature: a
  */
 export const trashRequest = async (path, entry, message, signature) => {
   let r = await api(path, { entry, signature });
-  if (!r.ok && /device signature/i.test(r.error || "")) {
+  if (isBadSignature(r)) {
     await rePairDevice(ORCH_URL);
     r = await api(path, { entry, signature: await OS.sign(message) });
   }
@@ -150,7 +150,7 @@ export const doRestore = async (entry, name) => {
 export const doDelete = async (appId) => {
   try {
     let r = await postDelete(appId);
-    if (!r.ok && /device signature/i.test(r.error || "")) {
+    if (isBadSignature(r)) {
       await rePairDevice(ORCH_URL);
       r = await postDelete(appId);
     }

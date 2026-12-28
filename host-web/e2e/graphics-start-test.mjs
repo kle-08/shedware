@@ -47,8 +47,8 @@ ok(/before the wait/.test(why) && /console\.log/.test(why), "…with what the ap
 
 const loops = run("long-loop");
 ok(
-  loops.ran && !loops.launched && loops.errors.some((e) => /did not answer/.test(e)),
-  "an app that never leaves a loop is ended by the page",
+  loops.ran && !loops.launched && loops.hung === true && !loops.threw && loops.errors.some((e) => /did not answer/.test(e)),
+  "an app that never leaves a loop is ended by the page, and the run says so by its code (hung)",
   JSON.stringify(loops).slice(0, 300),
 );
 why = renderProblem(loops);
@@ -94,10 +94,10 @@ ok(
 
 ok(
   /^The app did not start\.\nlaunch-error: boom\nWhat it logged: info: hi$/.test(
-    renderProblem({ ran: true, launched: false, errors: ["launch-error: boom"], logs: ["info: hi"], waited: 5, alive: true }),
+    renderProblem({ ran: true, launched: false, threw: true, errors: ["launch-error: boom"], logs: ["info: hi"], waited: 5, alive: true }),
   ),
   "an app that threw is reported with its error, as before",
-  renderProblem({ ran: true, launched: false, errors: ["launch-error: boom"], logs: ["info: hi"], waited: 5, alive: true }),
+  renderProblem({ ran: true, launched: false, threw: true, errors: ["launch-error: boom"], logs: ["info: hi"], waited: 5, alive: true }),
 );
 
 console.log(`\n${pass}/${pass + fail} checks passed`);

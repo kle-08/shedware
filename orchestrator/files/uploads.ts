@@ -20,6 +20,7 @@ import {
   put as r2put,
   uploadPart as r2uploadPart,
 } from "../storage/r2.mjs";
+import { badSignature } from "../lib/fail.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx">;
@@ -35,7 +36,7 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
   const handleUpload = async (bytes: any, q: any) => {
     if (!isPaired()) return { ok: false, error: "no paired device" };
     const hash = createHash("sha256").update(bytes).digest("hex");
-    if (!verifyDevice(`upload:${hash}`, q.get("sig"))) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`upload:${hash}`, q.get("sig"))) return badSignature();
     return storeOwnerFile(bytes, q.get("name") || "file", q.get("mime") || "application/octet-stream");
   };
 
@@ -87,7 +88,7 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     const folder = storageFor(db, { app_id: appId, install: q.get("install") ?? undefined });
     if (!caps.files || !folder) return { ok: false, error: tx("err.cap.files") };
     const hash = createHash("sha256").update(bytes).digest("hex");
-    if (!verifyDevice(`upload-app:${appId}:${hash}`, q.get("sig"))) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`upload-app:${appId}:${hash}`, q.get("sig"))) return badSignature();
     if (bytes.length > UPLOAD_APP_MAX) return { ok: false, error: tx("err.file.tooBig", { max: UPLOAD_APP_MAX }) };
     const cfg = loadR2();
     if (!cfg) return { ok: false, error: tx("err.r2") };
@@ -137,7 +138,7 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     const size = Number(b.size) || 0;
     if (size <= 0 || size > UPLOAD_APP_TOTAL_MAX)
       return { ok: false, error: tx("err.file.tooBigMb", { mb: Math.round(UPLOAD_APP_TOTAL_MAX / 1048576) }) };
-    if (!verifyDevice(`upload-init:${appId}:${name}:${mime}:${size}`, b.sig)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`upload-init:${appId}:${name}:${mime}:${size}`, b.sig)) return badSignature();
     const cfg = loadR2();
     if (!cfg) return { ok: false, error: tx("err.r2") };
     const key = `up/${entities.ulid()}`;
@@ -160,8 +161,7 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     if (n < 1) return { ok: false, error: tx("err.upload.badPart") };
     if (bytes.length > PART_MAX + 1024) return { ok: false, error: tx("err.upload.partTooBig") };
     const hash = createHash("sha256").update(bytes).digest("hex");
-    if (!verifyDevice(`upload-part:${sess.appId}:${uploadId}:${n}:${hash}`, q.get("sig")))
-      return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`upload-part:${sess.appId}:${uploadId}:${n}:${hash}`, q.get("sig"))) return badSignature();
     const cfg = loadR2();
     if (!cfg) return { ok: false, error: tx("err.r2") };
     const r = await r2uploadPart(cfg, `apps/${sess.folder}/${sess.key}`, uploadId, n, bytes);
@@ -175,7 +175,7 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     const uploadId = String(b.upload_id || "");
     const sess = sessionOf(uploadId);
     if (!sess) return { ok: false, error: tx("err.upload.noSession") };
-    if (!verifyDevice(`upload-done:${sess.appId}:${uploadId}:${sess.size}`, b.sig)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`upload-done:${sess.appId}:${uploadId}:${sess.size}`, b.sig)) return badSignature();
     const total = Number(b.total_parts) || 0;
     if (total < 1 || sess.etags.size !== total) return { ok: false, error: tx("err.upload.partsMissing") };
     const parts = [];

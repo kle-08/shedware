@@ -73,6 +73,7 @@ const pdfParts = async (name: string, bytes: Buffer, cage: Cage, max: number): P
     const asText = await run("pdftotext", ["-l", String(PDF_TEXT_PAGES + 1), "-enc", "UTF-8", "in.pdf", "out.txt"]);
     // Not started at all: say what is missing, not that the file is bad.
     if (!asText.ok && asText.code === -1) return `a PDF cannot be read with this model provider here: ${String(asText.err).slice(0, 200)}`;
+    // error-text-ok: bwrap's words for a command that is not there
     if (!asText.ok && /execvp|not found/i.test(asText.err))
       return "a PDF cannot be read with this model provider here: the program pdftotext (poppler-utils) is needed";
     // The reader ends each page with a form feed.

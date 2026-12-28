@@ -7,6 +7,7 @@ import type { CoreDeps } from "../types/os.ts";
 import { ask as aiAsk } from "../llm/ai.mjs";
 import { fileOp } from "../storage/file.mjs";
 import { get as netGet, post as netPost, request as netRequest, parseAppRequest } from "../integrations/net.mjs";
+import { fail } from "../lib/fail.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "tx"> & {
@@ -22,7 +23,7 @@ export const createCapHandlers = ({ db, tx, NET_FETCH }: Deps) => {
     if (!caps.ai) return { ok: false, error: tx("err.cap.ai") };
     const day = new Date().toISOString().slice(0, 10);
     const cap = caps.ai.daily_cap || 50;
-    if (db.aiUsageToday(body.app_id, day) >= cap) return { ok: false, error: tx("err.cap.daily", { cap }) };
+    if (db.aiUsageToday(body.app_id, day) >= cap) return fail("over_quota", tx("err.cap.daily", { cap }));
     const r = await aiAsk({ tier: caps.ai.tier || "fast", prompt: body.prompt });
     if (r.ok) db.aiBump(body.app_id, day);
     return r;
@@ -36,7 +37,7 @@ export const createCapHandlers = ({ db, tx, NET_FETCH }: Deps) => {
     if (!caps.net) return { ok: false, error: tx("err.cap.net") };
     const day = new Date().toISOString().slice(0, 10);
     const cap = caps.net.daily_cap || 1000;
-    if (db.netUsageToday(body.app_id, day) >= cap) return { ok: false, error: tx("err.cap.daily", { cap }) };
+    if (db.netUsageToday(body.app_id, day) >= cap) return fail("over_quota", tx("err.cap.daily", { cap }));
     const r = await netGet({ url: body.url, hosts: caps.net.hosts || [], open: !!caps.net.open, fetchImpl: NET_FETCH });
     if (r.ok) db.netBump(body.app_id, day);
     return r;
@@ -50,7 +51,7 @@ export const createCapHandlers = ({ db, tx, NET_FETCH }: Deps) => {
     if (body.unattended && !caps.net.background_write) return { ok: false, error: tx("err.cap.netBackground") };
     const day = new Date().toISOString().slice(0, 10);
     const cap = caps.net.daily_cap || 1000;
-    if (db.netUsageToday(body.app_id, day) >= cap) return { ok: false, error: tx("err.cap.daily", { cap }) };
+    if (db.netUsageToday(body.app_id, day) >= cap) return fail("over_quota", tx("err.cap.daily", { cap }));
     const r = await netPost({
       url: body.url,
       hosts: caps.net.hosts || [],
@@ -79,7 +80,7 @@ export const createCapHandlers = ({ db, tx, NET_FETCH }: Deps) => {
     if (req.method !== "GET" && body.unattended && !caps.net.background_write) return { ok: false, error: tx("err.cap.netBackground") };
     const day = new Date().toISOString().slice(0, 10);
     const cap = caps.net.daily_cap || 1000;
-    if (db.netUsageToday(body.app_id, day) >= cap) return { ok: false, error: tx("err.cap.daily", { cap }) };
+    if (db.netUsageToday(body.app_id, day) >= cap) return fail("over_quota", tx("err.cap.daily", { cap }));
     // (net.mjs is untyped JavaScript: its options are inferred as all-required.)
     const r = await (netRequest as any)({
       method: req.method,
@@ -104,7 +105,7 @@ export const createCapHandlers = ({ db, tx, NET_FETCH }: Deps) => {
     if (!caps.files || !folder) return { ok: false, error: tx("err.cap.files") };
     const day = new Date().toISOString().slice(0, 10);
     const cap = caps.files.daily_cap || 1000;
-    if (db.fileUsageToday(body.app_id, day) >= cap) return { ok: false, error: tx("err.cap.daily", { cap }) };
+    if (db.fileUsageToday(body.app_id, day) >= cap) return fail("over_quota", tx("err.cap.daily", { cap }));
     const r = await fileOp(op, {
       folder,
       key: body.key,

@@ -21,6 +21,16 @@ export const ORCH_URL = localStorage.getItem("orchUrl") || `${location.protocol}
 // ---------- API (via kernel) ----------
 export const api = OS.api;
 
+/**
+ * Was this answer a refused device signature? Then the shell pairs the device again and retries. Decided on the
+ * answer's `code` (orchestrator/lib/fail.ts, issue #140), never on its words, which are for people. The words are
+ * looked at only for an orchestrator from before codes, which answered with them alone.
+ * @param {any} r an API answer
+ * @returns {boolean}
+ */
+export const isBadSignature = (r) =>
+  !!r && r.ok === false && (r.code === "bad_signature" || (!r.code && /device signature/i.test(String(r.error || "")))); // error-text-ok: an orchestrator from before codes
+
 // Settings modal (CORE-owned: structure + controls are fixed here so a skin can only THEME it, never
 // drop a control). Holds the owner's data + config: MEMORY (what the OS learned about them — user data
 // they can view/edit/delete) and MODELS (brain + builder). The master can change these values via chat

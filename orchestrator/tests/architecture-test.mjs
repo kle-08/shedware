@@ -318,5 +318,79 @@ ok(
   ok("every data-change says which types or kinds changed (only a full reset is bare)", hits.length === 0, hits.join(", "));
 }
 
+// Code decides on an error's `code`, never on its words (issue #140): words are for people, and are reworded and
+// translated. A regex test, includes, startsWith or endsWith on an error's text is refused in the shell's and the
+// orchestrator's code (and the browser runners the OS uses), except where a line says why (`error-text-ok`, on the
+// line or the comment line above it, or a block between error-text-ok-begin and -end): the words of something
+// outside (a CLI, a browser, a remote service), read in one marked place.
+{
+  const { execFileSync } = await import("node:child_process");
+  const RUNNERS = [
+    "flow-run.mjs",
+    "explore.mjs",
+    "graphics-render.mjs",
+    "widget-board.mjs",
+    "probe-guard.mjs",
+    "skin-gate.mjs",
+    "shot.mjs",
+  ];
+  const files = execFileSync("git", ["ls-files", "host-web/js", "orchestrator", "host-web/e2e"], {
+    cwd: join(ORCH, ".."),
+    encoding: "utf8",
+  })
+    .split("\n")
+    .filter((f) => /\.(js|mjs|ts)$/.test(f) && !/\/(tests|experiments|evals)\//.test(f))
+    .filter((f) => !f.startsWith("host-web/e2e/") || RUNNERS.includes(f.slice("host-web/e2e/".length)));
+  // An error's text: .error, .message, .err, a name that ends in "error" or "Error", String(e) of a caught one.
+  const TEXT = String.raw`(?:\.(?:error|message|err)\b|\b\w*[eE]rror\b|\berr\b|String\(e\))`;
+  const text = new RegExp(TEXT);
+  /** What `.test(` is given on this line, read up to its closing parenthesis. */
+  const testArgs = (line) => {
+    const out = [];
+    for (let at = line.indexOf(".test("); at >= 0; at = line.indexOf(".test(", at + 1)) {
+      let depth = 0;
+      let k = at + ".test(".length;
+      for (; k < line.length; k++) {
+        if (line[k] === "(") depth++;
+        else if (line[k] === ")" && depth-- === 0) break;
+      }
+      out.push(line.slice(at + ".test(".length, k));
+    }
+    return out;
+  };
+  const READS = [
+    new RegExp(TEXT + String.raw`[\w?.)\s|"'\]]*\.(?:includes|startsWith|endsWith)\(`),
+    /\berrors?\b\.(?:some|find|filter|every)\(\s*\(?\w+\)?\s*=>\s*\//,
+    /\.startsWith\(\s*["'][\w-]*error/,
+  ];
+  const reads = (line) => testArgs(line).some((a) => text.test(a)) || READS.some((re) => re.test(line));
+  // The check catches what it is for: the lines this change removed.
+  for (const line of [
+    'if (!r.ok && /device signature/i.test(r.error || "")) {',
+    "const tooBig = /timed out|timeout/i.test(String(r && r.error));",
+    "const silent = String(r && r.error).startsWith(WENT_SILENT);",
+    "if (errors.some((e) => /did not answer/.test(e)))",
+    'if (state.errors.some((e) => e.startsWith("launch-error"))) break;',
+    "/quá trần|over the limit/i.test(`${v.netError} ${v.netBody}`);",
+    '!/no widget board/.test(r.error || "")',
+    "/subtle|digest|importKey/i.test(String(e))",
+  ])
+    ok(`the error-text check flags: ${line.slice(0, 60)}`, reads(line));
+  const hits = [];
+  for (const f of files) {
+    let inside = false;
+    const lines = readFileSync(join(ORCH, "..", f), "utf8").split("\n");
+    for (const [i, line] of lines.entries()) {
+      if (line.includes("error-text-ok-begin")) inside = true;
+      if (line.includes("error-text-ok-end")) inside = false;
+      // The mark is on the line, or on the comment line just above it.
+      if (inside || line.includes("error-text-ok") || /^\s*\/\/.*error-text-ok/.test(lines[i - 1] || "")) continue;
+      if (/^\s*(\/\/|\*)/.test(line)) continue; // a comment
+      if (reads(line)) hits.push(`${f}:${i + 1}`);
+    }
+  }
+  ok("code decides on an error's code, not its words (or says why it reads them: error-text-ok)", hits.length === 0, hits.join(", "));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

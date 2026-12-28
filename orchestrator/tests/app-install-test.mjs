@@ -137,6 +137,15 @@ db._db.exec("DELETE FROM registry WHERE version = '0.1.1'");
 // ── delete, then restore ──
 await save("notes", "old");
 ok((await kept("notes")) === "old old old", "it finds what it kept", await kept("notes"));
+{
+  // A refused signature says so by its code, beside the words a shell from before codes knows (issue #140).
+  const refused = await handleDelete({ app_id: "notes", signature: "1.bad" });
+  ok(
+    refused.code === "bad_signature" && /device signature/.test(refused.error) && db.latestVersion("notes"),
+    "a bad signature is refused with its code",
+    JSON.stringify(refused),
+  );
+}
 ok((await del("notes")).ok && !db.latestVersion("notes"), "the app is deleted");
 ok((await kept("notes")) === "- - -", "nothing is read or written under its id then");
 ok(!handleAppKvSet({ app_id: "notes", key: "state", value: "eA==" }).ok, "nor kept");
