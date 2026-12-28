@@ -309,8 +309,9 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
       const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
       rest = lines.pop();
       for (const line of lines) take(line.trim());
+      if (got.end || got.error) break; // some servers leave the line open after the last word
     }
-    take(rest.trim());
+    if (!got.end) take(rest.trim());
     if (got.error) return { ok: false, error: got.error };
     if (got.cut) return { ok: false, error: NOT_WHOLE };
     if (!got.end) return { ok: false, error: `the answer from ${where} broke off` };
@@ -425,7 +426,7 @@ export const complete = async ({
     keyName: cfg.key_name === null ? null : cfg.key_name || keyName,
     images: shown,
   };
-  if (prov === "claude-cli") return callClaudeCli(prompt, mdl, timeoutMs || idleMs || 90000, system, shown);
+  if (prov === "claude-cli") return callClaudeCli(prompt, mdl, idleMs || timeoutMs || 90000, system, shown);
   if (prov === "anthropic") return callAnthropic(prompt, mdl, opts);
   if (prov === "openai") return callOpenAI(prompt, mdl, opts);
   return { ok: false, error: `unknown LLM provider "${prov}"` };

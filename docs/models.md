@@ -64,7 +64,8 @@ With the Claude CLI, the model of a kind with no line is a setting:
 
 The Claude CLI opens files itself. Another provider is sent them in the request (`llm/ask-files.ts`): a picture as a
 picture (made ready by `fitPicture`), a text as text up to 200,000 characters, a PDF as the text of its first 200
-pages and, when it has next to none, its first 8 pages as pictures. What is left out is said to the model. A PDF needs `pdftotext` and `pdftoppm` (`poppler-utils`), run in the cage with the
+pages and, when it has next to none, its first 8 pages as pictures. What is left out is said to the model. For the
+summary of an upload the first 20,000 characters are enough. A PDF needs `pdftotext` and `pdftoppm` (`poppler-utils`), run in the cage with the
 network off; neither the Docker image nor the installer brings them. Any other format is refused with an error.
 
 - A picture needs a model that sees. Reading an uploaded picture goes to the `vision` kind, not to `light`. A design

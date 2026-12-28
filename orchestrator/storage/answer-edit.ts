@@ -3,20 +3,30 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { jsonObjectIn } from "../lib/json-file.ts";
-import { TEXT_MAX, quoted, textOf } from "../llm/ask-files.ts";
+import { LONGEST_MS, TEXT_MAX, quoted, textOf } from "../llm/ask-files.ts";
 import { complete } from "../llm/llm.mjs";
 import { editAnswerNote, scriptAnswerNote } from "../prompts/files/prompts.ts";
 
 type Ask = (prompt: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+/** The caller's limit is for silence: a long file takes long to write. */
 const askEdit =
-  (timeoutMs: number): Ask =>
+  (idleMs: number): Ask =>
   (prompt) =>
-    complete({ work: "edit", prompt, maxTokens: 0, timeoutMs, idleMs: timeoutMs });
+    complete({ work: "edit", prompt, maxTokens: 0, timeoutMs: LONGEST_MS, idleMs });
 
 /** The text after these edits, or why they cannot be made: each `find` must be there exactly once. */
 export const applyEdits = (text: string, answer: any): { ok: true; text: string } | { ok: false; error: string } => {
-  if (typeof answer?.content === "string") return { ok: true, text: answer.content };
-  if (!Array.isArray(answer?.edits)) return { ok: false, error: 'the answer has neither "edits" nor "content"' };
+  // Exactly the shape asked for: an answer with more in it may be the file itself, with a field called "content", and
+  // one with both would have replaced the file by the empty half of the example.
+  const keys = answer && typeof answer === "object" ? Object.keys(answer) : [];
+  if (keys.length !== 1 || !["edits", "content"].includes(keys[0]))
+    return { ok: false, error: 'the answer must be an object with "edits" alone or "content" alone' };
+  if (keys[0] === "content") {
+    if (typeof answer.content !== "string") return { ok: false, error: '"content" must be text' };
+    if (!answer.content.trim() && text.trim()) return { ok: false, error: '"content" is empty, and would empty the file' };
+    return { ok: true, text: answer.content };
+  }
+  if (!Array.isArray(answer.edits)) return { ok: false, error: '"edits" must be a list' };
   let out = text;
   for (const [i, e] of answer.edits.entries()) {
     if (typeof e?.find !== "string" || !e.find || typeof e.replace !== "string")

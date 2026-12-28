@@ -37,8 +37,8 @@ const extFor = (mime, name) =>
 
 // A light task (read / summarise a file or an image) on the cheap tier. The file comes from outside and may
 // carry instructions, so Read is the ONLY tool the model is given and the call runs in the jail.
-const askAbout = (cwd, file, prompt) =>
-  askAboutFiles({ tag: "docread", prompt, work: "light", tools: ["Read"], cwd, timeoutMs: 120000, files: [file] });
+const askAbout = (cwd, file, prompt, textMax) =>
+  askAboutFiles({ tag: "docread", prompt, work: "light", tools: ["Read"], cwd, timeoutMs: 120000, files: [file], textMax });
 
 /** Index a freshly-uploaded file: look at it (image = vision, doc = read) and return
  * a short summary + tags, so it's searchable by CONTENT even when the filename is
@@ -53,7 +53,7 @@ export const describeFile = async ({ r2key, name, mime }) => {
   try {
     writeFileSync(join(dir, safe), res.bytes);
     const prompt = describeFilePrompt(safe);
-    const r = await askAbout(dir, safe, prompt);
+    const r = await askAbout(dir, safe, prompt, 20_000); // one phrase and some tags: the beginning tells enough
     if (!r.ok) return { summary: "", tags: [] };
     try {
       const v = jsonObjectIn(r.text) || {};

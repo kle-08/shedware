@@ -189,7 +189,7 @@ try {
     readers(Array(5).fill("Scanned by CamScanner"), [Buffer.from("a"), Buffer.alloc(4_000_000), Buffer.from("c")]),
   );
   ok(
-    stamped.images.length === 2 && /CamScanner/.test(stamped.notes[0]) && /first 2 of 5 pages/.test(stamped.notes[1]),
+    stamped.images.length === 2 && /CamScanner/.test(stamped.notes[0]) && /page\(s\) 1, 3; there are 5/.test(stamped.notes[1]),
     "a scan with a stamp on each page is shown, not taken for its stamps; a page too large to send is left out",
     JSON.stringify(stamped.notes),
   );
@@ -202,6 +202,45 @@ try {
     !book.images.length && /only the first 200/.test(book.notes[1]),
     "of a long PDF the model is told that there is more",
     JSON.stringify(book.notes?.[1]),
+  );
+  const mixed = await fileParts(
+    "m.pdf",
+    pdf("x"),
+    readers([
+      "A page of a contract, with so many words on it that it is no scan. ".repeat(9),
+      "",
+      " 3 ",
+      "The last page, with its words. ".repeat(9),
+    ]),
+  );
+  ok(
+    !mixed.images.length && /NOT given: 2, 3\./.test(mixed.notes[1]),
+    "pages without text between pages with text are named",
+    JSON.stringify(mixed.notes?.[1]),
+  );
+  const slow = await fileParts("t.pdf", pdf("x"), async (cmd, args, o) =>
+    cmd === "pdftotext" ? { ok: false, code: null, err: "" } : readers([], [Buffer.from("a")])(cmd, args, o),
+  );
+  ok(/how many there are is not known/.test(slow.notes[0]), "when the pages cannot be counted, that is said", JSON.stringify(slow.notes));
+  const late = await fileParts(
+    "l.pdf",
+    Buffer.concat([Buffer.from("\n\n"), pdf("x")]),
+    readers(["A page of a long book, with a sentence that is long enough to count as one."]),
+  );
+  ok(/long book/.test(late.notes?.[0] || ""), "a PDF that begins a little late is one");
+  const excel = [
+    Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x3b, 0x31]),
+    Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("café;1", "utf16le")]),
+  ];
+  const sheets = [
+    await fileParts("w.csv", excel[0]),
+    await fileParts("u.csv", excel[1]),
+    await fileParts("x.bin", Buffer.from([0xe9, 1, 2, 3])),
+  ];
+  ok(
+    /café;1/.test(sheets[0].notes?.[0] || "") && /café;1/.test(sheets[1].notes?.[0] || "") && typeof sheets[2] === "string",
+    "a table saved by an old program is read; what is no text is not",
+    JSON.stringify(sheets),
   );
   const long = await fileParts("f.txt", Buffer.from("x".repeat(TEXT_MAX + 5)));
   ok(/the rest is left out/.test(long.notes[0]), "a text too long to send is cut, and the model is told");
@@ -242,6 +281,16 @@ try {
       !applyEdits("a", { edits: [{ find: "", replace: "b" }] }).ok,
     "a place that is not exactly one place is no place to edit",
   );
+  // Each of these was an edit that lost the owner's text, and was reported as done (review of #187).
+  answer({ edits: [{ find: "one", replace: "1" }], content: "" });
+  e = await edit("one\n");
+  ok(!e.ok && got.length === 2, "an answer with both ways in it is not guessed at", JSON.stringify(e));
+  answer({ title: "B", content: "Dear mum" });
+  e = await edit('{"title":"A","content":"Dear mum"}', "note.json");
+  ok(!e.ok, "the file itself, with a field called content, is not the new content", JSON.stringify(e));
+  answer({ content: "" });
+  e = await edit("one\n");
+  ok(!e.ok, "an empty content does not empty a file", JSON.stringify(e));
   answer({ content: "half of the fi" }, { cut: true });
   e = await edit("one\n");
   ok(!e.ok && /cut off/.test(e.error), "an answer that was cut off is not a file", JSON.stringify(e));
@@ -318,6 +367,13 @@ try {
     !silent.ok && Date.now() - t0 < 3000 && silent.error.startsWith(WENT_SILENT),
     "a call that says nothing more is stopped, and said to have gone silent",
     JSON.stringify(silent),
+  );
+  answer("all of it", { silent: true });
+  const open = await complete({ prompt: "x", work: "chat", timeoutMs: 0, idleMs: 1500 });
+  ok(
+    open.ok && open.text === "all of it",
+    "an answer is whole at its last word, also when the server leaves the line open",
+    JSON.stringify(open),
   );
   const address = await complete({ prompt: "x", provider: "openai", model: "m", baseUrl: "192.168.1.5:11434/v1" });
   ok(address.ok === false, "an address that is none is an error, not an exception", JSON.stringify(address));
