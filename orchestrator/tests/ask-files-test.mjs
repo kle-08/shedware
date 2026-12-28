@@ -262,6 +262,56 @@ try {
     sent[0].max_completion_tokens === 9 && !("max_tokens" in sent[0]) && sent[1].max_tokens === 9,
     "OpenAI is told the limit under its new name, other servers under the old one",
   );
+  // Anthropic's own interface: its events, a made-up key, no network.
+  writeFileSync(paths.keyDir("secrets.json"), JSON.stringify({ ANTHROPIC: "made-up" }));
+  const events = (list) =>
+    new Response(list.map((j) => `event: ${j.type}\ndata: ${JSON.stringify(j)}\n\n`).join(""), {
+      headers: { "content-type": "text/event-stream; charset=utf-8" },
+    });
+  const words2 = [
+    { type: "message_start", message: { id: "m", content: [] } },
+    { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "hidden" } },
+    { type: "ping" },
+    { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Xin " } },
+    { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "chào" } },
+  ];
+  const stop = (why) => [{ type: "message_delta", delta: { stop_reason: why } }, { type: "message_stop" }];
+  const asked = [];
+  const claudeApi = async (list) => {
+    globalThis.fetch = async (url, o) => (asked.push({ url, ...JSON.parse(o.body) }), events(list));
+    const r = await complete({
+      prompt: "x",
+      provider: "anthropic",
+      model: "m",
+      maxTokens: 0,
+      idleMs: 2000,
+      images: [{ mime: "image/png", data: "AAAA" }],
+    });
+    globalThis.fetch = real;
+    return r;
+  };
+  const whole = await claudeApi([...words2, ...stop("end_turn")]);
+  ok(
+    whole.ok &&
+      whole.text === "Xin chào" &&
+      asked[0].stream === true &&
+      asked[0].max_tokens > 0 &&
+      asked[0].messages[0].content[0].type === "image",
+    "Anthropic's stream is read too: the text alone",
+    JSON.stringify(whole),
+  );
+  const ends = [
+    await claudeApi([...words2, ...stop("max_tokens")]),
+    await claudeApi(words2),
+    await claudeApi([...words2, { type: "error", error: { message: "Overloaded" } }]),
+  ];
+  ok(
+    /cut off/.test(ends[0].error) && /broke off/.test(ends[1].error) && ends[2].error === "Overloaded",
+    "…and an end that is no end is an error",
+    JSON.stringify(ends),
+  );
+  rmSync(paths.keyDir("secrets.json"));
   ok(!existsSync(started), "the claude program was not started once");
 
   // ── and with the Claude CLI, it is ──
