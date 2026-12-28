@@ -7,7 +7,7 @@
 //   APPS  — installed app bundles. Kept across shell releases; each request carries the app's version (?b=),
 //           so a new build is a new entry. Oldest entries are dropped past APPS_MAX.
 //   BLOBS — wallpapers and media fetched from the orchestrator. Kept, capped at BLOBS_MAX (it had no limit).
-const SHELL_VERSION = "v372";
+const SHELL_VERSION = "v373";
 const SHELL = "pai-shell-" + SHELL_VERSION;
 const APPS = "pai-apps";
 const BLOBS = "pai-blobs";
@@ -141,6 +141,9 @@ const trim = async (name, max) => {
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
+  // An event stream (/events, the browser window's frames) goes straight to the network: Safari ends one that a
+  // service worker answers, so nothing arrived live there and the browser window never connected.
+  if ((req.headers.get("accept") || "").includes("text/event-stream")) return;
   const url = new URL(req.url);
   const sameOrigin = url.origin === self.location.origin;
   // three.js for graphics apps: kept like an app's bundle (cache-first, across shell releases), in its own cache.

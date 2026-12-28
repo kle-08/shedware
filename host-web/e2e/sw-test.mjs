@@ -59,5 +59,24 @@ ok(
   /\?v=\$\{THREE_VERSION\}/.test(launchJs),
   "each of its files is asked for with the three.js version in the address, so a kept copy cannot be stale",
 );
+// Safari ends an event stream that a service worker answers: the browser window never connected there and no
+// event arrived live. The worker is run here with stand-ins, and asked what it does with each request.
+const handlers = {};
+const self = { addEventListener: (type, fn) => (handlers[type] = fn), location: new URL("https://os.example/") };
+new Function("self", "caches", "fetch", sw)(self, { match: async () => null }, () => new Promise(() => {}));
+const answers = (url, accept) => {
+  let taken = false;
+  handlers.fetch({
+    request: { method: "GET", url, headers: new Headers({ accept }) },
+    respondWith: () => (taken = true),
+  });
+  return taken;
+};
+ok(
+  !answers("https://os.example:8790/events", "text/event-stream") &&
+    !answers("https://os.example:8790/browser/stream?scale=2", "text/event-stream"),
+  "an event stream is left to the browser (Safari ends one that a service worker answers)",
+);
+ok(answers("https://os.example:8790/shell/history", "*/*"), "…and the orchestrator's other answers still go through the worker");
 console.log(`${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);
