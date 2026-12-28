@@ -7,7 +7,7 @@
 // fixed list of messages (bridge-guard.js graphicsRefusal) and none that reads the owner's data. The one thing
 // it gives the app on request is a picture of the app's own, as a bitmap.
 import { fetched, frameDoc, launchApp, newAppFrame, syncedStorage } from "../sandbox.js";
-import { writeKv } from "../store.js";
+import { storageName, writeKv } from "../store.js";
 import { getLang } from "../lang.js";
 import { graphicsRefusal } from "../bridge-guard.js";
 import { GRAPHICS_ENTRY, LIB_PREFIX, OS_PREFIX, THREE_VERSION, collectModules, libraryOf } from "./modules.js";
@@ -157,8 +157,8 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
         handlers.onLog && handlers.onLog(m);
         break;
       case "storage-write":
-        writeKv(manifest.id, m.key, m.value ?? null); // local offline cache
-        if (handlers.writeStorage) handlers.writeStorage(manifest.id, m.key, m.value ?? null);
+        writeKv(storageName(manifest), m.key, m.value ?? null); // local offline cache
+        if (handlers.writeStorage) handlers.writeStorage(manifest, m.key, m.value ?? null);
         break;
       case "pointer-down":
         handlers.onPointerDown && handlers.onPointerDown();

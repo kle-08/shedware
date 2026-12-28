@@ -520,6 +520,53 @@ try {
   );
   await page.evaluate(() => document.querySelector(".modal-ov .sheet-box .modal-row .modal-btn:last-child")?.click());
   ok((await page.locator(".sheet-box").count()) === 0, "…and its Close button closes it");
+  // ── what an app kept on this device belongs to one install of it (js/store.js storageName) ──
+  {
+    const seen = [];
+    const listen = (r) => {
+      const url = new URL(r.url());
+      if (r.method() !== "POST" || !/^\/(app\/kv|file|context|app-media-url)/.test(url.pathname)) return;
+      seen.push(url.search ? Object.fromEntries(url.searchParams) : JSON.parse(r.postData() || "{}"));
+    };
+    page.on("request", listen);
+    const out = await page.evaluate(async () => {
+      const { syncedStorage } = await import("/js/sandbox.js");
+      const { storageName, writeKv } = await import("/js/store.js");
+      const host = await import("/js/app-host.js");
+      const [old, next, plain] = [{ id: "same", install: "aa" }, { id: "same", install: "bb" }, { id: "same" }];
+      for (const m of [old, plain]) await writeKv(storageName(m), "k", new TextEncoder().encode("kept"));
+      const sent = [];
+      const online = { loadStorage: async () => ({}), writeStorage: (m, k) => sent.push(`${m.install || ""}:${k}`) };
+      const keys = async (m, h) => Object.keys(await syncedStorage(m, h)).join();
+      const r = { next: await keys(next, online), offline: await keys(next, {}), sentByNext: sent.length };
+      r.old = await keys(old, online);
+      r.plain = await keys(plain, online);
+      r.sent = sent.join();
+      await host.hLoadStorage(old);
+      await host.hWriteStorage(old, "k", null);
+      await host.hFileOp(old, { op: "get", key: "k" });
+      await host.hMediaUrl(old, "k");
+      await host.hFetchContext(old);
+      await host.hFilePick(old, { files: [new File(["x"], "small.txt"), new File([new Uint8Array(9 * 1024 * 1024)], "large.bin")] });
+      return r;
+    });
+    page.off("request", listen);
+    ok(
+      out.next === "" && out.offline === "" && out.sentByNext === 0,
+      "an app does not find, or send up, what an earlier one of its id left",
+      JSON.stringify(out),
+    );
+    ok(
+      out.old === "k" && out.plain === "k" && out.sent === "aa:k,:k",
+      "each install finds its own, with or without a code",
+      JSON.stringify(out),
+    );
+    ok(
+      seen.length >= 7 && seen.every((b) => b.app_id === "same" && b.install === "aa"),
+      "every request about them says which install asks",
+      JSON.stringify(seen),
+    );
+  }
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
   ok(false, "exception", String(e).split("\n")[0]);

@@ -3,6 +3,7 @@
 // Moved out of pipeline.mjs verbatim (AUDIT.md Phase 4).
 import { cpSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { readJsonOr } from "../lib/json-file.ts";
 import { log } from "../lib/log.ts";
 import { isWidgetSize } from "../../host-web/js/widget-sizes.mjs";
 import { commitBuild } from "./app-repo.mjs";
@@ -29,7 +30,7 @@ export const publishBundle = (db: any, spec: any, bundleDir: any, signatures: an
     bundleDir,
     name: spec.nameVi,
   });
-  installToWeb(spec, bundleDir, sums, signatures);
+  installToWeb(spec, bundleDir, sums, signatures, db.latestVersion(spec.id)?.install);
   // The shapes of the data types this app owns (docs/data-contracts.md): kept with the types, so every write
   // is checked and everyone else who touches the data reads them instead of guessing.
   try {
@@ -55,8 +56,11 @@ export const publishBundle = (db: any, spec: any, bundleDir: any, signatures: an
   return { sums, signedBy };
 };
 
-/** Copy the web output + manifest + signature material into host-web/apps. */
-export const installToWeb = (spec: any, bundleDir: any, sums: any, signatures: any) => {
+/**
+ * Copy the web output + manifest + signature material into host-web/apps. `install`: the install's code
+ * (lib/app-storage.ts), which the shell keeps the app's offline copy under; a preview keeps the one that is there.
+ */
+export const installToWeb = (spec: any, bundleDir: any, sums: any, signatures: any, install?: string) => {
   const dest = join(WEB_APPS, spec.id);
   // Preserve the widget-only flag across modifies (spec.widget is only set on the create with
   // surface:widget; a later modify_app doesn't carry it). Read BEFORE rmSync wipes the dir.
@@ -64,7 +68,8 @@ export const installToWeb = (spec: any, bundleDir: any, sums: any, signatures: a
     prevIcon = null,
     prevExpand = null,
     prevTick = false,
-    prevSize = null;
+    prevSize = null,
+    code = install;
   try {
     const pm = JSON.parse(readFileSync(join(dest, "manifest.json"), "utf8"));
     prevWidget = !!pm.widget;
@@ -72,6 +77,7 @@ export const installToWeb = (spec: any, bundleDir: any, sums: any, signatures: a
     prevExpand = typeof pm.expand === "number" ? pm.expand : null;
     prevTick = !!pm.tick;
     prevSize = isWidgetSize(pm.widgetSize) ? pm.widgetSize : null;
+    code ??= pm.install;
   } catch {
     /* not there or not valid JSON: keep the default */
   }
@@ -140,6 +146,7 @@ export const installToWeb = (spec: any, bundleDir: any, sums: any, signatures: a
     id: spec.id,
     name: { en: spec.nameEn, vi: spec.nameVi },
     version: spec.version,
+    ...(code ? { install: code } : {}),
     tier,
     // A graphics app runs its own JavaScript: whatever was asked for, it is installed with its own storage at most.
     capabilities: tier === GRAPHICS_TIER ? graphicsCaps(spec.capabilities) : pickCaps(spec.capabilities),
@@ -220,7 +227,7 @@ export const snapshotInstall = (id: string): InstallSnapshot => {
  */
 export const restoreInstall = (snap: InstallSnapshot | null) => {
   if (!snap) return;
-  if (snap.dir && !existsSync(snap.dir)) return; // the copy is gone: leave the install alone rather than delete it
+  if (snap.dir && !existsSync(snap.dir)) return; // the copy is gone (or the app was deleted: takePreviewBack): leave the install alone
   const dest = join(WEB_APPS, snap.id);
   rmSync(dest, { recursive: true, force: true });
   if (snap.dir) cpSync(snap.dir, dest, { recursive: true });
@@ -232,6 +239,44 @@ export const dropSnapshot = (snap: InstallSnapshot | null) => {
   if (!snap) return;
   rmSync(snap.marker, { force: true });
   if (snap.dir) rmSync(snap.dir, { recursive: true, force: true });
+};
+
+/**
+ * Make every installed app's manifest name the install its registry row names. They differ after the database was
+ * replaced by a backup: the shell would then ask for the app's things as an install the registry does not know, and
+ * be refused every time (lib/app-storage.ts). Called at start: a database is only replaced while the OS is stopped.
+ * @returns the ids of the apps whose manifest was changed
+ */
+export const syncInstallCodes = (db: { allApps: () => any[]; latestVersion: (id: string) => any }): string[] => {
+  const changed: string[] = [];
+  for (const { app_id } of db.allApps()) {
+    const file = join(WEB_APPS, app_id, "manifest.json");
+    const manifest = readJsonOr(file, null);
+    const install = db.latestVersion(app_id)?.install || "";
+    if (!manifest || (manifest.install || "") === install || isNewPreview(app_id)) continue;
+    const { install: _was, ...rest } = manifest;
+    writeFileSync(file, JSON.stringify(install ? { ...rest, install } : rest));
+    changed.push(app_id);
+  }
+  if (changed.length) regenWebRegistry();
+  return changed;
+};
+
+/** Is what the shell shows under `id` the preview of an app that was never installed? */
+export const isNewPreview = (id: string): boolean => readJsonOr(join(SNAPS, id) + ".json", { had: true }).had === false;
+
+/**
+ * Take back the preview a running build has over `id`, if there is one: before the app is deleted, so that what goes
+ * to the trash is the app and not the preview. The build finds no copy to put back later.
+ */
+export const takePreviewBack = (id: string) => {
+  const dir = join(SNAPS, id);
+  const marker = dir + ".json";
+  if (!existsSync(marker)) return;
+  // An unreadable marker counts as "there was an app": with no copy of it, the install is then left alone.
+  const snap: InstallSnapshot = { id, dir: readJsonOr(marker, { had: true }).had ? dir : null, marker };
+  restoreInstall(snap);
+  dropSnapshot(snap);
 };
 
 /**

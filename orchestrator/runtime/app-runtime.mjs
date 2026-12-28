@@ -6,6 +6,7 @@
 // This is the server mirror of host-web/js/sandbox.js: there the trusted shell bridges the sandboxed
 // iframe; here the trusted orchestrator bridges the sandboxed worker.
 import { log } from "../lib/log.ts";
+import { storageName } from "../lib/app-storage.ts";
 import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
 import { Worker } from "node:worker_threads";
@@ -24,7 +25,7 @@ const WORKER = join(HERE, "sched-worker.mjs");
 const SCHED_DIR = paths.state("PAI_SCHED_DIR", "sched");
 const VALUE_MAX = 65536;
 
-const storagePath = (appId) => join(SCHED_DIR, `${appId}.json`);
+const storagePath = (name) => join(SCHED_DIR, `${name}.json`); // name: lib/app-storage.ts
 
 /** Load an app's server-side storage KV as { key: Uint8Array }. Separate from the device's IndexedDB. */
 const loadStorage = (appId) => {
@@ -113,7 +114,8 @@ export const createAppRunner = ({
     // orchestrator's per-app store). A background run that had its own private copy could not see what the
     // owner entered on screen (a reminder list), nor could the screen see what the run recorded. Keys left
     // in the old per-run file are still read, once, for apps that ran before this.
-    const storage = appStorage ? { ...loadStorage(appId), ...appStorage.load(appId) } : loadStorage(appId);
+    const name = storageName(row);
+    const storage = appStorage ? { ...loadStorage(name), ...appStorage.load(row) } : loadStorage(name);
     const dirty = new Map(); // key -> bytes | null, what THIS run wrote
     const entities = readSnapshot ? readSnapshot(appId) : [];
 
@@ -133,12 +135,12 @@ export const createAppRunner = ({
         if (appStorage) {
           for (const [k, v] of dirty) {
             try {
-              appStorage.save(appId, k, v);
+              appStorage.save(row, k, v); // refused when the app was deleted meanwhile, also if it was made again
             } catch (e) {
               log.warn("runtime/app-runtime", "appStorage.save failed", e);
             }
           }
-        } else saveStorage(appId, storageBuf);
+        } else saveStorage(name, storageBuf);
         worker.terminate();
         inflight.delete(appId);
         broadcast({ type: "schedule-run", app: appId, status: result.status });
@@ -210,7 +212,13 @@ export const createAppRunner = ({
             pending.delete(m.id);
           } else if (m.type === "file-op") {
             pending.set(m.id, "file-result");
-            const r = await handleFileOp(m.op, { app_id: appId, key: m.key, content: m.content, prefix: m.prefix });
+            const r = await handleFileOp(m.op, {
+              app_id: appId,
+              install: row.install || "",
+              key: m.key,
+              content: m.content,
+              prefix: m.prefix,
+            });
             if (!settled)
               worker.postMessage({
                 type: "file-result",

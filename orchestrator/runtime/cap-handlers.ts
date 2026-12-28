@@ -2,6 +2,7 @@
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3).
 // The body is the original JavaScript with annotations only; request bodies are still `any` (types pending).
 import { rowCaps } from "../lib/app-caps.ts";
+import { storageFor } from "../lib/app-storage.ts";
 import type { CoreDeps } from "../types/os.ts";
 import { ask as aiAsk } from "../llm/ai.mjs";
 import { fileOp } from "../storage/file.mjs";
@@ -94,17 +95,18 @@ export const createCapHandlers = ({ db, tx, NET_FETCH }: Deps) => {
   };
 
   // Host-mediated blob storage on R2. The app's id (from the signed registry row)
-  // picks its private namespace apps/<id>/; shared grants come from the manifest.
+  // picks its private namespace apps/<folder>/ (lib/app-storage.ts); shared grants come from the manifest.
   // Caps + daily cap are enforced here; the app never touches R2 (file.mjs).
   const handleFileOp = async (op: any, body: any) => {
     const row = body.app_id ? db.latestVersion(body.app_id) : null;
     const caps = rowCaps(row);
-    if (!caps.files) return { ok: false, error: tx("err.cap.files") };
+    const folder = storageFor(db, body);
+    if (!caps.files || !folder) return { ok: false, error: tx("err.cap.files") };
     const day = new Date().toISOString().slice(0, 10);
     const cap = caps.files.daily_cap || 1000;
     if (db.fileUsageToday(body.app_id, day) >= cap) return { ok: false, error: tx("err.cap.daily", { cap }) };
     const r = await fileOp(op, {
-      appId: body.app_id,
+      folder,
       key: body.key,
       content: body.content,
       prefix: body.prefix,

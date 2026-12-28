@@ -263,11 +263,13 @@ MiB. The app gets one `upload` event per file, all with the id the call returned
 **Media by key.** The app does not read media bytes. It shows a private file with
 `{"t":"img","a":{"media-key":"<key>"}}` (or `"t":"video"`). The shell asks the server for an address
 (`handleAppMediaUrl` in `orchestrator/files/app-media.ts`), which needs the `files` grant. The address carries
-a token for that app and key, is good for one hour, and serves `apps/<app id>/<key>` with range requests.
+a token for that app and key, is good for one hour, and serves the file from the app's private folder with range
+requests.
 
 **Daily count.** Checked before each `put`, `get`, `delete` and `list` (`handleFileOp`); successful ones
 count. An upload adds to the count but is not refused by it. Not there: a media key reaches the private space
-only. Deleting the app removes its private folder (`nukeApp`); shared files stay.
+only. The private folder belongs to one install of the app (`lib/app-storage.ts`). It is removed when a deleted
+app's 30 days in the trash are over (`pruneTrash`); shared files stay.
 
 ## bucket
 
@@ -352,7 +354,7 @@ count, and no extra check for a call from a scheduled run.
 ## context
 
 Manifest: an empty `[capabilities.context]` table. `get()` returns, synchronously, the text the owner approved
-for this app, or `""`. The shell fetches it at launch and hands it over with the app's code. A stored text is
+for this install of the app, or `""`: an app made again after a delete starts with none. The shell fetches it at launch and hands it over with the app's code. A stored text is
 at most 8000 characters. A scheduled run gets `""`. Not sensitive: the owner's approval of the text is the
 gate. Not there: no write, no access to the owner's memory.
 

@@ -2,6 +2,7 @@
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3).
 // The body is the original JavaScript with annotations only; request bodies are still `any` (types pending).
 import { rowCaps } from "../lib/app-caps.ts";
+import { storageFor } from "../lib/app-storage.ts";
 import type { CoreDeps } from "../types/os.ts";
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { log } from "../lib/log.ts";
@@ -74,7 +75,7 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     return { ok: true, file_id: id, name, mime, size: bytes.length };
   };
 
-  // Device file → an app's PRIVATE namespace (apps/<id>/). NOT a shared `file` entity → master/other
+  // Device file → an app's PRIVATE namespace (apps/<folder>/, lib/app-storage.ts). NOT a shared `file` entity → master/other
   // apps don't see it. The trusted shell picked the file + device-signed it; we verify + store base64
   // (so files::get returns it as a string the app can use, e.g. a small image as a data: URI).
   const UPLOAD_APP_MAX = 8 * 1024 * 1024;
@@ -83,7 +84,8 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     const appId = q.get("app_id") || "";
     const row = appId ? db.latestVersion(appId) : null;
     const caps = rowCaps(row);
-    if (!caps.files) return { ok: false, error: tx("err.cap.files") };
+    const folder = storageFor(db, { app_id: appId, install: q.get("install") ?? undefined });
+    if (!caps.files || !folder) return { ok: false, error: tx("err.cap.files") };
     const hash = createHash("sha256").update(bytes).digest("hex");
     if (!verifyDevice(`upload-app:${appId}:${hash}`, q.get("sig"))) return { ok: false, error: "bad device signature" };
     if (bytes.length > UPLOAD_APP_MAX) return { ok: false, error: tx("err.file.tooBig", { max: UPLOAD_APP_MAX }) };
@@ -92,7 +94,7 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     const name = (q.get("name") || "file").slice(0, 200);
     const mime = (q.get("mime") || "application/octet-stream").slice(0, 100);
     const key = `up/${entities.ulid()}`; // relative key; render it with a media node (media-key)
-    const res = await r2put(cfg, `apps/${appId}/${key}`, bytes, mime); // RAW bytes + mime so the media endpoint Range-serves the right content-type
+    const res = await r2put(cfg, `apps/${folder}/${key}`, bytes, mime); // RAW bytes + mime so the media endpoint Range-serves the right content-type
     if (!res.ok) return { ok: false, error: `r2 ${res.status}` };
     db.fileBump(appId, new Date().toISOString().slice(0, 10));
     logActivity("upload", tx("upload.app.received", { app: db.appName(appId) || appId, name, kb: Math.round(bytes.length / 1024) }));
@@ -105,14 +107,14 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
   // in `pendingUploads` so the browser can't tamper with the target key. (docs/design/media.md)
   const UPLOAD_APP_TOTAL_MAX = 300 * 1024 * 1024; // 300MB ceiling for a single app media object
   const PART_MAX = 12 * 1024 * 1024; // server-side per-part guard (client sends ~8MB)
-  const pendingUploads = new Map(); // uploadId -> { appId, key, mime, name, size, etags:Map, ts }
+  const pendingUploads = new Map(); // uploadId -> { appId, folder, key, mime, name, size, etags:Map, ts }
   const prunePendingUploads = () => {
     const cutoff = Date.now() - 60 * 60 * 1000;
     for (const [id, s] of pendingUploads) {
       if (s.ts < cutoff) {
         pendingUploads.delete(id);
         const cfg = loadR2();
-        if (cfg) r2abortMultipart(cfg, `apps/${s.appId}/${s.key}`, id).catch(() => {});
+        if (cfg) r2abortMultipart(cfg, `apps/${s.folder}/${s.key}`, id).catch(() => {});
       }
     }
   };
@@ -128,7 +130,8 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     prunePendingUploads();
     if (!isPaired()) return { ok: false, error: "no paired device" };
     const appId = String(b.app_id || "");
-    if (!appCapsFiles(appId)) return { ok: false, error: tx("err.cap.files") };
+    const folder = storageFor(db, { app_id: appId, install: b.install });
+    if (!appCapsFiles(appId) || !folder) return { ok: false, error: tx("err.cap.files") };
     const name = String(b.name || "file").slice(0, 200);
     const mime = String(b.mime || "application/octet-stream").slice(0, 100);
     const size = Number(b.size) || 0;
@@ -138,16 +141,21 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     const cfg = loadR2();
     if (!cfg) return { ok: false, error: tx("err.r2") };
     const key = `up/${entities.ulid()}`;
-    const mp = await r2createMultipart(cfg, `apps/${appId}/${key}`, mime as any);
+    const mp = await r2createMultipart(cfg, `apps/${folder}/${key}`, mime as any);
     if (!mp.ok || !mp.uploadId) return { ok: false, error: `r2 init ${mp.status || ""}` };
-    pendingUploads.set(mp.uploadId, { appId, key, mime, name, size, etags: new Map(), ts: Date.now() });
+    pendingUploads.set(mp.uploadId, { appId, folder, key, mime, name, size, etags: new Map(), ts: Date.now() });
     return { ok: true, upload_id: mp.uploadId, part_size: PART_MAX };
+  };
+  /** The upload's session, while the install it was started for is the one there is (an app can be deleted under it). */
+  const sessionOf = (uploadId: string) => {
+    const sess = pendingUploads.get(uploadId);
+    return sess && storageFor(db, { app_id: sess.appId }) === sess.folder ? sess : null;
   };
   const handleUploadPart = async (bytes: any, q: any) => {
     if (!isPaired()) return { ok: false, error: "no paired device" };
     const uploadId = q.get("upload_id") || "";
     const n = Number(q.get("part")) || 0;
-    const sess = pendingUploads.get(uploadId);
+    const sess = sessionOf(uploadId);
     if (!sess) return { ok: false, error: tx("err.upload.noSession") };
     if (n < 1) return { ok: false, error: tx("err.upload.badPart") };
     if (bytes.length > PART_MAX + 1024) return { ok: false, error: tx("err.upload.partTooBig") };
@@ -156,7 +164,7 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
       return { ok: false, error: "bad device signature" };
     const cfg = loadR2();
     if (!cfg) return { ok: false, error: tx("err.r2") };
-    const r = await r2uploadPart(cfg, `apps/${sess.appId}/${sess.key}`, uploadId, n, bytes);
+    const r = await r2uploadPart(cfg, `apps/${sess.folder}/${sess.key}`, uploadId, n, bytes);
     if (!r.ok || !r.etag) return { ok: false, error: `r2 part ${r.status || ""}` };
     sess.etags.set(n, r.etag);
     sess.ts = Date.now();
@@ -165,7 +173,7 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
   const handleUploadComplete = async (b: any) => {
     if (!isPaired()) return { ok: false, error: "no paired device" };
     const uploadId = String(b.upload_id || "");
-    const sess = pendingUploads.get(uploadId);
+    const sess = sessionOf(uploadId);
     if (!sess) return { ok: false, error: tx("err.upload.noSession") };
     if (!verifyDevice(`upload-done:${sess.appId}:${uploadId}:${sess.size}`, b.sig)) return { ok: false, error: "bad device signature" };
     const total = Number(b.total_parts) || 0;
@@ -178,7 +186,7 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     }
     const cfg = loadR2();
     if (!cfg) return { ok: false, error: tx("err.r2") };
-    const r = await r2completeMultipart(cfg, `apps/${sess.appId}/${sess.key}`, uploadId, parts);
+    const r = await r2completeMultipart(cfg, `apps/${sess.folder}/${sess.key}`, uploadId, parts);
     if (!r.ok) return { ok: false, error: `r2 complete ${r.status || ""}` };
     pendingUploads.delete(uploadId);
     db.fileBump(sess.appId, new Date().toISOString().slice(0, 10));
@@ -196,7 +204,7 @@ export const createUploads = ({ db, entities, broadcast, logActivity, tx }: Deps
     const cfg = loadR2();
     if (cfg) {
       try {
-        await r2abortMultipart(cfg, `apps/${sess.appId}/${sess.key}`, uploadId);
+        await r2abortMultipart(cfg, `apps/${sess.folder}/${sess.key}`, uploadId);
       } catch (e) {
         log.warn("files/uploads", "r2abortMultipart failed", e);
       }

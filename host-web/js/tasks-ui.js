@@ -214,7 +214,7 @@ export const contextCard = (r) => {
     const pack = ta.value;
     card.remove();
     try {
-      const res = await api("/context/approve", { app_id: r.app_id, pack });
+      const res = await api("/context/approve", { app_id: r.app_id, install: r.install, pack });
       if (res && res.ok) sysLine(t(pack.trim() ? "cx.done" : "cx.cleared", { name: r.name || r.app_id }), "good");
       else sysLine(t("cx.fail", { err: (res && res.error) || "" }), "error");
     } catch (e) {

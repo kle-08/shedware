@@ -1,15 +1,20 @@
 // An installed app's life after the build: rename, delete to the trash (kept about 30 days), restore, and revert
 // to an earlier version.
 // Moved out of pipeline.mjs verbatim (AUDIT.md Phase 4).
-import { writeJsonAtomic } from "../lib/json-file.ts";
+import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
+import { storageName } from "../lib/app-storage.ts";
+import { log } from "../lib/log.ts";
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, renameSync, rmSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { bundleFiles } from "../build/bundle.ts";
 import { t, REGISTRY, WEB_APPS, TRASH, TRASH_KEEP_MS } from "../build/env.ts";
-import { publishBundle, regenWebRegistry } from "../build/publish.ts";
+import { isNewPreview, publishBundle, regenWebRegistry, takePreviewBack } from "../build/publish.ts";
+import { isBuilding } from "../build/running.ts";
 import { gainedSensitive, parseManifestCaps } from "../runtime/capabilities.mjs";
 import { signAs, sha256sums } from "../security/keys.mjs";
 import { refreshOldJsBundle } from "../runtime/js-engine/package-app.ts";
+import { nukeApp } from "../storage/file.mjs";
+import { loadR2, storeId } from "../storage/r2.mjs";
 
 /** Rename an app's display name — metadata only (no rebuild, no re-sign): update
  * the DB, the installed manifest.json, and the web registry. */
@@ -25,46 +30,118 @@ export const renameApp = (db: any, id: any, name: any) => {
   return { ok: true, id, name };
 };
 
-/** Remove an app entirely: installed web dir, registry bundle, DB rows. Reports
- * whether anything actually existed — so a wrong/hallucinated id fails loudly
- * ("không thấy app") instead of silently "succeeding" on a no-op. */
-// Drop trash entries older than TRASH_KEEP_MS (a mistaken delete stays recoverable for ~30 days).
-export const pruneTrash = () => {
-  if (!existsSync(TRASH)) return;
-  const now = Date.now();
-  for (const name of readdirSync(TRASH)) {
-    const p = join(TRASH, name);
+/** Is there an app of this id? A folder in the registry alone is not one: it holds what a build that was not
+ *  published made, or the picture of a check that was still running when the app was deleted (build/probes.ts). */
+const isInstalled = (db: any, id: string): boolean => !!db.latestVersion(id) || existsSync(join(WEB_APPS, id));
+
+/** A trash entry's note: what restoreApp puts back. {} when it cannot be read. */
+const noteOf = (entry: string): Record<string, any> => readJsonOr(join(TRASH, entry, "meta.json"), {}) || {};
+
+/** How long a trash entry (`<id>@<time>`) has been there. */
+const ageOf = (entry: string, now = Date.now()): number => now - statSync(join(TRASH, entry)).mtimeMs;
+
+/** Is the time of a trash entry up? From then on it is not restored, only removed. */
+const isExpired = (entry: string, now = Date.now()): boolean => ageOf(entry, now) > TRASH_KEEP_MS;
+
+/**
+ * Empty the trash of the entries whose time is up (a daily job, server.mjs), and with each what the app kept: its
+ * private files and its key/value storage, which a delete leaves so that a restore finds them. They stay when an
+ * app that is installed or in the trash has them too: apps from before installs had codes share those of their id.
+ * The entry goes LAST, once the files are gone, so that a store that refuses is asked again at the next run. The
+ * same when the files are in another store than the one in use (without its settings the bucket is replaced by a
+ * local folder, storage/r2.mjs, which lists none of them).
+ * That is tried for as long again as the app could be restored. Then the entry goes all the same, with the app's
+ * storage, and `left` counts it: the files stay where they are, under a name no app reads, and nothing would
+ * ever have removed the rest (the store was changed for good, or its key withdrawn).
+ * @param forget told the storage name of each app removed, for what is kept elsewhere under it
+ */
+export const pruneTrash = async (
+  db: any,
+  {
+    now = Date.now(),
+    removeFiles = nukeApp,
+    store = storeId(loadR2()),
+    forget = () => {},
+  }: { now?: number; removeFiles?: (folder: string) => Promise<any>; store?: string; forget?: (name: string) => void } = {},
+) => {
+  const done = { apps: 0, files: 0, left: 0 };
+  if (!existsSync(TRASH)) return done;
+  for (const entry of readdirSync(TRASH)) {
     try {
-      if (now - statSync(p).mtimeMs > TRASH_KEEP_MS) rmSync(p, { recursive: true, force: true });
-    } catch {
-      /* best effort: nothing to do if it is already gone */
+      if (!isExpired(entry, now)) continue;
+      const { row, store: kept = "" } = noteOf(entry);
+      const name = row ? storageName(row) : "";
+      const installed = row && db.latestVersion(row.app_id);
+      const shared =
+        (installed && storageName(installed) === name) ||
+        readdirSync(TRASH).some((other) => {
+          const r = other !== entry && noteOf(other).row;
+          return r && storageName(r) === name;
+        });
+      if (name && !shared) {
+        // Nothing to remove when there was no store at the delete and there is none now.
+        const r =
+          kept && kept !== store
+            ? { ok: false, error: "they are not in the file store in use" }
+            : kept || store
+              ? await removeFiles(name)
+              : { ok: true, deleted: 0 };
+        if (r.ok) done.files += r.deleted;
+        else {
+          const last = ageOf(entry, now) > 2 * TRASH_KEEP_MS;
+          log.warn("apps/lifecycle", `the files of the deleted app ${name} were not removed${last ? ", and are left there" : ""}`, r.error);
+          if (!last) continue;
+          done.left++;
+        }
+        db.appKvClear(name);
+        forget(name);
+      }
+      rmSync(join(TRASH, entry), { recursive: true, force: true });
+      done.apps++;
+    } catch (e) {
+      log.warn("apps/lifecycle", `the trash entry ${entry} was not removed`, e);
     }
   }
+  return done;
+};
+
+/** What a build wrote for an app that was deleted while it ran. */
+export const removeLeftovers = (id: string) => {
+  rmSync(join(REGISTRY, id), { recursive: true, force: true });
+  rmSync(join(WEB_APPS, id), { recursive: true, force: true });
+  regenWebRegistry();
 };
 
 // SOFT delete: MOVE the bundle + install into trash/<id>@<ts>/ (not rm) + snapshot the DB row, so a
-// mistaken delete is fully recoverable (restoreApp) for ~30 days, then auto-purged.
+// mistaken delete is fully recoverable (restoreApp) for ~30 days, then auto-purged. What the app kept stays where
+// it is until then (pruneTrash).
+// Reports whether anything actually existed — so a wrong/hallucinated id fails loudly ("không thấy app") instead of
+// silently "succeeding" on a no-op.
 export const deleteApp = (db: any, id: any) => {
-  const existed = !!db.latestVersion(id) || existsSync(join(WEB_APPS, id)) || existsSync(join(REGISTRY, id));
-  if (!existed) return { ok: false, id, error: t("app.notFound", { id }) };
-  pruneTrash();
+  // A new app's preview is not an app yet. It is left to its build, which takes it back (handleDelete stops that).
+  if (!isInstalled(db, id) || (!db.latestVersion(id) && isNewPreview(id))) return { ok: false, id, error: t("app.notFound", { id }) };
+  takePreviewBack(id);
   const row = db.latestVersion(id) || null; // capture metadata BEFORE db.deleteApp wipes it
   const dest = join(TRASH, `${id}@${Date.now()}`);
   mkdirSync(dest, { recursive: true });
   if (existsSync(join(REGISTRY, id))) renameSync(join(REGISTRY, id), join(dest, "registry"));
   if (existsSync(join(WEB_APPS, id))) renameSync(join(WEB_APPS, id), join(dest, "web"));
-  writeFileSync(join(dest, "meta.json"), JSON.stringify({ id, name: row?.name || id, deletedAt: new Date().toISOString(), row }));
+  writeFileSync(
+    join(dest, "meta.json"),
+    JSON.stringify({ id, name: row?.name || id, deletedAt: new Date().toISOString(), store: storeId(loadR2()), row }),
+  );
   db.deleteApp(id);
   regenWebRegistry();
   return { ok: true, id, removed: true, recoverable: true };
 };
 
-/** Apps in the trash, newest first → [{dir, id, name, deletedAt}]. */
+/** Apps that can be restored, newest first → [{dir, id, name, deletedAt}]. */
 export const listTrash = () => {
   if (!existsSync(TRASH)) return [];
   const out = [];
   for (const name of readdirSync(TRASH)) {
     try {
+      if (isExpired(name)) continue;
       const m = JSON.parse(readFileSync(join(TRASH, name, "meta.json"), "utf8"));
       out.push({ dir: name, id: m.id, name: m.name, deletedAt: m.deletedAt });
     } catch {
@@ -74,7 +151,6 @@ export const listTrash = () => {
   return out.sort((a, b) => (a.deletedAt < b.deletedAt ? 1 : -1));
 };
 
-/** Restore the most recently trashed version of `id` (bundle + install + DB row). */
 /**
  * A stored registry row keeps its capabilities as JSON text; db.addVersion encodes whatever it is given.
  * Handing it the stored text encoded it a second time, so a restored app came back with a STRING where its
@@ -95,14 +171,23 @@ export const capsObject = (caps: any) => {
   return c && typeof c === "object" && !Array.isArray(c) ? c : {};
 };
 
-export const restoreApp = (db: any, id: any) => {
+/**
+ * Restore the app of this id that was deleted last (bundle + install + DB row): the same install, so it finds what it
+ * kept. Refused while another app of the id is installed, being built or waiting for approval: its bundle is in the
+ * folder this one goes back to.
+ * @param pending the approval cards (ctx.pending)
+ */
+export const restoreApp = (db: any, id: any, pending: Map<any, any> = new Map()) => {
   if (!existsSync(TRASH)) return { ok: false, error: t("trash.empty") };
   const entries = readdirSync(TRASH)
-    .filter((n) => n.startsWith(id + "@"))
+    .filter((n) => n.startsWith(id + "@") && !isExpired(n))
     .sort()
     .reverse();
   if (!entries.length) return { ok: false, error: t("trash.notFound", { id }) };
-  if (existsSync(join(REGISTRY, id)) || db.latestVersion(id)) return { ok: false, error: t("trash.exists", { id }) };
+  if (db.latestVersion(id)) return { ok: false, error: t("trash.exists", { id }) };
+  if (isBuilding(id) || [...pending.values()].some((p) => p.spec?.id === id)) return { ok: false, error: t("trash.busy", { id }) };
+  if (isInstalled(db, id)) return { ok: false, error: t("trash.exists", { id }) };
+  rmSync(join(REGISTRY, id), { recursive: true, force: true }); // not an app (isInstalled)
   const src = join(TRASH, entries[0]);
   let meta: Record<string, any> = {};
   try {
@@ -121,6 +206,7 @@ export const restoreApp = (db: any, id: any) => {
       signedBy: r.signed_by,
       bundleDir: r.bundle_dir,
       name: r.name,
+      install: r.install || "", // an app deleted before installs had codes keeps its things under the plain id
     });
   rmSync(src, { recursive: true, force: true });
   // An app trashed before the app runtime existed comes back in a form nothing loads: package its kept source

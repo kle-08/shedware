@@ -28,6 +28,7 @@ import type { createSkins } from "../skins/skins.ts";
 import type { createBrowser } from "../browser/browser.ts";
 import type { createBrowserAgent } from "../browser/agent.ts";
 import type { CoreDeps } from "../types/os.ts";
+import { storageFor } from "../lib/app-storage.ts";
 import {
   authRequired,
   dropSessionsOf,
@@ -709,15 +710,17 @@ export const createHttpServer = ({
     // the pack the owner explicitly approved for THAT app — the master's draft never reaches the app unseen.
     "POST /context/get": async ({ body, send }) => {
       const b = await body();
-      const appId = String(b.app_id || "");
-      return send(200, { ok: true, pack: appId ? contextStore.get(appId) : "" });
+      const name = storageFor(db, b);
+      return send(200, { ok: true, pack: name ? contextStore.get(name) : "" });
     },
     "POST /context/approve": async ({ body, send }) => {
       const b = await body();
       const appId = String(b.app_id || "");
       if (!appId) return send(200, { ok: false, error: tx("err.appId.missing") });
+      const name = storageFor(db, b);
+      if (!name) return send(200, { ok: false, error: tx("err.app.unknown") });
       const pack = String(b.pack || "").slice(0, 8000);
-      contextStore.set(appId, pack);
+      contextStore.set(name, pack);
       logActivity(
         "context",
         pack

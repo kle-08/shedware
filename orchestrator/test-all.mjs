@@ -94,6 +94,7 @@ const FAST = [
   "push-test",
   "r2-local-test",
   "purge-blobs-test",
+  "app-install-test",
   "review-store-test",
   "routes-doc-test",
   "sched-runtime-test",

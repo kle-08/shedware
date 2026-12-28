@@ -5,8 +5,8 @@
 const DB_NAME = "pai-os";
 const DB_VERSION = 1;
 const KV = "kv";
-// appId and key are joined by NUL, which app keys never contain, so prefix
-// scans are unambiguous (app ids are [a-z0-9-]).
+// The app's storage name and the key are joined by NUL, which app keys never contain, so prefix
+// scans are unambiguous (a name is [a-z0-9@-]).
 const SEP = String.fromCharCode(0);
 
 /** @returns {Promise<IDBDatabase>} */
@@ -16,25 +16,39 @@ const open = () =>
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(KV)) {
-        db.createObjectStore(KV); // key: `${appId}${SEP}${key}` -> Uint8Array
+        db.createObjectStore(KV); // key: `${name}${SEP}${key}` -> Uint8Array
       }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 
-const compositeKey = (appId, key) => `${appId}${SEP}${key}`;
+const compositeKey = (name, key) => `${name}${SEP}${key}`;
+
+/**
+ * The name an app's keys are kept under: its install's, as on the orchestrator (lib/app-storage.ts there), so an app
+ * made after another of the same id was deleted does not find, or send up, what that one left on this device.
+ * @param {{id: string, install?: string}} manifest
+ * @returns {string}
+ */
+export const storageName = ({ id, install }) => (install ? `${id}@${install}` : id);
+
+/**
+ * What a request about an app's own things says about it: the orchestrator refuses one from an install that is gone.
+ * @param {{id: string, install?: string}} manifest
+ */
+export const appRef = ({ id, install }) => ({ app_id: id, install: install || "" });
 
 /**
  * Snapshot of one app's stored keys.
- * @param {string} appId
+ * @param {string} name storageName of the app
  * @returns {Promise<Record<string, Uint8Array>>}
  */
-export const loadAppStorage = async (appId) => {
+export const loadAppStorage = async (name) => {
   const db = await open();
   return new Promise((resolve, reject) => {
     const out = {};
-    const prefix = `${appId}${SEP}`;
+    const prefix = `${name}${SEP}`;
     const tx = db.transaction(KV, "readonly");
     const store = tx.objectStore(KV);
     const req = store.openCursor();
@@ -55,20 +69,20 @@ export const loadAppStorage = async (appId) => {
 
 /**
  * Persist or delete one key.
- * @param {string} appId
+ * @param {string} name storageName of the app
  * @param {string} key
  * @param {Uint8Array|null} value null deletes the key
  * @returns {Promise<void>}
  */
-export const writeKv = async (appId, key, value) => {
+export const writeKv = async (name, key, value) => {
   const db = await open();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(KV, "readwrite");
     const store = tx.objectStore(KV);
     if (value === null) {
-      store.delete(compositeKey(appId, key));
+      store.delete(compositeKey(name, key));
     } else {
-      store.put(value, compositeKey(appId, key));
+      store.put(value, compositeKey(name, key));
     }
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);

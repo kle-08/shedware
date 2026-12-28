@@ -5,7 +5,8 @@ import type { createBucketAccess } from "../integrations/bucket.ts";
 import type { createConnectors } from "../integrations/connectors.ts";
 import type { createNotifications } from "../notify/notifications.ts";
 import type { createCapHandlers } from "./cap-handlers.ts";
-import type { CoreDeps } from "../types/os.ts";
+import { storageName } from "../lib/app-storage.ts";
+import type { AppRow, CoreDeps } from "../types/os.ts";
 import { log } from "../lib/log.ts";
 import { renameSync, writeFileSync } from "node:fs";
 import { createAppRunner, everyMs } from "./app-runtime.mjs";
@@ -63,13 +64,18 @@ export const createScheduleSweep = ({
   // lazily at call time (avoids a TDZ on this const during module eval).
   // A background run reads and writes the app's own storage (the store behind /app/kv), under its limits.
   const appStorage = {
-    load: (appId: any) => {
+    load: (row: AppRow) => {
       const out: Record<string, Uint8Array> = {};
-      for (const r of db.appKvAll(appId)) out[r.key] = new Uint8Array(r.value);
+      for (const r of db.appKvAll(storageName(row))) out[r.key] = new Uint8Array(r.value);
       return out;
     },
-    save: (appId: any, key: any, value: any) =>
-      handleAppKvSet({ app_id: appId, key, value: value == null ? null : Buffer.from(value).toString("base64") }),
+    save: (row: AppRow, key: any, value: any) =>
+      handleAppKvSet({
+        app_id: row.app_id,
+        install: row.install || "",
+        key,
+        value: value == null ? null : Buffer.from(value).toString("base64"),
+      }),
   };
   const runner = (createAppRunner as any)({
     db,

@@ -30,6 +30,14 @@ export const loadR2 = () => {
   return { local: true, dir: settings.raw("PAI_BLOB_DIR") || paths.keyDir("blobs") };
 };
 
+/** Which store a config is: the same bucket or folder gives the same text, whatever its keys. "" for no store. */
+export const storeId = (cfg) =>
+  !cfg
+    ? ""
+    : cfg.local
+      ? `local:${cfg.dir}`
+      : `r2:${createHash("sha256").update(`${cfg.endpoint}/${cfg.bucket}`).digest("hex").slice(0, 16)}`;
+
 // ── Local-FS blob backend (fallback when no R2 is configured) ───────────────────────────────────────
 // Mirrors the R2 op surface over a directory: key "a/b/c" → <dir>/a/b/c. A sidecar "<path>.ctype" holds
 // the stored content-type (so head/getStream serve the right media type, like R2 echoes it). Keys are
@@ -128,6 +136,7 @@ const localGetStream = (cfg, key, rangeHeader) => {
   }
   return { status: 200, ok: true, body: Readable.toWeb(createReadStream(p)), size: total, contentType: ct, contentRange: "" };
 };
+const escapeXml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const localList = (cfg, prefix) => {
   const base = cfg.dir;
   const out = [];
@@ -138,8 +147,9 @@ const localList = (cfg, prefix) => {
     } catch {
       return;
     }
+    const names = new Set(ents.map((e) => e.name));
     for (const ent of ents) {
-      if (ent.name.endsWith(".ctype")) continue; // sidecars are not objects
+      if (ent.name.endsWith(".ctype") && names.has(ent.name.slice(0, -6))) continue; // a sidecar is not an object
       const childRel = rel ? `${rel}/${ent.name}` : ent.name;
       const childAbs = join(abs, ent.name);
       if (ent.isDirectory()) {
@@ -165,7 +175,8 @@ const localList = (cfg, prefix) => {
     // Shaped like R2's answer: the key, its last-modified time and its size (apps sort and show these).
     out
       .map(
-        (o) => `<Contents><Key>${o.key}</Key>${o.mtime ? `<LastModified>${o.mtime}</LastModified>` : ""}<Size>${o.size}</Size></Contents>`,
+        (o) =>
+          `<Contents><Key>${escapeXml(o.key)}</Key>${o.mtime ? `<LastModified>${o.mtime}</LastModified>` : ""}<Size>${o.size}</Size></Contents>`,
       )
       .join("") +
     `</ListBucketResult>`;

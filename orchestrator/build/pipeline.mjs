@@ -59,11 +59,13 @@ import { connectorFix } from "../prompts/build/blocks.ts";
 import { connectorsNotShown } from "./connector-check.ts";
 import { shouldVisionReview } from "./decisions.ts";
 import { roundFixPrompt } from "../prompts/build/rounds.ts";
+import { removeLeftovers } from "../apps/lifecycle.ts";
+import { whileBuilding } from "./running.ts";
 import { importBuilder, isImport, markImported } from "./import.ts";
 import { readPictureList } from "./pictures.ts";
 export { noChangeReason, exploreFindings, exploreTranscript, probeFunctional, probeFlows, probePlaytest } from "./probes.ts";
-export { renameApp, deleteApp, listTrash, capsObject, restoreApp, revertApp } from "../apps/lifecycle.ts";
-export { publishBundle, regenWebRegistry, rollbackOrphanPreviews } from "./publish.ts";
+export { renameApp, deleteApp, listTrash, pruneTrash, capsObject, restoreApp, revertApp } from "../apps/lifecycle.ts";
+export { publishBundle, regenWebRegistry, rollbackOrphanPreviews, syncInstallCodes } from "./publish.ts";
 export { buildWorktree, cargoErrorSummary, verifyImports, transpile, fuzz } from "./toolchain.ts";
 export { createWorktree, latestSource } from "./worktree.ts";
 export { requiredSigner, manifestIcon, bundleIcon } from "./bundle.ts";
@@ -276,6 +278,7 @@ export const buildVerify = async (
     designed = true;
     let v = null;
     try {
+      notDeleted(spec);
       if (!snap) snap = snapshotInstall(spec.id);
       probeInstall(spec, bundleDir, sums);
       onProgress({ phase: t("phase.design") });
@@ -544,6 +547,7 @@ export const buildVerify = async (
                 continue;
               } else {
                 // Closed loop (net/ai): install a preview, RUN it, observe what the user actually sees.
+                notDeleted(spec);
                 if (!snap) snap = snapshotInstall(spec.id);
                 probeInstall(spec, bundleDir, sums);
                 let v = null;
@@ -752,6 +756,7 @@ export const buildWithFeedback = async (ctx, spec, builder, { rounds = 2, note =
       if (!bi.ok) return { ok: false, error: bi.error };
       // Agent-sign + install so the screenshotter can launch it (device won't see
       // it until the final publish emits a version event).
+      notDeleted(spec);
       if (!snap) snap = snapshotInstall(spec.id);
       installToWeb(spec, bi.bundleDir, bi.sums, { agent: signAs("agent", bi.sums) });
       const shot = join(SHOTS_DIR, `${spec.id}-round-${r}.png`);
@@ -797,27 +802,62 @@ export const buildWithFeedback = async (ctx, spec, builder, { rounds = 2, note =
   }
 };
 
+/** No preview is put over an app that was deleted while it was being built. */
+const notDeleted = (spec) => {
+  throwIfCancelled(); // nor of a build the owner stopped
+  if (spec.deleted?.()) throw new Error(t("app.notFound", { id: spec.id }));
+};
+
+/** Which install of the app there is now (lib/app-storage.ts); null when it is not installed. */
+const installOf = (db, id) => db.latestVersion(id)?.install ?? null;
+
+/**
+ * Run a build of `spec`, over the installed version `prev` or as a new app. When the owner deletes the app meanwhile
+ * the build has failed, however it ended, and what it wrote is removed: a build that finished later used to bring the
+ * app back, with its permissions. The caller publishes with no wait in between.
+ */
+const buildFor = async (ctx, spec, prev, build) => {
+  const install = prev?.install ?? null;
+  const deleted = () => installOf(ctx.db, spec.id) !== install;
+  Object.defineProperty(spec, "deleted", { value: deleted, enumerable: false, configurable: true });
+  let bv;
+  try {
+    bv = await build();
+  } catch (e) {
+    if (isCancelled(e) || !deleted()) throw e;
+  } finally {
+    if (deleted() && !ctx.db.latestVersion(spec.id)) removeLeftovers(spec.id);
+  }
+  return deleted() ? { ok: false, error: t("app.notFound", { id: spec.id }) } : bv;
+};
+
 /**
  * Full pipeline for one request. When owner approval is needed, leaves the
  * built bundle pending and returns { status:'awaiting_approval' }.
  * A NEW canvas app (a game) gets the screenshot-and-critique rounds first; after them it is signed, installed
  * or sent for approval exactly like any other app.
  */
-export const process_ = async (ctx, request, builderIn, { onProgress } = {}) => {
+export const process_ = (ctx, request, builderIn, opts) => {
+  // A new app's id is a STABLE slug of the master-provided short name (else of the text).
+  const id = request.app_id || slugify(request.name || shortTitle(request.text));
+  return whileBuilding(id, () => buildRequest(ctx, request, id, builderIn, opts));
+};
+
+const buildRequest = async (ctx, request, id, builderIn, { onProgress } = {}) => {
   // An import: the folder is the "builder" (build/import.ts). Everything after it is the same build.
   const builder = request.importInfo ? importBuilder(request.importInfo.dir) : builderIn;
-  let id = request.app_id;
-  if (!id) {
-    // New app: a STABLE id from the master-provided short name (falls back to a
-    // text slug). No "-2/-3" uniquifying — if an app with this id already exists,
+  if (!request.app_id) {
+    // No "-2/-3" uniquifying — if an app with this id already exists,
     // a create is a DUPLICATE: don't rebuild, tell the caller to open it. This is
     // what stops "ask again -> builds yet another Ghi chú with a new id".
-    id = slugify(request.name || shortTitle(request.text));
     if (ctx.db.latestVersion(id)) {
       return { status: "exists", tool: "create_app", app_id: id, name: ctx.db.appName(id) || id };
     }
   }
   const prev = ctx.db.latestVersion(id);
+  // A change that waited its turn, or a repair after a check, of an app that was deleted meanwhile: nothing to change.
+  if (!prev && request.kind === "modify_app" && !existsSync(join(WEB_APPS, id)))
+    return { status: "failed", app_id: id, error: t("app.notFound", { id }) };
   // A modify must NEVER change the app's language (converting Rust->JS silently strips connector/ai/
   // context etc. — the "dark theme wiped the inbox" bug). Tell specFromRequest the app's real runtime.
   if (prev) {
@@ -916,20 +956,22 @@ export const process_ = async (ctx, request, builderIn, { onProgress } = {}) => 
       }
     : null;
   const envRounds = Number(settings.raw("PAI_POLISH_ROUNDS"));
-  const bv = doPolish
-    ? await buildWithFeedback(ctx, spec, builder, {
-        rounds: Number.isFinite(envRounds) ? envRounds : 2,
-        note: request.note || "",
-        onProgress,
-      })
-    : await buildVerify(spec, builder, {
-        onProgress,
-        probe,
-        design,
-        pictures: makePictures,
-        reprompt: ctx.reprompt,
-        approvedCaps: prevCaps,
-      });
+  const bv = await buildFor(ctx, spec, prev, () =>
+    doPolish
+      ? buildWithFeedback(ctx, spec, builder, {
+          rounds: Number.isFinite(envRounds) ? envRounds : 2,
+          note: request.note || "",
+          onProgress,
+        })
+      : buildVerify(spec, builder, {
+          onProgress,
+          probe,
+          design,
+          pictures: makePictures,
+          reprompt: ctx.reprompt,
+          approvedCaps: prevCaps,
+        }),
+  );
   if (bv.noChange) return { status: "no_change", spec, reason: bv.reason || "" };
   if (!bv.ok) return { status: "failed", error: bv.error, spec };
   const pictures = bv.pictures || null;
@@ -958,7 +1000,7 @@ export const process_ = async (ctx, request, builderIn, { onProgress } = {}) => 
   // pending under no request id, and a canvas app's preview stayed installed, signed by the agent alone
   // (AUDIT.md S33).
   if (request.unattended) return { status: "needs_owner", spec, capsAdded: capsAdded(prevCaps, capsOf(spec), scope) };
-  ctx.pending.set(request.id, { spec, bundleDir: bv.bundleDir, bundleHash: bv.bundleHash, prevCaps });
+  ctx.pending.set(request.id, { spec, bundleDir: bv.bundleDir, bundleHash: bv.bundleHash, prevCaps, install: prev?.install ?? null });
   return {
     status: "awaiting_approval",
     signer: "owner",
@@ -978,7 +1020,9 @@ export const process_ = async (ctx, request, builderIn, { onProgress } = {}) => 
  * words its error differently each time was a new (app, error) every time, and each repair is a paid build
  * published with nobody watching (AUDIT.md S31).
  */
-export const heal = async (ctx, report, builder) => {
+export const heal = (ctx, report, builder) => whileBuilding(report.app_id, () => repair(ctx, report, builder));
+
+const repair = async (ctx, report, builder) => {
   const id = report.app_id;
   const prev = ctx.db.latestVersion(id);
   if (!prev) return { status: "unknown_app" };
@@ -1004,7 +1048,7 @@ export const heal = async (ctx, report, builder) => {
   const prevCaps = JSON.parse(prev.caps);
   attachConnectors(ctx, spec, "", prevCaps); // a repair of an app that calls a connector is shown its tools too
   const probe = { net: !!prevCaps.net, ai: !!prevCaps.ai };
-  const bv = await buildVerify(spec, builder, { probe, approvedCaps: prevCaps });
+  const bv = await buildFor(ctx, spec, prev, () => buildVerify(spec, builder, { probe, approvedCaps: prevCaps }));
   if (!bv.ok) {
     ctx.db.recordFix(id, errHash);
     return { status: "failed", error: bv.error };
@@ -1089,6 +1133,15 @@ export const finalizeApproval = (ctx, requestId, approval, devicePubPem) => {
     settlePreview(pending.snap);
     cleanup();
     return { ok: false, error: "rejected by owner" };
+  }
+  // Built for an install that is not the one there is now (a delete drops the card; this is what holds should one be
+  // left, as after a crash): it would put its permissions on another app. An entry stored before installs had codes
+  // has none written down.
+  const install = pending.install === undefined ? (pending.prevCaps ? "" : null) : pending.install;
+  if (installOf(ctx.db, pending.spec.id) !== install) {
+    settlePreview(pending.snap);
+    cleanup();
+    return { ok: false, error: t("approve.stale", { id: pending.spec.id }) };
   }
   dropSnapshot(pending.snap);
   const sums = sha256sums(bundleFiles(pending.bundleDir));
