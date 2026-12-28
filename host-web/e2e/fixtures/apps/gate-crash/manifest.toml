@@ -1,0 +1,5 @@
+id = "gate-crash"
+name = { en = "Gate Crash", vi = "Gate Crash" }
+version = "0.1.0"
+tier = "view"
+lang = "js"

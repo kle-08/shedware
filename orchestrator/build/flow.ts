@@ -406,6 +406,10 @@ export const createBuildFlow = ({
         result = r2;
         flows = await flowCheck(id);
       }
+      // A repair is shown to work only by flows that pass: one after which a flow still failed once (flaky) or
+      // could not run (the shell did not come up) is said as still failing, not left at "fixing…".
+      const doubtful = [...(flows.flaky || []), ...(flows.unchecked || [])];
+      if (!flows.bad && fround > 0 && doubtful.length) flows = { ...flows, bad: true, failures: doubtful };
       if (flows.bad) {
         const which = flows.failures
           .slice(0, 2)
@@ -424,7 +428,29 @@ export const createBuildFlow = ({
         );
         // An outcome, so it is stored (survives a reload) — not a passing progress line.
         sayDone(repair ? tx("flow.stillBad", { name, which, rounds: fround }) : tx("import.flow", { name, which }));
-      } else if (flows.ran) logActivity("improve", tx("flow.ok", { name, n: flows.ran }));
+      } else if (!flows.unchecked?.length && !flows.flaky?.length && flows.ran)
+        logActivity("improve", tx("flow.ok", { name, n: flows.ran }));
+      // Failed once, then passed: no repair, but kept in sight (an app with a race shows so).
+      if (flows.flaky?.length && !flows.bad)
+        logActivity(
+          "improve",
+          tx("flow.flaky", {
+            name,
+            detail: flows.flaky
+              .slice(0, 2)
+              .map((f) => `“${f.name}”: ${f.reason}`)
+              .join("; "),
+          }).slice(0, 400),
+        );
+      // Flows that could not run (the shell never came up on a busy server): not a fault of the app, so no repair,
+      // but not a pass either.
+      if (flows.unchecked?.length && !flows.bad) {
+        const error = flows.unchecked
+          .slice(0, 2)
+          .map((f) => `“${f.name}”: ${f.reason}`)
+          .join("; ");
+        logActivity("improve", tx("flow.unchecked", { name, error: error.slice(0, 200) }));
+      }
     } catch (e) {
       // A cancellation is not a failure of the check: it must reach the build flow, which stops and says so
       // (this catch used to swallow it — AUDIT.md B11).

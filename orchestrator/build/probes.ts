@@ -313,47 +313,119 @@ export const probeFunctional = async (id: any, expect: any) => {
 };
 
 /**
+ * The longest one run of flow-run.mjs may take before it is killed from here: its own limit (4 min plus what the
+ * flow waits, flow-run.mjs RUN_MS) and a minute more. A frame stuck in a loop must not hold the build for good.
+ */
+const flowRunMaxMs = (f: any) =>
+  5 * 60 * 1000 +
+  (Array.isArray(f?.steps) ? f.steps : []).reduce(
+    (t: number, s: any) =>
+      t +
+      (s && "wait" in s ? Number(s.wait) || 200 : 0) +
+      (s && "ticks" in s ? Math.max(1, Math.min(30, Math.round(Number(s.ticks) || 1))) * 1000 + 300 : 0),
+    0,
+  );
+
+/** Why one run of flow-run.mjs failed: its failing step and detail, else the runner's error. */
+const flowReason = (out: Record<string, any>) => {
+  const fail = (out.steps || []).find((s: any) => !s.ok);
+  return fail ? t("flow.stepFailed", { step: fail.step, detail: fail.detail || t("flow.failedWord") }) : out.error || t("flow.error");
+};
+
+/**
+ * The verdict on a flow from its runs (flow-run.mjs output, in order). A failure must be seen twice: two runs that
+ * failed for the app (a step, or the app not starting), whatever came between. Runs whose web server, browser or
+ * shell never came up (`unready`) count for nothing; with fewer than two app failures and no pass, the flow is
+ * unchecked. A failure followed by a pass is flaky, which starts no repair.
+ */
+export const judgeFlowRuns = (
+  ...runs: (Record<string, any> | null | undefined)[]
+): { kind: "pass" | "flaky" | "unchecked" | "failure"; reason: string; startup?: boolean } => {
+  const all = runs.filter(Boolean) as Record<string, any>[];
+  if (!all.length) return { kind: "unchecked", reason: t("flow.error") };
+  if (all[0].ok) return { kind: "pass", reason: "" };
+  const failed = all.filter((r) => !r.ok && !r.unready);
+  // A pass after runs that only could not start is a pass; after a failure of the app's, it is flaky.
+  if (all.some((r) => r.ok)) return failed.length ? { kind: "flaky", reason: flowReason(failed[0]) } : { kind: "pass", reason: "" };
+  if (failed.length < 2) return { kind: "unchecked", reason: String(all.at(-1)?.error || t("flow.error")).slice(0, 200) };
+  // The run with a failed step says the most to a repair.
+  const stepped = (r: Record<string, any>) => (r.steps || []).some((s: any) => !s.ok);
+  const told = failed.slice().reverse().find(stepped) || failed.at(-1)!;
+  // The app itself did not start, showed nothing or did not open (flow-run.mjs says so: `startup`): every flow
+  // would say the same.
+  const startup = failed.every((r) => r.startup);
+  return { kind: "failure", reason: flowReason(told), ...(startup ? { startup } : {}) };
+};
+
+/** Whether a run should be made again before a verdict: no pass and fewer than two failures of the app's. */
+const anotherRun = (runs: Record<string, any>[]) => !runs.some((r) => r.ok) && runs.filter((r) => !r.unready).length < 2;
+
+/**
  * Replay the app's authored interaction flows (host-web/apps/<id>/flows.json) by DRIVING the real app
  * headless (flow-run.mjs → Playwright: fill/click/expect inside the app iframe). A flow that passed on
- * create but FAILS after a modify = an interaction regression. Returns {ran, bad, failures:[{name,reason}]}.
+ * create but FAILS after a modify = an interaction regression. Returns {ran, bad, failures, unchecked}, each a list of
+ * {name, reason}: `failures` failed twice in a row; `unchecked` could not run either time (the shell never came up);
+ * `flaky` failed once, then passed.
  */
 export const probeFlows = async (id: any) => {
   const fp = join(WEB_APPS, id, "flows.json");
-  if (!existsSync(fp)) return { ran: 0, bad: false, failures: [] };
+  if (!existsSync(fp)) return { ran: 0, bad: false, failures: [], unchecked: [], flaky: [] };
   let flows = [];
   try {
     const j = JSON.parse(readFileSync(fp, "utf8"));
     flows = Array.isArray(j) ? j : j.flows || [];
   } catch {
-    return { ran: 0, bad: false, failures: [] };
+    return { ran: 0, bad: false, failures: [], unchecked: [], flaky: [] };
   }
   const failures = [];
+  const unchecked = [];
+  const flaky = [];
   for (const f of flows.slice(0, 5)) {
-    try {
-      const r = await run(
-        "node",
-        [join(REPO, "host-web", "e2e", "flow-run.mjs"), id, "--flow", JSON.stringify(f), "--fixtures", join(REGISTRY, id, ".netfix.json")],
-        REPO,
-        {
-          PAI_PROBE_TOKEN: probeToken(),
-        },
-      );
-      let out: Record<string, any> = {};
-      out = jsonObjectIn(r.stdout) || {};
-      if (!out.ok) {
-        const fail = (out.steps || []).find((s: any) => !s.ok);
-        failures.push({
-          name: f.name || "flow",
-          reason: fail
-            ? t("flow.stepFailed", { step: fail.step, detail: fail.detail || t("flow.failedWord") })
-            : out.error || t("flow.error"),
-        });
+    const once = async () => {
+      try {
+        const r = await run(
+          "node",
+          [
+            join(REPO, "host-web", "e2e", "flow-run.mjs"),
+            id,
+            "--flow",
+            JSON.stringify(f),
+            "--fixtures",
+            join(REGISTRY, id, ".netfix.json"),
+          ],
+          REPO,
+          {
+            PAI_PROBE_TOKEN: probeToken(),
+          },
+          flowRunMaxMs(f),
+        );
+        // Killed from here: the runner's own limit did not end it, which says nothing about the app.
+        if (r.timedOut)
+          return { ok: false, unready: true, error: `the flow runner did not end in ${Math.round(flowRunMaxMs(f) / 1000)} s` };
+        // No result at all: the runner itself died (out of memory, killed); that says nothing about the app.
+        return (jsonObjectIn(r.stdout) || { ok: false, unready: true, error: "the flow runner printed no result" }) as Record<string, any>;
+      } catch (e) {
+        return { ok: false, unready: true, error: String(e).slice(0, 120) } as Record<string, any>;
       }
-    } catch (e) {
-      failures.push({ name: f.name || "flow", reason: String(e).slice(0, 120) });
+    };
+    // A failure is believed only when a second run fails too: a flow that fails a repair follows it, and the
+    // repair is a model call that changes the app. Run right after a build, on a busy server, once was not enough
+    // (anh-hung-dai-viet, 2026-12-28: a press on a tab that was there timed out, and a repair renamed the tab).
+    // At most three runs: a pass ends it, as do two failures of the app's; a run that could not start (unready)
+    // earns one more.
+    const runs = [await once()];
+    while (runs.length < 3 && anotherRun(runs)) runs.push(await once());
+    const v = judgeFlowRuns(...runs);
+    const entry = { name: f.name || "flow", reason: v.reason };
+    if (v.kind === "flaky") flaky.push(entry);
+    else if (v.kind === "unchecked") unchecked.push(entry);
+    else if (v.kind === "failure") {
+      failures.push(entry);
+      // The app itself did not come up: the other flows would wait the same ceilings to say the same.
+      if (v.startup) break;
     }
   }
-  return { ran: flows.length, bad: failures.length > 0, failures };
+  return { ran: flows.length, bad: failures.length > 0, failures, unchecked, flaky };
 };
 
 /** True if the app opts into the 1s timer tick (manifest tick=true, or its code consumes source=timer/event=tick). */
