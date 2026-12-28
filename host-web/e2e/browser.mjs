@@ -11,7 +11,17 @@ import { existsSync } from "node:fs";
 // localhost, nothing loaded, and the app under check was failed for it ("did not start"; every graphics build
 // of a staging instance, 2026-12-24). So the servers of a gate listen on loopback, whatever the OS was told:
 // every gate imports this module before it starts one.
+const told = process.env.HOST || "";
 delete process.env.HOST;
+
+/**
+ * Where a check of an INSTALLED app opens the shell. The shell looks for its orchestrator on the host it was opened
+ * at, port 8790. With the orchestrator on another loopback address (HOST=127.0.0.2: tools/staging.mjs), a page opened
+ * at "localhost" asked the OS that runs there, the owner's own, which refused it: no check of a build in staging
+ * reached the staging instance. `SHELL_ENV` is what its web server is started with, to listen there.
+ */
+export const SHELL_HOST = /^127(\.\d{1,3}){3}$/.test(told) ? told : "localhost";
+export const SHELL_ENV = SHELL_HOST === "localhost" ? {} : { HOST: SHELL_HOST };
 
 const USUAL = [
   "/usr/bin/google-chrome",
@@ -34,7 +44,9 @@ const USUAL = [
 // (It used to go to ANY host on port 8790: an image an unapproved preview asked for, at
 // https://<anyone>:8790/, received a session that never expires.) A test that runs its own orchestrator
 // elsewhere says so with PAI_PROBE_ORCH_PORT.
-const ORCH_RE = new RegExp(`^https?://(localhost|127\\.0\\.0\\.1|\\[::1\\]):${Number(process.env.PAI_PROBE_ORCH_PORT) || 8790}/`);
+const ORCH_RE = new RegExp(
+  `^https?://(localhost|127\\.0\\.0\\.1|\\[::1\\]|${SHELL_HOST.replaceAll(".", "\\.")}):${Number(process.env.PAI_PROBE_ORCH_PORT) || 8790}/`,
+);
 
 /**
  * The headers a probe's request must go out with: the probe token is added for the orchestrator only.
