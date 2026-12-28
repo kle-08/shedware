@@ -291,6 +291,14 @@ storage and records, and its writes are faked.
 the app's buttons, inputs and text. `probeFlows` runs it once per flow. The guard is in `blank` mode: the app
 starts as a newly installed one would, with no storage and no records, and nothing it writes is kept.
 
+The run opens the shell with the probe token, so the shell takes the owner's settings, the place of the chat
+among them. A chat set to float covered half of the app's window, and a press under it never landed (issue #194).
+So the run's shell state has the chat put away (`dock: "hidden"`, as when the owner hides it: the shell lays the
+windows out for that, and a skin cannot bring it back), and the other layers of the shell's that are not the app
+(the chat button, what it heard, toasts, the no-model notice) are hidden. The app's window then gets the same room
+for every owner; its size is in the output (`window`). A failed step's detail keeps the browser's reasons ("… intercepts pointer events"),
+not the call log's steps.
+
 Every wait is for a condition, with a ceiling: a working app goes on as soon as it is ready, and only one that never
 gets there is held for the whole ceiling. The run comes right after a build, on a server that may be busy, in a
 browser that starts cold. The shell, the app's window and then the app's first screen (anything shown in its frame:
