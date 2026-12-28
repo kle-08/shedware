@@ -11,7 +11,7 @@
 // is a pointer in the OWNER'S browser; a fresh headless one has none and showed every app on the default dark
 // palette, whatever the owner had applied. Beside the picture goes <outPath>.theme.json: the palette the app
 // was actually handed (the OS colour variables) and whether it is a light one.
-import { launchBrowser } from "./browser.mjs";
+import { launchBrowser, SHELL_ENV, SHELL_HOST } from "./browser.mjs";
 import { createProbeGuard } from "./probe-guard.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,7 @@ const [appId, outPath, portArg] = process.argv.slice(2);
 const HOST_WEB = fileURLToPath(new URL("..", import.meta.url));
 const PORT = portArg !== undefined ? String(portArg) : "0"; // ephemeral → no stale-server clash
 
-const server = spawn("node", ["serve.mjs", PORT], { cwd: HOST_WEB });
+const server = spawn("node", ["serve.mjs", PORT], { cwd: HOST_WEB, env: { ...process.env, ...SHELL_ENV } });
 const actualPort = await new Promise((res, rej) => {
   const t = setTimeout(() => rej(new Error("server timeout")), 5000);
   server.stdout.on("data", (d) => {
@@ -65,7 +65,7 @@ await context.route("**/*", createProbeGuard({}));
 const page = await context.newPage();
 let ok = false;
 try {
-  await page.goto(`http://localhost:${actualPort}`, { waitUntil: "load" });
+  await page.goto(`http://${SHELL_HOST}:${actualPort}`, { waitUntil: "load" });
   await page.waitForTimeout(700);
   await page.waitForFunction(() => typeof window.__openAppById === "function", { timeout: 8000 });
   await page.evaluate((id) => window.__openAppById(id, { capture: true }), appId);

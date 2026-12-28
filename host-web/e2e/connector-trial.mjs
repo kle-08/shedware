@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ORCH = join(HERE, "..", "..", "orchestrator");
 const ORCH_PORT = 8867;
+const AT = "127.0.0.2"; // as a staging instance: not where the OS of this machine listens
 const DIR = mkdtempSync(join(tmpdir(), "pai-conn-trial-"));
 // Before the orchestrator's own modules are loaded here; the apps folder has a variable of its own.
 Object.assign(process.env, ISO_ENV, { PAI_WEB_APPS_DIR: join(ISO_ENV.PAI_WEB_DIR, "apps") });
@@ -119,7 +120,7 @@ try {
 
   orch = spawn(process.execPath, ["run.mjs"], {
     cwd: ORCH,
-    env: { ...process.env, PORT: String(ORCH_PORT), PAI_DB: DB, PAI_NO_JOBS: "1", PAI_DEVICE_PUB: join(DIR, "device.pub") },
+    env: { ...process.env, HOST: AT, PORT: String(ORCH_PORT), PAI_DB: DB, PAI_NO_JOBS: "1", PAI_DEVICE_PUB: join(DIR, "device.pub") },
   });
   orch.stderr.on("data", () => {});
   await new Promise((res, rej) => {
@@ -142,7 +143,7 @@ try {
     const r = spawnSync(process.execPath, [join(HERE, "explore.mjs"), id, png, "--fixtures", join(DIR, id + ".fix.json")], {
       encoding: "utf8",
       timeout: 60000,
-      env: { ...process.env, PAI_SHOT_ORCH: `http://localhost:${ORCH_PORT}` },
+      env: { ...process.env, HOST: AT, PAI_PROBE_ORCH_PORT: String(ORCH_PORT), PAI_SHOT_ORCH: `http://${AT}:${ORCH_PORT}` },
     });
     const raw = JSON.parse(readFileSync(png + ".explore.json", "utf8"));
     const asked = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [];

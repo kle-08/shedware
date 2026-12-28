@@ -8,7 +8,7 @@
 // net/ai responses are recorded to a fixture file and replayed on later runs (no quota burn). Connector calls are
 // tried by the orchestrator, which sends only those that just read (probe-guard.mjs).
 // Usage: node explore.mjs <appId> <outPng> [--fixtures <file.json>] [--max <n>]
-import { launchBrowser } from "./browser.mjs";
+import { launchBrowser, SHELL_ENV, SHELL_HOST } from "./browser.mjs";
 import { createProbeGuard } from "./probe-guard.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -30,7 +30,7 @@ try {
 } catch {}
 let fixturesDirty = false;
 
-const server = spawn("node", ["serve.mjs", "0"], { cwd: HOST_WEB });
+const server = spawn("node", ["serve.mjs", "0"], { cwd: HOST_WEB, env: { ...process.env, ...SHELL_ENV } });
 const port = await new Promise((res, rej) => {
   const t = setTimeout(() => rej(new Error("server timeout")), 5000);
   server.stdout.on("data", (d) => {
@@ -101,7 +101,7 @@ const openApp = async () => {
     }, process.env.PAI_SHOT_ORCH);
   await ctx.route("**/*", guard);
   page = await ctx.newPage();
-  await page.goto(`http://localhost:${port}`, { waitUntil: "load" });
+  await page.goto(`http://${SHELL_HOST}:${port}`, { waitUntil: "load" });
   await sleep(700);
   await page.waitForFunction(() => typeof window.__openAppById === "function", { timeout: 8000 });
   await page.evaluate((id) => window.__openAppById(id, { capture: true }), appId);

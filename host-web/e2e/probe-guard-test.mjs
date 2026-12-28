@@ -184,6 +184,28 @@ ok(d.fulfilled?.probe === true && d.fallback === 0 && d.fetched === 0, "an app's
     ].some(has),
     "…and to no other host on that port, nor another port",
   );
+  // An orchestrator on another loopback address (staging): its checks open the shell there, and only then does the
+  // token go there too.
+  const { spawnSync } = await import("node:child_process");
+  const at = (HOST) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const b = await import(${JSON.stringify(new URL("./browser.mjs", import.meta.url).href)}); console.log(b.SHELL_HOST, "authorization" in b.probeHeaders("http://127.0.0.2:8790/x", {}))`,
+      ],
+      { encoding: "utf8", env: { ...process.env, HOST } },
+    ).stdout.trim();
+  ok(
+    at("127.0.0.2") === "127.0.0.2 true" && at("") === "localhost false",
+    "a check opens the shell where its orchestrator is",
+    at("127.0.0.2"),
+  );
+  ok(
+    ["0.0.0.0", "192.168.1.5", "127.0.0.2.example"].every((h) => at(h) === "localhost false"),
+    "…when that is this machine",
+  );
   if (saved === undefined) delete process.env.PAI_PROBE_TOKEN;
   else process.env.PAI_PROBE_TOKEN = saved;
 }

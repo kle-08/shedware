@@ -246,8 +246,17 @@ export const openAiContent = (prompt, images) =>
     ? [...images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime};base64,${i.data}` } })), { type: "text", text: prompt }]
     : prompt;
 
-/** How the error of a call that was stopped for its silence begins: a caller tells it from other failures by this. */
+/** How the error of a call that was stopped for its silence begins. A caller tells it from other failures by its
+ *  code, went_silent (lib/fail.ts), not by these words. */
 export const WENT_SILENT = "stopped: it printed nothing";
+
+/** What went wrong with a request, in words that may be shown. `fetch` quotes a header it refuses, key and all: a key
+ *  pasted with a line break in it was printed whole. */
+export const failureOf = (e) =>
+  // error-text-ok: fetch's own words for a header it refuses
+  /header/i.test(String(e?.message))
+    ? "a key in the vault holds characters that no key has (a line break, perhaps): enter it again"
+    : String(e);
 
 /** The endings of an answer that is not whole: too long, no room left, or stopped by the provider. */
 const UNFINISHED = new Set(["max_tokens", "length", "model_context_window_exceeded", "refusal", "content_filter"]);
@@ -325,7 +334,7 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
   } catch (e) {
     if (silent) return { ok: false, code: "went_silent", error: `${WENT_SILENT} for ${Math.round(idleMs / 1000)}s` };
     if (e.name === "AbortError") return { ok: false, code: "timed_out", error: "provider timeout" };
-    return { ok: false, error: String(e) };
+    return { ok: false, error: failureOf(e) };
   } finally {
     clearTimeout(total);
     clearTimeout(idle);

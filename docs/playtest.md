@@ -195,8 +195,10 @@ accepts it from any origin. The orchestrator passes it only in the environment o
 (`PAI_PROBE_TOKEN`): `probeRuntime`, `probeFlows`, `screenshotApp`, `reviewApp` and `checkWidgetFit`. Without it
 the probe's pages are not a paired device, and their calls are refused once a device is paired.
 
-`browser.mjs` adds `Authorization: Bearer <token>` to requests for the orchestrator only: any host on port
-8790, or on `PAI_PROBE_ORCH_PORT`. Requests to other hosts never carry it. A script that answers or forwards a
+`browser.mjs` adds `Authorization: Bearer <token>` to requests for the orchestrator only: this machine's loopback
+address on port 8790, or on `PAI_PROBE_ORCH_PORT`. The shell looks for its orchestrator on the host it was opened
+at, so the four scripts open it at `SHELL_HOST`: `localhost`, or the address of an orchestrator that listens on
+another loopback address (`HOST=127.0.0.2`, a staging instance). Requests to other hosts never carry it. A script that answers or forwards a
 request itself must build its headers with `probeHeaders` and let a request pass with `route.fallback()`, so
 that the token handler still runs. The token gives the browser the owner's API; what keeps a probe from
 changing anything is the write guard below.
