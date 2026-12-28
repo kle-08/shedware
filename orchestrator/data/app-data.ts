@@ -1,6 +1,7 @@
 // Structured data: what an app may read and write (grants from its signed capabilities), the master's edit / migrate / delete of entity data, the owner's data browser, and each app's key-value store.
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3).
 import { rowCaps } from "../lib/app-caps.ts";
+import { storageFor } from "../lib/app-storage.ts";
 import type { createLimits } from "../runtime/limits.ts";
 import type { CoreDeps } from "../types/os.ts";
 import { RESERVED_DATA_TYPES } from "../runtime/capabilities.mjs";
@@ -281,23 +282,27 @@ export const createAppData = ({
     return r.ok ? { ok: true } : { ok: false, error: r.error };
   };
   // Server-backed per-app key/value storage → shared across the owner's devices (the client's IndexedDB is
-  // only a per-origin offline cache; THIS is the source of truth). App-scoped by app_id: the sandbox mediator
+  // only a per-origin offline cache; THIS is the source of truth). Kept per install (lib/app-storage.ts): the sandbox mediator
   // always passes the real manifest.id, and a sandboxed app (connect-src 'none') can't reach the orchestrator
   // directly, so an app can only touch its own KV. Quota-capped so one app can't balloon the DB.
   const APP_KV_MAX_BYTES = 8 * 1024 * 1024; // total per app
   const APP_KV_MAX_KEYS = 4000; // per app
   const APP_KV_MAX_VALUE = 2 * 1024 * 1024; // per key
-  const handleAppKvGet = ({ app_id }: any = {}) => {
+  const handleAppKvGet = ({ app_id, install }: any = {}) => {
     if (!okAppId(app_id)) return { ok: false, error: "bad app_id" };
+    const name = storageFor(db, { app_id, install });
+    if (!name) return { ok: false, error: "no such app" };
     const kv: Record<string, any> = {};
-    for (const r of db.appKvAll(app_id)) kv[r.key] = Buffer.from(r.value).toString("base64");
+    for (const r of db.appKvAll(name)) kv[r.key] = Buffer.from(r.value).toString("base64");
     return { ok: true, kv };
   };
-  const handleAppKvSet = ({ app_id, key, value }: any = {}) => {
+  const handleAppKvSet = ({ app_id, install, key, value }: any = {}) => {
     if (!okAppId(app_id)) return { ok: false, error: "bad app_id" };
+    const name = storageFor(db, { app_id, install });
+    if (!name) return { ok: false, error: "no such app" };
     if (typeof key !== "string" || key.length === 0 || key.length > 512) return { ok: false, error: "bad key" };
     if (value === null || value === undefined) {
-      db.appKvSet(app_id, key, null);
+      db.appKvSet(name, key, null);
       return { ok: true };
     }
     let bytes;
@@ -308,9 +313,9 @@ export const createAppData = ({
     }
     if (bytes.length > APP_KV_MAX_VALUE) return { ok: false, error: "value too large" };
     // Quota check is approximate (an overwrite still counts the full new size) — conservative on purpose.
-    if (db.appKvCount(app_id) >= APP_KV_MAX_KEYS) return { ok: false, error: "too many keys" };
-    if (db.appKvBytes(app_id) + bytes.length > APP_KV_MAX_BYTES) return { ok: false, error: "quota exceeded" };
-    db.appKvSet(app_id, key, bytes);
+    if (db.appKvCount(name) >= APP_KV_MAX_KEYS) return { ok: false, error: "too many keys" };
+    if (db.appKvBytes(name) + bytes.length > APP_KV_MAX_BYTES) return { ok: false, error: "quota exceeded" };
+    db.appKvSet(name, key, bytes);
     return { ok: true };
   };
   // Data-lifecycle M4: master organizes the shared 📁 (file entities) into folders + flags duplicates.

@@ -18,6 +18,7 @@ process.env.PAI_SCHED_CONCURRENT = "2";
 const { openDb } = await import("../storage/db.mjs");
 const { makeEntities } = await import("../storage/entities.mjs");
 const { createAppRunner, everyMs } = await import("../runtime/app-runtime.mjs");
+const { storageName } = await import("../lib/app-storage.ts");
 const { get: netGet } = await import("../integrations/net.mjs");
 
 const results = [];
@@ -109,6 +110,8 @@ const HAPPY_SRC = `export function instantiate(getCoreModule, imports) {
 // HANG: busy-loop on the schedule tick — must be hard-killed by the main-thread timeout.
 const HANG_SRC = `export function instantiate() { return { init() {}, onEvent(j) { if (JSON.parse(j).source === "schedule") { while (true) {} } } }; }`;
 
+/** The file an app's background storage is kept in, under its install's name. */
+const keptIn = (id) => join(root, "sched", `${storageName(db.latestVersion(id))}.json`);
 const SCHED = {
   schedule: { every: "10m" },
   net: { hosts: ["api.example.com"], daily_cap: 200 },
@@ -126,14 +129,14 @@ try {
   const made = entities.query({ filter: { type: "reading", limit: 10 }, grants: { all: true } }).items;
   check("A: entity created (client-readable)", made.length === 1 && made[0].data.temp === "21.5");
   check("A: net usage bumped +1", db.netUsageToday("sched-happy", new Date().toISOString().slice(0, 10)) === 1);
-  check("A: storage persisted to sched dir", existsSync(join(root, "sched", "sched-happy.json")));
+  check("A: storage persisted to sched dir", existsSync(keptIn("sched-happy")));
   check(
     "A: broadcast schedule-run",
     broadcasts.some((b) => b.type === "schedule-run" && b.app === "sched-happy" && b.status === "ok"),
   );
 
   // storage survives to the NEXT wake-up (cold-start reads it back)
-  const persisted = JSON.parse(readFileSync(join(root, "sched", "sched-happy.json"), "utf8"));
+  const persisted = JSON.parse(readFileSync(keptIn("sched-happy"), "utf8"));
   check("A: storage value round-trips", Buffer.from(persisted.last).toString() === "21.5");
 
   // ---- B: daily-cap gate (on the MAIN thread, not the worker) ----

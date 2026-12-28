@@ -1,8 +1,9 @@
 // Per-app context pack store (docs/context.md). An owner-APPROVED bundle of context — writing style,
 // preferences, persona — that the MASTER drafts (it has the owner's memory/prefs) and the OWNER reviews/edits/
 // approves. An app with [capabilities.context] receives ONLY this approved pack at runtime via context::get();
-// it never sees the owner's raw memory. Stored centrally, keyed by app id. The pack is a plain string (the
-// master decides the format — usually a short markdown/prose brief). See also the sensitive data boundary in
+// it never sees the owner's raw memory. Stored centrally, keyed by the install's storage name
+// (lib/app-storage.ts). The pack is a plain string (the master decides the format — usually a short
+// markdown/prose brief). See also the sensitive data boundary in
 // capabilities.mjs (apps can't read the owner's memory/utterances directly).
 import { writeJsonAtomic } from "../lib/json-file.ts";
 import { log } from "../lib/log.ts";

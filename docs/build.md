@@ -207,7 +207,7 @@ its repairs leaves the app installed and tells the owner. An imported app is che
 | `queued`, `building` | `startBuild` accepted the build, or one is already running for the app | Nothing yet |
 | `exists` | A create named an app id that is installed | Nothing |
 | `no_change` | The first pass changed no source, manifest, icon or picture list | Nothing; the worktree is removed |
-| `failed` | A gate stopped the build, the rounds ran out, the agent could not run, or the server restarted during the build (`closeInterruptedBuilds` in `build/interrupted.ts`) | Worktree removed, preview taken back. A bundle folder of a failed round can remain in the registry, unsigned and not installed |
+| `failed` | A gate stopped the build, the rounds ran out, the agent could not run, the app was deleted meanwhile (`buildFor` in `build/pipeline.mjs`), or the server restarted during the build (`closeInterruptedBuilds` in `build/interrupted.ts`) | Worktree removed, preview taken back. A bundle folder of a failed round can remain in the registry, unsigned and not installed |
 | `cancelled` | The owner stopped it before `commitPoint` | As `failed` |
 | `published` | Signed and installed | The signed bundle, the install in the shell, a database row, a commit in the app's history |
 | `awaiting_approval` | Built; waits for the owner's signature | The unsigned bundle and a pending entry. Not installed |

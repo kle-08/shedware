@@ -5,6 +5,7 @@ import { t, getLang } from "./i18n.js";
 import { OS } from "./kernel.js";
 import { renderTree } from "./renderer.js";
 import { S } from "./state.js";
+import { appRef } from "./store.js";
 import { hAppNotify } from "./activity.js";
 import { ORCH_URL, api, rePairDevice } from "./api.js";
 import { $, copyText, el, stateView, toast } from "./dom.js";
@@ -113,9 +114,9 @@ const bytesToB64 = (u8) => {
 
 const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
-export const hLoadStorage = async (appId) => {
+export const hLoadStorage = async (manifest) => {
   try {
-    const r = await api("/app/kv/get", { app_id: appId });
+    const r = await api("/app/kv/get", appRef(manifest));
     if (!r || !r.ok) return null;
     const out = {};
     for (const k in r.kv) out[k] = b64ToBytes(r.kv[k]);
@@ -125,9 +126,9 @@ export const hLoadStorage = async (appId) => {
   } // null → caller keeps the local IndexedDB cache (offline / server unreachable)
 };
 
-export const hWriteStorage = async (appId, key, value) => {
+export const hWriteStorage = async (manifest, key, value) => {
   try {
-    await api("/app/kv/set", { app_id: appId, key, value: value == null ? null : bytesToB64(value) });
+    await api("/app/kv/set", { ...appRef(manifest), key, value: value == null ? null : bytesToB64(value) });
   } catch (e) {
     console.warn("[shell] an app's storage write did not reach the orchestrator", e);
   }
@@ -165,13 +166,14 @@ const UPLOAD_TOTAL_MAX = 300 * 1024 * 1024;
 
 // Small file → one device-signed POST. Media shows via a media node (host-rendered, any size),
 // so there is NO client downscale (that was only for the old base64-inline path).
-const uploadSingle = async (appId, file) => {
+const uploadSingle = async (manifest, file) => {
+  const appId = manifest.id;
   const buf = await file.arrayBuffer();
   const hash = await sha256Hex(buf);
   const mime = file.type || "application/octet-stream";
   const send = async () => {
     const sig = await OS.sign(`upload-app:${appId}:${hash}`);
-    const q = new URLSearchParams({ app_id: appId, name: file.name, mime, sig });
+    const q = new URLSearchParams({ ...appRef(manifest), name: file.name, mime, sig });
     const r = await fetch(`${ORCH_URL}/file/upload-to-app?${q}`, {
       method: "POST",
       headers: { "content-type": "application/octet-stream" },
@@ -193,10 +195,11 @@ const uploadSingle = async (appId, file) => {
 // a dropped connection costs one part, not the whole video. R2 is driven server-side (creds stay there).
 const UPLOAD_CONCURRENCY = 4;
 
-const uploadMultipart = async (appId, file, ui) => {
+const uploadMultipart = async (manifest, file, ui) => {
+  const appId = manifest.id;
   const mime = file.type || "application/octet-stream";
   const initSig = await OS.sign(`upload-init:${appId}:${file.name}:${mime}:${file.size}`);
-  const init = await api("/file/upload-init", { app_id: appId, name: file.name, mime, size: file.size, sig: initSig });
+  const init = await api("/file/upload-init", { ...appRef(manifest), name: file.name, mime, size: file.size, sig: initSig });
   if (!init.ok) return init;
   const uploadId = init.upload_id;
   const partSize = Math.min(PART_SIZE, init.part_size || PART_SIZE);
@@ -261,17 +264,17 @@ const uploadMultipart = async (appId, file, ui) => {
 // Upload a device file INTO an app's private namespace. ALWAYS resolves (never rejects) → the app
 // never gets stuck waiting for a result. Returns {ok,key,name,mime,size}. `ui` (optional) is a shared
 // progress overlay (batch upload passes one for all files); without it, a large file makes its own.
-const uploadToApp = async (appId, file, ui = null) => {
+const uploadToApp = async (manifest, file, ui = null) => {
   let ownUi = null;
   try {
     if (file.size > UPLOAD_TOTAL_MAX) return { ok: false, error: t("up.toobig", { mb: Math.round(UPLOAD_TOTAL_MAX / 1048576) }) };
-    if (file.size <= PART_SIZE) return await uploadSingle(appId, file);
+    if (file.size <= PART_SIZE) return await uploadSingle(manifest, file);
     if (!ui) {
       ownUi = uploadOverlay();
       ui = ownUi;
       ui.set(0, t("up.start"));
     }
-    return await uploadMultipart(appId, file, ui);
+    return await uploadMultipart(manifest, file, ui);
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
   } finally {
@@ -282,7 +285,7 @@ const uploadToApp = async (appId, file, ui = null) => {
 export const hFileOp = async (manifest, m) => {
   const path = m.op === "put" ? "/file/put" : m.op === "get" ? "/file/get" : m.op === "delete" ? "/file/del" : "/file/list";
   try {
-    return await api(path, { app_id: manifest.id, key: m.key, content: m.content, prefix: m.prefix });
+    return await api(path, { ...appRef(manifest), key: m.key, content: m.content, prefix: m.prefix });
   } catch (e) {
     return { error: String(e) };
   }
@@ -300,7 +303,7 @@ export const hFilePick = async (manifest, m) => {
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       if (ui) ui.set(Math.round((i / files.length) * 100), multi ? t("up.fileof", { i: i + 1, n: files.length, name: f.name }) : f.name);
-      const r = await uploadToApp(manifest.id, f, ui);
+      const r = await uploadToApp(manifest, f, ui);
       results.push(
         r.ok ? { ok: true, key: r.key, name: r.name, mime: r.mime, size: r.size } : { ok: false, error: r.error || t("up.fail") },
       );
@@ -322,7 +325,7 @@ export const MEDIA_ORIGIN = (() => {
 
 export const hMediaUrl = async (manifest, key) => {
   try {
-    const r = await api("/app-media-url", { app_id: manifest.id, key });
+    const r = await api("/app-media-url", { ...appRef(manifest), key });
     return r.ok ? { url: ORCH_URL + r.url } : { error: r.error };
   } catch (e) {
     return { error: String(e) };
@@ -395,7 +398,7 @@ export const hLocate = (manifest) =>
 
 export const hFetchContext = async (manifest) => {
   try {
-    const r = await api("/context/get", { app_id: manifest.id });
+    const r = await api("/context/get", appRef(manifest));
     return r && r.ok ? String(r.pack || "") : "";
   } catch {
     return "";

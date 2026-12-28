@@ -32,7 +32,7 @@ const keys = [
 for (const k of keys) await put(cfg, k, Buffer.from("x"));
 ok((await Promise.all(keys.map(has))).every(Boolean), "the files are in the store");
 ok(WIPED_PREFIXES.includes(thumbKey("")), "previews are on the list of what a wipe removes", WIPED_PREFIXES.join(", "));
-const n = await wipeBlobs();
+const { files: n } = await wipeBlobs();
 ok(n === 5, "a wipe removes uploads, app files, shared files and previews", `removed ${n}`);
 ok(!(await has(thumbKey("uploads/ent_A"))) && !(await has(thumbKey("uploads/ent_A.v2"))), "no preview of a wiped image is left");
 ok(await has("backups/pai-1.json"), "backups are kept");

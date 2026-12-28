@@ -1,4 +1,5 @@
 // Request queue + app registry (node:sqlite).
+import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
 export const openDb = (path) => {
@@ -21,6 +22,7 @@ export const openDb = (path) => {
       bundle_dir TEXT NOT NULL,
       name TEXT,
       created_at TEXT NOT NULL,
+      install TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (app_id, version)
     );
     CREATE TABLE IF NOT EXISTS fixes (
@@ -95,6 +97,12 @@ export const openDb = (path) => {
   } catch {
     /* column already exists */
   }
+  // …and the install's code (lib/app-storage.ts). An app that was there before has none.
+  try {
+    db.exec("ALTER TABLE registry ADD COLUMN install TEXT NOT NULL DEFAULT ''");
+  } catch {
+    /* column already exists */
+  }
   return {
     enqueue(kind, text, appId) {
       const r = db
@@ -125,10 +133,15 @@ export const openDb = (path) => {
     getVersion(appId, version) {
       return db.prepare("SELECT * FROM registry WHERE app_id = ? AND version = ?").get(appId, version);
     },
-    addVersion({ appId, version, caps, signedBy, bundleDir, name }) {
+    /**
+     * Record a version. `install` says which install of the app it belongs to (lib/app-storage.ts): the one there is
+     * when the app is installed, a new code when it is not. Only a restore from the trash passes it.
+     */
+    addVersion({ appId, version, caps, signedBy, bundleDir, name, install }) {
+      const code = install ?? this.latestVersion(appId)?.install ?? randomBytes(8).toString("hex");
       db.prepare(
-        "INSERT OR REPLACE INTO registry (app_id, version, caps, signed_by, bundle_dir, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      ).run(appId, version, JSON.stringify(caps), signedBy, bundleDir, name ?? null, new Date().toISOString());
+        "INSERT OR REPLACE INTO registry (app_id, version, caps, signed_by, bundle_dir, name, created_at, install) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(appId, version, JSON.stringify(caps), signedBy, bundleDir, name ?? null, new Date().toISOString(), code);
     },
     recordFix(appId, errorHash) {
       db.prepare("INSERT INTO fixes (app_id, error_hash, at) VALUES (?, ?, ?)").run(appId, errorHash, new Date().toISOString());
@@ -187,7 +200,8 @@ export const openDb = (path) => {
       return db.prepare("SELECT app_id, opens, last_opened FROM app_usage").all();
     },
     // Per-app key/value store (server-backed app storage → shared across the owner's devices, unlike
-    // the client's per-origin IndexedDB cache). Values are raw bytes (BLOB). App-scoped by app_id.
+    // the client's per-origin IndexedDB cache). Values are raw bytes (BLOB). The column app_id holds the
+    // install's storage name (lib/app-storage.ts).
     appKvAll(appId) {
       return db.prepare("SELECT key, value FROM app_kv WHERE app_id = ?").all(appId);
     },
@@ -205,6 +219,9 @@ export const openDb = (path) => {
       db.prepare(
         "INSERT INTO app_kv (app_id, key, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(app_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
       ).run(appId, key, value, new Date().toISOString());
+    },
+    appKvClear(appId) {
+      db.prepare("DELETE FROM app_kv WHERE app_id = ?").run(appId);
     },
     allApps() {
       return db

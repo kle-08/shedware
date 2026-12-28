@@ -3,8 +3,8 @@
 import { TEST_REGISTRY, TEST_WEB_APPS } from "./test-env.mjs"; // FIRST: redirect build outputs to temp
 import { ensureKeys } from "../security/keys.mjs";
 import { openDb } from "../storage/db.mjs";
-import { specFromRequest } from "../build/builder.mjs";
-import { finalizeApproval } from "../build/pipeline.mjs";
+import { specFromReport, specFromRequest } from "../build/builder.mjs";
+import { deleteApp, finalizeApproval, heal, process_, restoreApp } from "../build/pipeline.mjs";
 import { createBuildFlow } from "../build/flow.ts";
 import { createBuildControl } from "../build/build-control.mjs";
 import { readImport } from "../build/import.ts";
@@ -160,8 +160,56 @@ check(
   JSON.stringify(done.error || installed),
 );
 
+check(
+  "…and the shell is told which install it is",
+  !!installed.install && installed.install === db.latestVersion("brought-in").install,
+  installed.install,
+);
+
 const again = flow.importApp({ dir: good });
 check("an id that is installed is not imported over", again.ok === false && /already installed/.test(again.error), JSON.stringify(again));
+
+// ── an app that is deleted while a new version of it is built stays deleted ──
+{
+  const id = "brought-in";
+  const there = () => !!db.latestVersion(id) || existsSync(join(TEST_WEB_APPS, id)) || existsSync(join(TEST_REGISTRY, id));
+  let edits = 0; // every edit differs from the last: an unchanged source ends as "no change", before a bundle is made
+  /** Writes a changed app, as an agent would, after `first`. Marked as an import: a failed gate ends it. */
+  const editor = (first = () => {}, source = `${SOURCE}\n// edit ${++edits}\n`) =>
+    Object.assign(
+      async (_spec, worktree) => {
+        first();
+        writeFileSync(join(worktree, "src", "app.js"), source);
+      },
+      { imported: true },
+    );
+  const edit = (builder) => process_(ctx, { kind: "modify_app", app_id: id, text: "x" }, builder);
+  const plain = await edit(editor());
+  check("a change to an installed app is published", plain.status === "published", `${plain.status} ${plain.error || ""}`);
+  const remove = () => deleteApp(db, id);
+  const late = await edit(editor(remove));
+  check("not when the app was deleted meanwhile", late.status === "failed" && !there(), `${late.status} ${late.error || ""}`);
+  check("and the app can be restored", restoreApp(db, id).ok && there());
+  const broken = await edit(editor(remove, "export const init = () => {"));
+  check("the same when that build fails", broken.status === "failed" && !there(), broken.status);
+  restoreApp(db, id);
+  const fixed = await heal({ ...ctx, specFromReport }, { app_id: id, error: "trap" }, editor(remove));
+  check("and for a repair", fixed.status === "failed" && !there(), fixed.status);
+  restoreApp(db, id);
+  // Deleted and made again meanwhile: the build was of the one that is gone.
+  const other = () => {
+    remove();
+    db.addVersion({ appId: id, version: "0.1.0", caps: {}, signedBy: "owner", bundleDir: "/x", name: id });
+  };
+  const crossed = await edit(editor(other));
+  check(
+    "nor over another app of its id",
+    crossed.status === "failed" && db.latestVersion(id).version === "0.1.0",
+    `${crossed.status} ${crossed.error || ""}`,
+  );
+  db.deleteApp(id);
+  restoreApp(db, id);
+}
 
 // ── a folder that does not pass is refused; it is not sent to a model to be fixed ──
 jobs.length = 0;

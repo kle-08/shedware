@@ -7,6 +7,14 @@ export const MESSAGES = {
   "trash.empty": { vi: "thùng rác trống", en: "the trash is empty" },
   "trash.notFound": { vi: 'không thấy "{id}" trong thùng rác', en: '"{id}" is not in the trash' },
   "trash.exists": { vi: '"{id}" đang tồn tại — không ghi đè', en: '"{id}" already exists — not overwriting it' },
+  "approve.stale": {
+    vi: 'app "{id}" đã bị xoá sau khi bản này được build; bản này không cài được nữa',
+    en: 'the app "{id}" was deleted after this version was built; it can no longer be installed',
+  },
+  "trash.busy": {
+    vi: 'có một app khác tên "{id}" đang được build hoặc đang chờ duyệt; xong việc đó rồi mới khôi phục được',
+    en: 'an app called "{id}" is being built or is waiting for approval; restore the old one once that is settled',
+  },
   "revert.noPrevious": { vi: "không có bản trước để hoàn tác", en: "no earlier version to undo to" },
   "revert.noVersion": { vi: "không thấy bản {version}", en: "version {version} not found" },
   "revert.noApp": { vi: 'app "{id}" không tồn tại', en: 'app "{id}" does not exist' },

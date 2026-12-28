@@ -18,7 +18,7 @@ import { createPendingStore } from "./build/pending-store.mjs";
 import { createContextStore } from "./master/context-store.mjs";
 import { ownerStyle, withoutStyle, withoutStyleOps } from "./master/owner-style.mjs";
 import { createReviewStore } from "./master/review-store.mjs";
-import { process_, rollbackOrphanPreviews } from "./build/pipeline.mjs";
+import { process_, pruneTrash, rollbackOrphanPreviews, syncInstallCodes } from "./build/pipeline.mjs";
 import { closeInterruptedBuilds } from "./build/interrupted.ts";
 import { makeEntities, ALL_GRANTS, SEED_WORKSPACE_NAMES } from "./storage/entities.mjs";
 import { mockFetch } from "./net-mock.mjs";
@@ -145,6 +145,9 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   // process: take it back off the shell. (A build that waits for the owner's approval has no preview installed.)
   const rolledBack = rollbackOrphanPreviews();
   if (rolledBack.length) log.info("boot", `took ${rolledBack.length} unfinished preview(s) back off the shell: ${rolledBack.join(", ")}`);
+  const resynced = syncInstallCodes(db);
+  if (resynced.length)
+    log.info("boot", `the registry and the shell named different installs of: ${resynced.join(", ")}; the shell follows the registry`);
   // Per-app owner-approved context packs (docs/context.md). The master DRAFTS a pack (propose_context);
   // the owner reviews/edits/approves in an app card; only then is it stored here and served at app launch.
   const contextStore = createContextStore(CONTEXT_FILE);
@@ -346,6 +349,11 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   const scheduler = createScheduler({ logActivity });
   scheduler.register("backup", 24 * 60 * 60 * 1000, runBackup);
   scheduler.register("nightly", 20 * 60 * 60 * 1000, runNightly, { hour: settings.num("PAI_NIGHTLY_HOUR") });
+  scheduler.register("trash", 24 * 60 * 60 * 1000, async () => {
+    const r = await pruneTrash(db, { forget: contextStore.remove });
+    if (r.apps) logActivity("delete", tx("trash.emptied", r));
+    if (r.left) logActivity("delete", tx("trash.filesLeft", { n: r.left }));
+  });
   scheduler.register("distill", 24 * 60 * 60 * 1000, runDistill, { hour: settings.num("PAI_DISTILL_HOUR") });
   // 60s tick so the schedule sweep (registered below, after its handlers exist) has minute granularity.
   // backup/nightly/distill stay gated by their own everyMs + hour, so the faster tick is harmless.
@@ -699,6 +707,10 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     orphanedTypes,
     patchShell,
     removeWidgetsForApp,
+    pending: ctx.pending,
+    builds,
+    settleNotifs,
+    sayDone,
     tx,
   });
 
@@ -723,6 +735,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     db,
     entities,
     contextStore,
+    pending: ctx.pending,
     broadcast,
     sayDone,
     push,

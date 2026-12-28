@@ -1,11 +1,11 @@
 # What runs when nobody is looking
 
-The orchestrator does six things by the clock: a backup, a nightly improvement pass over the apps, a nightly
-distillation of the chat into remembered facts, the master's recurring tasks, the release of held
-notifications, and the scheduled runs of apps. All six are jobs of one scheduler inside the orchestrator
-process. When the orchestrator is not running, none of them happens; [keep-running.md](keep-running.md) says
-how to keep it running. This page also covers what the orchestrator tidies up when it starts, because the
-owner sees that as background work too.
+The orchestrator does eight things by the clock: a backup, emptying the trash of deleted apps, a nightly
+improvement pass over the apps, a nightly distillation of the chat into remembered facts, the master's
+recurring tasks, the owner's reminders, the release of held notifications, and the scheduled runs of apps. All
+eight are jobs of one scheduler inside the orchestrator process. When the orchestrator is not running, none of
+them happens; [keep-running.md](keep-running.md) says how to keep it running. This page also covers what the
+orchestrator tidies up when it starts, because the owner sees that as background work too.
 
 All paths are under `orchestrator/`. Terms used below:
 
@@ -42,11 +42,11 @@ What follows from that:
   line to the activity feed (`job <name> failed: …`) and waits for its next interval. A failed backup is
   next tried a day later.
 - **After a restart** the first tick runs at once, and every job whose interval has passed runs then. A job
-  with no `hour` (the backup) that was missed while the orchestrator was down runs at start-up.
+  with no `hour` (the backup, the trash) that was missed while the orchestrator was down runs at start-up.
 - **A missed pinned job** waits for its hour, unless two intervals have passed (40 hours for the nightly
   pass, 48 for the distillation): then it runs at the next tick, whatever the hour. After such a run at
   another hour, the run at the pinned hour is skipped until a full interval has passed again.
-- **A first start** has no state file, so the backup, the nightly pass and the distillation all run within
+- **A first start** has no state file, so the backup, the trash, the nightly pass and the distillation all run within
   the first minute, whatever the hour.
 - **One run per job, however much was missed.** Nothing counts missed runs.
 - **A tick does not wait for the one before it.** While a slow job runs (a nightly build takes minutes), the
@@ -63,15 +63,17 @@ first tick fire.
 
 ## 2. The jobs
 
-Six jobs are registered: five in `createOrchestrator`, one in `createScheduleSweep`
+Eight jobs are registered: seven in `createOrchestrator`, one in `createScheduleSweep`
 (`runtime/schedule-sweep.ts`).
 
 | Job | Function | How often | Changed by | Model calls | Writes |
 |---|---|---|---|---|---|
 | `backup` | `runBackup` in `server.mjs`, `snapshot` in `storage/backup.mjs` | Every 24 hours, any hour | Nothing | None | A backup file, a copy in the file store, one activity line. Section 3 |
+| `trash` | `pruneTrash` in `apps/lifecycle.ts` | Every 24 hours, any hour | Nothing | None | Removes apps deleted over 30 days ago, with what they kept ([files.md](files.md) section 7), and one activity line; a second one when files had to be left in the store |
 | `nightly` | `runNightly` in `server.mjs` | Every 20 hours, in the local hour `PAI_NIGHTLY_HOUR` (3) | `PAI_NIGHTLY_HOUR`, `PAI_NIGHTLY_MAX` (2 apps; 0 = none) | A whole build per app, then one review call | New app versions, activity lines. Section 5 |
 | `distill` | `runDistill` in `server.mjs`, `master/distill.mjs` | Every 24 hours, in the local hour `PAI_DISTILL_HOUR` (4) | `PAI_DISTILL_HOUR`, `PAI_LIGHT_MODEL` | None when the chat has nothing new, else one | `note` entities, `distill-state.json`. Section 6 |
 | `tasks-sweep` | `sweep` in `master/tasks.mjs` | Every 60 seconds | Each task's own interval | One web lookup and one model call per task that is due | `tasks.json`, a chat line, a notification. Section 7 |
+| `reminders` | `remindDue` in `master/tasks.mjs` | Every 30 seconds | Each reminder's own time | None | `tasks.json`, a chat line, a notification. [tasks.md](tasks.md) |
 | `notify-flush` | `flushHeld` in `notify/notifications.ts` | Every 60 seconds | Quiet hours and the gap, in Settings → Notifications | None | One push message. Section 7 |
 | `sched-sweep` | `sweepScheduled` in `runtime/schedule-sweep.ts` | Every 60 seconds | Each app's `every`; `PAI_SCHED_CONCURRENT`, `PAI_SCHED_TIMEOUT_MS` | None by the sweep; an app with the `ai` capability may ask a model | `sched-state.json`, and what each app writes. Section 4 |
 
@@ -80,9 +82,7 @@ from it.
 
 Not jobs: the event stream's ping every 20 seconds (`setInterval` in `createOrchestrator`), the repair of an
 app after it reports a runtime error (started by the report, [build.md](build.md) section 7), and the deep
-fuzz scan `runFuzzScan` (`build/improver.mjs`), which runs only on `POST /improve/fuzz`. The trash of deleted
-apps is emptied of entries older than 30 days only when another app is deleted (`pruneTrash` in
-`apps/lifecycle.ts`), not by the clock.
+fuzz scan `runFuzzScan` (`build/improver.mjs`), which runs only on `POST /improve/fuzz`.
 
 ## 3. The backup
 
@@ -93,7 +93,7 @@ apps is emptied of entries older than 30 days only when another app is deleted (
 | `entities` | Everything stored as an entity, active or archived: the chat, remembered notes, the records apps keep through the `data` capability, the records of uploaded files, the home screen layout |
 | `oplog` | The log of every change to an entity |
 | `types` | The declared data types |
-| `registry` | One row per installed app version: id, version, capabilities, signer, the path of its bundle, name |
+| `registry` | One row per installed app version: id, version, capabilities, signer, the path of its bundle, name, the code of its install (`lib/app-storage.ts`) |
 | `app_kv` | What each app saves with the `storage` capability. Bytes are written as base64. In a backup since 2026-12-20; before that a restored database had every app's records and none of its own state |
 
 **Not in a backup:**

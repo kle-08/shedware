@@ -67,5 +67,5 @@ Read in this order.
 | Page | | What it is |
 |---|---|---|
 | [files.md](files.md) | current | The owner's files: how one gets in, where the bytes are kept, what the master can do with it, how an app reaches it, limits |
-| [background-jobs.md](background-jobs.md) | current | What runs with nobody looking: the scheduler and its six jobs, what the backup holds and does not, scheduled runs of apps, the nightly pass, start-up clean-ups |
+| [background-jobs.md](background-jobs.md) | current | What runs with nobody looking: the scheduler and its jobs, what the backup holds and does not, scheduled runs of apps, the nightly pass, start-up clean-ups |
 | [services.md](services.md) | current | Services (containers an app talks to): how one is built, the envelope the owner signs, how a running one is confined, its three sockets, secrets |
