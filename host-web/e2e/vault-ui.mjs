@@ -175,6 +175,13 @@ try {
   // A key under a new name (issue #59): asked in the kernel's dialog, listed as unused.
   const V3 = "ui-secret-new-EEE";
   await page.locator(".vault-new > button").click();
+  await page.setViewportSize({ width: 360, height: 740 });
+  const widths = await page
+    .locator(".vault-new-form .secret-input")
+    .evaluateAll((a) => a.map((i) => Math.round(i.getBoundingClientRect().width)));
+  check("on a phone's width both fields have room", widths.length === 2 && widths.every((w) => w >= 180), widths.join());
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "new-key-phone.png") });
+  await page.setViewportSize({ width: 1100, height: 760 });
   await page.locator(".vault-new-form .secret-input").nth(0).fill("BROUGHT_KEY");
   await page.locator(".vault-new-form .secret-input").nth(1).fill(V3);
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "new-key.png") });

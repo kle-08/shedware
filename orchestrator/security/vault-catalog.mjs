@@ -2,7 +2,7 @@
 // app's network host), whether it is set, who uses it, and whether the owner may change it. Names only — a
 // value never enters this module. The same list is the write allowlist. A name that is not on it is set only as a
 // NEW key (newNameProblem), which never overwrites an entry and never takes a name the OS manages itself.
-import { authSecretNames, providerKeyName } from "../integrations/net.mjs";
+import { authSecretNames, providerKeyName, providerKeySpellings } from "../integrations/net.mjs";
 import { secretNames as mcpSecretNames } from "../integrations/mcps.mjs";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
@@ -113,17 +113,23 @@ export const vaultCatalog = ({ present, services = [], mcps = [], connectors = [
 
 /**
  * May the owner store a key under this name, which nothing has declared yet? It is then listed as unused until an
- * app, a service or a connector declares it, which the owner approves as ever. Null when it may; else why not:
- * `format` (not a name), `taken` (it is on the list already: set it there), `system` (the OS manages that name).
+ * app, a service or a connector declares it. Null when it may; else why not:
+ * `format` not a name; `system` the OS manages that name;
+ * `net`    the key of a host. It would go out at once with the requests of an app that may already reach the host
+ *          (or one above it), so it is set on the row that the app's approval makes, not ahead of it;
+ * `taken`  it is on the list already, or another spelling of a key that is (OPENAI, OPENAI_API_KEY): both are read,
+ *          and the new one could win over the one in use.
  * @param {string} name
  * @param {VaultItem[]} items
  * @param {string[]} generated  the names of secrets the OS makes itself (the catalog services')
- * @returns {null|"format"|"taken"|"system"}
+ * @returns {null|"format"|"system"|"net"|"taken"}
  */
 export const newNameProblem = (name, items, generated = []) => {
-  if (!/^(net:)?[A-Za-z][A-Za-z0-9._-]{0,99}$/.test(name)) return "format";
+  if (/^net:/i.test(name)) return "net";
+  if (!/^[A-Za-z][A-Za-z0-9._-]{0,99}$/.test(name)) return "format";
   if (/^r2(\.|$)/i.test(name) || generated.includes(name)) return "system";
-  return items.some((x) => x.name === name) ? "taken" : null;
+  const same = [...OS_KEYS.map((k) => k.names), ...providerKeySpellings()].filter((names) => names.includes(name)).flat();
+  return items.some((x) => x.name === name || same.includes(x.name)) ? "taken" : null;
 };
 
 /** May the owner set / replace this name from the OS? */

@@ -303,8 +303,8 @@ export const I18N = {
   "keys.new.name": { vi: "tên khoá, ví dụ STRIPE_API_KEY", en: "the key's name, for example STRIPE_API_KEY" },
   "keys.new.confirm": { vi: "Thêm khoá “{name}”?", en: "Add the key “{name}”?" },
   "keys.new.body": {
-    vi: "Khoá được lưu trong vault của OS. Chưa gì dùng tới nó cho đến khi một app, service hay connector xin đúng tên này và bạn duyệt.",
-    en: "It is stored in the OS's vault. Nothing uses it until an app, a service or a connector asks for this name and you approve that.",
+    vi: "Khoá được lưu trong vault của OS. App và service bạn đã duyệt có thể dùng nó nếu đây là khoá của dịch vụ mà chúng được phép gọi. Còn lại thì chưa gì dùng tới, cho đến khi có thứ xin đúng tên này.",
+    en: "It is stored in the OS's vault. Apps and services you have approved may use it, if it is the key of a service they may call. Otherwise nothing uses it until something asks for this name.",
   },
   "keys.enter": { vi: "Nhập", en: "Enter" },
   "keys.replace": { vi: "Thay", en: "Replace" },

@@ -108,11 +108,21 @@ check(
 check("a name nothing declares is not writable", !vaultWritable(items, "ANYTHING_ELSE") && !vaultWritable(items, "LEFTOVER"));
 check(
   "a key may be added under a name nothing has",
-  ["STRIPE_API_KEY", "my-key.2", "net:api.example.com"].every((n) => newNameProblem(n, items, ["POSTGRES_PASSWORD"]) === null),
+  ["STRIPE_API_KEY", "my-key.2", "Some_Key"].every((n) => newNameProblem(n, items, ["POSTGRES_PASSWORD"]) === null),
 );
 check(
   "…not under one that is on the list, declared or left over",
   ["NOTION_TOKEN", "GH_ACCESS", "PG_PASS", "LEFTOVER"].every((n) => newNameProblem(n, items) === "taken"),
+);
+check(
+  "…nor under another spelling of a key that is (both are read, and it could win)",
+  ["OPENAI", "openai", "ANTHROPIC_API_KEY", "gemini", "GROQ_API_KEY", "tavily"].every(
+    (n) => newNameProblem(n, vaultCatalog({ present: new Map([["OPENAI_API_KEY", "string"]]) })) === "taken",
+  ),
+);
+check(
+  "…nor the key of a host: an app that may reach it would send it at once",
+  ["net:api.example.com", "net:API.Example.com", "NET:x.org"].every((n) => newNameProblem(n, []) === "net"),
 );
 check(
   "…nor under one the OS manages, before it is there",
@@ -211,7 +221,16 @@ try {
   const add3 = await add("SIGNED_AS_SET", "x", `secret-set:SIGNED_AS_SET:${sha("x")}`);
   check("the signature of an ordinary save does not add a name", !add3.ok && vault().SIGNED_AS_SET === undefined, JSON.stringify(add3));
   const add4 = [];
-  for (const n of ["EXISTING_SYSTEM", "OPENAI_API_KEY", "r2", "r2.endpoint", "POSTGRES_PASSWORD"]) add4.push((await add(n, "x")).ok);
+  for (const n of [
+    "EXISTING_SYSTEM",
+    "OPENAI_API_KEY",
+    "OPENAI",
+    "net:sub.vault-test.example.com",
+    "r2",
+    "r2.endpoint",
+    "POSTGRES_PASSWORD",
+  ])
+    add4.push((await add(n, "x")).ok);
   check(
     "a machine-managed or a stored name is refused, signed or not",
     add4.every((r) => !r) &&

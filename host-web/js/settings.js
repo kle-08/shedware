@@ -327,7 +327,8 @@ const renderVault = async (container) => {
   const newKey = () => {
     const wrap = el("div", "vault-new");
     const open = smallBtn(t("keys.new"));
-    const form = el("form", "vault-form vault-new-form");
+    // (Not a <form>: a text and a password field in one look like a sign-in, and a browser offers to keep the key.)
+    const form = el("div", "vault-form vault-new-form");
     form.hidden = true;
     const field = (ph, type) => {
       const inp = el("input", "secret-input");
@@ -342,7 +343,6 @@ const renderVault = async (container) => {
     name.autocapitalize = "off";
     const value = field(t("keys.ph"), "password");
     const save = smallBtn(t("keys.save"), "primary");
-    save.type = "submit";
     const cancel = smallBtn(t("keys.cancel"));
     form.append(name, value, save, cancel);
     open.onclick = () => {
@@ -350,11 +350,10 @@ const renderVault = async (container) => {
       if (!form.hidden) name.focus();
     };
     cancel.onclick = () => {
-      form.reset();
+      name.value = value.value = "";
       form.hidden = true;
     };
-    form.onsubmit = async (e) => {
-      e.preventDefault();
+    save.onclick = async () => {
       const asked = { name: name.value.trim(), value: value.value, new: true };
       if (!asked.name || !asked.value) return;
       save.disabled = true;
@@ -377,6 +376,12 @@ const renderVault = async (container) => {
         save.disabled = false;
       }
     };
+    for (const inp of [name, value])
+      inp.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault(); // or the same press goes on to the dialog's own button, and confirms it unread
+        if (!e.repeat) save.click();
+      });
     wrap.append(open, form);
     return wrap;
   };

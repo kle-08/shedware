@@ -688,7 +688,14 @@ export const MESSAGES = {
     vi: "tên khoá bắt đầu bằng chữ cái, chỉ gồm chữ không dấu, số và . _ - (tối đa 100 ký tự)",
     en: "a key's name starts with a letter and has only letters, digits and . _ - (at most 100)",
   },
-  "err.secret.new.taken": { vi: "đã có khoá tên này trong danh sách", en: "a key of this name is on the list already" },
+  "err.secret.new.taken": {
+    vi: "khoá này đã có trong danh sách (có thể dưới một tên khác cùng nghĩa), hãy nhập ở dòng đó",
+    en: "this key is on the list already (perhaps under another name for the same key): enter it on that row",
+  },
+  "err.secret.new.net": {
+    vi: "khoá của một trang web được nhập ở dòng riêng của nó, sau khi có app xin truy cập trang đó",
+    en: "the key of a site is entered on its own row, once an app asks to reach that site",
+  },
   "err.secret.new.system": { vi: "tên này do hệ thống tự quản lý", en: "the OS manages this name itself" },
   "secret.saved": { vi: "Đã lưu secret {name} vào vault", en: "Saved secret {name} to the vault" },
   "err.secret.absent": { vi: "không có khoá này trong vault", en: "this key is not in the vault" },
