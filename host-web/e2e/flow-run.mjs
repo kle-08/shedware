@@ -51,6 +51,10 @@ const why = (e) =>
     .join(" / ")
     .slice(0, 400);
 
+/** A look into the page that may not answer (a frame busy in a loop): `fallback` once `ms` have passed. */
+const bounded = (promise, ms, fallback) =>
+  Promise.race([promise.catch(() => fallback), new Promise((r) => setTimeout(() => r(fallback), Math.max(0, ms)))]);
+
 const argv = process.argv.slice(2);
 const appId = argv[0];
 const mode = argv.includes("--introspect") ? "introspect" : "run";
@@ -108,39 +112,23 @@ try {
   // The app's first screen: anything shown in its frame. A frame busy starting the app does not answer at all,
   // so each look is bounded by what is left of the ceiling.
   // An app that fails to start has its frame replaced by the shell's error view: a failure, with what it says.
+  // A window still opening (its bundle fetched and checked) has no frame yet, and is waited for.
   const readyBy = Date.now() + READY_MS;
-  let noFrameSince = 0;
   for (;;) {
     const left = readyBy - Date.now();
     if (left <= 0) throw new Error(`the app showed nothing in ${READY_MS / 1000} s`);
-    if (!(await page.locator(".app-pane iframe.app-frame").count())) {
-      noFrameSince ||= Date.now();
-      if (Date.now() - noFrameSince > 2000) {
-        const said = (
-          await page
-            .locator(".app-pane")
-            .innerText()
-            .catch(() => "")
-        )
-          .replace(/\s+/g, " ")
-          .trim();
-        throw new Error("the app did not start: " + (said.slice(0, 200) || "its window has no frame"));
-      }
-    } else noFrameSince = 0;
-    const shown = await Promise.race([
-      frame
-        .locator("body *:visible")
-        .count()
-        .catch(() => 0),
-      new Promise((r) => setTimeout(() => r(0), left)),
-    ]);
+    if (await bounded(page.locator(".app-pane .state-error").count(), left, 0)) {
+      const said = await bounded(page.locator(".app-pane .state-error").innerText(), 2000, "");
+      throw new Error("the app did not start: " + (String(said).replace(/\s+/g, " ").trim().slice(0, 200) || "error"));
+    }
+    const shown = await bounded(frame.locator("body *:visible").count(), left, 0);
     if (shown > 0) break;
     await page.waitForTimeout(200);
   }
   await page.waitForTimeout(300); // what it does right after its first screen (a fetch from the fixtures)
   const bodyText = async () => {
     try {
-      return (await frame.locator("body").innerText()).replace(/\s+/g, " ").trim();
+      return (await frame.locator("body").innerText({ timeout: 5000 })).replace(/\s+/g, " ").trim();
     } catch {
       return "";
     }
@@ -151,9 +139,13 @@ try {
   const fieldText = async () => {
     try {
       return (
-        await frame
-          .locator("input:not([type=password]):not([type=hidden]), textarea, select")
-          .evaluateAll((els) => els.map((e) => (e.tagName === "SELECT" ? e.selectedOptions[0]?.textContent || "" : e.value || "")))
+        await bounded(
+          frame
+            .locator("input:not([type=password]):not([type=hidden]), textarea, select")
+            .evaluateAll((els) => els.map((e) => (e.tagName === "SELECT" ? e.selectedOptions[0]?.textContent || "" : e.value || ""))),
+          5000,
+          [],
+        )
       )
         .join(" ")
         .replace(/\s+/g, " ")
@@ -198,7 +190,7 @@ try {
             await target.first().click({ timeout: STEP_MS });
           } catch (e) {
             // Said apart for whoever reads it: no such text at all, or there but not pressable (covered, hidden).
-            const n = await target.count().catch(() => 0);
+            const n = await bounded(target.count(), 5000, 0);
             throw new Error(n ? `${n} element(s) show this text, none could be pressed: ${why(e)}` : "no element shows this text");
           }
           r.ok = true;

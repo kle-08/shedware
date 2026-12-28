@@ -747,6 +747,22 @@ try {
         judgeFlowRuns(step, unready).kind === "failure" && judgeFlowRuns(unready, step).kind === "failure",
       );
       check("only two runs whose shell never came up leave the flow unchecked", judgeFlowRuns(unready, unready).kind === "unchecked");
+      const crashed = { ok: false, error: "" };
+      check(
+        "the repair is told the failed step even when the other run crashed",
+        /no element shows this text/.test(judgeFlowRuns(step, crashed).reason),
+        judgeFlowRuns(step, crashed).reason,
+      );
+      const noStart = { ok: false, error: "the app did not start: Error" };
+      check(
+        "two runs that never got to a step are a failure of the app's start (the other flows are not run)",
+        judgeFlowRuns(noStart, noStart).startup === true && !judgeFlowRuns(step, noStart).startup,
+      );
+      // One run of the runner is bounded: a frame stuck in a loop must not hold the build for good.
+      const { run } = await import("../build/env.ts");
+      const t0 = Date.now();
+      const slowRun = await run("sh", ["-c", "sleep 20"], tmpdir(), {}, 300);
+      check("a run past its time is killed and said so", slowRun.timedOut === true && Date.now() - t0 < 5000, JSON.stringify(slowRun));
     }
 
     // A flow that failed once and then passed starts no repair but is logged; a repair after which the flows could
@@ -787,6 +803,18 @@ try {
         "a repair whose flows could not run afterwards is reported as still failing",
         repairs === 1 && said.includes("flow.stillBad"),
         `${repairs} repairs; ${said.join(",")}`,
+      );
+      said.length = 0;
+      logged.length = 0;
+      await make(async () =>
+        repairs === 1
+          ? { bad: true, ran: 1, failures: [{ name: "f", reason: "r" }], unchecked: [], flaky: [] }
+          : { bad: false, ran: 1, failures: [], unchecked: [], flaky: [{ name: "f", reason: "r" }] },
+      ).verifyAndReport({ id: base.id, isModify: true }, base.id, "A");
+      check(
+        "a repair after which the flow still fails once (flaky) is reported as still failing, not OK",
+        repairs === 2 && said.includes("flow.stillBad") && !logged.includes("flow.ok"),
+        `${repairs} repairs; ${said.join(",")}; ${logged.join(",")}`,
       );
     }
     most = 0;

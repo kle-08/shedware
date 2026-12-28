@@ -395,9 +395,10 @@ export const createBuildFlow = ({
         result = r2;
         flows = await flowCheck(id);
       }
-      // A repair after which the flows could not even run (the shell did not come up) did not show it worked:
-      // said as still failing, not left at "fixing…".
-      if (!flows.bad && fround > 0 && flows.unchecked?.length) flows = { ...flows, bad: true, failures: flows.unchecked };
+      // A repair is shown to work only by flows that pass: one after which a flow still failed once (flaky) or
+      // could not run (the shell did not come up) is said as still failing, not left at "fixing…".
+      const doubtful = [...(flows.flaky || []), ...(flows.unchecked || [])];
+      if (!flows.bad && fround > 0 && doubtful.length) flows = { ...flows, bad: true, failures: doubtful };
       if (flows.bad) {
         const which = flows.failures
           .slice(0, 2)
@@ -416,9 +417,10 @@ export const createBuildFlow = ({
         );
         // An outcome, so it is stored (survives a reload) — not a passing progress line.
         sayDone(repair ? tx("flow.stillBad", { name, which, rounds: fround }) : tx("import.flow", { name, which }));
-      } else if (!flows.unchecked?.length && flows.ran) logActivity("improve", tx("flow.ok", { name, n: flows.ran }));
+      } else if (!flows.unchecked?.length && !flows.flaky?.length && flows.ran)
+        logActivity("improve", tx("flow.ok", { name, n: flows.ran }));
       // Failed once, then passed: no repair, but kept in sight (an app with a race shows so).
-      if (flows.flaky?.length)
+      if (flows.flaky?.length && !flows.bad)
         logActivity(
           "improve",
           tx("flow.flaky", {

@@ -200,6 +200,9 @@ export const probeFunctional = async (id: any, expect: any) => {
   }
 };
 
+/** The longest one run of flow-run.mjs may take (a frame stuck in a loop must not hold the build for good). */
+const FLOW_RUN_MAX_MS = 5 * 60 * 1000;
+
 /** Why one run of flow-run.mjs failed: its failing step and detail, else the runner's error. */
 const flowReason = (out: Record<string, any>) => {
   const fail = (out.steps || []).find((s: any) => !s.ok);
@@ -214,12 +217,17 @@ const flowReason = (out: Record<string, any>) => {
 export const judgeFlowRuns = (
   first: Record<string, any>,
   second: Record<string, any> | null,
-): { kind: "pass" | "flaky" | "unchecked" | "failure"; reason: string } => {
+): { kind: "pass" | "flaky" | "unchecked" | "failure"; reason: string; startup?: boolean } => {
   if (first.ok) return { kind: "pass", reason: "" };
   if (second?.ok) return { kind: "flaky", reason: flowReason(first) };
   const other = second || first;
   if (first.unready && other.unready) return { kind: "unchecked", reason: String(other.error || t("flow.error")).slice(0, 200) };
-  return { kind: "failure", reason: flowReason(other.unready ? first : other) };
+  // The run with a failed step says the most to a repair; else one that is not merely unready.
+  const stepped = (r: Record<string, any>) => (r.steps || []).some((s: any) => !s.ok);
+  const told = stepped(other) ? other : stepped(first) ? first : other.unready ? first : other;
+  // Neither run got to a step: the app did not start, showed nothing or did not open. Every flow would say so.
+  const startup = !stepped(first) && !stepped(other);
+  return { kind: "failure", reason: flowReason(told), ...(startup ? { startup } : {}) };
 };
 
 /**
@@ -259,7 +267,9 @@ export const probeFlows = async (id: any) => {
           {
             PAI_PROBE_TOKEN: probeToken(),
           },
+          FLOW_RUN_MAX_MS,
         );
+        if (r.timedOut) return { ok: false, error: `the flow did not finish in ${FLOW_RUN_MAX_MS / 60000} min` };
         return (jsonObjectIn(r.stdout) || {}) as Record<string, any>;
       } catch (e) {
         return { ok: false, error: String(e).slice(0, 120) } as Record<string, any>;
@@ -273,7 +283,11 @@ export const probeFlows = async (id: any) => {
     const entry = { name: f.name || "flow", reason: v.reason };
     if (v.kind === "flaky") flaky.push(entry);
     else if (v.kind === "unchecked") unchecked.push(entry);
-    else if (v.kind === "failure") failures.push(entry);
+    else if (v.kind === "failure") {
+      failures.push(entry);
+      // The app itself did not come up: the other flows would wait the same ceilings to say the same.
+      if (v.startup) break;
+    }
   }
   return { ran: flows.length, bad: failures.length > 0, failures, unchecked, flaky };
 };

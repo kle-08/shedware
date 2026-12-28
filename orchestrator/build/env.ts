@@ -106,14 +106,35 @@ export const runCaged = (
     });
   });
 
-export const run = (cmd: any, args: any, cwd: any, extraEnv = {}) =>
+/**
+ * Run a command and collect what it prints. With `timeoutMs`, it runs in a process group of its own and the whole
+ * group (a browser it started included) is killed when the time is up: the result then has `timedOut: true`.
+ */
+export const run = (cmd: any, args: any, cwd: any, extraEnv = {}, timeoutMs = 0) =>
   new Promise<any>((resolve) => {
-    const p = spawn(cmd, args, { cwd, env: { ...ENV, ...extraEnv } });
+    const p = spawn(cmd, args, { cwd, env: { ...ENV, ...extraEnv }, ...(timeoutMs ? { detached: true } : {}) });
     let out = "";
     let err = "";
+    let timedOut = false;
+    const timer = timeoutMs
+      ? setTimeout(() => {
+          timedOut = true;
+          try {
+            process.kill(-(p.pid as number), "SIGKILL");
+          } catch {
+            p.kill("SIGKILL");
+          }
+        }, timeoutMs)
+      : null;
     const cap = (s: any) => (s.length > 8_000_000 ? s.slice(-4_000_000) : s);
     p.stdout.on("data", (d) => (out = cap(out + d)));
     p.stderr.on("data", (d) => (err = cap(err + d)));
-    p.on("error", (e) => resolve({ ok: false, stdout: out, stderr: String(e) }));
-    p.on("close", (code) => resolve({ ok: code === 0, stdout: out, stderr: err, status: code }));
+    p.on("error", (e) => {
+      if (timer) clearTimeout(timer);
+      resolve({ ok: false, stdout: out, stderr: String(e) });
+    });
+    p.on("close", (code) => {
+      if (timer) clearTimeout(timer);
+      resolve({ ok: code === 0 && !timedOut, stdout: out, stderr: err, status: code, ...(timedOut ? { timedOut } : {}) });
+    });
   });
