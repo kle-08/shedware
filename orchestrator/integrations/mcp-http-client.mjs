@@ -88,7 +88,8 @@ export const createMcpHttpClient = ({ url, headers = {}, timeoutMs = 20000, fetc
           }
         })();
     if (!msg) throw new Error("mcp server sent no response for the request");
-    if (msg.error) throw new Error(String(msg.error.message || "mcp error"));
+    // fromServer: the server took the request and refused it (not a timeout, not an HTTP error)
+    if (msg.error) throw Object.assign(new Error(String(msg.error.message || "mcp error")), { fromServer: true });
     return msg.result;
   };
   const request = (method, params) => post({ jsonrpc: "2.0", id: nextId++, method, params });

@@ -215,7 +215,29 @@ instance. `probe-guard-test` checks the rules and that each script installs the 
 | A POST to a path in `READ_PATHS` (storage and data reads, the shell's state, history, pending items, media URLs) | Passed on |
 | `/net/request` with a method other than GET | Never sent. The app gets `{ok: true, status: 200, body: "{}"}` |
 | `/net/request` with GET, `/net/get`, `/ai/ask` | A fixture younger than 24 hours, else the real call once |
+| `/connector/op` of the app being run, in `explore.mjs` only (`connectors`) | Tried: `POST /connector/try`, below |
 | Any other POST (storage writes, data commits, files, connectors, chat, pairing…) | `{ok: true, results: [], probe: true}`, answered locally |
+
+**Connector calls.** `handleConnectorTry` (`orchestrator/integrations/connectors.ts`) puts the call through every
+check of a real one, so a tool that does not exist, arguments that do not fit or an HTTP request to a tool server
+are refused in the trial run with the error the owner would see. A call that passes is sent only when the app is
+approved and the call just reads: a GET, or an MCP tool its server marks `readOnlyHint`. The mark is the server's
+word. Otherwise the app gets the error "not sent: this is a test run". The preview of a change is held to its own
+manifest as well as to what the owner approved. Each call is recorded as one of:
+
+| Outcome | Meaning |
+|---|---|
+| `read` | Sent and answered. Recorded with the SHAPE of what the app got: field names and kinds |
+| `unsent` | A call the app may make, not sent |
+| `failed` | Refused by the OS (`refused`: always the app's fault), or answered with an error (a 4xx other than 401, 403, 408 and 429; a tool's error) |
+| `unavailable` | Not reached, timed out, not signed in, over a limit, or a 5xx: not the app's fault |
+| `none` | The list of a server's tools, which the app is not given |
+
+The script waits up to 20 s for calls that have no answer yet: a tool server is started for each. An answer is
+kept for that run only, never in the fixtures; nor is anything recorded there after it, and the picture is
+deleted. Once the app has had an answer or an error of the service (`heard`), `withoutOwnerData` (`orchestrator/build/probes.ts`) takes the screen's text, the controls'
+names, the bodies and the messages an app throws out of the record before any of it goes to the build agent.
+`tests/connector-trial-test.mjs`, `host-web/e2e/connector-trial.mjs` (a caged MCP server and a real browser).
 
 **Fixtures.** The key is the path plus the URL or prompt: `/net/get|<url>`, `/net/request|GET <url>`,
 `/ai/ask|<prompt>`. Each entry holds the time it was recorded and the orchestrator's answer. An entry older

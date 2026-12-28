@@ -104,6 +104,7 @@ const POST = [
   "/connector/remove",
   "/bucket/register",
   "/connector/op",
+  "/connector/try",
   "/context/get",
   "/context/approve",
   "/build/cancel",

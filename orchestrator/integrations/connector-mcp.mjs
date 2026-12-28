@@ -40,14 +40,19 @@ export const openMcpClient = (rec) => {
 /**
  * Handle an app's MCP-connector op. op = { action:"list" } | { action:"call", tool, args }.
  * Enforces tool ∈ registry.allow ∩ appAllow, and args ∈ tool.inputSchema. `open` is injectable for tests.
- * @returns {Promise<{ok:boolean, tools?:Array, result?:any, error?:string}>}
+ * `maySend(tool)`: a trial run (integrations/connectors.ts) asks before a call that passed every check is sent; one
+ * that may not be is answered `unsent`. `stage` says how far a failed op came: the server could not be used ("open": not
+ * reached, timed out, not signed in), the OS refused it (none), or the server did ("call").
+ * @returns {Promise<{ok:boolean, tools?:Array, result?:any, error?:string, unsent?:boolean, stage?:string}>}
  */
-export const handleMcpConnectorOp = async ({ rec, appAllow = null, op, open = openMcpClient }) => {
+export const handleMcpConnectorOp = async ({ rec, appAllow = null, op, open = openMcpClient, maySend = null }) => {
   const oc = open(rec);
-  if (!oc.ok) return { ok: false, error: oc.error };
+  if (!oc.ok) return { ok: false, error: oc.error, stage: "open" };
   const client = oc.client;
+  let stage = "open";
   try {
     const tools = await client.listTools();
+    stage = "call";
     const allowed = (name) => toolAllowed(rec.allow, name) && (!appAllow || toolAllowed(appAllow, name));
     if (op.action === "list") {
       return {
@@ -63,6 +68,7 @@ export const handleMcpConnectorOp = async ({ rec, appAllow = null, op, open = op
       if (!def) return { ok: false, error: `tool "${tool}" not found on the MCP server` };
       const v = validateArgs(def.inputSchema, op.args);
       if (!v.ok) return { ok: false, error: v.error };
+      if (maySend && !maySend(def)) return { ok: true, result: null, unsent: true };
       return { ok: true, result: await client.callTool(tool, op.args || {}) };
     }
     // An app written for an HTTP connector sends {"method","path"}: say what this kind of connector takes, so
@@ -75,7 +81,7 @@ export const handleMcpConnectorOp = async ({ rec, appAllow = null, op, open = op
         (op.method || op.path ? `, not an HTTP request ({"method","path"})` : ""),
     };
   } catch (e) {
-    return { ok: false, error: "mcp call failed: " + String((e && e.message) || e).slice(0, 160) };
+    return { ok: false, error: "mcp call failed: " + String((e && e.message) || e).slice(0, 160), stage: e?.fromServer ? stage : "open" };
   } finally {
     client.close();
   }

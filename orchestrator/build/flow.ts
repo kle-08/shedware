@@ -11,14 +11,15 @@ import { shortTitle, slugify } from "./builder.mjs";
 import { paths } from "../config/paths.ts";
 import { settings } from "../config/settings.ts";
 import { ALL_GRANTS } from "../storage/entities.mjs";
-import { RESERVED_DATA_TYPES } from "../runtime/capabilities.mjs";
+import { RESERVED_DATA_TYPES, connectorGrants } from "../runtime/capabilities.mjs";
 import { declFromSchema, describeDecls, kindText } from "../data/contracts.ts";
 import { osLang, langOf, regionOf } from "../i18n/i18n.mjs";
 import { checkWidgetFit, fitInstruction, fitSummary, reviewApp } from "./improver.mjs";
 import { exploreTranscript, heal, probeFlows, probeFunctional, process_ } from "./pipeline.mjs";
 import { reviewMessage } from "../master/review-store.mjs";
 
-import { fixOutcomeText } from "./decisions.ts";
+import { fixOutcomeText, untriedLines } from "./decisions.ts";
+import { connectorFailure, connectorLines } from "./probes.ts";
 import { readImport } from "./import.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
@@ -288,7 +289,8 @@ export const createBuildFlow = ({
           return {};
         }
       })();
-      const dataApp = !!(appCaps.net || appCaps.ai);
+      const connectors = connectorGrants(appCaps).map((g: any) => g.name);
+      const dataApp = !!(appCaps.net || appCaps.ai || connectors.length);
       // What the interactive probe saw, as text for the repair request (so the fix starts from observation).
       const usage = (ff: any) => {
         const t = ff && ff.verdict ? exploreTranscript(ff.verdict, 8) : "";
@@ -329,7 +331,8 @@ export const createBuildFlow = ({
         // probe RUNS it and checks did-it-call-net / 2xx / error-state / blank against the
         // published caps; the triggered modify runs buildVerify's capture-fed probe loop (real
         // response body fed back + "don't delete net" guard + restore-on-fail). See docs/design/self-check.md.
-        const expect = { net: !!appCaps.net, ai: !!appCaps.ai };
+        // An app with a connector is approved by now, so its calls that only read are sent for real in this run.
+        const expect = { net: !!appCaps.net, ai: !!appCaps.ai, connector: connectors.length > 0 };
         let ff: any = await probeFunctional(id, expect);
         let round = 0;
         while (repair && ff.bad && round < MAX_REVIEW_FIX) {
@@ -343,7 +346,10 @@ export const createBuildFlow = ({
             kind: "modify_app",
             app_id: id,
             internal: true,
-            text: `The app's output is NOT right: ${ff.reason}. It must fetch + show REAL DATA. ABSOLUTELY DO NOT remove the net/ai capability, do not delete net::get, do not replace it with a "permission needed"/"not supported yet" message.${usage(ff)}`,
+            text:
+              ff.verdict && connectorFailure(ff.verdict)
+                ? `The app's use of a connector is NOT right: ${ff.reason}. ABSOLUTELY DO NOT remove the connector or the feature, do not replace it with a "permission needed"/"not supported yet" message.\nHow its connector calls went:\n${connectorLines(ff.verdict).join("\n")}${usage(ff)}`
+                : `The app's output is NOT right: ${ff.reason}. It must fetch + show REAL DATA. ABSOLUTELY DO NOT remove the net/ai capability, do not delete net::get, do not replace it with a "permission needed"/"not supported yet" message.${usage(ff)}`,
           });
           if (r2.status !== "published") {
             sayDone(fixOutcomeText(tx, statusText, name, r2));
@@ -353,7 +359,13 @@ export const createBuildFlow = ({
           ff = await probeFunctional(id, expect);
         }
         if (ff.bad) sayDone(tx("probe.stillBad", { name, reason: String(ff.reason).slice(0, 100) }));
-        else sayDone(tx("probe.good", { name }));
+        // "Real data" is only said when some came: not of an app whose connector calls could not be tried.
+        else if (!connectors.length || ff.verdict?.net2xx || ff.verdict?.connector?.some((c: any) => c.outcome === "read"))
+          sayDone(tx("probe.good", { name }));
+        else sayDone(tx(spec.isModify ? "done.modified" : "done.created", { name }));
+        // What failed is in the line above when the app counts as broken for it.
+        const notSaid = ff.verdict && { connector: ff.verdict.connector?.filter((c: any) => !ff.bad || c.outcome !== "failed") };
+        for (const line of untriedLines(tx, name, connectors, notSaid)) sayDone(line);
       } else {
         // Nothing about the app's LOOK is judged or changed here. The design review runs inside the build, on
         // the preview, before the owner approves (pipeline.mjs designPass). It used to run at this point and

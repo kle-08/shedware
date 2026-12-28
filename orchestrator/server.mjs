@@ -610,6 +610,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     handleConnectorTools,
     handleConnectorRemove,
     handleConnectorOp,
+    handleConnectorTry,
   } = createConnectors({ db, entities, ctx, broadcast, logActivity, tx });
 
   // Scheduled app runs: the background runner and the sweep that wakes apps whose interval has passed: runtime/schedule-sweep.ts.
@@ -920,6 +921,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     handleConnectorTools,
     handleConnectorRemove,
     handleConnectorOp,
+    handleConnectorTry,
     runner,
     handleBucketMediaUrl,
     handleBucketMedia,

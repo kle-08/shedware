@@ -44,11 +44,20 @@ import { capsOf, requiredSigner, bundleFiles, assembleBundle, bundleIcon, source
 import { createWorktree, appRuntime, highestExistingVersion, latestSource } from "./worktree.ts";
 import { buildWorktree, cargoErrorSummary, verifyImports, transpile, fuzz } from "./toolchain.ts";
 import { publishBundle, installToWeb, probeInstall, snapshotInstall, restoreInstall, dropSnapshot } from "./publish.ts";
-import { noChangeReason, exploreTranscript, probeRuntime, functionalFailure, tickEnabledOf, probePlaytest } from "./probes.ts";
+import {
+  noChangeReason,
+  exploreTranscript,
+  probeRuntime,
+  connectorFailure,
+  functionalFailure,
+  tickEnabledOf,
+  probePlaytest,
+} from "./probes.ts";
 import {
   playtestFixInstruction,
   fetchApiDocs,
   functionalFixInstruction,
+  connectorFixInstruction,
   exploreReviewInstruction,
   designFixInstruction,
   apiHostsIn,
@@ -236,7 +245,16 @@ export const livePreviewAllowed = (spec, approvedCaps) =>
 export const buildVerify = async (
   spec,
   builder,
-  { maxRounds = 3, onProgress = () => {}, probe = null, design = null, pictures = null, reprompt: repromptOpt, approvedCaps = null } = {},
+  {
+    maxRounds = 3,
+    onProgress = () => {},
+    probe = null,
+    design = null,
+    pictures = null,
+    reprompt: repromptOpt,
+    approvedCaps = null,
+    runLive = probeRuntime,
+  } = {},
 ) => {
   const reprompt = repromptOpt || runAgentPrompt;
   // ONE worktree for the whole attempt: the agent writes once, then each failed
@@ -269,6 +287,29 @@ export const buildVerify = async (
           ? "\n" + String(detail).trim().slice(-2000).replace(/^/gm, "    ")
           : ""),
     );
+  // A NEW app that holds a connector is run once on its preview, so that a call the OS would refuse (a tool that does
+  // not exist, arguments that do not fit, an HTTP request to a tool server) goes back to the agent before the owner is
+  // asked anything. Nothing is sent to the service: the owner has not approved the app yet (handleConnectorTry). Only
+  // its connector calls are judged, everything else it asks for is refused at this point. At most twice, and never on
+  // the last round: what is left is found again, and told, by the run after the approval.
+  let connectorRuns = 0;
+  const connectorPass = async (bundleDir, sums, round) => {
+    if (approvedCaps || !canFix || connectorRuns >= 2 || round >= rounds - 1 || !connectorGrants(spec.capabilities).length) return null;
+    connectorRuns++;
+    let v = null;
+    try {
+      notDeleted(spec);
+      if (!snap) snap = snapshotInstall(spec.id);
+      probeInstall(spec, bundleDir, sums);
+      v = await runLive(spec.id);
+    } catch (e) {
+      if (isCancelled(e)) throw e;
+      log.warn("build/pipeline", "the connector calls of the new app were not tried", e);
+    }
+    throwIfCancelled();
+    const reason = v && connectorFailure(v);
+    return reason ? { v, reason } : null;
+  };
   // The design round. Returns the bundle to finish with, or null when the agent was given notes and the loop
   // must build again. The good bundle is stashed first (as for the usage review): a design round that breaks
   // the build, or burns the round budget, falls back to it.
@@ -509,7 +550,7 @@ export const buildVerify = async (
                 if (fz.unchecked) log.warn("build/pipeline", `${spec.id}: the graphics app was not run in a browser — ${fz.unchecked}`);
                 return good;
               }
-              const isNetAi = !!(spec.capabilities.net || spec.capabilities.ai);
+              const isNetAi = !!(spec.capabilities.net || spec.capabilities.ai || connectorGrants(spec.capabilities).length);
               // Leg 3 — deterministic headless playtest for interactive/time/canvas apps (NOT net/ai: headless
               // has no live net, so those keep the live probeRuntime path below). ADVISORY: a failure drives a
               // fix round, but if it can't go green within the round budget we still ship (never block a build).
@@ -535,16 +576,22 @@ export const buildVerify = async (
               } else if (
                 !probe ||
                 !livePreviewAllowed(spec, approvedCaps) ||
-                (!probe.net && !probe.ai && (!canFix || spec.runtime !== "js"))
+                (!probe.net && !probe.ai && !probe.connector && (!canFix || spec.runtime !== "js"))
               ) {
                 // …or a build that asks for more than the installed version was approved for: not run live
                 // before the signer is decided (livePreviewAllowed).
                 // No functional probe (new app → verifyAndReport probes it after publish; or the mock builder).
                 // A local-only JS app DOES fall through to the browser probe below: it gets no Node playtest
                 // (see above), so without this nothing ever ran it.
-                const done = await designPass(good, bundleDir, sums, round);
-                if (done) return done;
-                continue;
+                const wrong = await connectorPass(bundleDir, sums, round);
+                if (!wrong) {
+                  const done = await designPass(good, bundleDir, sums, round);
+                  if (done) return done;
+                  continue;
+                }
+                lastErr = "functional: " + wrong.reason;
+                fix = connectorFixInstruction(wrong.v, spec.runtime);
+                onProgress({ phase: t("phase.testRun", { reason: wrong.reason.slice(0, 50) }) });
               } else {
                 // Closed loop (net/ai): install a preview, RUN it, observe what the user actually sees.
                 notDeleted(spec);
@@ -552,7 +599,7 @@ export const buildVerify = async (
                 probeInstall(spec, bundleDir, sums);
                 let v = null;
                 try {
-                  v = await probeRuntime(spec.id);
+                  v = await runLive(spec.id);
                 } catch {
                   /* the probe could not run: treated as no verdict */
                 }
@@ -607,7 +654,7 @@ export const buildVerify = async (
       if (!canFix || round >= rounds - 1) break;
       const lastTry = round === rounds - 2;
       onProgress({ phase: t("phase.fix", { round: round + 2, total: rounds, model: lastTry ? ` · ${HARD_MODEL}` : "" }) });
-      await runAgentPrompt(
+      await reprompt(
         worktree,
         fix + keepLanguageNote(spec) + selfTestFor(spec),
         onProgress,
@@ -802,6 +849,9 @@ export const buildWithFeedback = async (ctx, spec, builder, { rounds = 2, note =
   }
 };
 
+/** What an installed app is run for in a build: the capabilities whose answers it lives on. */
+const probeOf = (caps) => ({ net: !!caps.net, ai: !!caps.ai, connector: connectorGrants(caps).length > 0 });
+
 /** No preview is put over an app that was deleted while it was being built. */
 const notDeleted = (spec) => {
   throwIfCancelled(); // nor of a build the owner stopped
@@ -936,7 +986,7 @@ const buildRequest = async (ctx, request, id, builderIn, { onProgress } = {}) =>
   // Functional probe only for a modify of an app that already has net/ai (where blind "fixes"
   // thrash — fetched-but-mis-parsed, or feature deleted). The expectation comes from the PREVIOUS
   // caps, so a build that silently drops net is caught as "didn't call net", not accepted.
-  const probe = spec.isModify && prevCaps ? { net: !!prevCaps.net, ai: !!prevCaps.ai } : null;
+  const probe = spec.isModify && prevCaps ? probeOf(prevCaps) : null;
   // A NEW app gets one design round inside the build, on its preview, before anyone is asked to approve it.
   // A change to an app does not: it does what was asked and leaves the rest of the app alone.
   const design = shouldVisionReview(spec, builder !== mockBuilder && !isImport(builder)) && ctx.designReview ? ctx.designReview : null;
@@ -1051,7 +1101,7 @@ const repair = async (ctx, report, builder) => {
   spec.devMemory = recentMemory(id); // cross-session memory (leg 2)
   const prevCaps = JSON.parse(prev.caps);
   attachConnectors(ctx, spec, "", prevCaps); // a repair of an app that calls a connector is shown its tools too
-  const probe = { net: !!prevCaps.net, ai: !!prevCaps.ai };
+  const probe = probeOf(prevCaps);
   const bv = await buildFor(ctx, spec, prev, () => buildVerify(spec, builder, { probe, approvedCaps: prevCaps }));
   if (!bv.ok) {
     ctx.db.recordFix(id, errHash);

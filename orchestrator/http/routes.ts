@@ -152,6 +152,7 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   handleConnectorTools: ReturnType<typeof createConnectors>["handleConnectorTools"];
   handleConnectorRemove: ReturnType<typeof createConnectors>["handleConnectorRemove"];
   handleConnectorOp: ReturnType<typeof createConnectors>["handleConnectorOp"];
+  handleConnectorTry: ReturnType<typeof createConnectors>["handleConnectorTry"];
   runner: ReturnType<typeof createScheduleSweep>["runner"];
   handleBucketMediaUrl: ReturnType<typeof createBucketMedia>["handleBucketMediaUrl"];
   handleBucketMedia: ReturnType<typeof createBucketMedia>["handleBucketMedia"];
@@ -372,6 +373,7 @@ export const createHttpServer = ({
   handleConnectorTools,
   handleConnectorRemove,
   handleConnectorOp,
+  handleConnectorTry,
   runner,
   handleBucketMediaUrl,
   handleBucketMedia,
@@ -704,6 +706,7 @@ export const createHttpServer = ({
     "POST /connector/remove": async ({ body, send }) => send(200, await handleConnectorRemove(await body())),
     "GET /connector/list": async ({ send }) => send(200, { ok: true, connectors: listConnectors() }),
     "POST /bucket/register": async ({ body, send }) => send(200, await handleBucketRegister(await body())),
+    "POST /connector/try": async ({ body, send }) => send(200, await handleConnectorTry(await body())),
     "POST /connector/op": async ({ body, send }) => send(200, await handleConnectorOp(await body())),
     // Context pack: serve the owner-approved pack at app launch; store an owner-approved (possibly edited)
     // pack. Both owner-trust (same shell/network boundary as every other config op). An app only ever gets

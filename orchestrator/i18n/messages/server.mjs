@@ -191,6 +191,22 @@ export const MESSAGES = {
     vi: "✓ {name} xong, nhưng chạy thử vẫn: {reason}. Muốn mình chỉnh thêm không?",
     en: "✓ {name} is done, but the test run still shows: {reason}. Want me to keep adjusting it?",
   },
+  "trial.untested": {
+    vi: "{name}: chưa thử thật {list}, vì lệnh này có thể thay đổi dữ liệu hoặc không rõ có chỉ đọc hay không. Lần dùng đầu tiên là lần thử thật.",
+    en: "{name}: {list} was not tried for real, because it may change something or nothing says it only reads. Your first use of it is the real test.",
+  },
+  "trial.failed": {
+    vi: "{name}: lúc chạy thử, {list} báo lỗi. Các lệnh khác chạy được, nên lỗi này có thể do app hoặc do thứ nó tìm không có.",
+    en: "{name}: during the test run {list} answered with an error. Other calls worked, so it may be the app, or something it looked for that is not there.",
+  },
+  "trial.unavailable": {
+    vi: "{name}: không gọi được {list} lúc chạy thử, nên phần đó chưa kiểm được. Có thể dịch vụ đang lỗi hoặc cần đăng nhập lại.",
+    en: "{name}: {list} could not be used during the test run, so that part is unchecked. The service may be down, or need signing in again.",
+  },
+  "trial.uncalled": {
+    vi: "{name}: lúc chạy thử app chưa gọi {list} lần nào, nên phần đó chưa kiểm được.",
+    en: "{name}: the app did not call {list} during the test run, so that part is unchecked.",
+  },
   "probe.good": {
     vi: "✓ {name} đã xong — chạy thử có dữ liệu thật, nhìn ổn.",
     en: "✓ {name} is done — the test run shows real data and it looks good.",
@@ -556,6 +572,12 @@ export const MESSAGES = {
   "connector.tools.changed": { vi: 'Connector "{id}": app được dùng {list}', en: 'Connector "{id}": apps may use {list}' },
   "connector.tools.all": { vi: "mọi tool", en: "every tool" },
   "connector.removed": { vi: 'Gỡ connector "{id}"', en: 'Removed connector "{id}"' },
+  "trial.notSent": {
+    vi: "chưa gửi: đây là lần chạy thử của app",
+    en: "not sent: this is a test run of the app",
+  },
+  "trial.status": { vi: "dịch vụ trả HTTP {status}", en: "the service answered HTTP {status}" },
+  "trial.toolError": { vi: "dịch vụ nhận lệnh nhưng báo lỗi", en: "the service took the call and answered with an error" },
   "err.connector.opJson": { vi: "op phải là JSON hợp lệ", en: "op must be valid JSON" },
   "err.connector.notAllowed": { vi: "method/path ngoài quyền connector", en: "method/path is outside the connector's permission" },
   "err.method.invalid": { vi: "method không hợp lệ", en: "invalid method" },
