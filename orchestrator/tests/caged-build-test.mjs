@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createWorktree, rustSourceProblem, worktreeCargoToml } from "../build/worktree.ts";
 import { buildWorktree, fuzz, transpile, verifyImports } from "../build/toolchain.ts";
+import { spawnSync } from "node:child_process";
 import { runCaged } from "../build/env.ts";
 import { cageProblem, cargoHome } from "../build/sandbox.mjs";
 import { paths, REPO } from "../config/paths.ts";
@@ -78,6 +79,34 @@ try {
       r.ok === false && /^refused to compile: build\.rs/.test(r.log) && !existsSync(join(base, "target-unused")),
       "the compile step refuses it before anything runs",
     );
+  }
+
+  // ── where no cage can be made, the deep check runs nothing and says so for each app (no bwrap on the PATH) ──
+  {
+    const child = `
+      import "${join(REPO, "orchestrator", "tests", "test-env.mjs")}";
+      import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+      import { join } from "node:path";
+      const { paths } = await import("${join(REPO, "orchestrator", "config", "paths.ts")}");
+      const reg = paths.registry();
+      for (const id of ["a", "b", "c"]) mkdirSync(join(reg, id, "1"), { recursive: true });
+      writeFileSync(join(reg, "b", "1", "app.wasm"), "");
+      writeFileSync(join(reg, "fuzz-cache.json"), JSON.stringify({ "a@1": { faults: [] }, "c@1": { faults: ["trap"] } }));
+      const { runFuzzScan } = await import("${join(REPO, "orchestrator", "build", "improver.mjs")}");
+      const db = { allApps: () => [{ app_id: "a" }, { app_id: "b" }, { app_id: "c" }], latestVersion: () => ({ version: "1" }) };
+      console.log("RESULT" + JSON.stringify({ out: runFuzzScan(db), cache: JSON.parse(readFileSync(join(reg, "fuzz-cache.json"), "utf8")) }));
+    `;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", child], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: base },
+    });
+    const { out = [], cache = {} } = JSON.parse((run.stdout.match(/RESULT(.*)/) || [])[1] || "{}");
+    ok(
+      out.length === 3 && out[2].app_id === "c" && out[2].faults.join() === "trap" && /bwrap/.test(out[1]?.unchecked || ""),
+      "with no cage the deep check still answers for every app, and says which one it could not run",
+      JSON.stringify(out) + run.stderr.slice(-300),
+    );
+    ok(!("b@1" in cache) && !out[0]?.unchecked, "…and remembers nothing about that one");
   }
 
   // ── the real compile, in the real cage ──

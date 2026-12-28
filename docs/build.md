@@ -301,4 +301,6 @@ and design rounds share the round budget; nothing else caps the calls of one bui
   the `inflight` set. It cannot be cancelled or amended.
 - Nothing checks that an app does what the request asked. The checks find crashes, broken controls, failed
   network calls and layout faults.
+- The trial runs (the playtest worker) load the transpiled `app.js` and compile the agent's WebAssembly in a
+  worker thread of the orchestrator, outside the cage. `wasm-tools`, `jco` and the test host are caged.
 - Nothing undoes a modify that rewrote the app: `maybeUndoRewrite` is disabled and returns at once.

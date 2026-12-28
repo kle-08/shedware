@@ -78,7 +78,9 @@ const readCache = () => {
  * build time, so re-fuzzing only pays off (a) with a deeper run that finds what
  * the quick build-fuzz missed, or (b) after an OS contract change (schema/limit)
  * that could newly invalidate an app. Cache by version → skip unchanged apps.
- * @returns {Array<{app_id, version, faults: string[], cached: boolean}>}
+ * An app that could not be checked (no cage can be made here) has `unchecked`, the reason: its empty `faults`
+ * says nothing about it.
+ * @returns {Array<{app_id, version, faults: string[], cached: boolean, unchecked?: string}>}
  */
 export const runFuzzScan = (db, { n = 3000, force = false } = {}) => {
   const cache = readCache();
@@ -100,8 +102,11 @@ export const runFuzzScan = (db, { n = 3000, force = false } = {}) => {
       const r = w.sandboxed ? spawnSync(w.cmd, w.args, { cwd, env: agentEnv(), encoding: "utf8", timeout: 120000 }) : null;
       rmSync(cwd, { recursive: true, force: true });
       if (!r) {
-        log.warn("build/improver", `the apps were not checked again: ${w.reason}`);
-        break; // no cage on this machine: nothing is run, and nothing is remembered as a fault
+        // No cage on this machine: the app is not run, nothing is remembered about it, and the result says so.
+        // (The scan goes on: the apps after it may have an answer already.)
+        log.warn("build/improver", `${a.app_id} was not checked again: ${w.reason}`);
+        out.push({ app_id: a.app_id, version: row.version, faults: [], cached: false, unchecked: String(w.reason || "no cage") });
+        continue;
       }
       try {
         faults = JSON.parse(r.stdout).faults || [];
