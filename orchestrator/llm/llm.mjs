@@ -240,6 +240,20 @@ export const openAiContent = (prompt, images) =>
     ? [...images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime};base64,${i.data}` } })), { type: "text", text: prompt }]
     : prompt;
 
+/** How the error of a call that was stopped for its silence begins: a caller tells it from other failures by this. */
+export const WENT_SILENT = "stopped: it printed nothing";
+
+/** The endings of an answer that is not whole: too long, no room left, or stopped by the provider. */
+const UNFINISHED = new Set(["max_tokens", "length", "model_context_window_exceeded", "refusal", "content_filter"]);
+const NOT_WHOLE = "the model's answer was cut off: it reached the longest it may write, or its provider stopped it";
+/** Some servers give the text as a list of parts. */
+const wordsOf = (content) =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.map((p) => (typeof p?.text === "string" ? p.text : "")).join("")
+      : "";
+
 /**
  * Send one request and take the answer. With `idleMs` it is taken as it is written (server-sent events) and stopped
  * for silence: a long answer neither meets a limit on its whole time nor is cut without a word.
@@ -249,13 +263,17 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
   const ctrl = new AbortController();
   const total = timeoutMs > 0 ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   let idle = null;
+  let silent = false;
   const heard = () => {
     if (!idleMs) return;
     clearTimeout(idle);
-    idle = setTimeout(() => ctrl.abort(), idleMs);
+    idle = setTimeout(() => {
+      silent = true;
+      ctrl.abort();
+    }, idleMs);
   };
-  const where = new URL(url).host;
   try {
+    const where = new URL(url).host;
     heard();
     const r = await fetch(url, {
       method: "POST",
@@ -265,7 +283,7 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     });
     if (!idleMs || !/text\/event-stream/i.test(r.headers?.get("content-type") || "")) {
       const { text, error, cut } = whole(await r.json());
-      if (idleMs && text && cut) return { ok: false, error: "the model's answer was cut off: it reached the longest it may write" };
+      if (idleMs && text && cut) return { ok: false, error: NOT_WHOLE };
       return text ? { ok: true, text } : { ok: false, error: error || `no text from ${where}` };
     }
     const got = { text: "", error: "", cut: false, end: false };
@@ -294,10 +312,11 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     }
     take(rest.trim());
     if (got.error) return { ok: false, error: got.error };
-    if (got.cut) return { ok: false, error: "the model's answer was cut off: it reached the longest it may write" };
+    if (got.cut) return { ok: false, error: NOT_WHOLE };
     if (!got.end) return { ok: false, error: `the answer from ${where} broke off` };
     return got.text ? { ok: true, text: got.text } : { ok: false, error: `no text from ${where}` };
   } catch (e) {
+    if (silent) return { ok: false, error: `${WENT_SILENT} for ${Math.round(idleMs / 1000)}s` };
     return { ok: false, error: String(e.name === "AbortError" ? "provider timeout" : e) };
   } finally {
     clearTimeout(total);
@@ -328,12 +347,12 @@ const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idle
         .map((b) => b.text)
         .join(""),
       error: j?.error?.message,
-      cut: j?.stop_reason === "max_tokens",
+      cut: UNFINISHED.has(j?.stop_reason),
     }),
     piece: (j) => ({
       text: j.type === "content_block_delta" && j.delta?.type === "text_delta" ? j.delta.text : "",
       error: j.type === "error" ? j.error?.message || "the provider reported an error" : "",
-      cut: j.delta?.stop_reason === "max_tokens",
+      cut: UNFINISHED.has(j.delta?.stop_reason),
       end: j.type === "message_stop",
     }),
   });
@@ -358,11 +377,15 @@ const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, i
       ...(maxTokens ? { [limit]: maxTokens } : {}),
       ...(json ? { response_format: { type: "json_object" } } : {}),
     },
-    whole: (j) => ({ text: j?.choices?.[0]?.message?.content, error: j?.error?.message, cut: j?.choices?.[0]?.finish_reason === "length" }),
+    whole: (j) => ({
+      text: wordsOf(j?.choices?.[0]?.message?.content),
+      error: j?.error?.message,
+      cut: UNFINISHED.has(j?.choices?.[0]?.finish_reason),
+    }),
     piece: (j) => ({
-      text: j.choices?.[0]?.delta?.content,
+      text: wordsOf(j.choices?.[0]?.delta?.content),
       error: j.error ? j.error.message || "the provider reported an error" : "",
-      cut: j.choices?.[0]?.finish_reason === "length",
+      cut: UNFINISHED.has(j.choices?.[0]?.finish_reason),
       end: !!j.choices?.[0]?.finish_reason,
     }),
   });

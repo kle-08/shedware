@@ -77,6 +77,7 @@ export const designDraft = async (
     work: "design",
     tools: refNote || current ? ["Read"] : [],
     files: [...(refNote ? [refFile] : []), ...(current ? [current.file] : [])],
+    optional: refNote ? [refFile] : [],
     cwd: dir,
     ...designCallLimits(),
   });

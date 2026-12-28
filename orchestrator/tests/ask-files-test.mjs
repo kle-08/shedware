@@ -12,6 +12,7 @@ import { visionCritique } from "../build/skin-builder.mjs";
 import { designDraft } from "../design/designer.ts";
 import { TEXT_MAX, askAboutFiles, fileParts } from "../llm/ask-files.ts";
 import { describeFile, readFileWith } from "../llm/docread.mjs";
+import { WENT_SILENT } from "../llm/claude-once.ts";
 import { complete } from "../llm/llm.mjs";
 import { applyEdits, editByAnswer, scriptByAnswer } from "../storage/answer-edit.ts";
 import { authorScriptWithClaude, editWithClaude } from "../storage/file-edit.mjs";
@@ -126,7 +127,7 @@ try {
 
   // ── a PDF, where its reader is installed ──
   const pdf = (text) => {
-    const stream = `BT /F1 18 Tf 40 700 Td (${text}) Tj ET`;
+    const stream = `BT /F1 8 Tf 40 700 Td (${text}) Tj ET`;
     const objects = [
       "<</Type/Catalog/Pages 2 0 R>>",
       "<</Type/Pages/Kids[3 0 R]/Count 1>>",
@@ -138,7 +139,10 @@ try {
       "%PDF-1.4\n" + objects.map((o, i) => `${i + 1} 0 obj\n${o}\nendobj\n`).join("") + "trailer\n<</Root 1 0 R/Size 6>>\n%%EOF\n",
     );
   };
-  const words = await fileParts("d.pdf", pdf("MARK OF THE CONTRACT, which is long enough to be the text of a document"));
+  const words = await fileParts(
+    "d.pdf",
+    pdf("MARK OF THE CONTRACT, which is long enough to be the text of a document and not a stamp on a picture"),
+  );
   if (typeof words === "string") {
     console.log(`skip  the text of a PDF: ${words}`);
   } else {
@@ -149,7 +153,7 @@ try {
     );
     const scan = await fileParts("e.pdf", pdf(""));
     ok(
-      typeof scan !== "string" && scan.images.length === 1 && scan.images[0].mime === "image/png",
+      typeof scan !== "string" && scan.images.length === 1 && scan.images[0].mime === "image/jpeg",
       "…and one with no text as pictures of its pages",
       JSON.stringify(scan).slice(0, 200),
     );
@@ -163,6 +167,41 @@ try {
     /bwrap/.test(without[0]) && /poppler-utils/.test(without[1]) && /could not be opened/.test(without[2]),
     "with no cage, no reader or a broken file, a PDF is refused with that reason",
     without.join(" | "),
+  );
+  // Stand-ins for the two readers: `pages` of text, and pictures of the pages.
+  const readers =
+    (pages, made = []) =>
+    async (cmd, args, { dir }) => {
+      if (cmd === "pdftotext")
+        writeFileSync(
+          join(dir, "out.txt"),
+          pages
+            .slice(0, Number(args[1]))
+            .map((p) => p + "\f")
+            .join(""),
+        );
+      else made.forEach((bytes, i) => writeFileSync(join(dir, `page-${i + 1}.jpg`), bytes));
+      return { ok: true, code: 0, err: "" };
+    };
+  const stamped = await fileParts(
+    "s.pdf",
+    pdf("x"),
+    readers(Array(5).fill("Scanned by CamScanner"), [Buffer.from("a"), Buffer.alloc(4_000_000), Buffer.from("c")]),
+  );
+  ok(
+    stamped.images.length === 2 && /CamScanner/.test(stamped.notes[0]) && /first 2 of 5 pages/.test(stamped.notes[1]),
+    "a scan with a stamp on each page is shown, not taken for its stamps; a page too large to send is left out",
+    JSON.stringify(stamped.notes),
+  );
+  const book = await fileParts(
+    "b.pdf",
+    pdf("x"),
+    readers(Array(350).fill("A page of a long book, with a sentence that is long enough to count as one.")),
+  );
+  ok(
+    !book.images.length && /only the first 200/.test(book.notes[1]),
+    "of a long PDF the model is told that there is more",
+    JSON.stringify(book.notes?.[1]),
   );
   const long = await fileParts("f.txt", Buffer.from("x".repeat(TEXT_MAX + 5)));
   ok(/the rest is left out/.test(long.notes[0]), "a text too long to send is cut, and the model is told");
@@ -247,6 +286,27 @@ try {
     refused.join(),
   );
 
+  // ── what is missing does not throw ──
+  const gone = await visionCritique(join(base, "shot.png"), "x").then(() =>
+    askAboutFiles({ tag: "t", work: "vision", prompt: "x", tools: ["Read"], cwd: base, files: ["not-taken.png"] }),
+  );
+  ok(
+    !gone.ok && /could not be read/.test(gone.error),
+    "a screenshot that was not taken is an error, not an exception",
+    JSON.stringify(gone),
+  );
+  await put(store, "uploads/heic", Buffer.from([0, 0, 0, 24, 102, 116, 121, 112, 104, 101, 105, 99, 0, 0]), "image/heic");
+  answer({ screens: [{ id: "home", title: "Home", html: "<p>x</p>" }] });
+  const drawn = await designDraft(
+    { id: "x", name: "x", text: "a clock", kind: "create_app" },
+    { refImage: { r2key: "uploads/heic", mime: "image/heic" } },
+  );
+  ok(
+    drawn.ok && /NOT given/.test(textIn(got[0])),
+    "a reference picture that cannot be opened does not stop the design",
+    JSON.stringify(drawn),
+  );
+
   // ── the call itself ──
   answer("x", { status: 400, error: "no such model" });
   const failed = await complete({ prompt: "x", work: "chat", idleMs: 2000 });
@@ -254,7 +314,13 @@ try {
   answer("x", { silent: true, broken: true });
   const t0 = Date.now();
   const silent = await complete({ prompt: "x", work: "chat", timeoutMs: 0, idleMs: 400 });
-  ok(!silent.ok && Date.now() - t0 < 3000, "a call that says nothing more is stopped", JSON.stringify(silent));
+  ok(
+    !silent.ok && Date.now() - t0 < 3000 && silent.error.startsWith(WENT_SILENT),
+    "a call that says nothing more is stopped, and said to have gone silent",
+    JSON.stringify(silent),
+  );
+  const address = await complete({ prompt: "x", provider: "openai", model: "m", baseUrl: "192.168.1.5:11434/v1" });
+  ok(address.ok === false, "an address that is none is an error, not an exception", JSON.stringify(address));
   const sent = [];
   const real = globalThis.fetch;
   globalThis.fetch = async (url, o) => (
@@ -268,6 +334,24 @@ try {
     sent[0].max_completion_tokens === 9 && !("max_tokens" in sent[0]) && sent[1].max_tokens === 9,
     "OpenAI is told the limit under its new name, other servers under the old one",
   );
+  globalThis.fetch = async () => ({
+    headers: new Headers(),
+    json: async () => ({
+      choices: [
+        {
+          message: {
+            content: [
+              { type: "text", text: "in " },
+              { type: "text", text: "parts" },
+            ],
+          },
+        },
+      ],
+    }),
+  });
+  const inParts = await complete({ prompt: "x", provider: "openai", model: "m", baseUrl: "http://local/v1" });
+  globalThis.fetch = real;
+  ok(inParts.text === "in parts", "an answer given as a list of parts is its text", JSON.stringify(inParts));
   // Anthropic's own interface: its events, a made-up key, no network.
   writeFileSync(paths.keyDir("secrets.json"), JSON.stringify({ ANTHROPIC: "made-up" }));
   const events = (list) =>

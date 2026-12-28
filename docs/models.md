@@ -63,11 +63,12 @@ With the Claude CLI, the model of a kind with no line is a setting:
 ## Files, without a program that opens them
 
 The Claude CLI opens files itself. Another provider is sent them in the request (`llm/ask-files.ts`): a picture as a
-picture (made ready by `fitPicture`), a text as text up to 400,000 characters, a PDF as its text, or, when it has none,
-its first 8 pages as pictures. A PDF needs `pdftotext` and `pdftoppm` (`poppler-utils`), run in the cage with the
+picture (made ready by `fitPicture`), a text as text up to 200,000 characters, a PDF as the text of its first 200
+pages and, when it has next to none, its first 8 pages as pictures. What is left out is said to the model. A PDF needs `pdftotext` and `pdftoppm` (`poppler-utils`), run in the cage with the
 network off; neither the Docker image nor the installer brings them. Any other format is refused with an error.
 
-- A picture needs a model that sees. Reading an uploaded picture goes to the `vision` kind, not to `light`.
+- A picture needs a model that sees. Reading an uploaded picture goes to the `vision` kind, not to `light`. A design
+  with a reference picture goes to `design`: choose a model that sees for it too.
 - A file is edited by an answer (`storage/answer-edit.ts`): the places to change, each found exactly once, or the whole
   new text. The OS makes the change. Only UTF-8 text can be edited so. An answer that was cut off changes nothing.
 - These answers are taken as they are written and stopped for silence, not for their length.

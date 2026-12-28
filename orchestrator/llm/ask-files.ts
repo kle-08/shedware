@@ -11,14 +11,15 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sandboxRun } from "../build/sandbox.mjs";
-import { fitPicture, pictureKind } from "../files/shown-pictures.ts";
+import { SHOWN_MAX_BYTES, SHOWN_SIDE, fitPicture, pictureKind } from "../files/shown-pictures.ts";
 import { runClaudeOnce, type OnceOptions, type OnceResult } from "./claude-once.ts";
 import { complete } from "./llm.mjs";
 import { type Work, opensFiles } from "./models.ts";
 
-/** The most text of one file that is sent; the rest is left out, and the model is told. */
-export const TEXT_MAX = 400_000;
-/** A PDF with less text than this has none to speak of (a scan): its pages are sent as pictures. */
+/** The most text of one file that is sent (about 50,000 to 80,000 tokens, to leave a common model room); the rest is
+ *  left out, and the model is told. */
+export const TEXT_MAX = 200_000;
+/** A PDF with fewer letters than this on a page, taken over all of them, is a scan: its pages are sent as pictures. */
 const SCAN_BELOW = 60;
 const PDF_TEXT_PAGES = 200;
 const PDF_PICTURE_PAGES = 8;
@@ -58,25 +59,39 @@ const pdfParts = async (name: string, bytes: Buffer, cage: Cage): Promise<FilePa
   const run = (cmd: string, args: string[]) => cage(cmd, args, { dir, net: false, timeoutMs: 60000 });
   try {
     writeFileSync(join(dir, "in.pdf"), bytes);
-    const asText = await run("pdftotext", ["-l", String(PDF_TEXT_PAGES), "-enc", "UTF-8", "in.pdf", "out.txt"]);
+    // One page more than is given, to know whether there are more.
+    const asText = await run("pdftotext", ["-l", String(PDF_TEXT_PAGES + 1), "-enc", "UTF-8", "in.pdf", "out.txt"]);
     // Not started at all: say what is missing, not that the file is bad.
     if (!asText.ok && asText.code === -1) return `a PDF cannot be read with this model provider here: ${String(asText.err).slice(0, 200)}`;
     if (!asText.ok && /execvp|not found/i.test(asText.err))
       return "a PDF cannot be read with this model provider here: the program pdftotext (poppler-utils) is needed";
-    const text = asText.ok ? readFileSync(join(dir, "out.txt"), "utf8") : "";
-    if (text.trim().length >= SCAN_BELOW) return { images: [], notes: [quoted(name, text)] };
-    const drawn = await run("pdftoppm", ["-l", String(PDF_PICTURE_PAGES), "-scale-to", "1568", "-png", "in.pdf", "page"]);
-    const pages = drawn.ok
-      ? readdirSync(dir)
-          .filter((f) => /^page-\d+\.png$/.test(f))
-          .sort()
-      : [];
-    const images = pages.map((f) => ({ mime: "image/png", data: readFileSync(join(dir, f)).toString("base64") }));
-    if (!images.length) return "this PDF could not be opened";
+    // The reader ends each page with a form feed.
+    const pages = asText.ok ? readFileSync(join(dir, "out.txt"), "utf8").split("\f").slice(0, -1) : [];
+    const more = pages.length > PDF_TEXT_PAGES;
+    const text = pages.slice(0, PDF_TEXT_PAGES).join("\f");
+    const words = text.trim() ? [quoted(name, text)] : [];
+    if (more)
+      words.push(`"${name}" has more pages: only the first ${PDF_TEXT_PAGES} are given. Say so when the answer may be on a later one.`);
+    // Hardly any text on a page: a scan, perhaps with a stamp or a number on each. The pages are shown as well.
+    if (text.replace(/\s+/g, "").length >= SCAN_BELOW * Math.max(1, Math.min(pages.length, PDF_TEXT_PAGES)))
+      return { images: [], notes: words };
+    const drawn = await run("pdftoppm", ["-l", String(PDF_PICTURE_PAGES), "-scale-to", String(SHOWN_SIDE), "-jpeg", "in.pdf", "page"]);
+    const images = (drawn.ok ? readdirSync(dir) : [])
+      .filter((f) => /^page-\d+\.jpg$/.test(f))
+      .sort()
+      .map((f) => readFileSync(join(dir, f)))
+      .filter((picture) => picture.length <= SHOWN_MAX_BYTES)
+      .map((picture) => ({ mime: "image/jpeg", data: picture.toString("base64") }));
+    if (!images.length) return words.length ? { images, notes: words } : "this PDF could not be opened";
+    const all =
+      pages.length > images.length
+        ? `its first ${images.length} of ${more ? `more than ${PDF_TEXT_PAGES}` : pages.length} pages`
+        : "its pages";
     return {
       images,
       notes: [
-        `"${name}" is a document without text of its own: its first ${images.length} page(s) are the pictures given with this message.`,
+        ...words,
+        `"${name}" has little or no text of its own (a scan, for example): ${all} are the pictures given with this message.`,
       ],
     };
   } finally {
@@ -104,15 +119,28 @@ export type AskOptions = Pick<OnceOptions, "tag" | "prompt" | "tools" | "cwd" | 
   work: Work;
   /** The files in `cwd` that the prompt speaks of: given with the message to a model that cannot open them. */
   files: string[];
+  /** Those the answer can do without: one that cannot be sent is left out, and the model is told. */
+  optional?: string[];
 };
 
-export const askAboutFiles = async ({ files, ...call }: AskOptions): Promise<OnceResult> => {
+/** The most a call with no limit of its own may take: a server can keep a line open for ever and write nothing. */
+const LONGEST_MS = 60 * 60 * 1000;
+
+export const askAboutFiles = async ({ files, optional = [], ...call }: AskOptions): Promise<OnceResult> => {
   if (opensFiles(call.work)) return runClaudeOnce(call);
   const images: FileParts["images"] = [];
   const notes: string[] = [];
   for (const name of files) {
-    const parts = await fileParts(name, readFileSync(join(call.cwd, name)));
-    if (typeof parts === "string") return { ok: false, error: parts };
+    let parts: FileParts | string;
+    try {
+      parts = await fileParts(name, readFileSync(join(call.cwd, name)));
+    } catch (e: any) {
+      parts = `the file could not be read (${String(e?.code || e?.message || e).slice(0, 100)})`; // a screenshot that was not taken
+    }
+    if (typeof parts === "string") {
+      if (!optional.includes(name)) return { ok: false, error: parts };
+      parts = { images: [], notes: [`"${name}" could not be opened and is NOT given: go on without it.`] };
+    }
     images.push(...parts.images);
     notes.push(...parts.notes);
   }
@@ -127,7 +155,7 @@ export const askAboutFiles = async ({ files, ...call }: AskOptions): Promise<Onc
     prompt,
     images,
     maxTokens: 0,
-    timeoutMs: call.timeoutMs ?? 120000,
+    timeoutMs: (call.timeoutMs ?? 120000) || LONGEST_MS,
     idleMs: call.idleMs || call.timeoutMs || 120000,
   });
 };
