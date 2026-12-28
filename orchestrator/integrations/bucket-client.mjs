@@ -170,11 +170,11 @@ export const list = async ({ cfg, prefix = "", maxKeys = 1000, fetchImpl = fetch
 
 const unescapeXml = (s) =>
   s
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&"); // last: "&amp;lt;" is the text "&lt;"
 
 /** Parse a ListObjectsV2 XML body into [{key, lastModified, size, etag}] (what S3/R2 say about each object). */
 export const parseListXml = (xml) => {

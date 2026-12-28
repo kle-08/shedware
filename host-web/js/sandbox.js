@@ -4,7 +4,7 @@
 // pai:os calls. The app never touches the network or the DOM; the only
 // untrusted code is the WASM, sandboxed by its imports (spec §6).
 
-import { loadAppStorage, writeKv } from "./store.js";
+import { loadAppStorage, storageName, writeKv } from "./store.js";
 import { getLang, makeT } from "./lang.js";
 import { bridgeRefusal } from "./bridge-guard.js";
 import { FRAME_BOOT } from "./frame-boot.js";
@@ -87,8 +87,9 @@ const fetchBundle = async (manifest, baseUrl, bust) => {
  * @returns {Promise<Object<string, any>>}
  */
 export const syncedStorage = async (manifest, handlers) => {
-  const localKv = await loadAppStorage(manifest.id);
-  const serverKv = handlers.loadStorage ? await handlers.loadStorage(manifest.id) : null;
+  const name = storageName(manifest);
+  const localKv = await loadAppStorage(name);
+  const serverKv = handlers.loadStorage ? await handlers.loadStorage(manifest) : null;
   if (serverKv === null) return localKv; // offline → local cache only
   // Server is authoritative, BUT any key this device has locally that the server lacks is migrated up.
   // Per-key (not "only if server is entirely empty") so a device with data still seeds the server even
@@ -99,11 +100,11 @@ export const syncedStorage = async (manifest, handlers) => {
     for (const [k, v] of Object.entries(localKv))
       if (!(k in serverKv)) {
         storage[k] = v;
-        handlers.writeStorage(manifest.id, k, v);
+        handlers.writeStorage(manifest, k, v);
       }
   }
   try {
-    for (const [k, v] of Object.entries(storage)) await writeKv(manifest.id, k, v);
+    for (const [k, v] of Object.entries(storage)) await writeKv(name, k, v);
   } catch {
     /* best effort: a failure here must not stop what follows */
   } // refresh offline cache
@@ -225,8 +226,8 @@ export async function launchApp(manifest, baseUrl, handlers, bust = "") {
         handlers.onLog && handlers.onLog(m);
         break;
       case "storage-write":
-        writeKv(manifest.id, m.key, m.value ?? null); // local offline cache
-        if (handlers.writeStorage) handlers.writeStorage(manifest.id, m.key, m.value ?? null); // server (shared across devices)
+        writeKv(storageName(manifest), m.key, m.value ?? null); // local offline cache
+        if (handlers.writeStorage) handlers.writeStorage(manifest, m.key, m.value ?? null); // server (shared across devices)
         break;
       case "data-commit":
         handlers.onDataCommit && handlers.onDataCommit(manifest, m.ops);

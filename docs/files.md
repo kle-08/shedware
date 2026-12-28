@@ -346,14 +346,33 @@ store: the original and every older version of an edited file other than the cur
 
 The master has no tool that deletes a file.
 
-**Deleting an app.** `handleDelete` (`apps/admin.ts`, signed) calls `nukeApp` (`storage/file.mjs`), which
-lists `apps/<app id>/` and deletes what it lists, at once. The app itself is removed by `deleteApp`
-(`build/pipeline.mjs`), which this page does not cover; nothing in `handleDelete` keeps a copy of the app's
-files. Files under `shared/` stay.
+**Deleting an app.** An app's files belong to one **install** of it, not to its id. The id is a slug of the
+name, so an app that is deleted and another made later under the same name have the same one. A new app gets a
+random code (`addVersion` in `storage/db.mjs`), its versions keep it, and its files are under
+`apps/<id>@<code>/` (`storageName` in `lib/app-storage.ts`). An app installed before 2026-12-27 has no code and
+keeps its files under `apps/<id>/`; so does an app the shell serves that has no row in the registry (`storageFor`).
+Its key-value storage and its context pack go by the same name. The shell says which install it asks for, from
+the app's manifest; at start every manifest is made to name the install its registry row names
+(`syncInstallCodes` in `build/publish.ts`), which they stop doing when the database is replaced by a backup.
+
+`handleDelete` (`apps/admin.ts`, signed) stops a running build of the app, takes its approval card away, moves
+the app to the trash (`deleteApp` in `apps/lifecycle.ts`) and leaves its files where they are. A restore
+(`restoreApp`) brings back the same install, which finds them; it is refused while another app of the id is
+installed, being built or waiting for approval. A media address made before the delete opens nothing until then.
+
+After 30 days the app can no longer be restored, and the daily `trash` job (`pruneTrash`) removes it: first its
+files, listing and deleting until nothing is listed (`nukeApp` in `storage/file.mjs`), then its storage and
+context pack, then the trash entry. When the store refuses, the entry stays and is tried again the next day. The
+entry notes which store the files are in (`storeId`) and also stays while another one is in use: without its
+settings the bucket is replaced by the local folder, whose empty list says nothing about the bucket. That is
+tried until the app has been in the trash for 60 days. Then the entry goes all the same, with the app's storage
+and context pack; the files stay in the store, under a name no app reads, and the activity feed says so. Files
+under `shared/` stay. `tests/app-install-test.mjs`.
 
 **Wipe.** `POST /purge` (signed over `purge:all`) calls `purgeAll` (`storage/purge.mjs`): it removes every
-app, empties the entity and usage tables, and deletes what it lists under `uploads/`, `apps/`, `shared/` and
-`thumbs/`. `backups/` is kept. `tests/purge-blobs-test.mjs` covers the store part.
+app, those in the trash included, empties the entity, usage, `registry` and `app_kv` tables, and deletes until
+nothing is listed under `uploads/`, `apps/`, `shared/` and `thumbs/`. When the store keeps some of it, the chat
+says so and the wipe can be run again. `backups/` is kept. `tests/purge-blobs-test.mjs` covers the store part.
 
 **Backup.** `snapshot` (`storage/backup.mjs`) runs once a day (`scheduler.register("backup", …)` in
 `server.mjs`) and on `POST /backup/run`. It dumps five tables as one JSON file: `types`, `entities`, `oplog`,
@@ -421,7 +440,7 @@ Found while reading the code for this page, and true of it on 2026-12-20:
   (section 7), and nothing prunes them.
 - **Revert is one step** and leaves `size`, `summary` and `tags` as the undone edit set them (section 5).
 - **Listing is one page.** `list` in `storage/r2.mjs` makes one `ListObjectsV2` request and follows no
-  continuation. `nukeApp`, `purgeAll` and an app's `listKeys` act on that one answer. How many keys a bucket
+  continuation. An app's `listKeys` acts on that one answer (`nukePrefix` asks again until nothing is left). How many keys a bucket
   returns in one answer was not measured here.
 - **A multipart upload's size is declared, not counted.** `handleUploadInit` checks and signs the declared
   size; `handleUploadPart` bounds each part and `handleUploadComplete` checks that the parts are complete.

@@ -355,13 +355,14 @@ another app's type (`prompts/master/rules-a.ts`).
 ## 6. App-own key-value storage
 
 An app granted `storage = "own"` keeps bytes under keys of its own. The server's copy is the `app_kv` table,
-keyed by app id and key; the shell keeps an offline copy in IndexedDB.
+keyed by the install of the app (`storageName` in `orchestrator/lib/app-storage.ts`) and the key; the shell keeps
+an offline copy in IndexedDB under the same name.
 
 | Step | Code | Behaviour |
 |---|---|---|
 | At launch | `launchApp` (`host-web/js/sandbox.js`), `hLoadStorage` | `POST /app/kv/get` returns every key. The server's value wins for a key both hold; a key only the device holds is sent up |
 | A write | `storage-write` → `writeKv`, `hWriteStorage` | The offline copy is written, then `POST /app/kv/set`. The server's answer is not read |
-| On the server | `handleAppKvGet`, `handleAppKvSet` (`data/app-data.ts`) | The id must match `^[a-z0-9-]{1,64}$` (`okAppId`). A value of nothing deletes the key |
+| On the server | `handleAppKvGet`, `handleAppKvSet` (`data/app-data.ts`) | The id must match `^[a-z0-9-]{1,64}$` (`okAppId`), of an installed app, and the install the request names must be the one there is. A value of nothing deletes the key |
 | A scheduled run | `appStorage` in `runtime/schedule-sweep.ts` | Loads the same keys at the start and saves what the run wrote at the end, through `handleAppKvSet` |
 
 The limits differ by layer, and a write that passes one can fail the next without anyone being told:
@@ -375,9 +376,10 @@ The limits differ by layer, and a write that passes one can fail the next withou
 
 How it differs from the entity store: no type, no declaration, no grant beyond the flag, no history, no archive,
 no actor, and no route that shows it to the owner or the master. It is in the nightly backup since 2026-12-20
-([background-jobs.md](background-jobs.md) section 3). It is not removed when the app is deleted
-(`handleDelete`, `deleteApp` in `apps/lifecycle.ts`), so a restored app finds its keys again, and so does a new
-app given the same id.
+([background-jobs.md](background-jobs.md) section 3). It stays while a deleted app is
+in the trash, so a restored app finds its keys again, and is removed with it after 30 days (`pruneTrash` in
+`apps/lifecycle.ts`). A new app given the same id is another install and does not find it, neither on the server
+nor in the offline copy; that copy itself stays on the device.
 
 ## 7. Not enforced, weak
 
@@ -422,7 +424,7 @@ Found while reading the code for this page, and true of it on 2026-12-20:
   key of 513 to 1024 characters, which the shell's guard lets through.
 - **The operation log is never read** and never trimmed; no undo exists.
 - **No hard delete of one record.** The store has `purge`; nothing calls it.
-- **Leftovers.** A deleted app keeps its types and its key-value storage; the wipe keeps both too.
+- **Leftovers.** A deleted app keeps its types; the wipe keeps them too.
 - **Not built:** a check that a `ref` names an existing record of the right type; `subscribe`; a check in the
   frame's SDK against the declarations; any migration step in the gate.
 

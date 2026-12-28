@@ -35,6 +35,8 @@ try {
   db.appKvSet("reading-list", "blob", bytes);
   db.appKvSet("habits", "seeded", new TextEncoder().encode("yes"));
 
+  db.addVersion({ appId: "habits", version: "1", caps: {}, signedBy: "owner", bundleDir: "/x", name: "Habits" });
+
   const r = await snapshot(db);
   ok(TABLES.includes("app_kv") && r.kv === 3, `the backup counts apps' own storage (${r.kv} rows)`);
   ok(r.entities >= 5 && r.oplog >= 5, `…and the entities and the oplog (${r.entities}, ${r.oplog})`);
@@ -57,6 +59,10 @@ try {
   ok(
     Buffer.from(kv["blob"]).equals(Buffer.from(bytes)) && new TextDecoder().decode(kv["samples-added"]) === "1",
     "an app's stored bytes come back exactly",
+  );
+  ok(
+    fresh.latestVersion("habits").install === db.latestVersion("habits").install,
+    "an app comes back as the same install: it finds what it kept",
   );
   const notes = makeEntities(fresh._db).query({ filter: { type: "note", limit: 50 }, grants: ALL_GRANTS }).items;
   ok(notes.length === 5 && notes.some((n) => n.data.text === "fact 3"), "the owner's notes come back");

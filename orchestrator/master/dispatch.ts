@@ -14,6 +14,7 @@ import type { createSkins } from "../skins/skins.ts";
 import type { CoreDeps } from "../types/os.ts";
 import { DEFAULT_TOPIC } from "./distill.mjs";
 import { log } from "../lib/log.ts";
+import { storageName } from "../lib/app-storage.ts";
 import { ALL_GRANTS } from "../storage/entities.mjs";
 import { improveText } from "../build/improver.mjs";
 import { STYLE_TOPIC } from "./owner-style.mjs";
@@ -29,6 +30,8 @@ import { appRuntime } from "../build/worktree.ts";
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sayDone" | "tx"> & {
   contextStore: any;
+  /** The approval cards (ctx.pending): an app waiting on one is not restored over (apps/lifecycle.ts). */
+  pending: any;
   push: ReturnType<typeof createNotifications>["push"];
   setNotifyTiming: ReturnType<typeof createNotifications>["setNotifyTiming"];
   setNotifySource: ReturnType<typeof createNotifications>["setNotifySource"];
@@ -82,6 +85,7 @@ export const createDispatch = ({
   db,
   entities,
   contextStore,
+  pending,
   broadcast,
   sayDone,
   push,
@@ -394,7 +398,7 @@ export const createDispatch = ({
     },
     // Restore from trash (non-destructive — brings back the owner's own deleted app). Runs directly.
     restore_app: async (action) => {
-      const r = restoreApp(db, action.app_id);
+      const r = restoreApp(db, action.app_id, pending);
       if (r.ok) {
         const back = restoreWidgetsForApp(action.app_id);
         logActivity("restore", tx("app.restored", { name: r.name, widgets: back ? tx("app.restored.widgets", { n: back }) : "" }));
@@ -584,14 +588,16 @@ export const createDispatch = ({
     propose_connector_tools: async (action) => proposeConnectorTools(action),
     propose_context: async (action) => {
       const appId = action.app_id;
-      if (!appId || !db.appName(appId)) return { tool: action.tool, status: "answer", error: tx("err.app.unknown") };
+      const row = appId ? db.latestVersion(appId) : null;
+      if (!row) return { tool: action.tool, status: "answer", error: tx("err.app.unknown") };
       return {
         tool: action.tool,
         status: "context_proposal",
         app_id: appId,
+        install: row.install || "", // the approval counts for this install only (lib/app-storage.ts)
         name: db.appName(appId) || appId,
         pack: String(action.pack || "").slice(0, 8000),
-        current: contextStore.get(appId) || "",
+        current: contextStore.get(storageName(row)) || "",
       };
     },
   };

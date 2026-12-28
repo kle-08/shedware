@@ -14,6 +14,8 @@ export type AppRow = {
   created_at: string;
   /** Present on a full row (latestVersion / getVersion), not in the allApps listing. */
   bundle_dir: string;
+  /** The install's code, also on a full row only: what the app keeps is kept under it (lib/app-storage.ts). */
+  install?: string;
   /** Not a column: build code adds it after reading the app's manifest ("rust" | "js"). */
   runtime?: string;
 };

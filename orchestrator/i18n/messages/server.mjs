@@ -692,8 +692,19 @@ export const MESSAGES = {
 
   // ── delete / purge ──
   "delete.missed": { vi: 'Xoá hụt: không thấy app "{id}"', en: 'Delete missed: no app "{id}"' },
-  "delete.done": { vi: "Xoá {id}{files}{widgets}", en: "Deleted {id}{files}{widgets}" },
-  "delete.files": { vi: " · dọn {n} file", en: " · cleaned {n} file(s)" },
+  "delete.done": { vi: "Xoá {id}{widgets}", en: "Deleted {id}{widgets}" },
+  "trash.emptied": {
+    vi: "Dọn thùng rác: {apps} app đã xoá quá 30 ngày, {files} file",
+    en: "Emptied the trash: {apps} app(s) deleted over 30 days ago, {files} file(s)",
+  },
+  "trash.filesLeft": {
+    vi: "{n} app đã xoá quá 60 ngày được bỏ khỏi thùng rác, nhưng kho file không cho xoá file của chúng. File còn sót trong kho, không app nào đọc được.",
+    en: "{n} app(s) deleted over 60 days ago left the trash, but the file store did not let their files be removed. The files stay in the store; no app can read them.",
+  },
+  "purge.filesLeft": {
+    vi: "Kho file không cho xoá hết ({error}). Còn file sót lại; chạy lại thao tác xoá sạch để xoá nốt.",
+    en: "The file store did not let everything be removed ({error}). Some files are left; run the wipe again to remove them.",
+  },
   "delete.widgets": { vi: " · gỡ {n} widget", en: " · removed {n} widget(s)" },
   "delete.orphan.item": { vi: '{count} mục "{type}"', en: '{count} "{type}" item(s)' },
   "delete.orphans": {

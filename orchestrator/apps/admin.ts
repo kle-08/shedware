@@ -1,23 +1,28 @@
 // Owner-signed destructive operations: deleting an app (to the trash, with its widgets, flagging data left orphaned) and the development reset that wipes apps, data and blobs.
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3).
 import type { createAppData } from "../data/app-data.ts";
+import type { createNotifications } from "../notify/notifications.ts";
 import type { createShellLayout } from "../shell/layout.ts";
 import type { CoreDeps } from "../types/os.ts";
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { paths } from "../config/paths.ts";
-import { nukeApp } from "../storage/file.mjs";
 import { setOsLang } from "../i18n/i18n.mjs";
 import { verifyWith } from "../security/keys.mjs";
 import { deleteApp } from "../build/pipeline.mjs";
 import { purgeAll } from "../storage/purge.mjs";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
-type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx"> & {
+type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sayDone" | "tx"> & {
   storedLang: any;
   orphanedTypes: ReturnType<typeof createAppData>["orphanedTypes"];
   patchShell: ReturnType<typeof createShellLayout>["patchShell"];
   removeWidgetsForApp: ReturnType<typeof createShellLayout>["removeWidgetsForApp"];
+  /** The approval cards (ctx.pending). */
+  pending: any;
+  /** The ledger of running builds (build/build-control.mjs). */
+  builds: { cancel: (id: string, kind: string) => { ok: boolean } };
+  settleNotifs: ReturnType<typeof createNotifications>["settleNotifs"];
 };
 
 /** The paired device's public key: owner-only routes are signed by it. */
@@ -32,6 +37,10 @@ export const createAppAdmin = ({
   orphanedTypes,
   patchShell,
   removeWidgetsForApp,
+  pending,
+  builds,
+  settleNotifs,
+  sayDone,
   tx,
 }: Deps) => {
   const handleDelete = async (body: any) => {
@@ -46,19 +55,28 @@ export const createAppAdmin = ({
       /* not there or not valid JSON: keep the default */
     }
     const r = deleteApp(db, body.app_id);
+    // A build of it ends here: there is nothing left to change. What was deleted may also be the preview of an app that
+    // is still being built: then stopping the build is the whole of it, and the build takes its preview back.
+    const stopped = builds.cancel(body.app_id, "app").ok;
+    if (!r.ok && stopped) return { ok: true, id: body.app_id, stopped };
     if (!r.ok) {
       logActivity("delete", tx("delete.missed", { id: body.app_id }));
       return r; // wrong/hallucinated id — fail loudly, don't fake success or nuke
     }
-    // Nuke the app's private file namespace (apps/<id>/) — it's disposable UI/blob
-    // data no other lens can read. Shared namespaces (shared/<type>/) are untouched.
-    const nuked = await nukeApp(body.app_id).catch((e) => ({ ok: false, error: String(e) }));
+    // What the app kept (its private files, its storage) stays while it is in the trash, so a restore finds it;
+    // it goes when the trash entry's time is up (pruneTrash, apps/lifecycle.ts).
+    // A change to it that waits for approval goes too.
+    for (const [requestId, p] of [...pending.entries()]) {
+      if (p.spec?.id !== body.app_id) continue;
+      pending.delete(requestId);
+      db.setStatus(requestId, "cancelled");
+    }
+    settleNotifs("approval-" + body.app_id);
     const removedW = removeWidgetsForApp(body.app_id); // no dangling "không thấy app" tile
     logActivity(
       "delete",
       tx("delete.done", {
         id: body.app_id,
-        files: (nuked as any).deleted ? tx("delete.files", { n: (nuked as any).deleted }) : "",
         widgets: removedW ? tx("delete.widgets", { n: removedW }) : "",
       }),
     );
@@ -85,6 +103,7 @@ export const createAppAdmin = ({
     if (storedLang() !== prevLang) patchShell({ lang: prevLang });
     else setOsLang(prevLang);
     logActivity("delete", tx("purge.done", { apps: r.apps }));
+    if (r.error) sayDone(tx("purge.filesLeft", { error: r.error }));
     broadcast({ type: "registry" });
     broadcast({ type: "shell-change" });
     broadcast({ type: "data-change" });
