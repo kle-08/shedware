@@ -182,7 +182,10 @@ app's history repository. The result is `published`.
 **Owner-signed.** The bundle is stored in `ctx.pending` (kept on disk by `build/pending-store.mjs`) and the
 result is `awaiting_approval`, with the gained capabilities for the approval card (`capsAdded`). Nothing is
 installed. `handleApproval` (`approvals/approvals.ts`) calls `finalizeApproval`, which checks the device's
-signature over request id, bundle hash and decision, signs as agent and owner, and publishes.
+signature over request id, bundle hash and decision, checks that the bundle folder still has that hash (it
+installs nothing and drops the request otherwise), signs as agent and owner, and publishes. A new app that waits
+here is not built a second time (`process_` answers `failed`): a new app always has the same first version, and a
+second build would write over the bundle the waiting request names.
 
 ## 5. After the install
 

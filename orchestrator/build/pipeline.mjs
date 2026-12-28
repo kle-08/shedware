@@ -858,6 +858,10 @@ const buildRequest = async (ctx, request, id, builderIn, { onProgress } = {}) =>
   // A change that waited its turn, or a repair after a check, of an app that was deleted meanwhile: nothing to change.
   if (!prev && request.kind === "modify_app" && !existsSync(join(WEB_APPS, id)))
     return { status: "failed", app_id: id, error: t("app.notFound", { id }) };
+  // A new app that already waits for the owner's approval is not built a second time: a new app always has the same
+  // first version, so the second build would write over the bundle the waiting card names.
+  if (!prev && [...(ctx.pending?.values?.() || [])].some((p) => p.spec?.id === id))
+    return { status: "failed", app_id: id, error: t("build.awaitsApproval", { id }) };
   // A modify must NEVER change the app's language (converting Rust->JS silently strips connector/ai/
   // context etc. — the "dark theme wiped the inbox" bug). Tell specFromRequest the app's real runtime.
   if (prev) {
@@ -1143,8 +1147,20 @@ export const finalizeApproval = (ctx, requestId, approval, devicePubPem) => {
     cleanup();
     return { ok: false, error: t("approve.stale", { id: pending.spec.id }) };
   }
+  // The signature names a hash: what is signed and installed is the bundle of that hash, or nothing. The folder may
+  // hold something else by now (another build of the same version wrote there), or be gone.
+  let sums = null;
+  try {
+    sums = sha256sums(bundleFiles(pending.bundleDir));
+  } catch {
+    /* the folder is gone, or holds a link: not the bundle that was built */
+  }
+  if (sums === null || sha256hex(sums) !== pending.bundleHash) {
+    settlePreview(pending.snap);
+    cleanup();
+    return { ok: false, error: t("approve.changed", { id: pending.spec.id }) };
+  }
   dropSnapshot(pending.snap);
-  const sums = sha256sums(bundleFiles(pending.bundleDir));
   const signatures = { agent: signAs("agent", sums), owner: signAs("owner", sums) };
   const pub = publishBundle(ctx.db, pending.spec, pending.bundleDir, signatures);
   cleanup();

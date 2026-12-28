@@ -22,8 +22,9 @@ import { createContextStore } from "../master/context-store.mjs";
 import { createCapHandlers } from "../runtime/cap-handlers.ts";
 import { openDb } from "../storage/db.mjs";
 import { makeEntities } from "../storage/entities.mjs";
+import { ensureKeys } from "../security/keys.mjs";
 import { nukeApp } from "../storage/file.mjs";
-import { purgeAll, wipeBlobs } from "../storage/purge.mjs";
+import { wipeBlobs } from "../storage/purge.mjs";
 import { del as storeDel, getBytes, list as storeList, loadR2, put as storePut } from "../storage/r2.mjs";
 
 let pass = 0,
@@ -39,6 +40,7 @@ if (!cfg?.local || !String(cfg.dir).startsWith(tmpdir())) {
   process.exit(1);
 }
 
+ensureKeys(); // a restore may sign (an app in the old JavaScript form)
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const pem = publicKey.export({ type: "spki", format: "pem" });
 writeFileSync(paths.state("PAI_DEVICE_PUB", "device.pub"), pem);
@@ -54,7 +56,7 @@ const pending = new Map();
 const ctx = { db, pending };
 const builds = createBuildControl();
 const settled = [];
-const { handleDelete } = createAppAdmin({
+const { handleDelete, handlePurge } = createAppAdmin({
   db,
   entities,
   storedLang: () => "en",
@@ -505,6 +507,28 @@ ok(!existsSync(paths.trash(works)), "a run that works removes an app at once");
   ok(!newest("storeless"), "but an app deleted without a store leaves the trash without one");
 }
 
+// ── an app trashed in the old JavaScript form is packaged again, with the permissions it had ──
+{
+  install("vintage");
+  const dir = paths.registry("vintage", "0.1.0");
+  mkdirSync(join(dir, "src"), { recursive: true });
+  writeFileSync(join(dir, "src", "app.js"), readFileSync(new URL("../../host-web/e2e/fixtures/apps/gate-js/src/app.js", import.meta.url)));
+  writeFileSync(
+    join(dir, "manifest.toml"),
+    'id = "vintage"\ntier = "view"\nlang = "js"\n[capabilities]\nstorage = "own"\n\n[capabilities.net]\nhosts = ["api.example.com"]\n',
+  );
+  writeFileSync(join(dir, "app.wasm"), "old component");
+  await del("vintage");
+  const res = restoreApp(db, "vintage");
+  const caps = JSON.parse(db.latestVersion("vintage").caps);
+  ok(res.ok && existsSync(join(TEST_WEB_APPS, "vintage", "quickjs.wasm")), "it is installed in the form that loads", JSON.stringify(res));
+  ok(
+    !caps.net && !manifest("vintage").capabilities.net && caps.storage === "own" && !!caps.files,
+    "not with what its folder asks for",
+    JSON.stringify(caps),
+  );
+}
+
 // ── a wipe ──
 install("binned");
 await save("binned", "x");
@@ -512,7 +536,15 @@ const binned = storageFor(db, { app_id: "binned" });
 await del("binned");
 const failed = await wipeBlobs(down);
 ok(/503/.test(failed.error), "a wipe says it when the store keeps files", JSON.stringify(failed));
-const wiped = await purgeAll({ db, entities });
+pending.clear();
+pending.set(30, { spec: { id: "waits" }, bundleHash: "h", bundleDir: paths.registry("waits", "0.1.0") });
+pending.set(31, { kind: "service", svc: { id: "s" }, bundleHash: "h" });
+mkdirSync(paths.registry("waits", "0.1.0"), { recursive: true });
+const wiped = await handlePurge({ signature: signMsg("purge:all") });
+ok(
+  !pending.has(30) && pending.has(31) && !existsSync(paths.registry("waits")),
+  "a wipe takes the approval cards of apps, with what they would install",
+);
 ok(wiped.ok && !wiped.error && !(await stored(binned)), "a wipe removes the files of the apps in the trash", JSON.stringify(wiped));
 ok(!db.allApps().length && !db.appKvAll(binned).length, "and every app's row and storage");
 ok(!restoreApp(db, "binned").ok && !listTrash().length, "nothing wiped can be restored");

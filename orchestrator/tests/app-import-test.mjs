@@ -4,16 +4,17 @@ import { TEST_REGISTRY, TEST_WEB_APPS } from "./test-env.mjs"; // FIRST: redirec
 import { ensureKeys } from "../security/keys.mjs";
 import { openDb } from "../storage/db.mjs";
 import { specFromReport, specFromRequest } from "../build/builder.mjs";
-import { deleteApp, finalizeApproval, heal, process_, restoreApp } from "../build/pipeline.mjs";
+import { deleteApp, finalizeApproval, heal, process_, restoreApp, revertApp } from "../build/pipeline.mjs";
 import { createBuildFlow } from "../build/flow.ts";
 import { createBuildControl } from "../build/build-control.mjs";
 import { readImport } from "../build/import.ts";
 import { issueLocalToken, localTokenFile, localTokenValid } from "../security/local-token.ts";
 import { generateKeyPairSync, createPrivateKey, sign } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 let pass = 0,
   fail = 0;
@@ -169,6 +170,52 @@ check(
 const again = flow.importApp({ dir: good });
 check("an id that is installed is not imported over", again.ok === false && /already installed/.test(again.error), JSON.stringify(again));
 
+// ── an approval installs the bundle whose hash the owner signed, or nothing (issue #164) ──
+{
+  const id = "waiting-app";
+  const waits = async () => {
+    jobs.length = 0;
+    flow.importApp({ dir: folder(id) });
+    await waitFor(() => jobs.length === 1);
+    return { requestId: [...ctx.pending.keys()][0], ...jobs[0] };
+  };
+  const approve = (card) =>
+    finalizeApproval(
+      ctx,
+      card.requestId,
+      { decision: "approve", signature: deviceSign(`${card.requestId}:${card.bundleHash}:approve`) },
+      device.publicKey,
+    );
+  const nothing = () => !ctx.pending.size && !db.latestVersion(id) && !existsSync(join(TEST_WEB_APPS, id));
+  let card = await waits();
+  const source = join(card.bundleDir, "src", "app.js");
+  // The same new app asked for again while its card waits: a new app always has the same first version.
+  const { ok: _ok, ...importInfo } = readImport(folder("other-source", { id, source: SOURCE + "\n// another build\n" }));
+  let built = false;
+  const again = await process_(ctx, { id: 4242, kind: "create_app", app_id: id, text: "x", importInfo }, () => (built = true));
+  check(
+    "a new app that waits for approval is not built a second time",
+    again.status === "failed" && /approval/.test(again.error) && !built && ctx.pending.size === 1,
+    `${again.status} ${again.error || ""}`,
+  );
+  check("…so its bundle is as it was built", readFileSync(source, "utf8") === SOURCE);
+  // Should the folder change all the same, the signature does not cover what is there.
+  writeFileSync(source, SOURCE + "\n// not what was built\n");
+  const changed = approve(card);
+  check(
+    "a bundle that changed after it was built is not installed",
+    !changed.ok && /no longer/.test(changed.error),
+    JSON.stringify(changed),
+  );
+  check("…and its card is gone", nothing());
+  card = await waits();
+  rmSync(card.bundleDir, { recursive: true });
+  const gone = approve(card);
+  check("nor one whose folder is gone", !gone.ok && /no longer/.test(gone.error) && nothing(), JSON.stringify(gone));
+  card = await waits();
+  check("an untouched one is", approve(card).ok && db.latestVersion(id)?.signed_by === "owner");
+}
+
 // ── an app that is deleted while a new version of it is built stays deleted ──
 {
   const id = "brought-in";
@@ -186,6 +233,28 @@ check("an id that is installed is not imported over", again.ok === false && /alr
   const edit = (builder) => process_(ctx, { kind: "modify_app", app_id: id, text: "x" }, builder);
   const plain = await edit(editor());
   check("a change to an installed app is published", plain.status === "published", `${plain.status} ${plain.error || ""}`);
+  // A revert grants what the old version was recorded with, not what a file in its folder asks for (issue #164).
+  const newer = plain.spec.version;
+  const capsNow = () => db.latestVersion(id).caps;
+  const back = revertApp({ db, appId: id, toVersion: "0.3.2" });
+  check("an earlier version is reverted to", back.ok && db.latestVersion(id).version === "0.3.2", JSON.stringify(back));
+  const recorded = JSON.parse(db.getVersion(id, newer).caps);
+  const kept = join(TEST_REGISTRY, id, newer, "manifest.toml");
+  const asBuilt = readFileSync(kept, "utf8");
+  writeFileSync(kept, asBuilt + '\n[capabilities.net]\nhosts = ["api.example.com"]\n\n[capabilities.data]\nread = ["expense"]\n');
+  const wider = revertApp({ db, appId: id, toVersion: newer });
+  const shown = JSON.parse(readFileSync(join(TEST_WEB_APPS, id, "manifest.json"), "utf8")).capabilities;
+  check(
+    "a version whose folder asks for more gets what it was recorded with",
+    wider.ok && isDeepStrictEqual(JSON.parse(capsNow()), recorded) && isDeepStrictEqual(shown, { storage: "own" }),
+    `${JSON.stringify(wider)} ${capsNow()} ${JSON.stringify(shown)}`,
+  );
+  writeFileSync(kept, asBuilt);
+  // A row that a restore before 2026-12 encoded twice (capsObject).
+  db._db.prepare("UPDATE registry SET caps = ? WHERE app_id = ? AND version = '0.3.2'").run(JSON.stringify(JSON.stringify(recorded)), id);
+  const twiceEncoded = revertApp({ db, appId: id, toVersion: "0.3.2" });
+  check("so does one whose row was encoded twice", twiceEncoded.ok && isDeepStrictEqual(JSON.parse(capsNow()), recorded), capsNow());
+  revertApp({ db, appId: id, toVersion: newer });
   const remove = () => deleteApp(db, id);
   const late = await edit(editor(remove));
   check("not when the app was deleted meanwhile", late.status === "failed" && !there(), `${late.status} ${late.error || ""}`);
