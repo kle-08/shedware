@@ -127,6 +127,11 @@ ok(
     env: { PAI_FLOW_TEST_SHELL: join(ISO_ENV.PAI_DATA_DIR, "nowhere.json"), PAI_PROBE_TOKEN: "x" },
   });
   ok(
+    covered.out.serviceWorker === false,
+    "no service worker serves the run's page (it would pass by its routes)",
+    String(covered.out.serviceWorker),
+  );
+  ok(
     !real.out.testShell && covered.out.testShell === true,
     "the test-only shell state is not read in a run with the probe token",
     JSON.stringify(real.out).slice(0, 300),

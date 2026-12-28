@@ -171,7 +171,8 @@ try {
     launching.then((b) => b.close()).catch(() => {}); // one that comes up later is closed, not left running
     throw unready(`the browser did not start in ${READY_MS / 1000} s`);
   }
-  const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 } });
+  // No service worker: its fetches would not pass through the routes below (the probe guard, the shell state).
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 }, serviceWorkers: "block" });
   await ctx.route("**/*", createProbeGuard({ fixtures, blank: true }));
   const page = await ctx.newPage();
   const testShell = !process.env.PAI_PROBE_TOKEN && process.env.PAI_FLOW_TEST_SHELL;
@@ -229,6 +230,12 @@ try {
   // The size the app's window was given: the same for every owner, whatever their layout.
   const box = await bounded(page.locator(".app-pane").boundingBox(), 2000, null);
   if (box) out.window = { w: Math.round(box.width), h: Math.round(box.height) };
+  // Whether a service worker serves the page (it must not: its fetches pass by the routes above).
+  out.serviceWorker = await bounded(
+    page.evaluate(() => !!(navigator.serviceWorker && navigator.serviceWorker.controller)),
+    2000,
+    null,
+  );
   /** The frame's text, or null when the frame did not answer (busy in a loop, gone): never taken as "no text". */
   const bodyText = async () => {
     try {
