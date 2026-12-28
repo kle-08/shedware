@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { REPO } from "./pipeline.mjs";
 import { log } from "../lib/log.ts";
 import { runAgentPrompt } from "./builder.mjs";
-import { runClaudeOnce } from "../llm/claude-once.ts";
+import { askAboutFiles } from "../llm/ask-files.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { skinCriticPrompt, skinModifyPrompt, skinPrompt, skinRepairPrompt } from "../prompts/skin/prompts.ts";
 import { MESSAGES } from "../i18n/messages/core.mjs";
@@ -67,10 +67,11 @@ export const visionCritique = async (shotPath, text) => {
   const dir = dirname(shotPath);
   const name = basename(shotPath);
   const prompt = skinCriticPrompt(name, text);
-  const r = await runClaudeOnce({
+  const r = await askAboutFiles({
     tag: "skin-critic",
     prompt,
     work: "vision",
+    files: [name],
     tools: ["Read"],
     cwd: dir,
     timeoutMs: 120000,

@@ -240,70 +240,163 @@ export const openAiContent = (prompt, images) =>
     ? [...images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime};base64,${i.data}` } })), { type: "text", text: prompt }]
     : prompt;
 
-const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, images = [] }) => {
-  const key = firstSecret(["anthropic", "ANTHROPIC", "ANTHROPIC_API_KEY"]);
-  if (!key) return { ok: false, error: "anthropic key not configured on the VM" };
+/** How the error of a call that was stopped for its silence begins: a caller tells it from other failures by this. */
+export const WENT_SILENT = "stopped: it printed nothing";
+
+/** The endings of an answer that is not whole: too long, no room left, or stopped by the provider. */
+const UNFINISHED = new Set(["max_tokens", "length", "model_context_window_exceeded", "refusal", "content_filter"]);
+const NOT_WHOLE = "the model's answer was cut off: it reached the longest it may write, or its provider stopped it";
+/** Some servers give the text as a list of parts. */
+const wordsOf = (content) =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.map((p) => (typeof p?.text === "string" ? p.text : "")).join("")
+      : "";
+
+/**
+ * Send one request and take the answer. With `idleMs` it is taken as it is written (server-sent events) and stopped
+ * for silence: a long answer neither meets a limit on its whole time nor is cut without a word.
+ * `whole` and `piece` say what a provider's JSON holds: { text, error, cut, end }.
+ */
+const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => {
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  const total = timeoutMs > 0 ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  let idle = null;
+  let silent = false;
+  const heard = () => {
+    if (!idleMs) return;
+    clearTimeout(idle);
+    idle = setTimeout(() => {
+      silent = true;
+      ctrl.abort();
+    }, idleMs);
+  };
   try {
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
+    const where = new URL(url).host;
+    heard();
+    const r = await fetch(url, {
       method: "POST",
       signal: ctrl.signal,
-      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({
-        model: model || "claude-sonnet-5",
-        max_tokens: maxTokens,
-        ...(system ? { system } : {}),
-        messages: [{ role: "user", content: anthropicContent(prompt, images) }],
-      }),
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(idleMs ? { ...body, stream: true } : body),
     });
-    const j = await r.json();
-    const text = Array.isArray(j?.content)
-      ? j.content
-          .filter((b) => b.type === "text")
-          .map((b) => b.text)
-          .join("")
-      : j?.content?.[0]?.text;
-    return text ? { ok: true, text } : { ok: false, error: j?.error?.message || "no text from provider" };
+    if (!idleMs || !/text\/event-stream/i.test(r.headers?.get("content-type") || "")) {
+      const { text, error, cut } = whole(await r.json());
+      if (idleMs && text && cut) return { ok: false, error: NOT_WHOLE };
+      return text ? { ok: true, text } : { ok: false, error: error || `no text from ${where}` };
+    }
+    const got = { text: "", error: "", cut: false, end: false };
+    const take = (line) => {
+      const data = line.startsWith("data:") ? line.slice(5).trim() : "";
+      if (data === "[DONE]") got.end = true;
+      if (!data || data === "[DONE]") return;
+      let p;
+      try {
+        p = piece(JSON.parse(data));
+      } catch {
+        return; // not a line we know
+      }
+      got.text += p.text || "";
+      got.error ||= p.error || "";
+      got.cut ||= !!p.cut;
+      got.end ||= !!p.end;
+    };
+    const decoder = new TextDecoder();
+    let rest = "";
+    for await (const chunk of r.body) {
+      heard();
+      const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+      rest = lines.pop();
+      for (const line of lines) take(line.trim());
+      if (got.end || got.error) break; // some servers leave the line open after the last word
+    }
+    if (!got.end) take(rest.trim());
+    if (got.error) return { ok: false, error: got.error };
+    if (got.cut) return { ok: false, error: NOT_WHOLE };
+    if (!got.end) return { ok: false, error: `the answer from ${where} broke off` };
+    return got.text ? { ok: true, text: got.text } : { ok: false, error: `no text from ${where}` };
   } catch (e) {
+    if (silent) return { ok: false, error: `${WENT_SILENT} for ${Math.round(idleMs / 1000)}s` };
     return { ok: false, error: String(e.name === "AbortError" ? "provider timeout" : e) };
   } finally {
-    clearTimeout(t);
+    clearTimeout(total);
+    clearTimeout(idle);
   }
 };
 
+/** What the Messages API may write when the caller sets no limit (it wants a number). */
+const ANTHROPIC_LONGEST = 32000;
+
+const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idleMs, images = [] }) => {
+  const key = firstSecret(["anthropic", "ANTHROPIC", "ANTHROPIC_API_KEY"]);
+  if (!key) return { ok: false, error: "anthropic key not configured on the VM" };
+  return send({
+    url: "https://api.anthropic.com/v1/messages",
+    headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
+    timeoutMs,
+    idleMs,
+    body: {
+      model: model || "claude-sonnet-5",
+      max_tokens: maxTokens || ANTHROPIC_LONGEST,
+      ...(system ? { system } : {}),
+      messages: [{ role: "user", content: anthropicContent(prompt, images) }],
+    },
+    whole: (j) => ({
+      text: (Array.isArray(j?.content) ? j.content : [])
+        .filter((b) => b.type === "text")
+        .map((b) => b.text)
+        .join(""),
+      error: j?.error?.message,
+      cut: UNFINISHED.has(j?.stop_reason),
+    }),
+    piece: (j) => ({
+      text: j.type === "content_block_delta" && j.delta?.type === "text_delta" ? j.delta.text : "",
+      error: j.type === "error" ? j.error?.message || "the provider reported an error" : "",
+      cut: UNFINISHED.has(j.delta?.stop_reason),
+      end: j.type === "message_stop",
+    }),
+  });
+};
+
 // Any OpenAI-compatible /chat/completions endpoint (OpenAI, Ollama, LM Studio, OpenRouter, Groq, …).
-const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, baseUrl, keyName, images = [] }) => {
+const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, idleMs, baseUrl, keyName, images = [] }) => {
   const base = (baseUrl || OPENAI_BASE).replace(/\/+$/, "");
   // Local servers (Ollama) need no key. A key that is named is the only one tried: OpenAI's own was sent in its place,
   // to whatever server it was, when the named one was not in the vault. null: no key at all.
   const key = firstSecret(openAiKeyNames(keyName));
-  const messages = [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: openAiContent(prompt, images) }];
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const r = await fetch(`${base}/chat/completions`, {
-      method: "POST",
-      signal: ctrl.signal,
-      headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
-      body: JSON.stringify({
-        model: model || "gpt-4o",
-        messages,
-        max_tokens: maxTokens,
-        ...(json ? { response_format: { type: "json_object" } } : {}),
-      }),
-    });
-    const j = await r.json();
-    const text = j?.choices?.[0]?.message?.content;
-    return typeof text === "string" && text ? { ok: true, text } : { ok: false, error: j?.error?.message || `no text from ${base}` };
-  } catch (e) {
-    return { ok: false, error: String(e.name === "AbortError" ? "provider timeout" : e) };
-  } finally {
-    clearTimeout(t);
-  }
+  // OpenAI renamed the limit, and its reasoning models refuse the old name; other servers know the old one.
+  const limit = base === OPENAI_BASE ? "max_completion_tokens" : "max_tokens";
+  return send({
+    url: `${base}/chat/completions`,
+    headers: key ? { authorization: `Bearer ${key}` } : {},
+    timeoutMs,
+    idleMs,
+    body: {
+      model: model || "gpt-4o",
+      messages: [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: openAiContent(prompt, images) }],
+      ...(maxTokens ? { [limit]: maxTokens } : {}),
+      ...(json ? { response_format: { type: "json_object" } } : {}),
+    },
+    whole: (j) => ({
+      text: wordsOf(j?.choices?.[0]?.message?.content),
+      error: j?.error?.message,
+      cut: UNFINISHED.has(j?.choices?.[0]?.finish_reason),
+    }),
+    piece: (j) => ({
+      text: wordsOf(j.choices?.[0]?.delta?.content),
+      error: j.error ? j.error.message || "the provider reported an error" : "",
+      cut: UNFINISHED.has(j.choices?.[0]?.finish_reason),
+      end: !!j.choices?.[0]?.finish_reason,
+    }),
+  });
 };
 
-/** One completion from the configured provider (or an explicitly passed one). Tool-less. */
+/** One completion from the configured provider (or an explicitly passed one). Tool-less. `maxTokens: 0`: as long as
+ *  the model may write. `idleMs`: taken as it is written, and stopped when nothing came for that long.
+ *  @param {{prompt?: string, work?: import("./models.ts").Work, model?: string, json?: boolean, system?: string, maxTokens?: number,
+ *   timeoutMs?: number, idleMs?: number, provider?: string, baseUrl?: string, keyName?: string | null, images?: Array<{mime: string, data: string}>}} [o]
+ *  @returns {Promise<{ok: true, text: string} | {ok: false, error: string}>} */
 export const complete = async ({
   prompt,
   work,
@@ -312,6 +405,7 @@ export const complete = async ({
   system = "",
   maxTokens = 4096,
   timeoutMs = 90000,
+  idleMs = 0,
   provider,
   baseUrl,
   keyName,
@@ -327,11 +421,12 @@ export const complete = async ({
     json,
     maxTokens,
     timeoutMs,
+    idleMs,
     baseUrl: cfg.base_url || baseUrl,
     keyName: cfg.key_name === null ? null : cfg.key_name || keyName,
     images: shown,
   };
-  if (prov === "claude-cli") return callClaudeCli(prompt, mdl, timeoutMs, system, shown);
+  if (prov === "claude-cli") return callClaudeCli(prompt, mdl, idleMs || timeoutMs || 90000, system, shown);
   if (prov === "anthropic") return callAnthropic(prompt, mdl, opts);
   if (prov === "openai") return callOpenAI(prompt, mdl, opts);
   return { ok: false, error: `unknown LLM provider "${prov}"` };

@@ -26,7 +26,7 @@ import {
   mkdtempSync,
 } from "node:fs";
 import { join } from "node:path";
-import { runClaudeOnce } from "../llm/claude-once.ts";
+import { askAboutFiles } from "../llm/ask-files.ts";
 import { signAs, verifyWith, sha256sums, sha256hex } from "../security/keys.mjs";
 import { hardBuildModel } from "./build-agents.mjs";
 import { slugify, shortTitle, runAgentPrompt, mockBuilder, fixToolsFor, selfTestFor, resumableSession } from "./builder.mjs";
@@ -765,10 +765,11 @@ const critique = async (imgBasename, request) => {
     `built for: "${request}". Judge it as a player. Respond with ONLY JSON: ` +
     `{"good": true|false, "issues": ["concrete fixable problems"]}. good=true only if ` +
     `it clearly looks like the request and is visually finished.`;
-  const r = await runClaudeOnce({
+  const r = await askAboutFiles({
     tag: "critic",
     prompt,
     work: "vision",
+    files: [imgBasename],
     tools: ["Read"],
     cwd: SHOTS_DIR,
     timeoutMs: 120000,
