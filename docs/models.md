@@ -59,7 +59,20 @@ With the Claude CLI, the model of a kind with no line is a setting:
 | Building | does not follow: `PAI_BUILD_AGENT=aider` and `PAI_BUILD_MODEL` choose it. A JavaScript app very likely fails there: `aider` is told to check with the Rust build command |
 | Design, judging screenshots, reading and editing files, writing a script over files, reading an app's code | follows (below) |
 | API documentation, before a build and after a failed call | follows, with a Tavily key (`llm/ask-web.ts`); without one the build goes on without it |
-| The assistant's browser | does not follow: it starts the `claude` program (`llm/claude-once.ts`) |
+| The assistant's browser | follows, with a model that can call tools (below) |
+
+## The assistant's browser, without a program that drives it
+
+The Claude CLI asks for tools and runs them until the task is done. For another provider the OS does it
+(`llm/tool-loop.ts`): the model is sent the task and the browser's tools, each tool it asks for runs, and its answer
+goes back, until the model answers in words. They are the same tools and the same instructions as with Claude, and no
+others.
+
+- The model has to be able to call tools, and to see: some of the tools answer with a picture. A server that takes no
+  tools says so, and the task ends with its words.
+- One answer of the model may take 5 minutes and the whole task an hour. A model that asks for tools 400 times is ended.
+- Old answers and pictures are left out when the conversation grows long. A model with a small context window may
+  refuse before that.
 
 ## Files, without a program that opens them
 

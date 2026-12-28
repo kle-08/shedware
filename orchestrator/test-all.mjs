@@ -71,6 +71,7 @@ const FAST = [
   "models-test",
   "ask-files-test",
   "ask-web-test",
+  "tool-loop-test",
   "master-test",
   "picture-maker-test",
   "speech-test",
