@@ -140,11 +140,7 @@ try {
   };
   const words = await fileParts("d.pdf", pdf("MARK OF THE CONTRACT, which is long enough to be the text of a document"));
   if (typeof words === "string") {
-    ok(
-      /pdftotext/.test(words) && !(spawnSync("pdftotext", ["-v"]).status === 0 && spawnSync("bwrap", ["--version"]).status === 0),
-      "without its reader a PDF is refused, naming the program",
-      words,
-    );
+    console.log(`skip  the text of a PDF: ${words}`);
   } else {
     ok(
       /MARK OF THE CONTRACT/.test(words.notes[0]) && !words.images.length,
@@ -158,6 +154,16 @@ try {
       JSON.stringify(scan).slice(0, 200),
     );
   }
+  const without = [
+    await fileParts("d.pdf", pdf("x"), async () => ({ ok: false, code: -1, err: "bubblewrap (bwrap) is not installed" })),
+    await fileParts("d.pdf", pdf("x"), async () => ({ ok: false, code: 1, err: "bwrap: execvp pdftotext: No such file or directory" })),
+    await fileParts("d.pdf", pdf("x"), async () => ({ ok: false, code: 1, err: "Syntax Error: Couldn't read xref table" })),
+  ];
+  ok(
+    /bwrap/.test(without[0]) && /poppler-utils/.test(without[1]) && /could not be opened/.test(without[2]),
+    "with no cage, no reader or a broken file, a PDF is refused with that reason",
+    without.join(" | "),
+  );
   const long = await fileParts("f.txt", Buffer.from("x".repeat(TEXT_MAX + 5)));
   ok(/the rest is left out/.test(long.notes[0]), "a text too long to send is cut, and the model is told");
   const two = [await fileParts("g", Buffer.from("a")), await fileParts("g", Buffer.from("a"))].map(

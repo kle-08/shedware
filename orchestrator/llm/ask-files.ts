@@ -45,14 +45,23 @@ export const quoted = (name: string, text: string): string => {
   );
 };
 
+type Cage = (
+  cmd: string,
+  args: string[],
+  o: { dir: string; net: boolean; timeoutMs: number },
+) => Promise<{ ok: boolean; code: number; err: string }>;
+const inCage = sandboxRun as unknown as Cage;
+
 /** A PDF's text, or pictures of its first pages. Its readers parse a file from outside: in the cage, no network. */
-const pdfParts = async (name: string, bytes: Buffer): Promise<FileParts | string> => {
+const pdfParts = async (name: string, bytes: Buffer, cage: Cage): Promise<FileParts | string> => {
   const dir = mkdtempSync(join(tmpdir(), "pai-pdf-"));
-  const run = (cmd: string, args: string[]) => sandboxRun(cmd, args, { dir, net: false, timeoutMs: 60000 } as any) as Promise<any>;
+  const run = (cmd: string, args: string[]) => cage(cmd, args, { dir, net: false, timeoutMs: 60000 });
   try {
     writeFileSync(join(dir, "in.pdf"), bytes);
     const asText = await run("pdftotext", ["-l", String(PDF_TEXT_PAGES), "-enc", "UTF-8", "in.pdf", "out.txt"]);
-    if (!asText.ok && /execvp|not found|not available|cannot run a cage/i.test(String(asText.err)))
+    // Not started at all: say what is missing, not that the file is bad.
+    if (!asText.ok && asText.code === -1) return `a PDF cannot be read with this model provider here: ${String(asText.err).slice(0, 200)}`;
+    if (!asText.ok && /execvp|not found/i.test(asText.err))
       return "a PDF cannot be read with this model provider here: the program pdftotext (poppler-utils) is needed";
     const text = asText.ok ? readFileSync(join(dir, "out.txt"), "utf8") : "";
     if (text.trim().length >= SCAN_BELOW) return { images: [], notes: [quoted(name, text)] };
@@ -76,7 +85,7 @@ const pdfParts = async (name: string, bytes: Buffer): Promise<FileParts | string
 };
 
 /** What one file is sent as; a string is why it cannot be. */
-export const fileParts = async (name: string, bytes: Buffer): Promise<FileParts | string> => {
+export const fileParts = async (name: string, bytes: Buffer, cage: Cage = inCage): Promise<FileParts | string> => {
   if (pictureKind(bytes)) {
     const fit = await fitPicture(bytes);
     if (!fit) return "this picture could not be opened";
@@ -85,7 +94,7 @@ export const fileParts = async (name: string, bytes: Buffer): Promise<FileParts 
       notes: [`The picture "${name}" is given with this message.`],
     };
   }
-  if (bytes.subarray(0, 5).toString("latin1") === "%PDF-") return pdfParts(name, bytes);
+  if (bytes.subarray(0, 5).toString("latin1") === "%PDF-") return pdfParts(name, bytes, cage);
   const text = textOf(bytes);
   if (text === null) return "this kind of file cannot be read with this model provider";
   return { images: [], notes: [quoted(name, text)] };
