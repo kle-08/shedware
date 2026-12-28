@@ -38,7 +38,10 @@ const got = [];
 const site = createServer((req, res) => {
   got.push(req.headers.host.split(":")[0] + req.url);
   res.setHeader("content-type", "text/html");
-  res.end("<title>A page</title><p>words");
+  if (req.url === "/key") return res.end("ok");
+  res.end(
+    `<title>A page</title><body style="margin:0"><button style="width:300px;height:100px" onclick="const w = window.open(''); w.document.write('<title>Receipt</title><button style=width:300px;height:100px onclick=fetch(&quot;${"http://" + req.headers.host}/written&quot;,{mode:&quot;no-cors&quot;})>print</button>')">open</button><script>addEventListener("keydown", () => fetch("/key"))</script>`,
+  );
 });
 
 let orch, web, browser;
@@ -104,6 +107,66 @@ try {
   ok(!(await names()).length, "a private tab does not show where the owner has been", (await names()).join());
   await page.locator(".br-tab.active .br-tab-x").tap();
   ok(await until(async () => !(await fresh.isVisible())), "closed, the page before it is on screen again");
+  // ── what the review of #176 found ──
+  await page.waitForTimeout(500);
+  const frame = await page.locator(".br-frame").boundingBox();
+  await page.touchscreen.tap(frame.x + 100, frame.y + 50);
+  ok(
+    await until(async () => (await page.locator(".br-tab.active").count()) === 1 && (await page.locator(".br-tab").count()) >= 3),
+    "(a page opens a tab and writes into it)",
+  );
+  await page.waitForTimeout(1000);
+  ok(!(await fresh.isVisible()), "a tab that a page opened and wrote into is not covered");
+  await page.touchscreen.tap(frame.x + 100, frame.y + 50);
+  ok(await until(() => got.some((g) => g.endsWith("/written"))), "…and can be used", got.join(" "));
+  await page.locator(".br-tab-new").first().tap();
+  await fresh.waitFor({ timeout: 6000 });
+  ok(await until(async () => (await names()).length > 0), "(a new tab with sites)");
+  const menu = await page.evaluate(() =>
+    [".br-new-box", ".br-frame"].map((c) =>
+      document.querySelector(c).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
+    ),
+  );
+  ok(menu.join() === "true,false", "its box keeps the browser's menu (paste), the page's picture does not", menu.join());
+  await page.locator(".br-hist-btn").tap();
+  await page.locator(".br-hist-clear").tap();
+  await page.locator(".br-hist-clear").tap();
+  ok(await until(async () => !(await names()).length), "a cleared history leaves no sites there");
+  await page.locator(".br-hist-head .icon-btn").tap();
+  // The connection goes: the message covers the page, and nothing under it can be pressed.
+  await page.route("**/browser/stream*", (route) => route.abort());
+  await ctx.setOffline(true);
+  await page.evaluate(() => {
+    // (left and back: the stream is opened again, and cannot be)
+    for (const hidden of [true, false]) {
+      Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+  });
+  ok(
+    await until(() => page.evaluate(() => !document.querySelector(".br-note").hidden && document.querySelector(".br-new").inert), 8000),
+    "under a message nothing of it can be pressed",
+  );
+  // On a computer the keys go to the page that opens, as after the address bar.
+  const desk = await (await browser.newContext({ viewport: { width: 1200, height: 800 }, serviceWorkers: "block" })).newPage();
+  await desk.addInitScript((u) => localStorage.setItem("orchUrl", u), `http://localhost:${ORCH_PORT}`);
+  await desk.goto(`http://localhost:${WEB_PORT}`, { waitUntil: "load" });
+  await desk.locator("#rail .wsitem").first().waitFor({ timeout: 15000 });
+  await desk.click("#browser-btn");
+  await desk.locator(".br-new-box").waitFor({ timeout: 8000 });
+  await desk.waitForTimeout(500);
+  await desk.click(".br-new-box");
+  await desk.keyboard.type(`127.0.0.1:${port}/keys`);
+  await desk.keyboard.press("Enter");
+  await until(() => got.includes("127.0.0.1/keys"));
+  await desk.waitForTimeout(800);
+  await desk.keyboard.press("j");
+  ok(
+    await until(() => got.includes("127.0.0.1/key")),
+    "on a computer, what is typed next goes to the page that opened",
+    got.slice(-4).join(" "),
+  );
+  await desk.context().close();
   ok(!errors.filter((e) => !/access control/.test(e)).length, "no page errors", errors.join(" | "));
 } catch (e) {
   ok(false, "exception", String(e.stack || e).slice(0, 500));

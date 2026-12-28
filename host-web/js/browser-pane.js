@@ -169,6 +169,7 @@ export const openBrowser = (which) => {
   note.append(noteText, retry);
   const say = (text, canRetry = false) => {
     note.hidden = false;
+    fresh.inert = true; // it is under the message: a tap there must not press what cannot be seen
     noteText.textContent = text;
     retry.hidden = !canRetry;
   };
@@ -181,30 +182,20 @@ export const openBrowser = (which) => {
   fresh.hidden = true;
   let freshFor = ""; // the tab it was last drawn for: it is not drawn again under the owner's hands
   const LATELY = 8;
-  const drawFresh = async (tab) => {
-    const wanted = profile === "owner" && tab?.url === "about:blank" ? `${tab.id}${tab.private ? " private" : ""}` : "";
-    fresh.hidden = !wanted;
-    if (!wanted || wanted === freshFor) return void (freshFor = wanted);
-    freshFor = wanted;
-    const form = el("form", "br-new-form");
-    const box = el("input", "br-new-box");
-    box.type = "search";
-    box.enterKeyHint = "search";
-    box.autocapitalize = "off";
-    box.placeholder = t("br.address");
-    box.setAttribute("aria-label", t("br.address"));
-    form.append(box);
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      if (!box.value.trim()) return;
-      act({ op: "go", url: box.value });
-      box.blur();
-    };
-    const sites = el("div", "br-new-sites");
-    fresh.replaceChildren(form, sites);
-    if (tab.private) return; // a private tab does not show where the owner has been
+  /** Open what was typed or pressed there. With a mouse the keys go to the page, as after the address bar. */
+  const goFresh = (url) => {
+    act({ op: "go", url });
+    if (touchScreen()) document.activeElement?.blur();
+    else keys.focus({ preventScroll: true });
+  };
+  const sites = el("div", "br-new-sites");
+  const drawSites = async () => {
+    const wanted = freshFor;
+    sites.replaceChildren();
+    if (!wanted || wanted.endsWith(" private")) return; // a private tab does not show where the owner has been
     const r = await act({ op: "history", q: "", limit: 200 }, true);
     if (freshFor !== wanted) return;
+    sites.replaceChildren();
     const seen = new Set();
     for (const v of r?.visits || []) {
       if (!URL.canParse(v.url)) continue;
@@ -216,9 +207,31 @@ export const openBrowser = (which) => {
       b.type = "button";
       b.title = origin;
       b.append(el("span", "br-new-letter", name.charAt(0).toUpperCase()), el("span", "br-new-name", name));
-      b.onclick = () => act({ op: "go", url: origin });
+      b.onclick = () => goFresh(origin);
       sites.append(b);
     }
+  };
+  const drawFresh = (tab) => {
+    // Not over a tab a page opened: its address can be blank while it holds what that page wrote (a receipt to print).
+    const wanted = profile === "owner" && tab?.url === "about:blank" && !tab.opened ? `${tab.id}${tab.private ? " private" : ""}` : "";
+    fresh.hidden = !wanted;
+    if (wanted === freshFor) return;
+    freshFor = wanted;
+    if (!wanted) return;
+    const form = el("form", "br-new-form");
+    const box = el("input", "br-new-box");
+    box.type = "search";
+    box.enterKeyHint = "search";
+    box.autocapitalize = "off";
+    box.placeholder = t("br.address");
+    box.setAttribute("aria-label", t("br.address"));
+    form.append(box);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (box.value.trim()) goFresh(box.value);
+    };
+    fresh.replaceChildren(form, sites);
+    drawSites();
   };
   stage.append(img, keys, fresh, note, dialog, histPanel);
   // The assistant's browser: what it is doing, or what it asks the owner to do.
@@ -320,6 +333,7 @@ export const openBrowser = (which) => {
       if (!(await act({ op: "history-clear" }))) return;
       toast(t("br.history"), t("br.history.cleared"));
       fill(search.value);
+      drawSites();
     };
     const x = el("button", "icon-btn");
     x.type = "button";
@@ -355,7 +369,9 @@ export const openBrowser = (which) => {
         rm.title = t("br.history.remove");
         rm.setAttribute("aria-label", t("br.history.remove"));
         rm.onclick = async () => {
-          if (await act({ op: "history-remove", id: v.id })) row.remove();
+          if (!(await act({ op: "history-remove", id: v.id }))) return;
+          row.remove();
+          drawSites();
         };
         row.append(open, rm);
         list.append(row);
@@ -496,7 +512,9 @@ export const openBrowser = (which) => {
     };
     if (Math.hypot(vx, vy) > 0.25) gliding = requestAnimationFrame(step);
   };
-  stage.addEventListener("contextmenu", (e) => e.preventDefault());
+  stage.addEventListener("contextmenu", (e) => {
+    if (!fresh.contains(e.target)) e.preventDefault(); // (the search box of a new tab keeps its own: paste)
+  });
   // The side buttons are the page's: the device's own browser must not take the shell back or forward on release.
   const side = (e) => {
     if (e.button === 3 || e.button === 4) e.preventDefault();
@@ -879,6 +897,7 @@ export const openBrowser = (which) => {
       frameNo = Number(f.n) || 0;
       img.src = "data:image/jpeg;base64," + f.d;
       note.hidden = true;
+      fresh.inert = false;
       failures = 0;
     });
     es.addEventListener("tabs", (e) => renderTabs(JSON.parse(e.data).tabs || []));

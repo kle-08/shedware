@@ -829,7 +829,9 @@ export const createBrowser = ({
     const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
     for (const r of viewers.keys()) r.write(line);
   };
-  const tabList = () => [...tabs.values()].map(({ opener: _opener, ...t }) => ({ ...t, active: t.id === active }));
+  /** `opened`: by a page, not by the owner. Such a tab can be blank by its address and hold what that page wrote. */
+  const tabList = () =>
+    [...tabs.values()].map(({ opener, ...t }) => ({ ...t, active: t.id === active, ...(opener ? { opened: true } : {}) }));
   /** The open tabs that come back at the next start: not private ones, not blank ones. */
   const saveTabs = () => {
     const keep = [...tabs.values()].filter((t) => !t.private && /^https?:/i.test(t.url) && t.url.length <= URL_MAX);
