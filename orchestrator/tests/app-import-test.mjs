@@ -201,7 +201,7 @@ const token = readFileSync(localTokenFile(), "utf8");
 check("the token is written for the owner of the process only", (statSync(localTokenFile()).mode & 0o777) === 0o600 && token.length >= 40);
 check(
   "the issued token is accepted, another is not",
-  localTokenValid(token) && !localTokenValid(token.slice(0, -1) + "A") && !localTokenValid(null),
+  localTokenValid(token) && !localTokenValid(token.slice(0, -1) + (token.endsWith("A") ? "E" : "A")) && !localTokenValid(null),
 );
 issueLocalToken();
 check("a new start ends the old token", !localTokenValid(token));
