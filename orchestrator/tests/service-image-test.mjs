@@ -66,6 +66,32 @@ require("http").createServer((q, s) => s.end(String(ms("1s")))).listen(process.e
     inside(again.tag, version),
   );
   ok(/"integrity"/.test(lock), "the lock file has the hashes");
+  // A lock file of the agent's that names one package and points at another: npm would install the other one.
+  put("package.json", JSON.stringify({ name: "s", dependencies: { ms: "2.1.3" } }));
+  const other = podman("run", "--rm", "docker.io/library/node:24-alpine", "npm", "view", "left-pad@1.3.0", "dist.integrity").stdout.trim();
+  put(
+    "package-lock.json",
+    JSON.stringify({
+      name: "s",
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        "": { name: "s", dependencies: { ms: "2.1.3" } },
+        "node_modules/ms": {
+          version: "2.1.3",
+          resolved: "https://registry.npmjs.org/ms/-/../../left-pad/-/left-pad-1.3.0.tgz",
+          integrity: other,
+        },
+      },
+    }),
+  );
+  const swap = await build("6");
+  ok(
+    /^sha512-/.test(other) && !swap.ok && /must come from/.test(swap.log),
+    "a lock file that points a name at another package is refused",
+    swap.log.slice(-200),
+  );
+  rmSync(join(src, "package-lock.json"), { force: true });
   put("package.json", JSON.stringify({ dependencies: { ms: "github:vercel/ms" } }));
   const git = await build("4");
   ok(!git.ok, "a package from git is not installed", git.log.slice(-200));

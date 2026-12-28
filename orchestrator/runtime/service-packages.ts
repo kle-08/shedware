@@ -64,17 +64,36 @@ const nameOf = (path: string, e: LockEntry) => e.name || path.split("node_module
 const fits = (list: string[] | undefined, here: string) =>
   !list?.length || (list.some((x) => !x.startsWith("!")) ? list.includes(here) : !list.includes("!" + here));
 
-/** Why this lock file may not be installed, one line per package; empty when it may. */
+/** A package name as the registry has it, and a plain version: nothing that changes what an address means. */
+const NAME = /^(@[A-Za-z0-9~-][A-Za-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$/; // old packages have capitals
+const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
+
+/**
+ * Why this lock file may not be installed, one line per package; empty when it may.
+ *
+ * The lock file can come from the build agent (the one stored with the source is in its worktree), and npm
+ * installs what `resolved` says. So each entry must name, letter for letter, THE address the registry serves
+ * that name and version at: the card then shows what is installed. A check of how the address starts was not
+ * enough: ".../ms/-/../../other/-/other-1.0.0.tgz" starts right and is another package (seen installed, 2026-12-27).
+ */
 export const lockProblems = (lock: any): string[] => {
   const all = entries(lock);
   if (!all.length) return ["package-lock.json holds no packages"];
   return all.flatMap(([path, e]) => {
-    if (!path || e.inBundle) return []; // the service itself; a package shipped inside another one's archive
+    if (!path) return []; // the service itself
     const name = nameOf(path, e);
     if (e.link || !path.includes("node_modules/")) return [`${path}: a local folder as a package; put the code in the service itself`];
-    if (!String(e.resolved || "").startsWith(`${NPM_REGISTRY}${name}/-/`))
-      return [`${name}: does not come from the npm registry (${e.resolved || "no address"}); use a published version`];
-    return e.integrity ? [] : [`${name}: has no integrity hash`];
+    if (!NAME.test(name) || !VERSION.test(String(e.version || "")))
+      return [`${path}: not a package name and version (${name}@${e.version})`];
+    // Shipped inside another package's archive: it has no address of its own. Only inside another package.
+    if (e.inBundle)
+      return /node_modules\/.+\/node_modules\//.test(path) ? [] : [`${name}: marked as bundled, but it is in no other package`];
+    const address = `${NPM_REGISTRY}${name}/-/${name.split("/").pop()}-${e.version}.tgz`;
+    if (e.resolved !== address)
+      return [
+        `${name}@${e.version}: must come from ${address}, not from ${String(e.resolved || "nowhere").slice(0, 200)}; delete package-lock.json and name a published version`,
+      ];
+    return /^sha512-[A-Za-z0-9+/]+=*$/.test(String(e.integrity || "")) ? [] : [`${name}: has no sha512 integrity hash`];
   });
 };
 

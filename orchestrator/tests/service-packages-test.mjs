@@ -49,12 +49,61 @@ const withEntry = (path, e) => ({ packages: { ...LOCK.packages, [path]: e } });
 ok(lockProblems(LOCK).length === 0, "packages from the registry, with hashes, pass", lockProblems(LOCK).join(" | "));
 for (const [what, path, e] of [
   ["from another address", "node_modules/a", entry("a", "1.0.0", { resolved: "https://evil.example/a-1.0.0.tgz" })],
+  // Each of these passed a check of how the address starts, and npm installs the OTHER package under the name.
+  [
+    "whose address climbs to another package",
+    "node_modules/ms",
+    entry("ms", "2.1.3", { resolved: "https://registry.npmjs.org/ms/-/../../evil/-/evil-1.0.0.tgz" }),
+  ],
+  [
+    "whose address is another version's",
+    "node_modules/ms",
+    entry("ms", "2.1.3", { resolved: "https://registry.npmjs.org/ms/-/ms-0.1.0.tgz" }),
+  ],
+  [
+    "whose address has more after the file",
+    "node_modules/ms",
+    entry("ms", "2.1.3", { resolved: "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz?x=/../evil" }),
+  ],
+  [
+    "whose version is a path",
+    "node_modules/ms",
+    {
+      version: "../../evil/-/evil-1.0.0",
+      resolved: "https://registry.npmjs.org/ms/-/ms-../../evil/-/evil-1.0.0.tgz",
+      integrity: "sha512-abc",
+    },
+  ],
+  [
+    "whose name is a path",
+    "node_modules/x",
+    {
+      name: "ms/-/../../evil",
+      version: "1.0.0",
+      resolved: "https://registry.npmjs.org/ms/-/../../evil/-/evil-1.0.0.tgz",
+      integrity: "sha512-abc",
+    },
+  ],
+  ["with a weak hash", "node_modules/a", entry("a", "1.0.0", { integrity: "sha1-abc" })],
+  [
+    "marked as bundled at the top, to skip the checks",
+    "node_modules/a",
+    { version: "1.0.0", inBundle: true, resolved: "https://evil.example/a.tgz" },
+  ],
   ["from git", "node_modules/a", { version: "1.0.0", resolved: "git+ssh://git@github.com/x/a.git#abc" }],
   ["that is another package under a known name", "node_modules/express", entry("evil", "5.1.0")],
   ["with no hash", "node_modules/a", entry("a", "1.0.0", { integrity: undefined })],
   ["that is a local folder", "node_modules/a", { resolved: "../a", link: true }],
 ])
   ok(lockProblems(withEntry(path, e)).length === 1, `a package ${what} is refused`, JSON.stringify(lockProblems(withEntry(path, e))));
+ok(
+  lockProblems(withEntry("node_modules/express/node_modules/inner", { version: "1.0.0", inBundle: true })).length === 0,
+  "a package bundled inside another one passes",
+);
+ok(
+  lockProblems(withEntry("node_modules/@scope/pkg", entry("@scope/pkg", "1.0.0-rc.1"))).length === 0,
+  "a scoped name and a pre-release pass",
+);
 ok(lockProblems({}).length === 1, "an empty lock file is no lock file");
 
 // ── what the owner is shown ──
