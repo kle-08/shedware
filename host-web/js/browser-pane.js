@@ -842,6 +842,7 @@ export const openBrowser = (which) => {
       const s = JSON.parse(e.data);
       if (s.status === "ready") {
         readyAt = Date.now();
+        ready = true;
         lastView = "";
         sendView(true);
         sendScheme();
@@ -874,15 +875,20 @@ export const openBrowser = (which) => {
     };
   };
   const stopStream = () => {
+    ready = false;
     es?.close();
     es = null;
   };
   let viewTimer = null;
   let lastView = "";
+  // The browser runs. Until then it has no size to change: it was asked to all the same, answered that it "has closed",
+  // and that popped up at each opening.
+  let ready = false;
   const sendView = (now = false) => {
     clearTimeout(viewTimer);
     viewTimer = setTimeout(
       () => {
+        if (!ready) return; // sent when it is
         const r = stage.getBoundingClientRect();
         if (r.width < 50 || r.height < 50) return;
         const v = { width: Math.round(r.width), height: Math.round(r.height), scale: Math.min(2, window.devicePixelRatio || 1) };
