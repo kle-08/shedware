@@ -243,6 +243,13 @@ export const openAiContent = (prompt, images) =>
 /** How the error of a call that was stopped for its silence begins: a caller tells it from other failures by this. */
 export const WENT_SILENT = "stopped: it printed nothing";
 
+/** What went wrong with a request, in words that may be shown. `fetch` quotes a header it refuses, key and all: a key
+ *  pasted with a line break in it was printed whole. */
+export const failureOf = (e) =>
+  /header/i.test(String(e?.message))
+    ? "a key in the vault holds characters that no key has (a line break, perhaps): enter it again"
+    : String(e);
+
 /** The endings of an answer that is not whole: too long, no room left, or stopped by the provider. */
 const UNFINISHED = new Set(["max_tokens", "length", "model_context_window_exceeded", "refusal", "content_filter"]);
 const NOT_WHOLE = "the model's answer was cut off: it reached the longest it may write, or its provider stopped it";
@@ -318,7 +325,7 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     return got.text ? { ok: true, text: got.text } : { ok: false, error: `no text from ${where}` };
   } catch (e) {
     if (silent) return { ok: false, error: `${WENT_SILENT} for ${Math.round(idleMs / 1000)}s` };
-    return { ok: false, error: String(e.name === "AbortError" ? "provider timeout" : e) };
+    return { ok: false, error: e.name === "AbortError" ? "provider timeout" : failureOf(e) };
   } finally {
     clearTimeout(total);
     clearTimeout(idle);

@@ -57,8 +57,9 @@ With the Claude CLI, the model of a kind with no line is a setting:
 | The chat, memory, edits of records, organizing files, exports, `ai` in apps | follows |
 | Web research | follows, with a Tavily key |
 | Building | does not follow: `PAI_BUILD_AGENT=aider` and `PAI_BUILD_MODEL` choose it. A JavaScript app very likely fails there: `aider` is told to check with the Rust build command |
-| Design, judging screenshots, reading and editing files, writing a script over files | follows (below) |
-| The assistant's browser, reading an app's code, API documentation | do not follow: they start the `claude` program (`llm/claude-once.ts`) |
+| Design, judging screenshots, reading and editing files, writing a script over files, reading an app's code | follows (below) |
+| API documentation, before a build and after a failed call | follows, with a Tavily key (`llm/ask-web.ts`); without one the build goes on without it |
+| The assistant's browser | does not follow: it starts the `claude` program (`llm/claude-once.ts`) |
 
 ## Files, without a program that opens them
 
@@ -72,4 +73,6 @@ network off; neither the Docker image nor the installer brings them. Any other f
   with a reference picture goes to `design`: choose a model that sees for it too.
 - A file is edited by an answer (`storage/answer-edit.ts`): the places to change, each found exactly once, or the whole
   new text. The OS makes the change. Only UTF-8 text can be edited so. An answer that was cut off changes nothing.
+- An app's source is given to the `code` kind with its lines numbered, up to 200,000 characters (`sourceGiven` in
+  `master/code-reader.ts`), the file it begins in first; what is left out is named, to the model and to the assistant.
 - These answers are taken as they are written and stopped for silence, not for their length.
