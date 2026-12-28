@@ -359,6 +359,15 @@ the app's manifest; at start every manifest is made to name the install its regi
 the app to the trash (`deleteApp` in `apps/lifecycle.ts`) and leaves its files where they are. A restore
 (`restoreApp`) brings back the same install, which finds them; it is refused while another app of the id is
 installed, being built or waiting for approval. A media address made before the delete opens nothing until then.
+A restore is signed by a paired device over `restore:<id>` (`POST /trash/restore`, `handleRestore`): the owner
+presses Restore in Settings → Trash, or on the card the assistant's `restore_app` puts in the chat. The assistant
+cannot restore by itself.
+
+**Delete for good.** Settings → Trash lists the apps in the trash (`POST /trash`) and deletes one for good now
+(`POST /trash/purge`, `handlePurgeApp`, signed over `delete-for-good:<id>`, a message of its own): every trash
+entry of the id, each with its files, its storage and its context pack, as the daily job removes them
+(`purgeTrashed`, same `emptyEntry` as `pruneTrash`), but never giving up: when the store refuses, the entry stays
+for another try and the owner is told. Records of data types are not touched; Settings → Data shows those.
 
 After 30 days the app can no longer be restored, and the daily `trash` job (`pruneTrash`) removes it: first its
 files, listing and deleting until nothing is listed (`nukeApp` in `storage/file.mjs`), then its storage and

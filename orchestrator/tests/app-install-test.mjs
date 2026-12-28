@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createAppAdmin } from "../apps/admin.ts";
 import { createBuildControl } from "../build/build-control.mjs";
-import { finalizeApproval, listTrash, process_, pruneTrash, restoreApp } from "../build/pipeline.mjs";
+import { finalizeApproval, listTrash, process_, pruneTrash, purgeTrashed, restoreApp } from "../build/pipeline.mjs";
 import { dropSnapshot, installToWeb, restoreInstall, snapshotInstall } from "../build/publish.ts";
 import { whileBuilding } from "../build/running.ts";
 import { paths } from "../config/paths.ts";
@@ -56,7 +56,7 @@ const pending = new Map();
 const ctx = { db, pending };
 const builds = createBuildControl();
 const settled = [];
-const { handleDelete, handlePurge } = createAppAdmin({
+const { handleDelete, handlePurge, handleRestore, handlePurgeApp, handleTrashList } = createAppAdmin({
   db,
   entities,
   storedLang: () => "en",
@@ -65,6 +65,8 @@ const { handleDelete, handlePurge } = createAppAdmin({
   orphanedTypes: () => [],
   patchShell: () => {},
   removeWidgetsForApp: () => 0,
+  restoreWidgetsForApp: () => 0,
+  forget: (name) => packs.remove(name),
   pending,
   builds,
   settleNotifs: (tag) => settled.push(tag),
@@ -174,6 +176,45 @@ ok(
   (await stored(newName)) && restoreApp(db, "notes").ok && (await kept("notes")) === "new new new",
   "the other one of the id loses nothing",
 );
+
+// ── restore and delete for good, each signed by the owner's device over its own message (issue #160) ──
+install("diary");
+await save("diary", "dear");
+const diaryName = storageFor(db, { app_id: "diary" });
+await del("diary");
+ok(
+  handleTrashList().apps.some((a) => a.id === "diary"),
+  "the trash lists it, for the owner's list in Settings",
+  JSON.stringify(handleTrashList()),
+);
+ok(
+  !handleRestore({ app_id: "diary", signature: signMsg("delete:diary") }).ok,
+  "a restore needs a signature over restore:<id>, not another one",
+);
+ok(!db.latestVersion("diary"), "…and without it nothing comes back");
+ok(
+  handleRestore({ app_id: "diary", signature: signMsg("restore:diary") }).ok && (await kept("diary")) === "dear dear dear",
+  "a signed restore brings it back whole",
+  await kept("diary"),
+);
+await del("diary");
+ok(
+  !(await handlePurgeApp({ app_id: "diary", signature: signMsg("delete:diary") })).ok && newest("diary"),
+  "deleting for good needs its own signature (not the one of the ordinary delete)",
+);
+const refusedPurge = await purgeTrashed(db, "diary", { removeFiles: async () => ({ ok: false, error: "refused" }), forget });
+ok(
+  !refusedPurge.ok && newest("diary") && (await stored(diaryName)) && db.appKvAll(diaryName).length,
+  "a store that refuses leaves the entry and what it kept, for another try",
+  JSON.stringify(refusedPurge),
+);
+const gone = await handlePurgeApp({ app_id: "diary", signature: signMsg("delete-for-good:diary") });
+ok(
+  gone.ok && !newest("diary") && !(await stored(diaryName)) && !db.appKvAll(diaryName).length && !packs.has(diaryName),
+  "deleted for good: the entry, its files, its storage and its context pack, at once",
+  JSON.stringify(gone),
+);
+ok(!handleRestore({ app_id: "diary", signature: signMsg("restore:diary") }).ok, "…and it can no longer be restored");
 
 // ── apps from before installs had codes ──
 install("legacy", "");

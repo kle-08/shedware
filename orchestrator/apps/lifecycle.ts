@@ -43,66 +43,106 @@ const ageOf = (entry: string, now = Date.now()): number => now - statSync(join(T
 /** Is the time of a trash entry up? From then on it is not restored, only removed. */
 const isExpired = (entry: string, now = Date.now()): boolean => ageOf(entry, now) > TRASH_KEEP_MS;
 
+type EmptyOptions = { removeFiles?: (folder: string) => Promise<any>; store?: string; forget?: (name: string) => void };
+
 /**
- * Empty the trash of the entries whose time is up (a daily job, server.mjs), and with each what the app kept: its
- * private files and its key/value storage, which a delete leaves so that a restore finds them. They stay when an
- * app that is installed or in the trash has them too: apps from before installs had codes share those of their id.
- * The entry goes LAST, once the files are gone, so that a store that refuses is asked again at the next run. The
- * same when the files are in another store than the one in use (without its settings the bucket is replaced by a
- * local folder, storage/r2.mjs, which lists none of them).
- * That is tried for as long again as the app could be restored. Then the entry goes all the same, with the app's
- * storage, and `left` counts it: the files stay where they are, under a name no app reads, and nothing would
- * ever have removed the rest (the store was changed for good, or its key withdrawn).
+ * Remove one trash entry with what its app kept: its private files, its key/value storage and its context pack
+ * (`forget`). They stay when an app that is installed or in the trash has them too: apps from before installs had
+ * codes share those of their id. Every file removal is checked by the store (storage/file.mjs nukeApp: each delete,
+ * listed again until nothing is left), and the entry goes LAST, once the files are gone, so that a store that
+ * refuses is asked again later. The same when the files are in another store than the one in use (without its
+ * settings the bucket is replaced by a local folder, storage/r2.mjs, which lists none of them).
+ * @param giveUp when the files are still refused: remove the entry all the same (the daily job's last try)
+ * @returns removed: the entry is gone; error: why the files were not removed
+ */
+const emptyEntry = async (
+  db: any,
+  entry: string,
+  { removeFiles = nukeApp, store = storeId(loadR2()), forget = () => {} }: EmptyOptions,
+  giveUp = false,
+): Promise<{ removed: boolean; files: number; left?: boolean; error?: string }> => {
+  const { row, store: kept = "" } = noteOf(entry);
+  const name = row ? storageName(row) : "";
+  const installed = row && db.latestVersion(row.app_id);
+  const shared =
+    (installed && storageName(installed) === name) ||
+    readdirSync(TRASH).some((other) => {
+      const r = other !== entry && noteOf(other).row;
+      return r && storageName(r) === name;
+    });
+  let files = 0;
+  let left = false;
+  if (name && !shared) {
+    // Nothing to remove when there was no store at the delete and there is none now.
+    const r =
+      kept && kept !== store
+        ? { ok: false, error: "they are not in the file store in use" }
+        : kept || store
+          ? await removeFiles(name)
+          : { ok: true, deleted: 0 };
+    if (r.ok) files = r.deleted;
+    else {
+      log.warn("apps/lifecycle", `the files of the deleted app ${name} were not removed${giveUp ? ", and are left there" : ""}`, r.error);
+      if (!giveUp) return { removed: false, files: 0, error: String(r.error || "the file store refused") };
+      left = true;
+    }
+    db.appKvClear(name);
+    forget(name);
+  }
+  rmSync(join(TRASH, entry), { recursive: true, force: true });
+  return { removed: true, files, ...(left ? { left } : {}) };
+};
+
+/**
+ * Empty the trash of the entries whose time is up (a daily job, server.mjs), each with what its app kept
+ * (emptyEntry). An entry whose files are refused is tried for as long again as the app could be restored. Then it
+ * goes all the same, with the app's storage, and `left` counts it: the files stay where they are, under a name no
+ * app reads, and nothing would ever have removed the rest (the store was changed for good, or its key withdrawn).
  * @param forget told the storage name of each app removed, for what is kept elsewhere under it
  */
-export const pruneTrash = async (
-  db: any,
-  {
-    now = Date.now(),
-    removeFiles = nukeApp,
-    store = storeId(loadR2()),
-    forget = () => {},
-  }: { now?: number; removeFiles?: (folder: string) => Promise<any>; store?: string; forget?: (name: string) => void } = {},
-) => {
+export const pruneTrash = async (db: any, { now = Date.now(), ...opts }: { now?: number } & EmptyOptions = {}) => {
   const done = { apps: 0, files: 0, left: 0 };
   if (!existsSync(TRASH)) return done;
   for (const entry of readdirSync(TRASH)) {
     try {
       if (!isExpired(entry, now)) continue;
-      const { row, store: kept = "" } = noteOf(entry);
-      const name = row ? storageName(row) : "";
-      const installed = row && db.latestVersion(row.app_id);
-      const shared =
-        (installed && storageName(installed) === name) ||
-        readdirSync(TRASH).some((other) => {
-          const r = other !== entry && noteOf(other).row;
-          return r && storageName(r) === name;
-        });
-      if (name && !shared) {
-        // Nothing to remove when there was no store at the delete and there is none now.
-        const r =
-          kept && kept !== store
-            ? { ok: false, error: "they are not in the file store in use" }
-            : kept || store
-              ? await removeFiles(name)
-              : { ok: true, deleted: 0 };
-        if (r.ok) done.files += r.deleted;
-        else {
-          const last = ageOf(entry, now) > 2 * TRASH_KEEP_MS;
-          log.warn("apps/lifecycle", `the files of the deleted app ${name} were not removed${last ? ", and are left there" : ""}`, r.error);
-          if (!last) continue;
-          done.left++;
-        }
-        db.appKvClear(name);
-        forget(name);
-      }
-      rmSync(join(TRASH, entry), { recursive: true, force: true });
+      const r = await emptyEntry(db, entry, opts, ageOf(entry, now) > 2 * TRASH_KEEP_MS);
+      if (!r.removed) continue;
       done.apps++;
+      done.files += r.files;
+      if (r.left) done.left++;
     } catch (e) {
       log.warn("apps/lifecycle", `the trash entry ${entry} was not removed`, e);
     }
   }
   return done;
+};
+
+/**
+ * Delete an app in the trash for good, now (the owner's signed request: apps/admin.ts): every trash entry of the
+ * id, each with what it kept, as the daily job removes them (emptyEntry), but never giving up: an entry whose files
+ * the store refuses stays, for another try, and the error says so.
+ * @returns ok when every entry is gone; apps and files removed; error when one stayed
+ */
+export const purgeTrashed = async (db: any, id: string, opts: EmptyOptions = {}) => {
+  const entries = existsSync(TRASH) ? readdirSync(TRASH).filter((n) => n.startsWith(id + "@")) : [];
+  if (!entries.length) return { ok: false, missing: true, apps: 0, files: 0, error: t("trash.notFound", { id }) };
+  const done = { apps: 0, files: 0 };
+  let error = "";
+  // Newest first: an older entry that shares its files with a newer one (an app from before install codes) is then
+  // the one that removes them.
+  for (const entry of entries.sort().reverse()) {
+    try {
+      const r = await emptyEntry(db, entry, opts);
+      if (r.removed) {
+        done.apps++;
+        done.files += r.files;
+      } else error ||= r.error || "the file store refused";
+    } catch (e) {
+      error ||= String((e as Error)?.message || e);
+    }
+  }
+  return error ? { ok: false, ...done, error } : { ok: true, ...done };
 };
 
 /** What a build wrote for an app that was deleted while it ran. */

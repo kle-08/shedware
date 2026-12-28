@@ -699,7 +699,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   });
 
   // Deleting an app and the full reset (both owner-signed): apps/admin.ts.
-  const { handleDelete, handlePurge } = createAppAdmin({
+  const { handleDelete, handlePurge, handleTrashList, handleRestore, handlePurgeApp } = createAppAdmin({
     db,
     entities,
     storedLang,
@@ -708,6 +708,8 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     orphanedTypes,
     patchShell,
     removeWidgetsForApp,
+    restoreWidgetsForApp,
+    forget: contextStore.remove,
     pending: ctx.pending,
     builds,
     settleNotifs,
@@ -760,7 +762,6 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     workspaceOp,
     addWidget,
     removeWidget,
-    restoreWidgetsForApp,
     drawIcon: pictureOrders.drawIcon,
     makePicture,
     resizeWidget,
@@ -934,6 +935,9 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     restartService,
     handleDelete,
     handlePurge,
+    handleTrashList,
+    handleRestore,
+    handlePurgeApp,
     handleSay,
     handleApproval,
     browser,

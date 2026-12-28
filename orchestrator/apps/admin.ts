@@ -1,4 +1,6 @@
-// Owner-signed destructive operations: deleting an app (to the trash, with its widgets, flagging data left orphaned) and the development reset that wipes apps, data and blobs.
+// Owner-signed operations on apps: deleting an app (to the trash, with its widgets, flagging data left orphaned),
+// bringing one back from the trash, deleting one in the trash for good, and the development reset that wipes apps,
+// data and blobs.
 // Moved out of server.mjs verbatim (AUDIT.md Phase 3).
 import type { createAppData } from "../data/app-data.ts";
 import type { createNotifications } from "../notify/notifications.ts";
@@ -9,7 +11,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { paths } from "../config/paths.ts";
 import { setOsLang } from "../i18n/i18n.mjs";
 import { verifyWith } from "../security/keys.mjs";
-import { deleteApp } from "../build/pipeline.mjs";
+import { deleteApp, listTrash, purgeTrashed, restoreApp } from "../build/pipeline.mjs";
 import { purgeAll } from "../storage/purge.mjs";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
@@ -18,6 +20,9 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sa
   orphanedTypes: ReturnType<typeof createAppData>["orphanedTypes"];
   patchShell: ReturnType<typeof createShellLayout>["patchShell"];
   removeWidgetsForApp: ReturnType<typeof createShellLayout>["removeWidgetsForApp"];
+  restoreWidgetsForApp: ReturnType<typeof createShellLayout>["restoreWidgetsForApp"];
+  /** Told the storage name of an app deleted for good: what is kept elsewhere under it (its context pack). */
+  forget: (name: string) => void;
   /** The approval cards (ctx.pending). */
   pending: any;
   /** The ledger of running builds (build/build-control.mjs). */
@@ -37,6 +42,8 @@ export const createAppAdmin = ({
   orphanedTypes,
   patchShell,
   removeWidgetsForApp,
+  restoreWidgetsForApp,
+  forget,
   pending,
   builds,
   settleNotifs,
@@ -118,5 +125,46 @@ export const createAppAdmin = ({
     return r;
   };
 
-  return { handleDelete, handlePurge };
+  /** POST /trash: the apps in the trash, newest first, for the owner's list in Settings. */
+  const handleTrashList = () => ({ ok: true, apps: listTrash().map(({ id, name, deletedAt }) => ({ id, name, deletedAt })) });
+
+  /**
+   * POST /trash/restore: bring an app back from the trash, with what it kept and its permissions. Signed by a paired
+   * device over `restore:<id>`: the assistant only proposes it (master/dispatch.ts `restore_app`), so text that
+   * steers it cannot bring a deleted app back by itself.
+   */
+  const handleRestore = (body: any) => {
+    if (!isPaired()) return { ok: false, error: "no paired device" };
+    const id = String(body?.app_id || "");
+    if (!verifyDevice(`restore:${id}`, body?.signature)) return { ok: false, error: "bad device signature" };
+    const r = restoreApp(db, id, pending);
+    if (!r.ok) return r;
+    const back = restoreWidgetsForApp(id);
+    logActivity("restore", tx("app.restored", { name: r.name, widgets: back ? tx("app.restored.widgets", { n: back }) : "" }));
+    broadcast({ type: "registry" });
+    broadcast({ type: "trash" });
+    return r;
+  };
+
+  /**
+   * POST /trash/purge: delete an app in the trash for good, now: the trash entry, its private files, its key/value
+   * storage and its context pack (apps/lifecycle.ts purgeTrashed). Signed by a paired device over
+   * `delete-for-good:<id>`, a message of its own. When the file store does not let the files go, it says so and the
+   * entry stays, for another try. Records of data types are not touched: Settings shows those.
+   */
+  const handlePurgeApp = async (body: any) => {
+    if (!isPaired()) return { ok: false, error: "no paired device" };
+    const id = String(body?.app_id || "");
+    if (!verifyDevice(`delete-for-good:${id}`, body?.signature)) return { ok: false, error: "bad device signature" };
+    const r: Record<string, any> = await purgeTrashed(db, id, { forget });
+    if (r.missing) return { ok: false, id, error: r.error };
+    if (r.ok) logActivity("delete", tx("trash.purged", { id, files: r.files }));
+    else logActivity("delete", tx("trash.purgeFailed", { id, error: String(r.error).slice(0, 160) }));
+    broadcast({ type: "trash" });
+    return r.ok
+      ? { ok: true, id, files: r.files }
+      : { ok: false, id, error: tx("trash.purgeFailed", { id, error: String(r.error).slice(0, 160) }) };
+  };
+
+  return { handleDelete, handlePurge, handleTrashList, handleRestore, handlePurgeApp };
 };

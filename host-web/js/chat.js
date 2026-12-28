@@ -27,7 +27,7 @@ import { clearPending, openFiles, uploadFile } from "./files-ui.js";
 import { IC, lineIcon } from "./settings.js";
 import { openApp } from "./share-dnd.js";
 import { shellCommit } from "./shell-state.js";
-import { contextCard, deleteCard, taskCard } from "./tasks-ui.js";
+import { contextCard, deleteCard, restoreCard, taskCard } from "./tasks-ui.js";
 import { force } from "./widgets.js";
 import { appWins, ctxAppId, openWindows, windowAction } from "./windows.js";
 
@@ -639,6 +639,8 @@ export const handleResult = async (r) => {
     (r.kind === "service" ? serviceApprovalCard : approvalCard)(r);
   } else if (r.status === "confirm_delete") {
     deleteCard(r);
+  } else if (r.status === "confirm_restore") {
+    restoreCard(r);
   } else if (r.status === "task_proposal") {
     if (r.task) taskCard(r.task, r.runCost);
   } else if (r.status === "context_proposal") {

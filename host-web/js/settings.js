@@ -14,6 +14,7 @@ import { renderDevices } from "./devices-ui.js";
 import { getLang } from "./lang.js";
 import { dockOf } from "./chat-place.js";
 import { lineIcon, IC } from "./icons.js";
+import { trashRequest } from "./app-sheet.js";
 
 // ---------- Settings (CORE-owned; a skin can only theme it) ----------
 // One dialog, a section list on the left and the section on the right: MEMORY (what the OS learned about the
@@ -511,6 +512,71 @@ const renderVault = async (container) => {
   }
 };
 
+// Trash: the apps deleted in the last 30 days, which still hold what they kept (private files, storage, context).
+// Each can be brought back, or deleted for good now; both are signed by this device on the owner's confirmation
+// (the kernel's dialog), over a message of their own (restore:<id>, delete-for-good:<id>). Issue #160.
+const renderTrash = async (container) => {
+  const body = el("div", "set-body");
+  container.replaceChildren(setHead(t("set.tab.trash"), t("trash.sub")), body);
+  let apps = [];
+  try {
+    const r = await api("/trash", {});
+    apps = (r && r.apps) || [];
+  } catch (e) {
+    body.append(el("div", "set-empty", t("trash.fail", { err: e })));
+    return;
+  }
+  if (!apps.length) {
+    body.append(el("div", "set-empty", t("trash.none")));
+    return;
+  }
+  const g = setGroup(t("trash.group"), apps.length);
+  const act = async (path, app, message, title, text, danger, done) => {
+    const sig = await OS.confirm(title, text, message, danger);
+    if (!sig) return; // cancelled
+    try {
+      const r = await trashRequest(path, app.id, message, sig);
+      if (r && r.ok) toast(done, app.name || app.id);
+      else toast(t("trash.fail", { err: (r && r.error) || "" }));
+    } catch (e) {
+      toast(t("trash.fail", { err: e }));
+    }
+    renderTrash(container);
+  };
+  for (const app of apps) {
+    const name = app.name || app.id;
+    const kept = new Date(Date.parse(app.deletedAt) + 30 * 86400000).toLocaleDateString(getLang());
+    const r = setRow(name, t("trash.row", { id: app.id, until: kept }), "trash-row");
+    r.row.dataset.app = app.id;
+    r.side.classList.add("data-type-acts");
+    const back = smallBtn(t("trash.restore"), "data-act");
+    back.onclick = () =>
+      act(
+        "/trash/restore",
+        app,
+        `restore:${app.id}`,
+        t("trash.restore.title", { name }),
+        t("trash.restore.body"),
+        false,
+        t("trash.restored.toast"),
+      );
+    const gone = iconBtn(IC.trash, t("trash.purge"), "danger data-act");
+    gone.onclick = () =>
+      act(
+        "/trash/purge",
+        app,
+        `delete-for-good:${app.id}`,
+        t("trash.purge.title", { name }),
+        t("trash.purge.body"),
+        true,
+        t("trash.purged.toast"),
+      );
+    r.side.append(back, gone);
+    g.card.append(r.row);
+  }
+  body.append(g.wrap);
+};
+
 const renderMemory = async (container) => {
   const body = el("div", "set-body");
   container.replaceChildren(setHead(t("set.tab.mem"), t("set.mem.sub")), body);
@@ -815,6 +881,7 @@ export const openSettings = (section = "mem") => {
     ["notify", t("set.tab.notify"), IC.bell, (pane) => renderNotify(pane)],
     ["tasks", t("set.tab.tasks"), IC.redo, (pane) => renderTasks(pane)],
     ["devices", t("set.tab.devices"), IC.keys, (pane) => renderDevices(pane)],
+    ["trash", t("set.tab.trash"), IC.trash, (pane) => renderTrash(pane)],
   ];
   const tabs = new Map();
   const show = (id) => {

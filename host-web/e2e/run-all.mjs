@@ -39,6 +39,7 @@ const SET = [
   "app-icon-picture-test",
   "picture-model-test",
   "reminders-list-test",
+  "trash-test",
   "connector-tools-card-test",
   "flow-run-test",
   "shot-look-test",

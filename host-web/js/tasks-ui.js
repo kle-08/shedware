@@ -2,7 +2,7 @@
 // Part of the shell presentation; split out of app.js verbatim (AUDIT.md Phase 6).
 import { t } from "./i18n.js";
 import { api } from "./api.js";
-import { doDelete, findInstalled } from "./app-sheet.js";
+import { doDelete, doRestore, findInstalled } from "./app-sheet.js";
 import { actionCard, approve } from "./cards.js";
 import { sysLine } from "./chat.js";
 import { $, el, toast } from "./dom.js";
@@ -227,7 +227,7 @@ export const contextCard = (r) => {
 };
 
 export const deleteCard = (r) => {
-  const card = actionCard(t("del.title"), t("del.body", { name: r.name || r.app_id }));
+  const card = actionCard(t("del.title"), t("del.app.body", { name: r.name || r.app_id }));
   const row = el("div", "a-btns");
   const del = el("button", "btn destructive", t("common.delete"));
   const cancel = el("button", "btn secondary", t("common.cancel"));
@@ -237,6 +237,22 @@ export const deleteCard = (r) => {
   };
   cancel.onclick = () => card.remove();
   row.append(del, cancel);
+  card.append(row);
+};
+
+// The assistant offers to bring a deleted app back (restore_app): it comes back with its files, its storage and its
+// permissions, so nothing happens until the owner presses Restore, and the device signs (issue #160).
+export const restoreCard = (r) => {
+  const card = actionCard(t("trash.card.title"), t("trash.card.body", { name: r.name || r.app_id }));
+  const row = el("div", "a-btns");
+  const back = el("button", "btn primary", t("trash.restore"));
+  const cancel = el("button", "btn secondary", t("common.cancel"));
+  back.onclick = () => {
+    card.remove();
+    doRestore(r.app_id);
+  };
+  cancel.onclick = () => card.remove();
+  row.append(back, cancel);
   card.append(row);
 };
 

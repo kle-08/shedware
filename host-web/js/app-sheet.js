@@ -99,7 +99,7 @@ export const openAppSheet = async (app) => {
 // Delete an app straight from the launcher: owner-confirm (kernel modal → device signature) then /delete.
 const deleteAppFromUi = async (app) => {
   const name = nameOf(app);
-  const sig = await OS.confirm(t("sheet.delete"), t("del.body", { name }), `delete:${app.id}`);
+  const sig = await OS.confirm(t("sheet.delete"), t("del.app.body", { name }), `delete:${app.id}`);
   if (!sig) return; // cancelled
   try {
     const r = await api("/delete", { app_id: app.id, signature: sig });
@@ -115,6 +115,30 @@ const deleteAppFromUi = async (app) => {
 };
 
 const postDelete = async (appId) => api("/delete", { app_id: appId, signature: await OS.sign(`delete:${appId}`) });
+
+/**
+ * A request on an app in the trash, signed by this device over `message` (restore:<id>, delete-for-good:<id>).
+ * `signature` is the one the owner's confirmation made; when the device must pair again, it signs anew.
+ */
+export const trashRequest = async (path, appId, message, signature) => {
+  let r = await api(path, { app_id: appId, signature: signature || (await OS.sign(message)) });
+  if (!r.ok && /device signature/i.test(r.error || "")) {
+    await rePairDevice(ORCH_URL);
+    r = await api(path, { app_id: appId, signature: await OS.sign(message) });
+  }
+  return r;
+};
+
+/** Bring an app back from the trash, once the owner pressed Restore on its card: the device signs restore:<id>. */
+export const doRestore = async (appId) => {
+  try {
+    const r = await trashRequest("/trash/restore", appId, `restore:${appId}`);
+    if (r.ok) sysLine(t("trash.restored", { name: r.name || appId }), "good");
+    else sysLine(t("trash.fail", { err: r.error || "" }), "error");
+  } catch (e) {
+    sysLine(t("trash.fail", { err: e }), "error");
+  }
+};
 
 export const doDelete = async (appId) => {
   try {

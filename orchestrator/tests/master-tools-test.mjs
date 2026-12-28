@@ -787,5 +787,27 @@ ok(
   );
 }
 
+// restore_app only proposes: the app comes back with its files and permissions, so the owner confirms it on a card
+// and the device signs (issue #160). Nothing is restored by the dispatcher itself.
+{
+  const { paths } = await import("../config/paths.ts");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const entry = `old-notes@${Date.now()}`;
+  mkdirSync(paths.trash(entry), { recursive: true });
+  writeFileSync(
+    paths.trash(entry, "meta.json"),
+    JSON.stringify({ id: "old-notes", name: "Old notes", deletedAt: new Date().toISOString() }),
+  );
+  const { dispatchAction } = createDispatch({ tx: (k) => k });
+  const r = await dispatchAction({ tool: "restore_app", app_id: "old-notes" });
+  ok(
+    r.status === "confirm_restore" && r.name === "Old notes",
+    "restore_app puts a card in the chat; it restores nothing",
+    JSON.stringify(r),
+  );
+  const none = await dispatchAction({ tool: "restore_app", app_id: "no-such-app" });
+  ok(none.status === "answer" && !!none.error, "…and says so when the app is not in the trash", JSON.stringify(none));
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);
