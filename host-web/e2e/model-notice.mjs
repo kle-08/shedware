@@ -82,7 +82,7 @@ try {
   ok(/The OS has no model|the OS has no model/.test(chat), "and the assistant's answer says why");
 
   signIn(true);
-  await notice.locator(".set-btn").click();
+  await notice.locator(".set-btn", { hasText: "Check again" }).click();
   ok(await gone(), "Check again, once signed in, takes it away");
   signIn(false);
   await page.reload({ waitUntil: "load" });

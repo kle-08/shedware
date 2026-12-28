@@ -70,6 +70,7 @@ const FAST = [
   "llm-test",
   "model-status-test",
   "models-test",
+  "provider-setting-test",
   "ask-files-test",
   "ask-web-test",
   "tool-loop-test",

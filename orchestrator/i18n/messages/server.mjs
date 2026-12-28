@@ -110,6 +110,26 @@ export const MESSAGES = {
   "picture.model.set.log": { vi: "Mô hình tạo ảnh: {provider} · {model}", en: "Image model: {provider} · {model}" },
   "picture.made.log": { vi: "Tạo một ảnh cho {app} ({model})", en: "Made a picture for {app} ({model})" },
   "err.model.invalid": { vi: "model không hợp lệ (sonnet/opus/haiku)", en: "invalid model (sonnet/opus/haiku)" },
+  "err.provider.unknown": { vi: "không có nhà cung cấp này", en: "there is no such provider" },
+  "err.provider.format": {
+    vi: "địa chỉ không hợp lệ (ví dụ đúng: https://openrouter.ai/api/v1)",
+    en: "this is not a valid address (a valid one: https://openrouter.ai/api/v1)",
+  },
+  "err.provider.plain": {
+    vi: "địa chỉ ngoài mạng nhà phải bắt đầu bằng https, để khoá và nội dung không bị đọc trên đường đi",
+    en: "an address outside your own network must start with https, so that nobody on the way can read the key and what you write",
+  },
+  "err.provider.model": { vi: "thiếu tên model, hoặc tên có dấu cách", en: "the model's name is missing, or has a space in it" },
+  "err.provider.context": { vi: "cỡ bộ nhớ phải là số token, từ 4000 trở lên", en: "the size is a number of tokens, 4000 or more" },
+  "err.provider.key": { vi: "khoá có ký tự lạ hoặc dấu cách", en: "the key holds a space or a character that no key has" },
+  "err.provider.fixed": {
+    vi: "nhà cung cấp đang được đặt bằng biến môi trường PAI_LLM_PROVIDER, nên chỉ đổi được ở đó",
+    en: "the provider is set by the environment (PAI_LLM_PROVIDER), and can only be changed there",
+  },
+  "err.provider.file": {
+    vi: "providers.json không đọc được, nên chưa ghi gì. Bạn sửa hoặc xoá tệp đó rồi thử lại",
+    en: "providers.json cannot be read, so nothing was written. Mend or remove that file, then try again",
+  },
 
   // ── backup / nightly improve / distill ──
   "backup.done": {

@@ -45,9 +45,10 @@ export const R2_FIELDS = ["access_key_id", "secret_access_key"];
  * @param {Array<Object>} [a.connectors]  OAuth connector records (auth.secret_refs)
  * @param {Array<Object>} [a.buckets]     bucket records (secretRefs)
  * @param {Array<{id:string, name?:string, hosts:string[]}>} [a.apps]
+ * @param {string[]} [a.models]  the key names that providers.json gives its model servers
  * @returns {VaultItem[]}
  */
-export const vaultCatalog = ({ present, services = [], mcps = [], connectors = [], buckets = [], apps = [] }) => {
+export const vaultCatalog = ({ present, services = [], mcps = [], connectors = [], buckets = [], apps = [], models = [] }) => {
   const items = new Map();
   const add = (name, user, { required = true, locked = null, refreshed = false } = {}) => {
     if (!name || typeof name !== "string") return;
@@ -95,6 +96,7 @@ export const vaultCatalog = ({ present, services = [], mcps = [], connectors = [
       { kind: "os", id: k.id, name: k.nameKey ? t(k.nameKey) : k.name },
       { required: false },
     );
+  for (const name of models) add(name, { kind: "os", id: "model", name: t("vault.model") }, { required: false });
   if (present.has("r2")) {
     const user = { kind: "os", id: "files", name: t("vault.r2") };
     for (const f of R2_FIELDS) add(`r2.${f}`, user);

@@ -38,14 +38,20 @@ const KINDS = {
 } as const;
 export type Work = keyof typeof KINDS;
 
-export type Choice = { provider: string; model?: string; base_url?: string; key_name?: string | null };
+/** `context`: how much the model can hold, in tokens, when the owner wrote it down. `key`: one that is not in the vault
+ *  yet, only while it is tried (llm/try-model.ts). */
+export type Choice = { provider: string; model?: string; base_url?: string; key_name?: string | null; context?: number; key?: string };
+/** The default provider, with the model that looks at pictures when the usual one can not. */
+export type OsProvider = Choice & { sees?: string };
 
-const CLI = "claude-cli";
+export const CLI = "claude-cli";
 
 /** The model of a provider for which none is written down. */
 export const usualModel = (provider: string): string => (provider === "anthropic" ? "claude-sonnet-5" : "gpt-4o");
 
-const OPENAI_KEYS = ["OPENAI", "OPENAI_API_KEY", "openai"];
+/** The vault names of the keys the OS knows itself. */
+export const ANTHROPIC_KEYS = ["anthropic", "ANTHROPIC", "ANTHROPIC_API_KEY"];
+export const OPENAI_KEYS = ["OPENAI", "OPENAI_API_KEY", "openai"];
 /** The vault names tried for a server with OpenAI's interface: the named key alone, or, with none named (or one of
  *  these), the spellings of OpenAI's own. null: no key at all. */
 export const openAiKeyNames = (keyName?: string | null): string[] =>
@@ -62,8 +68,11 @@ export const providersFile = (): any => {
   }
 };
 
+/** Is the default set in the environment? It wins over the file, and is changed there alone. */
+export const providerFixed = (env: NodeJS.ProcessEnv = process.env): boolean => !!env.PAI_LLM_PROVIDER;
+
 /** The default provider: the environment, else providers.json `os`, else the Claude CLI. */
-export const resolveOsProvider = (env: NodeJS.ProcessEnv = process.env): Choice => {
+export const resolveOsProvider = (env: NodeJS.ProcessEnv = process.env): OsProvider => {
   if (env.PAI_LLM_PROVIDER)
     return {
       provider: env.PAI_LLM_PROVIDER,
@@ -104,8 +113,8 @@ export const cliModelFor = (work: Work): string => {
   return setting.startsWith("PAI_") ? settings.str(setting) : setting;
 };
 
-/** The provider and the model for this kind of work. */
-export const choiceFor = (work: Work): Choice => {
+/** The provider and the model for this kind of work. `pictures`: it is shown some. */
+export const choiceFor = (work: Work, { pictures = false } = {}): Choice => {
   if (!(work in KINDS)) throw new Error(`llm/models: "${work}" is not a kind of work`);
   const base = resolveOsProvider();
   const own: Partial<Choice> = providersFile().work?.[work] || {};
@@ -116,11 +125,19 @@ export const choiceFor = (work: Work): Choice => {
     (!!own.provider && own.provider !== base.provider) ||
     (!!own.base_url && own.base_url !== base.base_url) ||
     (!own.base_url && !!base.base_url && !!own.key_name && OPENAI_KEYS.includes(own.key_name));
-  const chosen: Choice = elsewhere
+  const chosen: OsProvider = elsewhere
     ? { ...own, provider: own.provider || base.provider, ...(own.base_url && !own.key_name ? { key_name: null } : {}) }
     : { ...base, ...own };
   // A line written for the Claude CLI ("opus") says nothing to the API that is the default now.
   if (chosen.provider !== CLI && isCliShorthand(chosen.model)) chosen.model = elsewhere ? undefined : base.model;
+  // What was written down about the default's model does not hold for another one.
+  const usual = !elsewhere && chosen.model === base.model;
+  if (!usual && own.context === undefined) delete chosen.context;
+  if (usual && base.sees && base.sees !== base.model && chosen.provider !== CLI && (pictures || work === "vision" || work === "browse")) {
+    chosen.model = base.sees;
+    delete chosen.context;
+  }
+  delete chosen.sees;
   return {
     ...chosen,
     model: chosen.provider === CLI ? cliModelFor(work) : effectiveModel(chosen.provider, chosen.model, cliModelFor(work)),

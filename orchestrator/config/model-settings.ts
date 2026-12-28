@@ -5,6 +5,7 @@ import { log } from "../lib/log.ts";
 import { writeFileSync } from "node:fs";
 import { readJsonOr } from "../lib/json-file.ts";
 import { paths } from "./paths.ts";
+import { choiceFor } from "../llm/models.ts";
 import { settings } from "./settings.ts";
 
 type Deps = { logActivity: (kind: string, text: string) => void; tx: (key: string, vars?: Record<string, unknown>) => string };
@@ -29,7 +30,13 @@ export const createModelSettings = ({ logActivity, tx }: Deps) => {
     if (VALID_MODELS.has(s.masterModel)) settings.set("PAI_MASTER_MODEL", s.masterModel);
     if (VALID_MODELS.has(s.builderModel)) settings.set("PAI_AGENT_MODEL", s.builderModel);
   }
-  const handleGetModels = () => ({ ok: true, master: settings.str("PAI_MASTER_MODEL"), builder: settings.str("PAI_AGENT_MODEL") });
+  // `answers`: what really answers in the chat, also when another provider does (llm/models.ts).
+  const handleGetModels = () => ({
+    ok: true,
+    answers: choiceFor("chat").model,
+    master: settings.str("PAI_MASTER_MODEL"),
+    builder: settings.str("PAI_AGENT_MODEL"),
+  });
   const handleSetModels = (body: { master?: unknown; builder?: unknown }) => {
     const master = String(body.master || "").toLowerCase();
     const builder = String(body.builder || "").toLowerCase();

@@ -25,7 +25,7 @@ import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
 import { COMPONENT_SYSTEM } from "../prompts/system.ts";
-import { choiceFor, effectiveModel, openAiKeyNames, resolveOsProvider, usualModel } from "./models.ts";
+import { ANTHROPIC_KEYS, choiceFor, effectiveModel, openAiKeyNames, resolveOsProvider, usualModel } from "./models.ts";
 
 // (which model does what is decided in models.ts; callers that ask about the default find it here as before)
 export { effectiveModel, resolveOsProvider };
@@ -38,7 +38,7 @@ export const loadSecret = (name) => {
 };
 
 // Provider defaults for an OpenAI-compatible endpoint + the vault key names we accept for it.
-const OPENAI_BASE = "https://api.openai.com/v1";
+export const OPENAI_BASE = "https://api.openai.com/v1";
 const firstSecret = (names) => {
   for (const n of names) {
     const v = loadSecret(n);
@@ -336,8 +336,8 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
 /** What the Messages API may write when the caller sets no limit (it wants a number). */
 const ANTHROPIC_LONGEST = 32000;
 
-const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idleMs, images = [] }) => {
-  const key = firstSecret(["anthropic", "ANTHROPIC", "ANTHROPIC_API_KEY"]);
+const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idleMs, key: given, images = [] }) => {
+  const key = given || firstSecret(ANTHROPIC_KEYS);
   if (!key) return { ok: false, error: "anthropic key not configured on the VM" };
   return send({
     url: "https://api.anthropic.com/v1/messages",
@@ -368,11 +368,11 @@ const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idle
 };
 
 // Any OpenAI-compatible /chat/completions endpoint (OpenAI, Ollama, LM Studio, OpenRouter, Groq, …).
-const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, idleMs, baseUrl, keyName, images = [] }) => {
+const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, idleMs, baseUrl, keyName, key: given, images = [] }) => {
   const base = (baseUrl || OPENAI_BASE).replace(/\/+$/, "");
   // Local servers (Ollama) need no key. A key that is named is the only one tried: OpenAI's own was sent in its place,
   // to whatever server it was, when the named one was not in the vault. null: no key at all.
-  const key = firstSecret(openAiKeyNames(keyName));
+  const key = given || firstSecret(openAiKeyNames(keyName));
   // OpenAI renamed the limit, and its reasoning models refuse the old name; other servers know the old one.
   const limit = base === OPENAI_BASE ? "max_completion_tokens" : "max_tokens";
   return send({
@@ -403,7 +403,7 @@ const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, i
 /** One completion from the configured provider (or an explicitly passed one). Tool-less. `maxTokens: 0`: as long as
  *  the model may write. `idleMs`: taken as it is written, and stopped when nothing came for that long.
  *  @param {{prompt?: string, work?: import("./models.ts").Work, model?: string, json?: boolean, system?: string, maxTokens?: number,
- *   timeoutMs?: number, idleMs?: number, provider?: string, baseUrl?: string, keyName?: string | null, images?: Array<{mime: string, data: string}>}} [o]
+ *   timeoutMs?: number, idleMs?: number, provider?: string, baseUrl?: string, keyName?: string | null, key?: string, images?: Array<{mime: string, data: string}>}} [o]
  *  @returns {Promise<{ok: true, text: string} | {ok: false, error: string}>} */
 export const complete = async ({
   prompt,
@@ -417,11 +417,14 @@ export const complete = async ({
   provider,
   baseUrl,
   keyName,
+  key,
   images,
 } = {}) => {
   if (typeof prompt !== "string" || !prompt.trim()) return { ok: false, error: "empty prompt" };
   const shown = usableImages(images);
-  const cfg = provider ? { provider, model, base_url: baseUrl, key_name: keyName } : choiceFor(work || "plain");
+  const cfg = provider
+    ? { provider, model, base_url: baseUrl, key_name: keyName }
+    : choiceFor(work || "plain", { pictures: shown.length > 0 });
   const prov = cfg.provider || "claude-cli";
   const mdl = effectiveModel(prov, cfg.model, model || cfg.model);
   const opts = {
@@ -432,6 +435,7 @@ export const complete = async ({
     idleMs,
     baseUrl: cfg.base_url || baseUrl,
     keyName: cfg.key_name === null ? null : cfg.key_name || keyName,
+    key,
     images: shown,
   };
   if (prov === "claude-cli") return callClaudeCli(prompt, mdl, idleMs || timeoutMs || 90000, system, shown);
@@ -448,7 +452,7 @@ export const complete = async ({
  */
 export const providerCall = ({ provider, model, base_url: baseUrl, key_name: keyName }) => {
   if (provider === "anthropic") {
-    const key = firstSecret(["anthropic", "ANTHROPIC", "ANTHROPIC_API_KEY"]);
+    const key = firstSecret(ANTHROPIC_KEYS);
     if (!key) return { ok: false, error: "anthropic key not configured on the VM" };
     return {
       ok: true,
@@ -555,7 +559,8 @@ const gatherOpenAI = () => {
  * `refused`: the request itself was not accepted; it may be too long. (429 too: a request larger than the account's whole
  * limit for a minute gets it, and no waiting helps.)
  */
-const askWhole = async ({ url, headers, body, idleMs, signal, gather }) => {
+const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = false }) => {
+  const last = once ? 0 : 3;
   for (let attempt = 0; ; attempt++) {
     const ctrl = new AbortController();
     let silent = false;
@@ -608,14 +613,14 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather }) => {
       } catch {
         /* not JSON: the text says it */
       }
-      if (![408, 429, 500, 502, 503, 504, 529].includes(r.status) || attempt >= 3)
+      if (![408, 429, 500, 502, 503, 504, 529].includes(r.status) || attempt >= last)
         return { ok: false, error: `${r.status}: ${String(why).slice(0, 300)}`, refused: [400, 413, 429].includes(r.status) };
       wait = Math.min(60, Number(r.headers.get("retry-after")) || 0) * 1000;
     } catch (e) {
       if (signal?.aborted) return { ok: false, error: "stopped" };
       if (silent) return { ok: false, silent: true, error: "provider timeout" };
       if (e?.refused) return { ok: false, error: e.message.slice(0, 300), refused: true };
-      if (attempt >= 3) return { ok: false, error: unreached(e, url) };
+      if (attempt >= last) return { ok: false, error: unreached(e, url) };
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
@@ -625,8 +630,8 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather }) => {
 };
 
 /** The tools and the conversation as the Messages API has them. */
-const converseAnthropic = async ({ model, turns, tools, ...o }) => {
-  const key = firstSecret(["anthropic", "ANTHROPIC", "ANTHROPIC_API_KEY"]);
+const converseAnthropic = async ({ model, turns, tools, key: given, ...o }) => {
+  const key = given || firstSecret(ANTHROPIC_KEYS);
   if (!key) return { ok: false, error: "anthropic key not configured on the VM" };
   const part = (c) =>
     c.type === "image"
@@ -684,9 +689,9 @@ const converseAnthropic = async ({ model, turns, tools, ...o }) => {
 };
 
 /** The same for a server with OpenAI's interface. A tool's answer is text there: its pictures follow in a message. */
-const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, ...o }) => {
+const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, key: given, ...o }) => {
   const base = (baseUrl || OPENAI_BASE).replace(/\/+$/, "");
-  const key = firstSecret(openAiKeyNames(keyName));
+  const key = given || firstSecret(openAiKeyNames(keyName));
   const messages = turns.flatMap((t) => {
     if (t.role === "user") return [{ role: "user", content: t.text }];
     if (t.role === "assistant") return [t.raw];
@@ -756,12 +761,12 @@ const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, ...o }) =
 /**
  * One turn of a conversation in which the model may ask for tools.
  * @param {{choice: ReturnType<typeof choiceFor>, turns: import("./tool-loop.ts").Turn[], tools: Array<{name: string, description: string, inputSchema: any}>,
- *  signal?: AbortSignal, idleMs: number}} o
+ *  signal?: AbortSignal, idleMs: number, once?: boolean}} o `once`: a failure is not tried again
  * @returns {Promise<{ok: true, raw: any, text: string, calls: Array<{id: string, name: string, args: any}>} | {ok: false, error: string, silent?: boolean, tooLong?: boolean, refused?: boolean}>}
  */
 export const converse = async ({ choice, ...o }) => {
-  const { provider, model, base_url: baseUrl, key_name: keyName } = choice;
-  if (provider === "anthropic") return converseAnthropic({ ...o, model });
-  if (provider === "openai") return converseOpenAI({ ...o, model, baseUrl, keyName });
+  const { provider, model, base_url: baseUrl, key_name: keyName, key } = choice;
+  if (provider === "anthropic") return converseAnthropic({ ...o, model, key });
+  if (provider === "openai") return converseOpenAI({ ...o, model, baseUrl, keyName, key });
   return { ok: false, error: `the provider "${provider}" has no conversation with tools here` };
 };

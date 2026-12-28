@@ -124,6 +124,7 @@ export const MESSAGES = {
 
   // vault-catalog.mjs — who uses a key, in Settings → Keys
   "vault.tavily": { vi: "tìm kiếm web (Tavily)", en: "web search (Tavily)" },
+  "vault.model": { vi: "nhà cung cấp mô hình AI", en: "AI model provider" },
   "vault.pictures": { vi: "mô hình tạo ảnh", en: "picture maker" },
   "vault.speech": { vi: "nhận giọng nói (Groq)", en: "dictation (Groq)" },
   "vault.r2": { vi: "kho tệp R2", en: "R2 file store" },

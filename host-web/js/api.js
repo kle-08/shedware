@@ -4,6 +4,7 @@ import { t } from "./i18n.js";
 import { OS } from "./kernel.js";
 import { $, el, toast } from "./dom.js";
 import { pictureModelTab } from "./picture-model.js";
+import { chatModelTab } from "./chat-model.js";
 
 // Infra aliases → kernel. Call sites below stay unchanged.
 export const launchApp = OS.launchApp;
@@ -25,11 +26,6 @@ export const api = OS.api;
 // drop a control). Holds the owner's data + config: MEMORY (what the OS learned about them — user data
 // they can view/edit/delete) and MODELS (brain + builder). The master can change these values via chat
 // tools too, but the control surface itself lives here.
-const modelOpts = () => [
-  ["sonnet", t("model.sonnet")],
-  ["opus", t("model.opus")],
-  ["haiku", t("model.haiku")],
-];
 
 // The chat panel's own gear: model picker only (brain + builder). Stays separate from the rail Settings.
 /** Show which model answers, on the button under the input that opens the model picker. */
@@ -40,33 +36,25 @@ export const showModelName = async (known) => {
   if (!m) {
     try {
       const r = await api("/settings/models");
-      if (r && r.ok) m = r.master;
+      if (r && r.ok) m = r.answers || r.master;
     } catch {
       /* the orchestrator is unreachable or refused: what is on screen stays as it is */
     }
   }
   m = m || "sonnet";
-  lbl.textContent = m.charAt(0).toUpperCase() + m.slice(1);
+  const name = m.split("/").pop(); // "vendor/model" on a router
+  lbl.textContent = name.charAt(0).toUpperCase() + name.slice(1);
 };
 
 export const openChatSettings = async () => {
-  let cur = { master: "sonnet", builder: "sonnet" };
-  try {
-    const r = await api("/settings/models");
-    if (r && r.ok) cur = { master: r.master || "sonnet", builder: r.builder || "sonnet" };
-  } catch {
-    /* the orchestrator is unreachable or refused: what is on screen stays as it is */
-  }
   const ov = el("div", "modal-ov");
-  const box = el("div", "modal-box");
+  const box = el("div", "modal-box model-box");
   const close = () => ov.remove();
   box.append(el("div", "modal-h", "Model"));
   // Two tabs: the models that think and build, and the model that draws (picture-model.js).
   const tabs = el("div", "seg modal-tabs");
-  const chatPane = el("div", "modal-pane");
-  chatPane.dataset.pane = "chat";
-  chatPane.append(el("div", "modal-sub", t("model.sub")));
-  const pics = await pictureModelTab(api);
+  const [chat, pics] = await Promise.all([chatModelTab(api), pictureModelTab(api)]);
+  const chatPane = chat.node;
   pics.node.hidden = true;
   const tabBtn = (name, label, pane) => {
     const b = el("button", "seg-opt", label);
@@ -82,23 +70,6 @@ export const openChatSettings = async () => {
   tabBtn("chat", t("model.tab.chat"), chatPane).setAttribute("aria-pressed", "true");
   tabBtn("pictures", t("model.tab.pictures"), pics.node).setAttribute("aria-pressed", "false");
   box.append(tabs, chatPane, pics.node);
-  const mkSel = (label, value) => {
-    const wrap = el("label", "modal-field");
-    wrap.append(el("span", "modal-lbl", label));
-    const sel = el("select", "modal-sel");
-    for (const [v, text] of modelOpts()) {
-      const o = document.createElement("option");
-      o.value = v;
-      o.textContent = text;
-      if (v === value) o.selected = true;
-      sel.append(o);
-    }
-    wrap.append(sel);
-    chatPane.append(wrap);
-    return sel;
-  };
-  const mSel = mkSel(t("model.master"), cur.master);
-  const bSel = mkSel(t("model.builder"), cur.builder);
   const row = el("div", "modal-row");
   const cancel = el("button", "modal-btn ghost", t("common.close"));
   cancel.type = "button";
@@ -109,20 +80,20 @@ export const openChatSettings = async () => {
     save.disabled = true;
     save.textContent = "…";
     try {
-      const r = await api("/settings/models", { master: mSel.value, builder: bSel.value });
-      const p = r && r.ok ? await pics.save() : { ok: true, changed: false };
-      if (r && r.ok && !p.ok) {
-        save.disabled = false;
-        save.textContent = t("common.save");
-        toast(t("common.savefail"), p.error || "?");
-      } else if (r && r.ok) {
-        toast(t("model.saved"), `master=${mSel.value} · builder=${bSel.value}`);
-        showModelName(mSel.value);
+      const c = await chat.save();
+      const p = c.ok ? await pics.save() : { ok: true, changed: false };
+      const failed = c.ok ? p : c;
+      if (failed.ok) {
+        toast(t("model.saved"));
         close();
       } else {
         save.disabled = false;
         save.textContent = t("common.save");
-        toast(t("common.savefail"), (r && r.error) || "?");
+        if (failed.error) toast(t("common.savefail"), failed.error);
+      }
+      if (c.changed) {
+        showModelName();
+        dispatchEvent(new Event("model-changed")); // the notice that there is no model looks again (model-notice.js)
       }
     } catch (e) {
       save.disabled = false;

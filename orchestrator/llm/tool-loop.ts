@@ -25,6 +25,11 @@ const PICTURES = { most: 12, keep: 4 };
 /** Letters of base64: a request may hold 32 MB with Anthropic. */
 const PICTURE_LETTERS = { most: 20_000_000, keep: 8_000_000 };
 const LETTERS = { most: 240_000, keep: 120_000 };
+/** …less for a model whose window is known to be small: about two letters for each token it holds. */
+const lettersFor = (context?: number) => {
+  const most = Math.min(LETTERS.most, context ? Math.max(16_000, context * 2) : LETTERS.most);
+  return { most, keep: most / 2 };
+};
 /** When a provider refuses the request: the model's window may be smaller than this allows for. */
 const TIGHT = { pictures: { most: 1, keep: 1 }, letters: { most: 0, keep: 40_000 } };
 const DROPPED = "[an earlier answer, left out to save room]";
@@ -225,7 +230,7 @@ export const workWithTools = async ({
         answers.push({ id: c.id, name: c.name, content, ...(said.isError ? { isError: true } : {}) });
       }
       turns.push({ role: "tools", answers });
-      makeRoom(turns);
+      makeRoom(turns, { pictures: PICTURES, letters: lettersFor(choice.context) });
     }
     return { ok: false, error: `the model asked for tools ${TURNS_MAX} times without coming to an end` };
   } finally {

@@ -260,6 +260,8 @@ ok(
     "llm/llm.mjs",
     "llm/ai.mjs",
     "llm/model-status.ts",
+    "llm/provider-setting.ts",
+    "llm/try-model.ts",
     "llm/claude-once.ts",
     "config/settings.ts",
     "config/model-settings.ts",
