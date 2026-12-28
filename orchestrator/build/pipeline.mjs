@@ -293,6 +293,22 @@ export const buildVerify = async (
   // its connector calls are judged, everything else it asks for is refused at this point. At most twice, and never on
   // the last round: what is left is found again, and told, by the run after the approval.
   let connectorRuns = 0;
+  // A bundle that passed everything else is kept before the agent is sent back for a connector call: should the round
+  // break it, or nothing help, it is this one that is shipped.
+  const keepGood = (good, bundleDir) => {
+    stash = bundleDir + ".prereview";
+    rmSync(stash, { recursive: true, force: true });
+    cpSync(bundleDir, stash, { recursive: true });
+    stashGood = good;
+  };
+  const connectorsWrong = async (good, bundleDir, sums, round) => {
+    const wrong = await connectorPass(bundleDir, sums, round);
+    if (!wrong) return null;
+    keepGood(good, bundleDir);
+    lastErr = "functional: " + wrong.reason;
+    onProgress({ phase: t("phase.testRun", { reason: wrong.reason.slice(0, 50) }) });
+    return connectorFixInstruction(wrong.v, spec.runtime);
+  };
   const connectorPass = async (bundleDir, sums, round) => {
     if (approvedCaps || !canFix || connectorRuns >= 2 || round >= rounds - 1 || !connectorGrants(spec.capabilities).length) return null;
     connectorRuns++;
@@ -550,7 +566,7 @@ export const buildVerify = async (
                 if (fz.unchecked) log.warn("build/pipeline", `${spec.id}: the graphics app was not run in a browser — ${fz.unchecked}`);
                 return good;
               }
-              const isNetAi = !!(spec.capabilities.net || spec.capabilities.ai || connectorGrants(spec.capabilities).length);
+              const isNetAi = !!(spec.capabilities.net || spec.capabilities.ai);
               // Leg 3 — deterministic headless playtest for interactive/time/canvas apps (NOT net/ai: headless
               // has no live net, so those keep the live probeRuntime path below). ADVISORY: a failure drives a
               // fix round, but if it can't go green within the round budget we still ship (never block a build).
@@ -569,9 +585,13 @@ export const buildVerify = async (
                   onProgress({ phase: t("phase.flowTry", { reason: String(pt.failures[0]?.reason || "").slice(0, 50) }) });
                 } else {
                   if (pt.bad) onProgress({ phase: t("phase.flowAdvisory") });
-                  const done = await designPass(good, bundleDir, sums, round);
-                  if (done) return done;
-                  continue;
+                  const wrong = await connectorsWrong(good, bundleDir, sums, round);
+                  if (!wrong) {
+                    const done = await designPass(good, bundleDir, sums, round);
+                    if (done) return done;
+                    continue;
+                  }
+                  fix = wrong;
                 }
               } else if (
                 !probe ||
@@ -583,15 +603,13 @@ export const buildVerify = async (
                 // No functional probe (new app → verifyAndReport probes it after publish; or the mock builder).
                 // A local-only JS app DOES fall through to the browser probe below: it gets no Node playtest
                 // (see above), so without this nothing ever ran it.
-                const wrong = await connectorPass(bundleDir, sums, round);
+                const wrong = await connectorsWrong(good, bundleDir, sums, round);
                 if (!wrong) {
                   const done = await designPass(good, bundleDir, sums, round);
                   if (done) return done;
                   continue;
                 }
-                lastErr = "functional: " + wrong.reason;
-                fix = connectorFixInstruction(wrong.v, spec.runtime);
-                onProgress({ phase: t("phase.testRun", { reason: wrong.reason.slice(0, 50) }) });
+                fix = wrong;
               } else {
                 // Closed loop (net/ai): install a preview, RUN it, observe what the user actually sees.
                 notDeleted(spec);
@@ -630,6 +648,9 @@ export const buildVerify = async (
                   return good; // works for the user
                 }
                 lastErr = "functional: " + ff.reason;
+                // A connector may fail for what no edit can mend (the owner removed it, or allows less than before), and
+                // must not keep a change of something else from being made: the bundle is kept, as above.
+                if (ff.reason === connectorFailure(v)) keepGood(good, bundleDir);
                 // The API CALL itself failed (non-2xx / net error → the response body is an error, not the data
                 // schema): the real response isn't enough to fix it, so pull the API's current docs on the TRUSTED
                 // side (outside the build sandbox) and feed them to the retry. Lazy — only on a genuine net failure.

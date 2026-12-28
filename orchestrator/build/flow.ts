@@ -364,8 +364,7 @@ export const createBuildFlow = ({
           sayDone(tx("probe.good", { name }));
         else sayDone(tx(spec.isModify ? "done.modified" : "done.created", { name }));
         // What failed is in the line above when the app counts as broken for it.
-        const notSaid = ff.verdict && { connector: ff.verdict.connector?.filter((c: any) => !ff.bad || c.outcome !== "failed") };
-        for (const line of untriedLines(tx, name, connectors, notSaid)) sayDone(line);
+        for (const line of untriedLines(tx, name, connectors, ff.verdict, { failedSaid: ff.bad })) sayDone(line);
       } else {
         // Nothing about the app's LOOK is judged or changed here. The design review runs inside the build, on
         // the preview, before the owner approves (pipeline.mjs designPass). It used to run at this point and

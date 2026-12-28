@@ -384,7 +384,8 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
       if (maySend && !maySend({ method })) return unsent;
       return answered(await callLocalService(svc.hostPort, { method, path, query: op.query, body: op.body, contentType: op.content_type }));
     }
-    return { ok: false, error: tx("err.connector.unregistered.named", { name }) };
+    // "open": the owner removed it, which no edit of the app can mend
+    return { ok: false, error: tx("err.connector.unregistered.named", { name }), stage: "open" };
   };
   const opOf = (body: any): Record<string, any> | null => {
     try {

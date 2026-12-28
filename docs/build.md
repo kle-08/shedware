@@ -154,7 +154,8 @@ and fails on a throw, a freeze, or a first screen that is not a view.
 
 **Before step 11, a new app that holds a connector** is run once on its preview (`connectorPass`). Only its
 connector calls are judged, and none is sent: the owner has not approved it yet. A wrong call sends the agent
-back, at most twice and never on the last round. After the approval the check of the install runs it again, now
+back, at most twice and never on the last round. The bundle is kept first, here and when a change to an installed
+app is run, so a connector alone never makes a build fail. After the approval the check of the install runs it again, now
 with the calls that only read sent for real, repairs what fails, and tells the owner what could not be tried
 (`untriedLines` in `build/decisions.ts`; [playtest.md](playtest.md) section 4.3).
 

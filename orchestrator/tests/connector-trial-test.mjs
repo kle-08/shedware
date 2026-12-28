@@ -178,6 +178,10 @@ ok(r.trial.refused && /outside the app/.test(r.trial.reason), "a preview is held
 preview(["list_*"]);
 ok((await attempt(call("list_mail"))).trial.outcome === "read", "…which covers what it lists");
 
+rows.orphan = { app_id: "orphan", caps: JSON.stringify({ connector: { name: "gone" } }) };
+r = await attempt(call("list_mail"), "orphan", "gone");
+ok(!r.ok && r.trial.outcome === "unavailable", "a connector the owner removed is nothing the app can mend", JSON.stringify(r));
+
 // ── an HTTP connector ──
 updateVault((all) => {
   for (const n of ["token", "refresh", "client", "secret"]) all[`notes-${n}`] = "t";
@@ -272,6 +276,13 @@ ok(
   "a press that gets its data and says it could not is found",
 );
 
+for (const o of ["unsent", "unavailable"])
+  ok(
+    !judge(screen("No permission to read your mail. Sign in again.", [trial(o, { heard: true })])).bad,
+    `a screen that speaks of a permission after a call that was ${o} says what is so`,
+  );
+ok(judge(screen("The app has no permission", [READ])).bad, "without such a call it is still a fault");
+
 // ── what the build agent is given ──
 const run = {
   ...screen(
@@ -285,7 +296,11 @@ const run = {
         beforeLen: 90,
         afterLen: 80,
         connector: [],
-        errors: [`Error: no mail called ${SECRET}`, "TypeError: cannot read property 'subject' of undefined"],
+        errors: [
+          `Error: no mail called ${SECRET}`,
+          `Unexpected end of thread ${SECRET}`,
+          "TypeError: cannot read property 'subject' of undefined",
+        ],
         clipped: [SECRET],
         deadCopy: [SECRET],
         net: [{ url: `https://api.example.com/?q=${SECRET}`, ok: false, status: 500, error: SECRET, body: SECRET }],
@@ -341,6 +356,11 @@ ok(lines([REMOTE, READ]) === 'trial.failed:mail (tool "list_mail")', "a call tha
 ok(
   lines([trial("unavailable")]) === "trial.unavailable:mail" && lines([READ], ["mail", "notes"]) === "trial.uncalled:notes",
   "a service that was down, a connector never called",
+);
+
+ok(
+  untriedLines((k) => k, "App", ["mail"], { connector: [FAILED] }, { failedSaid: true }).length === 0,
+  "a failure already told is not told again, nor as a call that was never made",
 );
 
 // ── in the build: a new app is sent back before the owner is asked ──
@@ -399,6 +419,22 @@ ok(
     `${stubborn.res.error} ${stubborn.runs}`,
   );
   ok((await build(["crash"])).res.ok, "nor does a run that could not happen");
+  let round = 0;
+  const wrecked = await build([FAILED], {
+    reprompt: async (worktree) => void (++round && writeFileSync(join(worktree, "src", "app.js"), "export const init = () => {")),
+  });
+  ok(
+    wrecked.res.ok && round === 2,
+    "nor an agent that breaks the app over it: the bundle from before is taken",
+    `${wrecked.res.error} ${round}`,
+  );
+  const granted = { storage: "own", connector: { name: "mail", allow: { tools: [] } } };
+  const change = await build([FAILED], { probe: { net: false, ai: false, connector: true }, approvedCaps: granted });
+  ok(
+    change.res.ok && change.prompts.length > 0,
+    "a change to an installed app is made although its connector fails",
+    `${change.res.error} ${change.prompts.length}`,
+  );
 }
 
 cleanupTestDirs();

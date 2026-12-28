@@ -112,7 +112,7 @@ export const withoutOwnerData = (ex: any): any => {
   // The engine's own messages name code, and stay. An app can put anything in the text of an error it throws.
   const errorOf = (s: any) =>
     String(s || "").match(
-      /(?:\w*Error: )?(?:cannot read propert(?:y|ies) (?:'[\w$]{1,40}' )?of (?:undefined|null)|(?:'?[\w$.]{1,60}'? is )?not a function|'?[\w$]{1,40}'? is not defined|unexpected (?:token|end)[a-z ]*|stack overflow|out of memory|unreachable)/i,
+      /(?:\w*Error: )?(?:cannot read propert(?:y|ies) (?:'[\w$]{1,40}' )?of (?:undefined|null)|(?:'?[\w$.]{1,60}'? is )?not a function|'?[\w$]{1,40}'? is not defined|unexpected (?:token|end of (?:input|JSON input|string))|stack overflow|out of memory|unreachable)/i,
     )?.[0] || "an error (its text is not shown: it may hold the owner's data)";
   const hidden = "(not shown: it may hold the owner's data)";
   const many = (list: any) => (list || []).map(() => hidden);
@@ -188,7 +188,10 @@ export const verdictOf = (raw: any) => {
           overQuota: capExceeded(seen),
         }
       : seen;
-  return { ...out, connector, connectorUnread };
+  // A call that was not sent, or a service that is not signed in, is told to the app as an error: a screen that then
+  // speaks of a permission says what is so.
+  const excused = (raw.connector || []).some((c: any) => c.outcome === "unsent" || c.outcome === "unavailable");
+  return { ...out, errorState: out.errorState && !excused, connector, connectorUnread };
 };
 
 const judged = (ex: any): any => {

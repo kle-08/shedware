@@ -22,6 +22,7 @@ export const untriedLines = (
   name: string,
   connectors: string[],
   verdict: { connector?: Array<{ connector: string; what: string; outcome: string }> } | null | undefined,
+  { failedSaid = false } = {},
 ): string[] => {
   if (!connectors.length || !verdict) return [];
   const calls = verdict.connector || [];
@@ -32,7 +33,7 @@ export const untriedLines = (
   const uncalled = connectors.filter((id) => !calls.some((c) => c.connector === id));
   return [
     ...(unsent.length ? [tx("trial.untested", { name, list: list(unsent) })] : []),
-    ...(failed.length ? [tx("trial.failed", { name, list: list(failed) })] : []),
+    ...(failed.length && !failedSaid ? [tx("trial.failed", { name, list: list(failed) })] : []),
     ...(down.length ? [tx("trial.unavailable", { name, list: list(down) })] : []),
     ...(uncalled.length ? [tx("trial.uncalled", { name, list: list(uncalled) })] : []),
   ];
