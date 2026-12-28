@@ -71,9 +71,11 @@ none of them. Install the version it was tried with; its interface changes betwe
 npm install -g @opencode/cli@2.6.7        # in Docker: --build-arg INSTALL_OPENCODE=true
 ```
 
+- An OS that runs as a service finds it after `tools/install-service.sh install` is run once more.
 - It runs in the same cage as `claude`, with a throwaway home, and may use only the tools a build is given.
 - It never holds the provider's key. It reaches the model through an address on 127.0.0.1 that is open for this run
-  only and asks for this run's token; the orchestrator adds the key (`llm/model-door.ts`).
+  only and asks for this run's token; the orchestrator adds the key and offers the model only the
+  tools of this build (`llm/model-door.ts`).
 - A follow-up change starts a new conversation (`claude` can continue the last one), and what the owner adds while it
   works waits until the run is over.
 - `PAI_BUILD_AGENT` (`claude`, `opencode`, `aider`) overrides the choice. `aider` is older support for Rust apps only:

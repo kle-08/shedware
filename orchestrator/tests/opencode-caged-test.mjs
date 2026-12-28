@@ -42,7 +42,7 @@ writeFileSync(
   }),
 );
 const PATH0 = process.env.PATH;
-const run = async (installed = true) => {
+const run = async ({ installed = true, tmp } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "pai-opencode-"));
   mkdirSync(join(dir, ".bin"));
   if (installed) {
@@ -51,11 +51,15 @@ const run = async (installed = true) => {
   }
   // Without the stand-in only the system's folders: one that is really installed here must not be found.
   process.env.PATH = installed ? `${join(dir, ".bin")}:${PATH0}` : "/usr/bin:/bin";
+  const TMP0 = process.env.TMPDIR;
+  if (tmp) process.env.TMPDIR = tmp;
   const phases = [];
   let error = "";
   await runAgentPrompt(dir, "BUILD THIS", (p) => phases.push(p.phase), undefined, "Read,Write,Bash(node:*)").catch(
     (e) => (error = e.message),
   );
+  if (TMP0 === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = TMP0;
   const saw = existsSync(join(dir, "saw.json")) ? JSON.parse(readFileSync(join(dir, "saw.json"), "utf8")) : null;
   rmSync(dir, { recursive: true, force: true });
   process.env.PATH = PATH0;
@@ -66,6 +70,7 @@ try {
   process.env.PAI_AGENT_IDLE_MS = "2000";
   process.env.XDG_CONFIG_HOME = "/somewhere/of/the/owner";
   process.env.HTTPS_PROXY = "http://proxy.example:1";
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = process.env.ANTHROPIC_API_KEY = "OTHER-KEY";
   let r = await run();
   ok(
     !r.error && r.phases.join() === "editing app.js",
@@ -74,20 +79,22 @@ try {
   );
   ok(r.saw?.prompt === "BUILD THIS" && !JSON.stringify(r.saw.argv).includes("BUILD"), "the prompt goes in on stdin");
   ok(
-    keys[0] === "Bearer REAL-KEY" && !JSON.stringify(r.saw).includes("REAL-KEY"),
-    "the provider gets the owner's key; nothing in the cage holds it",
+    keys[0] === "Bearer REAL-KEY" && !/REAL-KEY|OTHER-KEY/.test(JSON.stringify(r.saw)),
+    "the provider gets the owner's key; nothing in the cage holds it, nor the sign-in of another",
   );
   ok(
     r.saw.env.XDG_CONFIG_HOME.startsWith(r.saw.env.HOME) && /127\.0\.0\.1/.test(r.saw.env.NO_PROXY),
     "its files are in a home of its own, and a proxy for the web is not used for the door",
   );
+  r = await run({ tmp: join(paths.keyDir(), "secrets.json", "no-folder") });
+  ok(/no-folder/.test(r.error) && !r.saw, "without a home for its configuration it is not started", r.error);
   mode = "silent";
   r = await run();
   ok(/printed nothing/.test(r.error), "a model that goes silent is still ended", r.error);
   mode = "refuse";
   r = await run();
   ok(/no such key/.test(r.error), "the provider's reason reaches the owner", r.error);
-  r = await run(false);
+  r = await run({ installed: false });
   ok(/opencode is not installed/.test(r.error), "a missing program is said to be missing", r.error);
 } catch (e) {
   ok(false, "exception", e.stack);

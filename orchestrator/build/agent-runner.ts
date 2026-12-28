@@ -94,7 +94,7 @@ export const runAgentPrompt = async (
   // The model reached through a door that is open for this run alone (llm/model-door.ts).
   const choice = buildChoice(!!model && model === hardBuildModel(agent));
   const heard = { at: () => {} };
-  const door = await openModelDoor(choice, () => heard.at());
+  const door = await openModelDoor(choice, { tools: agent.toolNames(tools), onActivity: () => heard.at() });
   if (!door.ok) throw new Error(tr("agent.incomplete", { reason: door.error }));
   try {
     return await runAgent(worktree, prompt, onProgress, model, tools, sandbox, cargoTarget, session, {
@@ -120,6 +120,8 @@ const runAgent = (
 ) =>
   new Promise<any>((resolve: any, reject) => {
     const env: any = agentEnv();
+    // A program that reaches its model through the door has no use for the sign-in of another.
+    if (door) for (const name of Object.keys(env)) if (/^(ANTHROPIC_|CLAUDE)/.test(name)) delete env[name];
     // Share the pipeline's WARM pool target so the agent's own `cargo build` reuses already-compiled
     // deps instead of recompiling everything cold in the worktree (the biggest, redundant time sink).
     // The warm folder is shown as a layer whose writes vanish: the agent's build is fast, and nothing it writes
@@ -157,6 +159,17 @@ const runAgent = (
     // from the vault into the env (never logged). The real home is never exposed either way.
     let claudeHome: any = null,
       freshHome: any = null;
+    const cleanupHome = () => {
+      for (const h of [claudeHome, freshHome])
+        if (h) {
+          try {
+            rmSync(h, { recursive: true, force: true });
+          } catch {
+            /* best effort: nothing to do if it is already gone */
+          }
+        }
+      claudeHome = freshHome = null;
+    };
     if (agent.home === "claude") {
       try {
         claudeHome = seedClaudeHome(); // a private copy of the sign-in (lib/claude-home.ts)
@@ -179,21 +192,15 @@ const runAgent = (
             writeFileSync(join(freshHome, name), String(text), { mode: 0o600 });
           }
         }
-      } catch {
+      } catch (e: any) {
+        // Without its configuration this program would choose a model and its tools for itself.
+        if (door) {
+          cleanupHome();
+          return reject(new Error(tr("agent.incomplete", { reason: String(e?.message || e).slice(0, 200) })));
+        }
         freshHome = null;
       }
     }
-    const cleanupHome = () => {
-      for (const h of [claudeHome, freshHome])
-        if (h) {
-          try {
-            rmSync(h, { recursive: true, force: true });
-          } catch {
-            /* best effort: nothing to do if it is already gone */
-          }
-        }
-      claudeHome = freshHome = null;
-    };
     // RESUME (session.resume = {id, file}): seed that transcript into the isolated home under THIS worktree's
     // project folder, so `--resume` continues the conversation that built the app even though the worktree
     // path is new. Asked for but impossible here (no live mode / no home) → fail fast; the caller falls back.

@@ -13,6 +13,7 @@ import {
   buildChoice,
   hardBuildModel,
   opencodePermissions,
+  opencodeTools,
   selectBuildAgent,
 } from "../build/build-agents.mjs";
 import { paths } from "../config/paths.ts";
@@ -62,6 +63,16 @@ ok(
   "Docker and the documentation install the version this was tried with",
 );
 
+providers({
+  os: { provider: "openai", model: "small", base_url: "http://home/v1" },
+  work: { build: { provider: "anthropic", model: "strong" } },
+});
+ok(
+  buildChoice(true).model === "strong" && hardBuildModel(opencode) === "strong",
+  "the last try is never given to the default's model when another one builds",
+  JSON.stringify(buildChoice(true)),
+);
+
 // ── what it is told ──
 const allowed = (tools) =>
   opencodePermissions(tools)
@@ -76,6 +87,10 @@ ok(
   js.includes("edit:*") && js.includes("shell:node *") && !js.some((a) => a.startsWith("write") || a === "shell:*"),
   "a change of an app may edit and run node: no whole new files, no other command",
   js.join(),
+);
+ok(
+  opencodeTools("Read,Edit,Bash(node:*),Bash(cargo:*)").join() === "read,glob,grep,edit,shell",
+  "…and the model is offered no tool to write whole files",
 );
 ok(
   allowed("Read,Bash(cargo:*),WebFetch,Bash(*)")
@@ -132,7 +147,10 @@ const server = createServer(async (req, res) => {
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const base = `http://127.0.0.1:${server.address().port}/api/v1`;
 let beats = 0;
-const door = await openModelDoor({ provider: "openai", model: "vendor/big", base_url: base, key_name: "ROUTER" }, () => beats++);
+const door = await openModelDoor(
+  { provider: "openai", model: "vendor/big", base_url: base, key_name: "ROUTER" },
+  { tools: ["read", "edit"], onActivity: () => beats++ },
+);
 const ask = (o = {}) =>
   fetch(o.url || `${door.url}/chat/completions`, {
     method: o.method || "POST",
@@ -149,6 +167,26 @@ ok(
     seen[0].body.messages[0] === "hi",
   "a request is passed on with the owner's key and the chosen model",
   JSON.stringify(seen[0]),
+);
+seen.length = 0;
+const tool = (name) => ({ type: "function", function: { name } });
+await ask({
+  body: JSON.stringify({
+    messages: [],
+    tools: [tool("read"), tool("write"), { type: "web_search" }],
+    stream: true,
+    max_completion_tokens: 99999,
+    models: ["dear/model"],
+    plugins: [{ id: "web" }],
+    mcp_servers: [{}],
+  }),
+});
+ok(
+  Object.keys(seen[0].body).sort().join() === "messages,model,stream,tools" &&
+    seen[0].body.tools.length === 1 &&
+    seen[0].body.tools[0].function.name === "read",
+  "a tool this build was not given is not offered to the model, and nothing else a provider would do is asked of it",
+  JSON.stringify(seen[0].body),
 );
 seen.length = 0;
 const refused = [];
@@ -173,6 +211,9 @@ answer = (res) => {
   res.end('{"error":{"message":"slow down"}}');
 };
 r = await ask();
+beats = 0;
+await new Promise((f) => setTimeout(f, 1200));
+ok(beats >= 1, "the wait a provider asks for is not silence", beats);
 ok(r.status === 429 && r.headers.get("retry-after") === "7" && /slow down/.test(await r.text()), "a refusal comes back as it was given");
 answer = (res) => {
   res.writeHead(302, { location: "http://127.0.0.1:1/elsewhere" });

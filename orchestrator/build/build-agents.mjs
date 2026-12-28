@@ -9,7 +9,7 @@
 // provider `opencode`. PAI_BUILD_AGENT overrides it. Adding an agent = one entry here.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { byClaudeCli, choiceFor, cliModelFor, usualModel } from "../llm/models.ts";
+import { byClaudeCli, choiceFor, cliModelFor, providersFile, usualModel } from "../llm/models.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 
@@ -24,6 +24,7 @@ const t = makeT(MESSAGES);
 //   stdin                                         true = the prompt goes in on stdin (args() is not given it)
 //   door                                          true = it reaches the model through llm/model-door.ts: it is given
 //                                                 an address and a token for this run, never the provider's key
+//   toolNames(tools)                              …and is offered these of its tools there
 //   files({ door, provider, model, tools })       what is written into its fresh home before it starts
 //   env(home)                                     what is added to its environment
 // The agent's stream must not go quiet while it WRITES. Without this flag the CLI prints one line per finished
@@ -36,10 +37,18 @@ const PARTIAL = "--include-partial-messages";
 /** The version of `opencode` this was tried with. Its interface changes between versions. */
 export const OPENCODE_VERSION = "2.6.7";
 
+const OPENCODE_TOOLS = { Read: ["read", "glob", "grep"], Write: ["write"], Edit: ["edit"] };
+/** The names of opencode's tools that a build's tools stand for. Its permission to edit lets it write whole files too
+ *  (seen with 2.6.7), so the door offers the model these alone. */
+export const opencodeTools = (tools) =>
+  String(tools || "")
+    .split(",")
+    .flatMap((name) => (/^Bash\([^:)]+:\*\)$/.test(name.trim()) ? ["shell"] : OPENCODE_TOOLS[name.trim()] || []))
+    .filter((name, i, all) => all.indexOf(name) === i);
+
 /** A build's tools, as they are written for the Claude CLI ("Read,Edit,Bash(node:*)"), as opencode's permissions. */
 export const opencodePermissions = (tools) => {
   const allow = (action, resource = "*") => ({ action, resource, effect: "allow" });
-  const own = { Read: ["read", "glob", "grep"], Write: ["write"], Edit: ["edit"] };
   return [
     { action: "*", resource: "*", effect: "deny" },
     // Where it may write is the cage's to say; the OS's own tools, which it runs, lie outside the app's folder.
@@ -48,7 +57,9 @@ export const opencodePermissions = (tools) => {
       .split(",")
       .flatMap((name) => {
         const command = /^Bash\(([^:)]+):\*\)$/.exec(name.trim())?.[1];
-        return command ? [allow("shell", command), allow("shell", `${command} *`)] : (own[name.trim()] || []).map((a) => allow(a));
+        return command
+          ? [allow("shell", command), allow("shell", `${command} *`)]
+          : (OPENCODE_TOOLS[name.trim()] || []).map((a) => allow(a));
       }),
   ];
 };
@@ -208,6 +219,7 @@ export const BUILD_AGENTS = {
     name: "opencode",
     stdin: true,
     door: true,
+    toolNames: opencodeTools,
     args: () => ["run", "--standalone", "--format", "json"],
     home: "fresh",
     env: (home) => ({
@@ -279,8 +291,9 @@ export const selectBuildAgent = (env = process.env) =>
   (byClaudeCli("build") ? BUILD_AGENTS.claude : BUILD_AGENTS.opencode);
 
 /** The provider and model of a build run, for an agent that goes through the door. A stronger model for the last try
- *  counts only when it is one of an API's too: the Claude CLI's name for one means nothing here. */
-export const buildChoice = (hard = false) => choiceFor(hard && !byClaudeCli("build-hard") ? "build-hard" : "build");
+ *  counts only when one is written down for it, and for an API: else it is the one that builds, not the default. */
+export const buildChoice = (hard = false) =>
+  choiceFor(hard && providersFile().work?.["build-hard"] && !byClaudeCli("build-hard") ? "build-hard" : "build");
 
 // Provider → the env var the agent SDK reads + the vault key names we accept for it. claude needs none (it
 // uses the seeded Claude-Code login, not an API key); ollama/local needs none. The key is read from the vault
