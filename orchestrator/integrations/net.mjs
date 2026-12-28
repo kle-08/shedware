@@ -261,6 +261,8 @@ export const authSecretNames = (host) => {
   return [`net:${h}`];
 };
 export const hasAuthSecret = (host) => authSecretNames(host).some((n) => !!loadSecret(n));
+/** The vault names of each known provider's key that mean the same key: the first one set is used. */
+export const providerKeySpellings = () => Object.values(HEADER_AUTH).map((a) => a.secrets);
 /** Vault key name for a KNOWN key-requiring provider host, else null. */
 export const providerKeyName = (host) => {
   const h = String(host || "").toLowerCase();

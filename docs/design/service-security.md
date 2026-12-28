@@ -91,7 +91,9 @@ Nguồn sự thật: `services.mjs` (SVC_NETWORK/ensureNetwork/startService/stop
 **Cài đặt → Khoá** là chỗ chủ máy nhập/thay/xoá khoá mà không phải mở `secrets.json`.
 - `GET /vault` trả **tên + trạng thái + ai dùng**, không bao giờ trả giá trị (`vault-catalog.mjs`).
 - Danh sách đó cũng là **allowlist ghi**: chỉ tên mà một service, connector (MCP/OAuth), bucket hoặc host mạng của
-  một app đã khai báo mới đặt/xoá được qua `/secret/set` và `/secret/delete`. Tên lạ bị từ chối kể cả khi có chữ ký.
+  một app đã khai báo mới đặt/xoá được qua `/secret/set` và `/secret/delete`. Từ 2026-12-28 chủ
+  máy thêm được khoá dưới **tên mới** (`"new": true`, ký `secret-new:<tên>:<sha256>`): không ghi đè mục nào, không
+  nhận tên hệ thống tự quản.
 - Mỗi lần ghi/xoá **ký bằng thiết bị** (`secret-set:<tên>:<sha256 giá trị>`, `secret-delete:<tên>`) → cần https hoặc
   localhost.
 - **Khoá của chính Máy** cũng khai báo ở đây: model (OpenAI/Anthropic) và tìm kiếm web (Tavily).

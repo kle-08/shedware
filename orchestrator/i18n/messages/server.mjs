@@ -706,6 +706,19 @@ export const MESSAGES = {
   "vault.lock.unused": { vi: "không gì đọc khoá này — chỉ xoá được", en: "nothing reads this key — it can only be deleted" },
   "err.secret.value": { vi: "giá trị rỗng hoặc quá dài", en: "value is empty or too long" },
   "err.secret.unused": { vi: "không app, service hay connector nào dùng khoá này", en: "no app, service or connector uses this key" },
+  "err.secret.new.format": {
+    vi: "tên khoá bắt đầu bằng chữ cái, chỉ gồm chữ không dấu, số và . _ - (tối đa 100 ký tự)",
+    en: "a key's name starts with a letter and has only letters, digits and . _ - (at most 100)",
+  },
+  "err.secret.new.taken": {
+    vi: "khoá này đã có trong danh sách (có thể dưới một tên khác cùng nghĩa), hãy nhập ở dòng đó",
+    en: "this key is on the list already (perhaps under another name for the same key): enter it on that row",
+  },
+  "err.secret.new.net": {
+    vi: "khoá của một trang web được nhập ở dòng riêng của nó, sau khi có app xin truy cập trang đó",
+    en: "the key of a site is entered on its own row, once an app asks to reach that site",
+  },
+  "err.secret.new.system": { vi: "tên này do hệ thống tự quản lý", en: "the OS manages this name itself" },
   "secret.saved": { vi: "Đã lưu secret {name} vào vault", en: "Saved secret {name} to the vault" },
   "err.secret.absent": { vi: "không có khoá này trong vault", en: "this key is not in the vault" },
   "err.secret.r2": { vi: "khoá của kho tệp chỉ thay được, không xoá", en: "the file store's keys can only be replaced, not deleted" },

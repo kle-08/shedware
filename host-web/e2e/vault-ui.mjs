@@ -172,6 +172,40 @@ try {
     .waitForFunction((k) => !document.querySelector(`.vault-row[data-key="${k}"] .data-badge.ok`), KEY, { timeout: 8000 })
     .catch(() => {});
   check("deleting removes that key only", vault()[KEY] === undefined && vault().SYSTEM_THING === "sys-value-AAA");
+  // A key under a new name (issue #59): asked in the kernel's dialog, listed as unused.
+  const V3 = "ui-secret-new-EEE";
+  await page.locator(".vault-new > button").click();
+  await page.setViewportSize({ width: 360, height: 740 });
+  const widths = await page
+    .locator(".vault-new-form .secret-input")
+    .evaluateAll((a) => a.map((i) => Math.round(i.getBoundingClientRect().width)));
+  check("on a phone's width both fields have room", widths.length === 2 && widths.every((w) => w >= 180), widths.join());
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "new-key-phone.png") });
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await page.locator(".vault-new-form .secret-input").nth(0).fill("BROUGHT_KEY");
+  await page.locator(".vault-new-form .secret-input").nth(1).fill(V3);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "new-key.png") });
+  await page.locator(".vault-new-form .secret-input").nth(1).focus();
+  await page.keyboard.down("Enter"); // held a little long: the key repeats once the dialog has the focus
+  await page.waitForTimeout(400);
+  for (let i = 0; i < 4; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  const asked = page.getByText("Add the key “BROUGHT_KEY”?");
+  await asked.waitFor({ timeout: 4000 }).catch(() => {});
+  check("a held Enter opens the dialog and does not confirm it", (await asked.isVisible()) && vault().BROUGHT_KEY === undefined);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "new-key-asked.png") });
+  await page.evaluate(() =>
+    [...document.querySelectorAll("button")].filter((b) => /^(confirm|ok|yes)/i.test(b.textContent)).forEach((b) => b.click()),
+  );
+  await page.waitForTimeout(400);
+  check("a click made by a script adds nothing", vault().BROUGHT_KEY === undefined && (await asked.isVisible()));
+  await asked.locator("xpath=..").locator("button").last().click();
+  await page.locator('.vault-row[data-key="BROUGHT_KEY"]').waitFor({ timeout: 6000 });
+  check("a key is added under a new name, once the owner has confirmed", vault().BROUGHT_KEY === V3);
+  check(
+    "it is listed as unused: it can only be deleted",
+    (await page.locator('.vault-row[data-key="BROUGHT_KEY"] button').count()) === 1 && !(await page.content()).includes(V3),
+  );
   // Configuration → Pictures: no budget, no price, no spend (until 2026-12-22 there was a row for them).
   await page.locator(".settings-tab").nth(1).click();
   // Which image model: the provider, its model, the quality. Saved at once.

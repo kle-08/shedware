@@ -19,7 +19,7 @@ import { loadConnectors } from "../integrations/connector-registry.mjs";
 import { readVaultSecret } from "../security/vault.ts";
 import { getMcpReg, loadMcps, missingSecrets as mcpMissingSecrets, secretNames as mcpSecretNames } from "../integrations/mcps.mjs";
 import { MESSAGES } from "../i18n/messages/server.mjs";
-import { missingProviderKeys, providerKeyName } from "../integrations/net.mjs";
+import { authSecretNames, missingProviderKeys, providerKeyName } from "../integrations/net.mjs";
 import { covered as bucketCovered } from "../runtime/service-bucket.mjs";
 import { addedPackages } from "../runtime/service-packages.ts";
 import { buildServiceApp, serviceReadiness } from "../build/service-build.mjs";
@@ -35,7 +35,7 @@ import {
   statusService,
   updateService,
 } from "../runtime/services.mjs";
-import { R2_FIELDS, vaultCatalog } from "../security/vault-catalog.mjs";
+import { R2_FIELDS, newNameProblem, vaultCatalog } from "../security/vault-catalog.mjs";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx"> & {
@@ -240,7 +240,7 @@ export const createServices = ({
   // through /secret/set, so the form can never overwrite an unrelated vault entry (OAuth tokens…).
   const serviceSecretNames = (id: any) => {
     const env = getService(id)?.envelope || {};
-    return [...new Set([...(env.secrets || []), ...(env.net || []).map(providerKeyName).filter(Boolean)])];
+    return [...new Set([...(env.secrets || []), ...(env.net || []).filter(providerKeyName).flatMap(authSecretNames)])];
   };
   const writeVaultSecret = (name: any, value: any) => {
     updateVault((cur) => {
@@ -305,16 +305,25 @@ export const createServices = ({
       value = typeof body.value === "string" ? body.value : "";
     if (!value || value.length > 8192) return { ok: false, error: tx("err.secret.value") };
     // Writable = a name something declares (service, connector, bucket, an app's net host) and that is not
-    // machine-managed. Nothing else can be planted or overwritten through here.
-    const item = vaultItems().find((x) => x.name === name);
-    if (!item) return { ok: false, error: tx("err.secret.unused") };
-    if (item.locked) return { ok: false, error: lockWhy(item.locked) };
+    // machine-managed; or, asked for as a new key and signed as one, a name nothing has.
+    const items = vaultItems();
+    const fresh = body.new === true;
+    if (fresh) {
+      const generated = Object.values(SERVICE_CATALOG).flatMap((c) => c.secrets);
+      const why = newNameProblem(name, items, generated);
+      if (why) return { ok: false, error: tx(`err.secret.new.${why}`) };
+    } else {
+      const item = items.find((x) => x.name === name);
+      if (!item) return { ok: false, error: tx("err.secret.unused") };
+      if (item.locked) return { ok: false, error: lockWhy(item.locked) };
+    }
     const users = listServices().filter((x) => serviceSecretNames(x.id).includes(name));
     const connectors = (Object.values(loadMcps(MCP_REGISTRY)) as any[])
       .filter((rec) => mcpSecretNames(rec).includes(name))
       .map((rec) => rec.id);
     const hash = createHash("sha256").update(value).digest("hex");
-    if (!verifyDevice(`secret-set:${name}:${hash}`, body.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`${fresh ? "secret-new" : "secret-set"}:${name}:${hash}`, body.signature))
+      return { ok: false, error: "bad device signature" };
     try {
       writeVaultSecret(name, value);
     } catch {

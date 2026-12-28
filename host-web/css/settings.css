@@ -85,7 +85,10 @@
 /* Keys */
 .vault-form { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
 .vault-form[hidden] { display: none; }
+.vault-new { margin-bottom: 14px; }
+.vault-new-form { flex-wrap: wrap; margin-top: 10px; }
 .vault-form .secret-input { flex: 1; width: auto; min-width: 0; }
+.vault-new-form .secret-input { flex: 1 1 200px; } /* (after the rule above: it wins by its place) */
 .vault-more > summary { cursor: pointer; list-style: none; padding: 4px 0; }
 .vault-more > summary::-webkit-details-marker { display: none; }
 .vault-more > summary::before { content: "›"; display: inline-block; width: 10px; color: var(--faint); transition: transform .12s; }
