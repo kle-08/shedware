@@ -28,6 +28,7 @@ import {
   serviceDockerfile,
   systemPackages,
   unrunScripts,
+  versionAfter,
 } from "./service-packages.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
@@ -185,7 +186,8 @@ const lockPackages = async (contextDir) => {
     writeFileSync(join(work, "package.json"), readPlainFile(join(contextDir, "package.json"), "utf8"));
     if (lstatSync(file, { throwIfNoEntry: false })) writeFileSync(join(work, "package-lock.json"), readPlainFile(file, "utf8"));
     const npm = ["npm", "install", "--package-lock-only", ...NPM_FLAGS];
-    const run = ["run", "--rm", "--pull=newer", "--memory", "1g", "--pids-limit", "256", "-v", `${work}:/work`, "-w", "/work"];
+    // (:Z: with SELinux a rootless container may not read a folder that is not labelled for it.)
+    const run = ["run", "--rm", "--pull=newer", "--memory", "1g", "--pids-limit", "256", "-v", `${work}:/work:Z`, "-w", "/work"];
     const r = await podman([...run, SERVICE_BASE, ...npm], settings.num("PAI_SVC_BUILD_MS"));
     if (!r.ok) return { ok: false, log: "npm could not resolve the packages in package.json:\n" + (r.err || r.out).slice(-1500) };
     const text = readPlainFile(join(work, "package-lock.json"), "utf8");
@@ -435,11 +437,14 @@ export const readServiceSource = (id, max = 24000) => {
   }
   return { text, files, truncated };
 };
-/** Next image version for a service: registry rows hold `localhost/pai-<id>:<n>`. */
-export const nextVersion = (id) => {
-  const m = String(getService(id)?.image || "").match(/:(\d+)$/);
-  return String((m ? Number(m[1]) : 0) + 1);
-};
+/**
+ * Next image version for a service: registry rows hold `localhost/pai-<id>:<n>`. `waiting` names the images of
+ * builds that wait for the owner: a second build made before the first was answered used to get the same tag,
+ * and the approval of the first then started the image of the second.
+ * @param {string} id
+ * @param {string[]} [waiting]
+ */
+export const nextVersion = (id, waiting = []) => versionAfter([getService(id)?.image, ...waiting]);
 
 export const stopService = async (id) => {
   await podman(["rm", "-f", NAME(id)]);

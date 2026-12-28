@@ -136,8 +136,9 @@ names, and the fields `baseEnv`, `catalog` and `image`.
 
 **What is signed.** `runServiceBuild` and `startCatalogService` store a pending entry in `ctx.pending`
 (kept on disk by `build/pending-store.mjs`, so it survives a restart) with a request id `svc_<ulid>` and
-`bundleHash`, the SHA-256 of the JSON text of `{id, envelope}`. The hash covers the service id and the
-envelope. It does not cover the image, the port or the code. The shell draws the card from the envelope
+`bundleHash`, the SHA-256 of the JSON text of `{id, envelope, image}` (a catalog service: `{id, envelope}`, the
+image is in the envelope). The hash covers the service id, the envelope and the tag of the image that was
+built; each build gets a tag of its own (`nextVersion` counts the builds that wait). It does not cover the port. The shell draws the card from the envelope
 (`serviceApprovalCard` in `host-web/js/cards.js`): one line per data list, the secret names, the hosts, the
 WebSocket hosts, the bucket prefixes, the connector name, the setting names and the packages with their
 versions (`envelope.packages`, so what is signed covers them). `GET /pending` lists what
@@ -162,7 +163,9 @@ the envelope's grants before step 5.
 with the new one. The owner signs again when the new one has a secret name, a host or WebSocket host (one
 not equal to, or under, an approved host), a data type in `read`, `write` or `subscribe`, a connector name,
 another bucket, a bucket prefix the approved ones do not cover, or a package (npm or system) the approved
-version did not have, by name: the card then says which are new. A new version of a package it had does not
+version did not have, by name: the card then says which are new. A service built before the OS wrote the
+Dockerfile is signed again at its first change, unless its own Dockerfile was the starter's: the card says that
+its runtime is replaced. A new version of a package it had does not
 count. Otherwise `runServiceBuild` launches the
 new image at once with the new envelope and reports "updated". A change of settings names or defaults does
 not count.
@@ -357,7 +360,8 @@ headline rows, as that page states them:
 
 Also not built or not checked, from the sections above:
 
-- The signature covers the service id and the envelope, not the image that is launched.
+- The signature names the image by its tag, not by its content: whoever can run `podman` on the machine can put
+  another image under that tag.
 - The stored source is replaced when a build passes, before the owner answers the approval.
 - `/healthz` passes the build check with any status below 500.
 - The `subscribe` data list does nothing. Reserved data types are not removed from a service's data lists.

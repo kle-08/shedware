@@ -41,6 +41,7 @@ export const pendingList = (pending: Map<any, any>) => {
         name: p.svc?.id,
         envelope: p.svc?.envelope,
         newPackages: p.svc?.newPackages || [],
+        imageReplaced: p.svc?.imageReplaced === true,
       });
     else {
       const caps = p.spec?.capabilities || {};

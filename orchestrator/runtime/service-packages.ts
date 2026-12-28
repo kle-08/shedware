@@ -14,6 +14,30 @@ export const NPM_FLAGS = ["--ignore-scripts", "--omit=dev", "--no-audit", "--no-
 /** Never copied into the image: what the OS makes itself, and a file that would steer npm. */
 export const IMAGE_IGNORE = "node_modules\n**/node_modules\n.git\n.npmrc\n";
 
+/**
+ * Is a Dockerfile from before the OS wrote them the starter's own, untouched but for the port? Then the OS's
+ * image holds all that one did. Any other one installed or started something the new image may not have.
+ */
+export const oldDockerfileIsPlain = (text: string): boolean => {
+  const lines = text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+  const plain = [
+    /^FROM docker\.io\/library\/node:20-alpine$/,
+    /^WORKDIR \/app$/,
+    /^COPY \. \.$/,
+    /^RUN if \[ -f package\.json \]; then npm install --omit=dev --no-audit --no-fund; fi$/,
+    /^EXPOSE \d+$/,
+    /^CMD \["node", "server\.js"\]$/,
+  ];
+  return lines.length === plain.length && plain.every((re, i) => re.test(lines[i]));
+};
+
+/** The version after every one in use: `localhost/pai-<id>:<n>` of the running image and of the builds that wait. */
+export const versionAfter = (images: Array<string | null | undefined>): string =>
+  String(Math.max(0, ...images.map((image) => Number(String(image || "").match(/:(\d+)$/)?.[1] || 0))) + 1);
+
 /** What the owner is shown: `name@version`, those the service asks for itself and those they bring along. */
 export type ServicePackages = { direct: string[]; indirect: string[]; system: string[] };
 type LockEntry = {

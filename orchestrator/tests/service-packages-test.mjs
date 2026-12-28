@@ -12,7 +12,9 @@ import {
   packagesOf,
   serviceDockerfile,
   systemPackages,
+  oldDockerfileIsPlain,
   unrunScripts,
+  versionAfter,
 } from "../runtime/service-packages.ts";
 import { buildImage } from "../runtime/services.mjs";
 import { envelopeBroadened } from "../services/services.ts";
@@ -147,6 +149,29 @@ ok(!envelopeBroadened(approved, { net: ["api.example.org"], secrets: ["K"] }), "
   ok(pendingList(waiting)[0].newPackages.join() === "left-pad@1.3.0", "a card drawn again still says which packages are new");
 }
 
+// ── each build has an image tag of its own ──
+ok(versionAfter([]) === "1" && versionAfter(["localhost/pai-s:3"]) === "4", "the version after the running one");
+ok(
+  versionAfter(["localhost/pai-s:1", "localhost/pai-s:2"]) === "3" && versionAfter([null, "localhost/pai-s:2", undefined]) === "3",
+  "…and after a build that still waits for its answer (it got the same tag, and its image was replaced)",
+);
+
+// ── a service from before the OS wrote the Dockerfile ──
+const OLD = `# PAI service image.\nFROM docker.io/library/node:20-alpine\nWORKDIR /app\nCOPY . .\n# Install prod deps\nRUN if [ -f package.json ]; then npm install --omit=dev --no-audit --no-fund; fi\nEXPOSE 8080\nCMD ["node", "server.js"]\n`;
+ok(
+  oldDockerfileIsPlain(OLD) && oldDockerfileIsPlain(OLD.replace("8080", "9000")),
+  "the starter's own Dockerfile, with any port, loses nothing",
+);
+ok(
+  [
+    OLD.replace("WORKDIR /app", "WORKDIR /app\nRUN apk add --no-cache ffmpeg"),
+    OLD.replace('"server.js"', '"src/index.js"'),
+    OLD.replace("node:20-alpine", "python:3.12"),
+    "",
+  ].every((d) => !oldDockerfileIsPlain(d)),
+  "one that installs a program, starts another file or is on another image does",
+);
+
 // ── system packages and the Dockerfile ──
 ok(
   systemPackages('port = 1\n[image]\npackages = ["ffmpeg", "git"] # x\n[config]\npackages = ["no"]').join() === "ffmpeg,git",
@@ -174,7 +199,7 @@ try {
     `#!/bin/bash
 echo "$@" >> ${log}
 if [ "$1" = run ]; then
-  for a in "$@"; do case "$a" in *:/work) w="\${a%:/work}";; esac; done
+  for a in "$@"; do case "$a" in *:/work:Z) w="\${a%:/work:Z}";; esac; done
   ls "$w" >> ${log}; cp ${base}/lock.json "$w/package-lock.json"
 fi
 if [ "$1" = build ]; then
@@ -211,6 +236,7 @@ fi
     /install --package-lock-only --ignore-scripts/.test(calls) && !/npmrc/.test(calls),
     "the versions are resolved with package.json alone",
   );
+  ok(/:\/work:Z /.test(calls), "its folder is labelled for the container (SELinux)");
   ok(existsSync(join(src, "package-lock.json")), "the lock file is kept with the source");
   rmSync(join(src, "package-lock.json"));
   symlinkSync(target, join(src, "package-lock.json"));

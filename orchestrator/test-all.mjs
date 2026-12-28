@@ -88,6 +88,7 @@ const FAST = [
   "unattended-agent-test",
   "service-tier-test",
   "service-packages-test",
+  "service-change-test",
   "pending-store-test",
   "player-test",
   "playtest-test",

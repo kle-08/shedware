@@ -762,6 +762,10 @@ export const I18N = {
   "svc.npm": { vi: "Cài gói npm: {list}", en: "Installs npm packages: {list}" },
   "svc.npm.more": { vi: "Các gói đó kéo theo {n} gói: {list}", en: "Those bring along {n} more: {list}" },
   "svc.npm.new": { vi: "Mới so với bản đang chạy: {list}", en: "New since the running version: {list}" },
+  "svc.image.replaced": {
+    vi: "Bản cũ tự cài đặt môi trường chạy của nó; bản này dùng môi trường do OS dựng. Thứ gì bản cũ tự cài mà không có trong danh sách trên thì bản này không có.",
+    en: "The old version set up its own runtime; this one runs on the one the OS builds. Anything the old one installed that is not listed above is not in this one.",
+  },
   "svc.system": { vi: "Cài chương trình hệ thống: {list}", en: "Installs system programs: {list}" },
   "svc.intro.catalog": {
     vi: "Kho dữ liệu “{name}” (image tin cậy: {image}) — chạy nền trên mạng nội bộ:",

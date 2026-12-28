@@ -75,6 +75,13 @@ export const envelopeBroadened = (prev: any = {}, next: any = {}) => {
   return false;
 };
 
+/**
+ * Does a change to this approved service replace an image setup of its own? True for a service from before the OS
+ * wrote the Dockerfile (its envelope is not marked `built: "os"`), unless its Dockerfile was the starter's.
+ */
+export const imageSetupReplaced = (approved: any, seedDockerfile: unknown): boolean =>
+  !!approved && approved.built !== "os" && seedDockerfile !== "plain";
+
 export const createServices = ({
   db,
   entities,
@@ -382,7 +389,11 @@ export const createServices = ({
           id,
           text,
           seedDir,
-          version: nextVersion(id),
+          // After the running image and after every build of this service that still waits for an answer.
+          version: nextVersion(
+            id,
+            [...ctx.pending.values()].filter((p: any) => p.kind === "service" && p.svc?.id === id).map((p: any) => p.svc.image),
+          ),
           onProgress: (p: any) => broadcast({ type: "progress", phase: p.phase }),
         });
         if (!r.ok) {
@@ -396,7 +407,10 @@ export const createServices = ({
         throwIfCancelled(); // stopped by the owner: no swap, no approval card — the running version stays
         const envelope = r.envelope || { data: null, net: [], secrets: [] };
         const prev = getService(id);
-        if (modify && prev?.envelope && !envelopeBroadened(prev.envelope, envelope)) {
+        // A service from before the OS wrote the Dockerfile, whose own one was not the starter's (or is gone):
+        // what it installed or started may be missing from the new image, and the trial run would not notice.
+        const imageReplaced = modify && imageSetupReplaced(prev?.envelope, r.seedDockerfile);
+        if (modify && prev?.envelope && !imageReplaced && !envelopeBroadened(prev.envelope, envelope)) {
           // Same reach as the owner already approved → swap the code in, keep grants + settings.
           const l = await launchApprovedService(id, r.image, r.port, envelope, prev.dataPath || "/data");
           if (!l.ok) {
@@ -410,18 +424,30 @@ export const createServices = ({
           return;
         }
         const reqId = "svc_" + entities.ulid();
-        const bundleHash = createHash("sha256").update(JSON.stringify({ id, envelope })).digest("hex");
+        // The image too: the owner signs for THIS build (its tag is no other build's: nextVersion above).
+        const bundleHash = createHash("sha256")
+          .update(JSON.stringify({ id, envelope, image: r.image }))
+          .digest("hex");
         // For the card of a change: which packages the running version does not have (the list itself is signed).
         const newPackages = modify && prev?.envelope ? addedPackages(prev.envelope.packages, envelope.packages) : [];
         ctx.pending.set(reqId, {
           kind: "service",
           bundleHash,
-          svc: { id, image: r.image, port: r.port, envelope, dataPath: prev?.dataPath, newPackages },
+          svc: { id, image: r.image, port: r.port, envelope, dataPath: prev?.dataPath, newPackages, imageReplaced },
         });
         logActivity("service", tx("svc.awaiting", { id }));
         broadcast({
           type: "job-result",
-          result: { status: "awaiting_approval", kind: "service", request_id: reqId, bundleHash, name: label, envelope, newPackages },
+          result: {
+            status: "awaiting_approval",
+            kind: "service",
+            request_id: reqId,
+            bundleHash,
+            name: label,
+            envelope,
+            newPackages,
+            imageReplaced,
+          },
         });
       })
       .catch((e: any) => {

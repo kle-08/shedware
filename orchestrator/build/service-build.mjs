@@ -23,6 +23,7 @@ import { runAgentPrompt } from "./builder.mjs";
 import { throwIfCancelled, openAmendWindow } from "./build-control.mjs";
 import { normalizeBucketGrant } from "../runtime/service-bucket.mjs";
 import { RESERVED_DATA_TYPES } from "../runtime/capabilities.mjs";
+import { oldDockerfileIsPlain } from "../runtime/service-packages.ts";
 import { buildImage, startService, statusService, serviceLogs, removeProbe, saveServiceSource } from "../runtime/services.mjs";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
@@ -215,6 +216,14 @@ const getHealth = (port) =>
  * @returns {Promise<{ok, id, image?, port?, envelope?, error?}>}
  */
 export const buildServiceApp = async ({ id, text, version = "1", seedDir = null, onProgress = () => {} }) => {
+  // A service from before the OS wrote the Dockerfile: was its own one the starter's ("plain"), or did it
+  // install or start something of its own ("own") that the new image may lack? The caller asks the owner then.
+  let seedDockerfile = "none";
+  try {
+    if (seedDir) seedDockerfile = oldDockerfileIsPlain(readPlainFile(join(seedDir, "Dockerfile"), "utf8")) ? "plain" : "own";
+  } catch {
+    /* no Dockerfile in the stored source, or not a plain file */
+  }
   const dir = copyTemplate(id, seedDir);
   const modify = !!seedDir;
   const ROUNDS = settings.num("PAI_SVC_ROUNDS");
@@ -265,10 +274,12 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
               // What was installed is part of what the owner sees and signs (service-packages.ts).
               const p = b.packages;
               if (p.direct.length || p.indirect.length || p.system.length) envelope.packages = p;
+              envelope.built = "os"; // its image is the OS's own (runtime/service-packages.ts)
+              rmSync(join(dir, "Dockerfile"), { force: true, recursive: true }); // an old one: not read, not kept
               throwIfCancelled(); // the stored source is only replaced by a build the owner let finish
               saveServiceSource(id, dir);
               onProgress({ phase: t("svc.phase.awaiting") });
-              return { ok: true, id, image: tag, port, envelope };
+              return { ok: true, id, image: tag, port, envelope, seedDockerfile };
             }
             if (st.running && health >= 200 && health < 500) {
               lastErr = "no /readyz";
