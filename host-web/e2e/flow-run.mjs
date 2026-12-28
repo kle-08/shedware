@@ -65,33 +65,54 @@ if (fi >= 0) flow = JSON.parse(argv[fi + 1]);
 else if (ffi >= 0) flow = JSON.parse(readFileSync(argv[ffi + 1], "utf8"));
 
 const HOST_WEB = fileURLToPath(new URL("..", import.meta.url));
-const server = spawn("node", ["serve.mjs", "0"], { cwd: HOST_WEB });
-const port = await new Promise((res, rej) => {
-  const t = setTimeout(() => rej(new Error("server timeout")), 5000);
-  server.stdout.on("data", (d) => {
-    const m = d.toString().match(/serving at http:\/\/localhost:(\d+)/);
-    if (m) {
-      clearTimeout(t);
-      res(m[1]);
-    }
-  });
-});
-// PAI_CHROME_PATH points at an installed Chrome/Chromium (e.g. /usr/bin/google-chrome in the Docker image,
-// where channel:"chrome" can't find it at the .deb path). Falls back to channel:"chrome" on a normal host.
-const browser = await launchBrowser();
+/** The longest a whole run may take: past it, it says so and closes its browser itself (a frame stuck in a loop). */
+const RUN_MS = ms("PAI_FLOW_RUN_MS", 4 * 60 * 1000);
 let fixtures = {};
 try {
   const fx = argv.indexOf("--fixtures");
   if (fx >= 0) fixtures = JSON.parse(readFileSync(argv[fx + 1], "utf8"));
 } catch {}
-const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 } });
-await ctx.route("**/*", createProbeGuard({ fixtures, blank: true }));
-const page = await ctx.newPage();
 const out = { appId, mode };
 let ok = false;
+let server = null;
+let browser = null;
+let ended = false;
+/** Print the result once, close what was started, and exit. */
+const finish = async () => {
+  if (ended) return;
+  ended = true;
+  console.log(JSON.stringify(out, null, 2));
+  await bounded(browser ? browser.close() : Promise.resolve(), 10000, null);
+  server?.kill();
+  process.exit(ok ? 0 : 1);
+};
+setTimeout(() => {
+  out.ok = ok = false;
+  out.error = `the run did not finish in ${RUN_MS / 60000} min`;
+  void finish();
+}, RUN_MS).unref();
 try {
-  // The shell: a run that never gets this far could not check anything.
+  // The web server, the browser and the shell: a run that never gets past them could not check anything.
   const unready = (what) => Object.assign(new Error(what), { unready: true });
+  server = spawn("node", ["serve.mjs", "0"], { cwd: HOST_WEB });
+  const port = await new Promise((res, rej) => {
+    const t = setTimeout(() => rej(unready(`the web server did not start in ${READY_MS / 1000} s`)), READY_MS);
+    server.stdout.on("data", (d) => {
+      const m = d.toString().match(/serving at http:\/\/localhost:(\d+)/);
+      if (m) {
+        clearTimeout(t);
+        res(m[1]);
+      }
+    });
+  });
+  // PAI_CHROME_PATH points at an installed Chrome/Chromium (e.g. /usr/bin/google-chrome in the Docker image,
+  // where channel:"chrome" can't find it at the .deb path). Falls back to channel:"chrome" on a normal host.
+  browser = await launchBrowser().catch((e) => {
+    throw unready("the browser did not start: " + why(e));
+  });
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 } });
+  await ctx.route("**/*", createProbeGuard({ fixtures, blank: true }));
+  const page = await ctx.newPage();
   await page.goto(`http://localhost:${port}`, { waitUntil: "load", timeout: READY_MS }).catch((e) => {
     throw unready("the shell did not load: " + why(e));
   });
@@ -190,8 +211,15 @@ try {
             await target.first().click({ timeout: STEP_MS });
           } catch (e) {
             // Said apart for whoever reads it: no such text at all, or there but not pressable (covered, hidden).
-            const n = await bounded(target.count(), 5000, 0);
-            throw new Error(n ? `${n} element(s) show this text, none could be pressed: ${why(e)}` : "no element shows this text");
+            // -1: the frame did not answer, which says nothing about the element (a busy frame is not a missing one).
+            const n = await bounded(target.count(), 5000, -1);
+            throw new Error(
+              n > 0
+                ? `${n} element(s) show this text, none could be pressed: ${why(e)}`
+                : n === 0
+                  ? "no element shows this text"
+                  : `the app's frame did not answer: ${why(e)}`,
+            );
           }
           r.ok = true;
           await page.waitForTimeout(250);
@@ -229,9 +257,5 @@ try {
 } catch (e) {
   out.error = why(e);
   if (e?.unready) out.unready = true;
-} finally {
-  console.log(JSON.stringify(out, null, 2));
-  await browser.close();
-  server.kill();
 }
-process.exit(ok ? 0 : 1);
+await finish();

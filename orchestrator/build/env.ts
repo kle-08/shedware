@@ -107,8 +107,9 @@ export const runCaged = (
   });
 
 /**
- * Run a command and collect what it prints. With `timeoutMs`, it runs in a process group of its own and the whole
- * group (a browser it started included) is killed when the time is up: the result then has `timedOut: true`.
+ * Run a command and collect what it prints. With `timeoutMs`, it runs in a process group of its own; when the time
+ * is up the group is sent SIGTERM (a Playwright script closes the browser it launched, which runs in a group of
+ * its own) and SIGKILL 5 s later, and the result has `timedOut: true`.
  */
 export const run = (cmd: any, args: any, cwd: any, extraEnv = {}, timeoutMs = 0) =>
   new Promise<any>((resolve) => {
@@ -119,11 +120,15 @@ export const run = (cmd: any, args: any, cwd: any, extraEnv = {}, timeoutMs = 0)
     const timer = timeoutMs
       ? setTimeout(() => {
           timedOut = true;
-          try {
-            process.kill(-(p.pid as number), "SIGKILL");
-          } catch {
-            p.kill("SIGKILL");
-          }
+          const kill = (sig: NodeJS.Signals) => {
+            try {
+              process.kill(-(p.pid as number), sig);
+            } catch {
+              p.kill(sig);
+            }
+          };
+          kill("SIGTERM");
+          setTimeout(() => p.exitCode === null && p.signalCode === null && kill("SIGKILL"), 5000).unref();
         }, timeoutMs)
       : null;
     const cap = (s: any) => (s.length > 8_000_000 ? s.slice(-4_000_000) : s);

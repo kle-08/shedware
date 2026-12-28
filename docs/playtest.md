@@ -269,8 +269,9 @@ starts as a newly installed one would, with no storage and no records, and nothi
 Every wait is for a condition, with a ceiling: a working app goes on as soon as it is ready, and only one that never
 gets there is held for the whole ceiling. The run comes right after a build, on a server that may be busy, in a
 browser that starts cold. The shell, the app's window and then the app's first screen (anything shown in its frame:
-a view's elements, a graphics app's canvas) are each waited for up to 30 s (`PAI_FLOW_READY_MS`). A run whose shell
-never comes up prints `unready: true` with its `error`: the flow could not be checked. A window that does not
+a view's elements, a graphics app's canvas) are each waited for up to 30 s (`PAI_FLOW_READY_MS`). A run whose web
+server, browser or shell never comes up prints `unready: true` with its `error`: the flow could not be checked. A
+whole run is limited to 4 min (`PAI_FLOW_RUN_MS`): past it, it says so, closes its browser and ends. A window that does not
 open, an app that fails to start (the shell shows its error view in place of the frame) or one that shows nothing
 is a failure, as a broken step is. Then it works inside
 `.app-pane iframe.app-frame`:
@@ -278,7 +279,7 @@ is a failure, as a broken step is. Then it works inside
 | Step | Browser behaviour |
 |---|---|
 | `fill` | Types into the input with that placeholder, else the first input or textarea (waits up to 15 s, `PAI_FLOW_STEP_MS`) |
-| `click` | Clicks the first element whose text contains the label (Playwright `getByText`, waits up to 15 s), then waits 0.25 s. A failure says whether no element shows the text, or some do and none could be pressed (with the browser's reason) |
+| `click` | Clicks the first element whose text contains the label (Playwright `getByText`, waits up to 15 s), then waits 0.25 s. A failure says whether no element shows the text, some do and none could be pressed (with the browser's reason), or the frame did not answer |
 | `expect` | The frame's visible text, or the value of any input, textarea or select, contains the text; looked at again until it does, up to 10 s |
 | `expectGone` | The frame's visible text does not contain it (input values are not looked at); looked at again until it does not, up to 10 s |
 | `wait` | Waits that many milliseconds |
@@ -361,13 +362,14 @@ and `ticks`. The two replays read them differently:
 
 **How a browser failure goes back.** `probeFlows` (`orchestrator/build/probes.ts`) runs `flow-run.mjs` for each
 of the first 5 flows, with the probe token and the fixture file, and parses the JSON it prints. A flow whose
-output is not `ok` is run once more, and is a failure only when that run fails too: a failure starts a repair, a
-model call that changes the app, and one run on a busy server was not enough to believe it (a press on a tab that
-was there timed out, and the repair renamed the tab). A failure is named by its failing step and detail, or by the
-runner's error; a step that failed in either run counts. A flow whose two runs are both `unready` (the shell never
-came up) is not a failure: it is logged as not checked (`flow.unchecked`) and starts no repair, unless a repair has
-already been made, which is then reported as still failing. A flow that fails once and then passes starts no repair
-and is logged (`flow.flaky`). `verifyNow`
+output is not `ok` is run again (at most three runs, each killed after 5 min), and is a failure only when the app
+failed in two of them: a failure starts a repair, a model call that changes the app, and one run on a busy server
+was not enough to believe it (a press on a tab that was there timed out, and the repair renamed the tab). A run that
+is `unready`, or whose runner printed nothing, counts for nothing. A failure is named by the failing step of one of
+its runs, or by the runner's error; a failure of the app's start (no run got to a step) ends the check, as the other
+flows would say the same. A flow with no pass and fewer than two failures of the app's is not a failure: it is
+logged as not checked (`flow.unchecked`) and starts no repair, unless a repair has already been made, which is
+then reported as still failing. A flow that fails and then passes starts no repair and is logged (`flow.flaky`). `verifyNow`
 (`orchestrator/build/flow.ts`) then starts a repair: a `modify_app` request through `handleRequest`, marked
 internal, whose text quotes the first two failures and says to fix the action without removing a flow or
 loosening an assert. It does this up to `PAI_REVIEW_FIX_ROUNDS` times (default 1), only with a real agent and

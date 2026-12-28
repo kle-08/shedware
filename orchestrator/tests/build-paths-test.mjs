@@ -732,8 +732,8 @@ try {
       check("…and is logged as not checked, not as OK", logged.includes("flow.unchecked") && !logged.includes("flow.ok"), logged.join(","));
     }
 
-    // The verdict on a flow from its two runs: a failure is believed only twice, a step that failed in either run
-    // counts, and only two runs whose shell never came up leave it unchecked.
+    // The verdict on a flow from its runs: a failure is believed only when the app failed twice, and runs that
+    // could not start count for nothing.
     {
       const { judgeFlowRuns } = await import("../build/probes.ts");
       const pass = { ok: true },
@@ -743,13 +743,17 @@ try {
       check("a fail, then a pass, is flaky (no repair)", judgeFlowRuns(step, pass).kind === "flaky");
       check("two failed steps are a failure", judgeFlowRuns(step, step).kind === "failure");
       check(
-        "a failed step, then a run whose shell never came up, is still a failure",
-        judgeFlowRuns(step, unready).kind === "failure" && judgeFlowRuns(unready, step).kind === "failure",
+        "one failed step and a run that could not start is not yet a failure (it takes two of the app's)",
+        judgeFlowRuns(step, unready).kind === "unchecked" && judgeFlowRuns(unready, step).kind === "unchecked",
       );
-      check("only two runs whose shell never came up leave the flow unchecked", judgeFlowRuns(unready, unready).kind === "unchecked");
+      check(
+        "…a third run decides it",
+        judgeFlowRuns(step, unready, step).kind === "failure" && judgeFlowRuns(unready, step, pass).kind === "flaky",
+      );
+      check("runs whose shell never came up leave the flow unchecked", judgeFlowRuns(unready, unready, unready).kind === "unchecked");
       const crashed = { ok: false, error: "" };
       check(
-        "the repair is told the failed step even when the other run crashed",
+        "the repair is told the failed step even when the other run failed without one",
         /no element shows this text/.test(judgeFlowRuns(step, crashed).reason),
         judgeFlowRuns(step, crashed).reason,
       );

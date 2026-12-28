@@ -74,6 +74,9 @@ ok(
   "an app the shell cannot open fails the flow",
   JSON.stringify(absentApp.out),
 );
+// A run is bounded as a whole: past its limit it says so, closes its browser and ends (a frame stuck in a loop).
+const capped = run([{ click: "Later +1" }], { app: FIXTURE_SLOW_APP.id, env: { PAI_FLOW_RUN_MS: "3000" } });
+ok(capped.code === 1 && /did not finish/.test(capped.out.error || ""), "a run past its limit ends and says so", JSON.stringify(capped.out));
 // …while a press on a text the app does not have still fails, as a step, and says there is no such element.
 const missing = run([{ click: "No such button" }], { env: { PAI_FLOW_STEP_MS: "2000" } });
 ok(
