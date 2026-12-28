@@ -16,6 +16,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { sandboxReady, sandboxRun } from "../build/sandbox.mjs";
 import { runClaudeOnce } from "../llm/claude-once.ts";
+import { opensFiles } from "../llm/models.ts";
+import { editByAnswer, scriptByAnswer } from "./answer-edit.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 import { editFilePrompt, scriptPrompt } from "../prompts/files/prompts.ts";
@@ -63,6 +65,8 @@ export const editWithClaude = async ({ bytes, name, mime, instruction, model }) 
   try {
     writeFileSync(path, bytes);
     const prompt = editFilePrompt(safe, instruction);
+    if (!opensFiles("edit"))
+      return await editByAnswer({ bytes: Buffer.from(bytes), safe, prompt, timeoutMs: settings.num("PAI_FILE_EDIT_MS") });
     const r = await runClaude(dir, prompt, model);
     if (!r.ok) return { ok: false, error: r.error };
     const outBytes = readPlainFile(path); // the agent may have replaced the file with a link: that is refused
@@ -177,6 +181,10 @@ const safeName = (name, mime) => {
  * bwrap-confined, net on only for the model) — it can only WRITE files, never execute. */
 export const authorScriptWithClaude = async ({ dir, inputNames, instruction, model }) => {
   const prompt = scriptPrompt(inputNames, instruction);
+  if (!opensFiles("edit")) {
+    const inputs = inputNames.map((name) => ({ name, bytes: readFileSync(join(dir, name)) }));
+    return scriptByAnswer({ dir, inputs, prompt, timeoutMs: settings.num("PAI_FILE_EDIT_MS") });
+  }
   return runClaude(dir, prompt, model);
 };
 

@@ -21,6 +21,18 @@ export const scriptPrompt = (inputNames: string[], instruction: string) =>
   `- Read inputs from the current directory by their given names; do NOT delete the inputs.\n` +
   `- Only WRITE files now — do NOT run commands. The host runs run.sh for you afterwards.`;
 
+/** For a model with no tools: it answers with the change, and the OS makes it (storage/answer-edit.ts). */
+export const editAnswerNote = () =>
+  `You have no tools in this conversation: you cannot write the file yourself. Answer with ONLY JSON, one of:\n` +
+  `{"edits":[{"find":"<text exactly as it is in the file>","replace":"<what goes in its place>"}]}: for a change to ` +
+  `parts of it. Each "find" must be in the file exactly ONCE: take in as much around it as that needs. They are applied in order.\n` +
+  `{"content":"<the whole new file>"}: when most of it changes, or it is short. Nothing may be left out or shortened.`;
+
+/** The same for a script over several files. */
+export const scriptAnswerNote = () =>
+  `You have no tools in this conversation: you cannot write the files yourself. Answer with ONLY JSON: ` +
+  `{"files":{"run.sh":"<the script>","helper.py":"<optional>"}}. Plain file names, no folders, none of the input files' names.`;
+
 /** One short phrase and a few tags for a stored file (the folder index). */
 export const describeFilePrompt = (safe: string) =>
   `Read the file "${safe}" in this directory (it may be an image or a document). ` +

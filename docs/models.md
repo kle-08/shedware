@@ -57,4 +57,17 @@ With the Claude CLI, the model of a kind with no line is a setting:
 | The chat, memory, edits of records, organizing files, exports, `ai` in apps | follows |
 | Web research | follows, with a Tavily key |
 | Building | does not follow: `PAI_BUILD_AGENT=aider` and `PAI_BUILD_MODEL` choose it. A JavaScript app very likely fails there: `aider` is told to check with the Rust build command |
-| Design, judging screenshots, reading and editing files, the assistant's browser, reading an app's code, API documentation | do not follow: they start the `claude` program (`llm/claude-once.ts`) |
+| Design, judging screenshots, reading and editing files, writing a script over files | follows (below) |
+| The assistant's browser, reading an app's code, API documentation | do not follow: they start the `claude` program (`llm/claude-once.ts`) |
+
+## Files, without a program that opens them
+
+The Claude CLI opens files itself. Another provider is sent them in the request (`llm/ask-files.ts`): a picture as a
+picture (made ready by `fitPicture`), a text as text up to 400,000 characters, a PDF as its text, or, when it has none,
+its first 8 pages as pictures. A PDF needs `pdftotext` and `pdftoppm` (`poppler-utils`), run in the cage with the
+network off; neither the Docker image nor the installer brings them. Any other format is refused with an error.
+
+- A picture needs a model that sees. Reading an uploaded picture goes to the `vision` kind, not to `light`.
+- A file is edited by an answer (`storage/answer-edit.ts`): the places to change, each found exactly once, or the whole
+  new text. The OS makes the change. Only UTF-8 text can be edited so. An answer that was cut off changes nothing.
+- These answers are taken as they are written and stopped for silence, not for their length.

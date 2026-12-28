@@ -5,7 +5,7 @@ import { log } from "../lib/log.ts";
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runClaudeOnce } from "../llm/claude-once.ts";
+import { askAboutFiles } from "../llm/ask-files.ts";
 import { settings } from "../config/settings.ts";
 import { langName as languageName, osLang } from "../i18n/i18n.mjs";
 import { styleBlock } from "../master/owner-style.mjs";
@@ -36,7 +36,8 @@ export const designDraft = async (
   const langName = languageName(lang);
   // If a reference image is given, fetch it to a throwaway dir and let the designer Read it (vision).
   let dir = null,
-    refNote = "";
+    refNote = "",
+    refFile = "";
   if (refImage && refImage.r2key) {
     try {
       const cfg = loadR2();
@@ -45,6 +46,7 @@ export const designDraft = async (
         dir = mkdtempSync(join(tmpdir(), "pai-dsg-"));
         const safe = `ref.${(refImage.mime || "").split("/")[1] || "png"}`;
         writeFileSync(join(dir, safe), res.bytes);
+        refFile = safe;
         refNote = `\n\nREFERENCE: a UI image is in this folder as "${safe}". STUDY it with the Read tool and MATCH its layout, structure, spacing, color mood, and component style as closely as the medium allows — reproduce that look across the screens (adapt content to the app request).`;
       }
     } catch (e) {
@@ -69,11 +71,12 @@ export const designDraft = async (
   if (!dir) dir = mkdtempSync(join(tmpdir(), "pai-dsg-"));
   const prompt = designPromptFor(spec, { prior, current, langName }) + styleBlock(ownerStyle) + refNote;
   // The call's clocks: designCallLimits below.
-  const r = await runClaudeOnce({
+  const r = await askAboutFiles({
     tag: "design",
     prompt,
     work: "design",
     tools: refNote || current ? ["Read"] : [],
+    files: [...(refNote ? [refFile] : []), ...(current ? [current.file] : [])],
     cwd: dir,
     ...designCallLimits(),
   });

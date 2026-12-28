@@ -19,7 +19,7 @@ import { REPO } from "./pipeline.mjs";
 import { HOST_TEST } from "./env.ts";
 import { wrapCommand } from "./sandbox.mjs";
 import { agentEnv } from "../lib/child-env.ts";
-import { runClaudeOnce } from "../llm/claude-once.ts";
+import { askAboutFiles } from "../llm/ask-files.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 import { reviewPrompt } from "../prompts/build/review.ts";
@@ -229,10 +229,11 @@ export const reviewApp = async (db, id, { skinPath = null } = {}) => {
   if (!existsSync(out)) return { ok: false, app_id: id, name, error: t("improve.noShot") };
   const theme = readJsonOr(out + ".theme.json", null);
   const prompt = reviewPrompt({ id, name, theme });
-  const r = await runClaudeOnce({
+  const r = await askAboutFiles({
     tag: "review",
     prompt,
     work: "vision",
+    files: [`${id}.png`],
     tools: ["Read"],
     cwd: SHOTS,
     timeoutMs: 120000,

@@ -2,14 +2,14 @@
 // NOT belong in a sandboxed no_std app — it happens here, host-side: fetch the blob
 // from R2, drop it in a throwaway temp dir, and run `claude -p` with ONLY the Read
 // tool pointed at it (same pattern as the vision critic in pipeline.mjs). Claude
-// reads PDFs / text / markdown / csv natively. No PDF-parsing library needed.
+// reads PDFs / text / markdown / csv natively. Another provider is sent the content (ask-files.ts).
 import { jsonObjectIn } from "../lib/json-file.ts";
 import { osLang } from "../i18n/i18n.mjs";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadR2, getBytes } from "../storage/r2.mjs";
-import { runClaudeOnce } from "./claude-once.ts";
+import { askAboutFiles } from "./ask-files.ts";
 import { makeT, langName } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 import { describeFilePrompt, readFilePrompt } from "../prompts/files/prompts.ts";
@@ -37,7 +37,8 @@ const extFor = (mime, name) =>
 
 // A light task (read / summarise a file or an image) on the cheap tier. The file comes from outside and may
 // carry instructions, so Read is the ONLY tool the model is given and the call runs in the jail.
-const runClaude = (cwd, prompt) => runClaudeOnce({ tag: "docread", prompt, work: "light", tools: ["Read"], cwd, timeoutMs: 120000 });
+const askAbout = (cwd, file, prompt) =>
+  askAboutFiles({ tag: "docread", prompt, work: "light", tools: ["Read"], cwd, timeoutMs: 120000, files: [file] });
 
 /** Index a freshly-uploaded file: look at it (image = vision, doc = read) and return
  * a short summary + tags, so it's searchable by CONTENT even when the filename is
@@ -52,7 +53,7 @@ export const describeFile = async ({ r2key, name, mime }) => {
   try {
     writeFileSync(join(dir, safe), res.bytes);
     const prompt = describeFilePrompt(safe);
-    const r = await runClaude(dir, prompt);
+    const r = await askAbout(dir, safe, prompt);
     if (!r.ok) return { summary: "", tags: [] };
     try {
       const v = jsonObjectIn(r.text) || {};
@@ -76,7 +77,7 @@ export const readFileWith = async ({ r2key, name, mime, instruction, lang = osLa
   try {
     writeFileSync(join(dir, safe), res.bytes);
     const prompt = readFilePrompt(safe, instruction, lang);
-    return await runClaude(dir, prompt);
+    return await askAbout(dir, safe, prompt);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
