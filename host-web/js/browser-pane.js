@@ -325,11 +325,19 @@ export const openBrowser = (which) => {
   // moves a second, and each one was a request of its own. A press, a release or a key goes at once, with what waits.
   const INPUT_GAP_MS = 30;
   const WHEEL_MAX = 5000;
+  // One request at a time keeps presses and keys in order. Scrolling needs no order, only its sum: several of its
+  // requests may be on the way, or a phone that is answered after half a second moves the page twice a second.
+  // (Over plain HTTP the browser has six connections to the server, and two are the streams.)
+  const FAR = ORCH_URL.startsWith("https:");
+  const SCROLLS_AT_ONCE = FAR ? 6 : 2;
   let inputSentAt = 0;
   let inputTimer = 0;
+  let scrolls = 0; // requests of scrolling only, on their way
   const light = (e) => e.t === "wheel" || (e.t === "mouse" && e.type === "mouseMoved");
   const flush = async () => {
     if (sending || !queue.length) return;
+    const scroll = queue.every((e) => e.t === "wheel");
+    if (scrolls >= (scroll ? SCROLLS_AT_ONCE : 1)) return; // (anything else waits for the scrolling before it)
     const wait = inputSentAt + INPUT_GAP_MS - performance.now();
     if (wait > 0 && queue.every(light)) {
       if (!inputTimer)
@@ -340,7 +348,8 @@ export const openBrowser = (which) => {
       return;
     }
     inputSentAt = performance.now();
-    sending = true;
+    if (scroll) scrolls++;
+    else sending = true;
     const events = queue;
     queue = [];
     try {
@@ -348,7 +357,8 @@ export const openBrowser = (which) => {
     } catch {
       /* the server is unreachable: the next frame or a reconnect tells the owner */
     }
-    sending = false;
+    if (scroll) scrolls--;
+    else sending = false;
     if (queue.length) flush();
   };
   const push = (ev) => {
@@ -369,6 +379,34 @@ export const openBrowser = (which) => {
 
   let lastDown = { time: 0, x: 0, y: 0, count: 0 };
   let touch = null; // a finger on the page: a tap clicks, a drag scrolls
+  // Lifted while it moves, the finger leaves the page gliding on and slowing down, as a phone's own pages do. The
+  // next touch stops it.
+  const GLIDE_MS = 325; // the speed falls to a third in this time
+  let gliding = 0;
+  const stopGlide = () => {
+    cancelAnimationFrame(gliding);
+    gliding = 0;
+  };
+  const glide = (p, path) => {
+    const now = performance.now();
+    const lately = path.filter((m) => now - m.at < 100);
+    if (lately.length < 2) return; // it had stopped before it was lifted
+    const time = Math.max(16, now - lately[0].at);
+    const speed = (k) => Math.max(-4, Math.min(4, lately.slice(1).reduce((sum, m) => sum + m[k], 0) / time)); // px a ms
+    let vx = speed("dx");
+    let vy = speed("dy");
+    let last = now;
+    const step = (t) => {
+      const ms = Math.min(50, Math.max(0, t - last));
+      last = t;
+      push({ t: "wheel", ...p, dx: vx * ms, dy: vy * ms });
+      const slower = Math.exp(-ms / GLIDE_MS);
+      vx *= slower;
+      vy *= slower;
+      gliding = Math.hypot(vx, vy) > 0.04 && !document.hidden && img.isConnected ? requestAnimationFrame(step) : 0;
+    };
+    if (Math.hypot(vx, vy) > 0.25) gliding = requestAnimationFrame(step);
+  };
   stage.addEventListener("contextmenu", (e) => e.preventDefault());
   // The side buttons are the page's: the device's own browser must not take the shell back or forward on release.
   const side = (e) => {
@@ -388,6 +426,8 @@ export const openBrowser = (which) => {
       touch.scrolling = true;
       return;
     }
+    const wasGliding = !!gliding;
+    stopGlide();
     const p = at(e);
     if (!p) return;
     e.preventDefault();
@@ -401,7 +441,7 @@ export const openBrowser = (which) => {
     // A finger does not take the keys: a phone would open its keyboard at every tap. The keyboard button does.
     if (e.pointerType !== "touch") keys.focus({ preventScroll: true });
     if (e.pointerType === "touch") {
-      touch = { id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, p, scrolling: false };
+      touch = { id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, p, scrolling: wasGliding, path: [] }; // (a touch that stops the page is no tap)
       return;
     }
     const now = performance.now();
@@ -425,6 +465,7 @@ export const openBrowser = (which) => {
       if (touch.scrolling && (dx || dy)) {
         const scale = frame ? frame.w / img.getBoundingClientRect().width : 1;
         push({ t: "wheel", ...touch.p, dx: -dx * scale, dy: -dy * scale });
+        touch.path.push({ at: performance.now(), dx: -dx * scale, dy: -dy * scale });
       }
       touch.lx = e.clientX;
       touch.ly = e.clientY;
@@ -440,6 +481,7 @@ export const openBrowser = (which) => {
     if (touch && e.pointerId === touch.id) {
       const tap = !touch.scrolling;
       const p = touch.p;
+      if (!tap) glide(p, touch.path);
       touch = null;
       if (tap) {
         push({ t: "mouse", type: "mousePressed", ...p, button: "left", buttons: 1, clickCount: 1 });
@@ -637,27 +679,36 @@ export const openBrowser = (which) => {
   let paceToken = "";
   let frameNo = 0; // the frame given to the picture
   let seenNo = 0; // …the last one it has drawn
-  let toldNo = 0; // …the last one the server was told
-  let reporting = false;
+  let toldNo = 0; // …the last one reported
+  let reports = 0; // on their way: several, or the server hears of a frame a whole round trip late
+  const REPORTS_AT_ONCE = FAR ? 4 : 2;
+  const REPORT_GAP_MS = 30;
+  let reportedAt = 0;
+  let reportTimer = 0;
   const newPace = (token) => {
     paceToken = token;
     frameNo = seenNo = toldNo = 0;
   };
   const reportSeen = async () => {
-    if (reporting || !paceToken || !seenNo || seenNo === toldNo) return;
-    reporting = true;
-    const n = seenNo;
-    const token = paceToken;
-    let told = false;
-    try {
-      told = !!(await api("/browser/seen", { profile, token, n }, REPORT_MS))?.ok;
-    } catch {
-      /* the server is unreachable: it sends the next frame by itself after a wait */
+    if (!paceToken || !seenNo || seenNo === toldNo || reports >= REPORTS_AT_ONCE) return;
+    const wait = reportedAt + REPORT_GAP_MS - performance.now();
+    if (wait > 0) {
+      reportTimer ||= window.setTimeout(() => {
+        reportTimer = 0;
+        reportSeen();
+      }, wait);
+      return;
     }
-    reporting = false;
-    if (token !== paceToken) return reportSeen(); // a new stream meanwhile: its own frames are reported
-    if (told) toldNo = n;
-    if (seenNo !== n) reportSeen();
+    reportedAt = performance.now();
+    reports++;
+    toldNo = seenNo;
+    try {
+      await api("/browser/seen", { profile, token: paceToken, n: seenNo }, REPORT_MS);
+    } catch {
+      /* lost: a later frame's report covers this one, and with none the server sends a frame by itself after a wait */
+    }
+    reports--;
+    reportSeen();
   };
   const drawn = () => {
     seenNo = frameNo;
@@ -810,6 +861,7 @@ export const openBrowser = (which) => {
     masterBtn.setAttribute("aria-pressed", String(p === "master"));
     panel.classList.toggle("br-master", p === "master");
     if (p === profile) return;
+    stopGlide();
     queue = []; // what waits to be sent was meant for the other browser
     down.clear();
     profile = p;
