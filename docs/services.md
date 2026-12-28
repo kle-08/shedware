@@ -268,7 +268,9 @@ real unix socket (run for this page: 42 of 42 checks passed).
 - **How the owner sets one.** `ask_secrets`, an approval, and a start each send the shell the missing
   names (`offerSecrets`). The form (`secretsCard` in `cards.js`) posts each value to `/secret/set` with a
   device signature over `secret-set:<name>:<sha256 of the value>`. `handleSecretSet` accepts only a name
-  that something declares and that is not locked (`vaultItems`), at most 8192 characters. For a service
+  that something declares and that is not locked (`vaultItems`), at most 8192 characters. (Settings → Keys
+  also adds a key under a new name: `"new": true`, signed as `secret-new:<name>:<sha256>`, checked by
+  `newNameProblem`.) For a service
   those names are its envelope's secrets and the key of a known provider among its hosts
   (`serviceSecretNames`). Every enabled service that uses the name is then restarted.
 - **What the model sees.** `serviceState` and the master's `SERVICES` block (`prompts/master/services.ts`)

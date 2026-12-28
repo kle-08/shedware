@@ -318,15 +318,73 @@ const renderVault = async (container) => {
     /* the orchestrator is unreachable or refused: what is on screen stays as it is */
   }
   body.replaceChildren();
-  if (!items.length) {
-    body.append(el("div", "set-empty", t("keys.empty")));
-    return;
-  }
   const fail = (e) =>
     toast(
       t("keys.err"),
       /subtle|digest|importKey/i.test(String(e)) ? t("keys.nosign") : String((e && e.error) || (e && e.message) || e || "?"),
     );
+  // A key the owner already holds, before anything asks for its name. The kernel's own dialog names it and signs.
+  const newKey = () => {
+    const wrap = el("div", "vault-new");
+    const open = smallBtn(t("keys.new"));
+    const form = el("form", "vault-form vault-new-form");
+    form.hidden = true;
+    const field = (ph, type) => {
+      const inp = el("input", "secret-input");
+      inp.type = type;
+      inp.autocomplete = "off";
+      inp.spellcheck = false;
+      inp.placeholder = ph;
+      inp.setAttribute("aria-label", ph);
+      return inp;
+    };
+    const name = field(t("keys.new.name"), "text");
+    name.autocapitalize = "off";
+    const value = field(t("keys.ph"), "password");
+    const save = smallBtn(t("keys.save"), "primary");
+    save.type = "submit";
+    const cancel = smallBtn(t("keys.cancel"));
+    form.append(name, value, save, cancel);
+    open.onclick = () => {
+      form.hidden = !form.hidden;
+      if (!form.hidden) name.focus();
+    };
+    cancel.onclick = () => {
+      form.reset();
+      form.hidden = true;
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const asked = { name: name.value.trim(), value: value.value, new: true };
+      if (!asked.name || !asked.value) return;
+      save.disabled = true;
+      try {
+        const message = `secret-new:${asked.name}:${await sha256Hex(new TextEncoder().encode(asked.value))}`;
+        const signature = await OS.confirm(t("keys.new.confirm", { name: asked.name }), t("keys.new.body"), message);
+        if (!signature) return;
+        let res = await api("/secret/set", { ...asked, signature });
+        if (res && !res.ok && /device signature/i.test(res.error || "")) {
+          await rePairDevice(ORCH_URL);
+          res = await api("/secret/set", { ...asked, signature: await OS.sign(message) }); // (confirmed just now)
+        }
+        if (res && res.ok) {
+          toast(t("keys.saved"), asked.name);
+          renderVault(container);
+        } else fail(res);
+      } catch (err) {
+        fail(err);
+      } finally {
+        save.disabled = false;
+      }
+    };
+    wrap.append(open, form);
+    return wrap;
+  };
+  body.append(newKey());
+  if (!items.length) {
+    body.append(el("div", "set-empty", t("keys.empty")));
+    return;
+  }
   const keyRow = (it) => {
     const users = (it.users || []).map((u) => `${t("keys.kind." + u.kind)} ${u.name || u.id}`);
     const r = setRow(it.name, "", "vault-row");

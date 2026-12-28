@@ -299,6 +299,13 @@ export const I18N = {
   "keys.lock.generated": { vi: "máy tự sinh", en: "generated" },
   "keys.lock.oauth": { vi: "máy tự làm mới", en: "auto-refreshed" },
   "keys.lock.system": { vi: "hệ thống", en: "system" },
+  "keys.new": { vi: "Thêm khoá", en: "Add a key" },
+  "keys.new.name": { vi: "tên khoá, ví dụ STRIPE_API_KEY", en: "the key's name, for example STRIPE_API_KEY" },
+  "keys.new.confirm": { vi: "Thêm khoá “{name}”?", en: "Add the key “{name}”?" },
+  "keys.new.body": {
+    vi: "Khoá được lưu trong vault của OS. Chưa gì dùng tới nó cho đến khi một app, service hay connector xin đúng tên này và bạn duyệt.",
+    en: "It is stored in the OS's vault. Nothing uses it until an app, a service or a connector asks for this name and you approve that.",
+  },
   "keys.enter": { vi: "Nhập", en: "Enter" },
   "keys.replace": { vi: "Thay", en: "Replace" },
   "keys.delete": { vi: "Xoá", en: "Delete" },

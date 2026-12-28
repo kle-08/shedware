@@ -172,6 +172,28 @@ try {
     .waitForFunction((k) => !document.querySelector(`.vault-row[data-key="${k}"] .data-badge.ok`), KEY, { timeout: 8000 })
     .catch(() => {});
   check("deleting removes that key only", vault()[KEY] === undefined && vault().SYSTEM_THING === "sys-value-AAA");
+  // A key under a new name (issue #59): asked in the kernel's dialog, listed as unused.
+  const V3 = "ui-secret-new-EEE";
+  await page.locator(".vault-new > button").click();
+  await page.locator(".vault-new-form .secret-input").nth(0).fill("BROUGHT_KEY");
+  await page.locator(".vault-new-form .secret-input").nth(1).fill(V3);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "new-key.png") });
+  await page.locator(".vault-new-form .secret-input").nth(1).press("Enter");
+  const asked = page.getByText("Add the key “BROUGHT_KEY”?");
+  await asked.waitFor({ timeout: 4000 });
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "new-key-asked.png") });
+  await page.evaluate(() =>
+    [...document.querySelectorAll("button")].filter((b) => /^(confirm|ok|yes)/i.test(b.textContent)).forEach((b) => b.click()),
+  );
+  await page.waitForTimeout(400);
+  check("a click made by a script adds nothing", vault().BROUGHT_KEY === undefined && (await asked.isVisible()));
+  await asked.locator("xpath=..").locator("button").last().click();
+  await page.locator('.vault-row[data-key="BROUGHT_KEY"]').waitFor({ timeout: 6000 });
+  check("a key is added under a new name, once the owner has confirmed", vault().BROUGHT_KEY === V3);
+  check(
+    "it is listed as unused: it can only be deleted",
+    (await page.locator('.vault-row[data-key="BROUGHT_KEY"] button').count()) === 1 && !(await page.content()).includes(V3),
+  );
   // Configuration → Pictures: no budget, no price, no spend (until 2026-12-22 there was a row for them).
   await page.locator(".settings-tab").nth(1).click();
   // Which image model: the provider, its model, the quality. Saved at once.

@@ -1,7 +1,7 @@
 // The vault as the OWNER sees it: every key NAME something has declared (a service, a connector, a bucket, an
 // app's network host), whether it is set, who uses it, and whether the owner may change it. Names only — a
-// value never enters this module. The same list is the write allowlist: a name nothing declares cannot be set
-// or deleted through the OS, so the Settings page can never plant or overwrite an unrelated vault entry.
+// value never enters this module. The same list is the write allowlist. A name that is not on it is set only as a
+// NEW key (newNameProblem), which never overwrites an entry and never takes a name the OS manages itself.
 import { authSecretNames, providerKeyName } from "../integrations/net.mjs";
 import { secretNames as mcpSecretNames } from "../integrations/mcps.mjs";
 import { makeT } from "../i18n/i18n.mjs";
@@ -109,6 +109,21 @@ export const vaultCatalog = ({ present, services = [], mcps = [], connectors = [
       items.set(name, { name, set: true, required: false, locked: type === "string" ? "unused" : "system", refreshed: false, users: [] });
   const rank = (it) => (it.required && !it.set ? 0 : it.locked === "unused" ? 4 : it.locked === "system" ? 3 : it.set ? 1 : 2);
   return [...items.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+};
+
+/**
+ * May the owner store a key under this name, which nothing has declared yet? It is then listed as unused until an
+ * app, a service or a connector declares it, which the owner approves as ever. Null when it may; else why not:
+ * `format` (not a name), `taken` (it is on the list already: set it there), `system` (the OS manages that name).
+ * @param {string} name
+ * @param {VaultItem[]} items
+ * @param {string[]} generated  the names of secrets the OS makes itself (the catalog services')
+ * @returns {null|"format"|"taken"|"system"}
+ */
+export const newNameProblem = (name, items, generated = []) => {
+  if (!/^(net:)?[A-Za-z][A-Za-z0-9._-]{0,99}$/.test(name)) return "format";
+  if (/^r2(\.|$)/i.test(name) || generated.includes(name)) return "system";
+  return items.some((x) => x.name === name) ? "taken" : null;
 };
 
 /** May the owner set / replace this name from the OS? */

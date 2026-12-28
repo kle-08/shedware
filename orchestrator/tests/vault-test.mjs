@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { vaultCatalog, vaultWritable } from "../security/vault-catalog.mjs";
+import { newNameProblem, vaultCatalog, vaultWritable } from "../security/vault-catalog.mjs";
 import { createOrchestrator } from "../server.mjs";
 
 // The vault / device-key paths are read when the modules load (before any line here runs), so the checks run
@@ -106,6 +106,22 @@ check(
   vaultWritable(items, "OPENAI") && vaultWritable(items, "ANTHROPIC") && vaultWritable(items, "TAVILY") && !by("OPENAI").required,
 );
 check("a name nothing declares is not writable", !vaultWritable(items, "ANYTHING_ELSE") && !vaultWritable(items, "LEFTOVER"));
+check(
+  "a key may be added under a name nothing has",
+  ["STRIPE_API_KEY", "my-key.2", "net:api.example.com"].every((n) => newNameProblem(n, items, ["POSTGRES_PASSWORD"]) === null),
+);
+check(
+  "…not under one that is on the list, declared or left over",
+  ["NOTION_TOKEN", "GH_ACCESS", "PG_PASS", "LEFTOVER"].every((n) => newNameProblem(n, items) === "taken"),
+);
+check(
+  "…nor under one the OS manages, before it is there",
+  ["r2", "R2", "r2.endpoint", "POSTGRES_PASSWORD"].every((n) => newNameProblem(n, [], ["POSTGRES_PASSWORD"]) === "system"),
+);
+check(
+  "…nor under what is no name",
+  ["", " A", "1KEY", "__proto__", "a b", "khoá", "x".repeat(101), "a/b", "A\nB"].every((n) => newNameProblem(n, []) === "format"),
+);
 check("missing required keys sort first", items[0].required && !items[0].set, items[0].name);
 
 // ---- the endpoints ----
@@ -180,6 +196,30 @@ try {
 
   const rogue = await post("/secret/set", { name: "ROGUE_NAME", value: "x", signature: sig(`secret-set:ROGUE_NAME:${sha("x")}`) });
   check("a name nothing declares cannot be set, even signed", !rogue.ok && vault().ROGUE_NAME === undefined, JSON.stringify(rogue));
+  // ---- a new name (issue #59) ----
+  const add = (name, value, message = `secret-new:${name}:${sha(value)}`) =>
+    post("/secret/set", { name, value, new: true, signature: sig(message) });
+  const add1 = await add("BROUGHT_KEY", "brought-III");
+  const list3 = await (await fetch(base + "/vault")).json();
+  check(
+    "a new key is stored, and listed as unused until something declares it",
+    add1.ok && vault().BROUGHT_KEY === "brought-III" && list3.items.some((x) => x.name === "BROUGHT_KEY" && x.locked === "unused"),
+    JSON.stringify(add1),
+  );
+  const add2 = await add("BROUGHT_KEY", "again");
+  check("adding it again does not replace it", !add2.ok && vault().BROUGHT_KEY === "brought-III", JSON.stringify(add2));
+  const add3 = await add("SIGNED_AS_SET", "x", `secret-set:SIGNED_AS_SET:${sha("x")}`);
+  check("the signature of an ordinary save does not add a name", !add3.ok && vault().SIGNED_AS_SET === undefined, JSON.stringify(add3));
+  const add4 = [];
+  for (const n of ["EXISTING_SYSTEM", "OPENAI_API_KEY", "r2", "r2.endpoint", "POSTGRES_PASSWORD"]) add4.push((await add(n, "x")).ok);
+  check(
+    "a machine-managed or a stored name is refused, signed or not",
+    add4.every((r) => !r) &&
+      vault().EXISTING_SYSTEM === "sys-value-AAA" &&
+      vault().r2.endpoint === "https://e.example" &&
+      !("POSTGRES_PASSWORD" in vault()),
+    JSON.stringify(add4),
+  );
   const sys = await post("/secret/set", { name: "EXISTING_SYSTEM", value: "x", signature: sig(`secret-set:EXISTING_SYSTEM:${sha("x")}`) });
   check("a leftover entry cannot be overwritten, even signed", !sys.ok && vault().EXISTING_SYSTEM === "sys-value-AAA", JSON.stringify(sys));
   const oa = await post("/secret/set", {
