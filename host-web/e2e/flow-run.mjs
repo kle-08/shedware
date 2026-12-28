@@ -29,6 +29,13 @@
 // output: the flow could not be checked, which is not a fault of the app (probes.ts probeFlows). An app whose
 // window does not open, that fails to start or that shows nothing is a failure, as a broken step is.
 // PAI_FLOW_READY_MS and PAI_FLOW_STEP_MS lower the ceilings for the runner's own test.
+//
+// The app, not the owner's layout. The run opens the shell with the probe token, so the shell takes the owner's own
+// settings, the place of the chat among them. A chat set to float covered half of the app's window, and a press on
+// a control under it never landed (issue #194: Dev Tools, anh-hung-dai-viet, each "repaired"). So the shell's own
+// layers that are not the app (the chat panel, the chat button, what the chat button heard, toasts) are hidden for
+// the run. PAI_FLOW_TEST_SHELL (a file: the shell state to serve instead of the orchestrator's) is for the runner's
+// own test only.
 import { launchBrowser, SHELL_ENV, SHELL_HOST } from "./browser.mjs";
 import { createProbeGuard } from "./probe-guard.mjs";
 import { spawn } from "node:child_process";
@@ -42,14 +49,26 @@ const READY_MS = ms("PAI_FLOW_READY_MS", 30000);
 const STEP_MS = ms("PAI_FLOW_STEP_MS", 15000);
 const EXPECT_MS = Math.min(STEP_MS, 10000);
 /** An error's first lines: the call log under the first line says why an element could not be pressed. */
-const why = (e) =>
-  String(e)
+/**
+ * An error's first line and the browser's reasons in it ("<div …> intercepts pointer events", "element is not
+ * visible"), without the call log's steps, which come first and repeat: four lines of those were all the log kept,
+ * and the reason was cut (issue #194).
+ */
+const STEP_LINE =
+  /^(call log:|- (waiting for|locator resolved|attempting \w+ action|retrying \w+ action|element is visible|scrolling into view|done scrolling)|\d+ × )/i;
+const why = (e) => {
+  const lines = String(e)
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\[[0-9;]*m/g, "") // the terminal's colours Playwright adds
     .split("\n")
     .map((l) => l.trim())
-    .filter(Boolean)
-    .slice(0, 4)
-    .join(" / ")
-    .slice(0, 400);
+    .filter(Boolean);
+  const reasons = [...new Set(lines.slice(1).filter((l) => !STEP_LINE.test(l) && !/^- waiting \d+ms$/.test(l)))];
+  return [lines[0], ...reasons].filter(Boolean).slice(0, 4).join(" / ").slice(0, 400);
+};
+
+/** The shell's own layers that are not the app: hidden for the run, whatever the owner's settings place there. */
+const SHELL_COVERS = "#may, #may-show, #voice-bubble, #toasts { display: none !important; }";
 
 /** A look into the page that may not answer (a frame busy in a loop): `fallback` once `ms` have passed. */
 const bounded = (promise, ms, fallback) =>
@@ -142,6 +161,11 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 } });
   await ctx.route("**/*", createProbeGuard({ fixtures, blank: true }));
   const page = await ctx.newPage();
+  if (process.env.PAI_FLOW_TEST_SHELL) {
+    // The runner's own test: the shell state an owner could have (a chat that floats over the app's window).
+    const body = readFileSync(process.env.PAI_FLOW_TEST_SHELL, "utf8");
+    await page.route(/\/shell\/state(\?|$)/, (route) => route.fulfill({ status: 200, contentType: "application/json", body }));
+  }
   await page.goto(`http://${SHELL_HOST}:${port}`, { waitUntil: "load", timeout: READY_MS }).catch((e) => {
     throw unready("the shell did not load: " + why(e));
   });
@@ -150,6 +174,7 @@ try {
     .catch(() => {
       throw unready(`the shell was not ready in ${READY_MS / 1000} s`);
     });
+  await page.addStyleTag({ content: SHELL_COVERS });
   await page.evaluate((id) => window.__openAppById(id, { capture: true }), appId);
   await page
     .locator(".app-pane")

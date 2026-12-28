@@ -90,5 +90,26 @@ ok(
   JSON.stringify(missing.last),
 );
 
+// The owner's chat set to float over the app's window (issue #194): the run is about the app, so a press on a
+// control under the chat still lands. The chat here covers the whole window.
+{
+  const { writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const state = join(ISO_ENV.PAI_DATA_DIR, "floating-chat-shell.json");
+  writeFileSync(
+    state,
+    JSON.stringify({
+      settings: { dock: "float", dockShown: "float", chat: { float: { x: 0, y: 0, w: 1100, h: 820 } } },
+      workspaces: [{ id: "ws-home", name: "Home", kind: "home", panels: [] }],
+    }),
+  );
+  const covered = run([{ click: "Add one" }, { expect: "Count: 1" }], { env: { PAI_FLOW_TEST_SHELL: state } });
+  ok(
+    covered.code === 0 && covered.out.ok === true,
+    "a press lands though the owner's chat floats over the app",
+    JSON.stringify(covered.last),
+  );
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);
