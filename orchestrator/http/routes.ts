@@ -741,7 +741,9 @@ export const createHttpServer = ({
     "GET /improve/candidates": async ({ send }) => send(200, { ok: true, candidates: scanCandidates(db) }),
     "POST /improve/fuzz": async ({ body, send }) => {
       const b = await body().catch(() => ({}));
-      return send(200, { ok: true, results: runFuzzScan(db, { force: b.force === true }) });
+      const results = runFuzzScan(db, { force: b.force === true });
+      // `unchecked`: how many apps could not be run at all (each such result says why).
+      return send(200, { ok: true, results, unchecked: results.filter((r: any) => r.unchecked).length });
     },
     "GET /improve/declutter": async ({ send }) => send(200, { ok: true, stale: staleApps(db) }),
     // Run the nightly self-improvement pass now (fire-and-forget; progress → activity).
