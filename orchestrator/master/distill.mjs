@@ -5,7 +5,6 @@
 // the ones the owner remembered by hand (so it does not duplicate them) but cannot edit or remove them — the
 // code used to allow that, against this header (AUDIT.md B32). See docs/chat-turn.md.
 import { jsonObjectIn } from "../lib/json-file.ts";
-import { settings } from "../config/settings.ts";
 import { osLang } from "../i18n/i18n.mjs";
 
 /** The stored key of a note with no particular topic. The shell shows it as its "general" label; older
@@ -19,7 +18,7 @@ const MAX_FACT = 2000; // a distilled fact is a short sentence, not a document
 /** Run the completion layer (default claude-cli, no tools, JSON out) and return the assistant text. */
 const runClaudeJson = async (prompt) => {
   // Light task (condense history into short notes) — cheap tier, not the master model.
-  const r = await complete({ prompt, model: settings.str("PAI_LIGHT_MODEL"), json: true, maxTokens: 4096, timeoutMs: 120000 });
+  const r = await complete({ prompt, work: "light", json: true, maxTokens: 4096, timeoutMs: 120000 });
   if (!r.ok) throw new Error(`distill failed: ${r.error}`);
   return r.text;
 };

@@ -16,7 +16,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync, rmSync } from "node:fs";
 import { runClaudeOnce } from "../llm/claude-once.ts";
-import { complete, loadSecret, resolveOsProvider } from "../llm/llm.mjs";
+import { complete, loadSecret } from "../llm/llm.mjs";
+import { searchesWeb } from "../llm/models.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 import { readerPrompt } from "../prompts/master/research.ts";
@@ -36,7 +37,7 @@ const claudeNativeResearch = async ({ query, langName }) => {
     r = await runClaudeOnce({
       tag: "research",
       prompt: readerPrompt(query, langName),
-      model: settings.str("PAI_RESEARCH_MODEL"),
+      work: "research",
       tools: ["WebSearch"],
       cwd: dir,
       timeoutMs: 180000,
@@ -99,7 +100,7 @@ const tavilyResearch = async ({ query, langName }) => {
     .map((s, i) => `[${i + 1}] ${s.title || ""}\n${s.url || ""}\n${String(s.content || "").slice(0, 800)}`)
     .join("\n\n");
   const sumPrompt = summaryPrompt(query, snippets, langName);
-  const r = await complete({ prompt: sumPrompt, maxTokens: 1024, timeoutMs: 60000 });
+  const r = await complete({ work: "research", prompt: sumPrompt, maxTokens: 1024, timeoutMs: 60000 });
   const summary =
     r.ok && String(r.text || "").trim()
       ? r.text.trim()
@@ -127,7 +128,7 @@ export const researchWeb = async ({ query, lang = osLang() }) => {
     return r.error === "no-tavily-key" ? { ok: false, error: t("research.tavilyMissing") } : r;
   }
   // AUTO. claude-cli brain → the built-in WebSearch reader (unchanged for the default install).
-  if ((resolveOsProvider().provider || "claude-cli") === "claude-cli") return claudeNativeResearch({ query: q, langName });
+  if (searchesWeb("research")) return claudeNativeResearch({ query: q, langName });
   // Off-claude brain: Tavily if set up, else degrade (don't block — the master just can't answer from the web).
   const r = await tavilyResearch({ query: q, langName });
   return r.error === "no-tavily-key" ? { ok: false, error: t("research.searchMissing") } : r;

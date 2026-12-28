@@ -8,7 +8,6 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { runClaudeOnce } from "../llm/claude-once.ts";
 import { redactSecrets } from "../lib/redact.ts";
-import { settings } from "../config/settings.ts";
 
 /**
  * What of an app's version folder the reader is given. Of web/ only the test flows: the rest of it is the
@@ -147,7 +146,7 @@ export const readAppCode = async ({
     const r = await run({
       tag: "code-reader",
       prompt: readerPrompt({ appName, question, ownerMessage, activity }),
-      model: settings.str("PAI_AGENT_MODEL"),
+      work: "code",
       tools: ["Read", "Grep", "Glob"],
       cwd: dir,
       timeoutMs: 240000,

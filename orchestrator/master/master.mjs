@@ -4,7 +4,6 @@
 // It only DECIDES; the deterministic dispatcher (server) executes via the normal
 // pipeline, where signing/approval/capability stay hard-coded. See docs/chat-turn.md.
 import { log } from "../lib/log.ts";
-import { settings } from "../config/settings.ts";
 import { buildMasterPrompt, masterPromptParts } from "../prompts/master/build.ts";
 import { validateActions, validateContext } from "./tools/registry.ts";
 import { complete } from "../llm/llm.mjs";
@@ -25,7 +24,7 @@ const runMaster = async ({ system, user }, images = []) => {
     const r = await complete({
       prompt: user,
       system,
-      model: settings.str("PAI_MASTER_MODEL"),
+      work: "chat",
       json: true,
       maxTokens: 4096,
       timeoutMs: 90000,

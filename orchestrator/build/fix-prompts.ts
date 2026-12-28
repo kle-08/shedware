@@ -81,7 +81,7 @@ export const lookupApiDocs = async (requestText: any, hosts: string[]) => {
     const r = await runClaudeOnce({
       tag: "api-docs",
       prompt,
-      model: settings.str("PAI_DOCS_MODEL"),
+      work: "docs",
       tools: ["WebSearch", "WebFetch"],
       cwd: dir,
       timeoutMs: 240000,
@@ -109,7 +109,7 @@ export const fetchApiDocs = async (host: any, errCtx: any) => {
     const r = await runClaudeOnce({
       tag: "api-docs",
       prompt,
-      model: settings.str("PAI_DOCS_MODEL"),
+      work: "docs",
       tools: ["WebSearch", "WebFetch"],
       cwd: dir,
       timeoutMs: 180000,

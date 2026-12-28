@@ -19,7 +19,6 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { runClaudeOnce } from "../llm/claude-once.ts";
-import { settings } from "../config/settings.ts";
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { log } from "../lib/log.ts";
 import { cleanFindings } from "../master/code-reader.ts";
@@ -283,7 +282,7 @@ export const createBrowserAgent = ({
       const res = await run({
         tag: "browse",
         prompt: browsePrompt({ task: r.task, startUrl: r.start_url || "", language: lang(), from: r.from || "" }),
-        model: settings.str("PAI_AGENT_MODEL"),
+        work: "browse",
         tools: [],
         mcpConfig: config,
         mcpAllow: ["mcp__browser"],

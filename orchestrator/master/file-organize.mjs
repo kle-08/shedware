@@ -7,7 +7,6 @@
 // configured language. No tools/keys — same isolation as data-edit.mjs.
 import { jsonObjectIn } from "../lib/json-file.ts";
 import { langName as languageName, osLang } from "../i18n/i18n.mjs";
-import { settings } from "../config/settings.ts";
 import { complete } from "../llm/llm.mjs";
 import { organizePrompt } from "../prompts/master/file-organize.ts";
 
@@ -19,7 +18,7 @@ export const organizeFiles = async ({ files = [], instruction = "", lang = osLan
   const langName = languageName(lang);
   const r = await complete({
     prompt: organizePrompt(files, instruction, langName),
-    model: settings.str("PAI_AGENT_MODEL"),
+    work: "data",
     json: true,
     maxTokens: 8192,
     timeoutMs: 120000,

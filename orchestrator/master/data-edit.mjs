@@ -5,7 +5,6 @@
 // between apps" and "author/edit an app's data for me" — the OS data stays usable as apps come and go.
 // No tools/keys. Prompt is English (community); user-facing CONTENT is written in the configured language.
 import { langName as languageName, osLang } from "../i18n/i18n.mjs";
-import { settings } from "../config/settings.ts";
 import { complete } from "../llm/llm.mjs";
 import { editPrompt } from "../prompts/master/data-edit.ts";
 
@@ -25,7 +24,7 @@ export const editEntityData = async ({
   const langName = languageName(lang);
   const r = await complete({
     prompt: editPrompt({ targets, contract, existing, from, sourceItems, instruction, langName, fileText }),
-    model: settings.str("PAI_AGENT_MODEL"),
+    work: "data",
     json: true,
     maxTokens: 8192,
     timeoutMs: 120000,

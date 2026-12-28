@@ -72,7 +72,7 @@ export const designDraft = async (
   const r = await runClaudeOnce({
     tag: "design",
     prompt,
-    model: settings.str("PAI_AGENT_MODEL"),
+    work: "design",
     tools: refNote || current ? ["Read"] : [],
     cwd: dir,
     ...designCallLimits(),

@@ -9,7 +9,6 @@ import { jsonObjectIn } from "../lib/json-file.ts";
 import { probeToken } from "../security/sessions.ts";
 import { log } from "../lib/log.ts";
 import { readJsonOr } from "../lib/json-file.ts";
-import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -233,7 +232,7 @@ export const reviewApp = async (db, id, { skinPath = null } = {}) => {
   const r = await runClaudeOnce({
     tag: "review",
     prompt,
-    model: settings.str("PAI_AGENT_MODEL"),
+    work: "vision",
     tools: ["Read"],
     cwd: SHOTS,
     timeoutMs: 120000,
