@@ -91,8 +91,9 @@ stored source remain.
 the source is not read. The agent names what it needs:
 
 - npm packages in `package.json`. `buildImage` first resolves them into `package-lock.json`, in a container that
-  holds only those two files; versions already in the lock file are kept while they satisfy `package.json`. A
-  package that is not from the npm registry under its own name, or has no integrity hash, is refused. Then
+  holds only those two files; versions already in the lock file are kept while they satisfy `package.json`. Each package must
+  then name exactly the address the registry serves that name and version at, with a sha512 hash, or the build is
+  refused: the lock file can come from the agent, and npm installs what the address says. Then
   `npm ci --ignore-scripts` installs exactly that. The lock file is stored with the source.
 - system programs by their Alpine package name: `[image]` `packages = ["ffmpeg"]` in `service.toml`. Their
   versions are not pinned.

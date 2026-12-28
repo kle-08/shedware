@@ -101,8 +101,9 @@ ok(
   "a package bundled inside another one passes",
 );
 ok(
-  lockProblems(withEntry("node_modules/@scope/pkg", entry("@scope/pkg", "1.0.0-rc.1"))).length === 0,
-  "a scoped name and a pre-release pass",
+  lockProblems(withEntry("node_modules/@scope/pkg", entry("@scope/pkg", "1.0.0-rc.1"))).length === 0 &&
+    lockProblems(withEntry("node_modules/JSONStream", entry("JSONStream", "1.3.5"))).length === 0,
+  "a scoped name, a pre-release and an old name with capitals pass",
 );
 ok(lockProblems({}).length === 1, "an empty lock file is no lock file");
 
@@ -228,7 +229,7 @@ fi
   writeFileSync(join(base, "lock.json"), JSON.stringify(withEntry("node_modules/a", { resolved: "git+https://x/a.git" })));
   r = await buildImage({ contextDir: src, id: "x" });
   ok(
-    !r.ok && /npm registry/.test(r.log) && !/^build /m.test(readFileSync(log, "utf8")),
+    !r.ok && /These packages are refused/.test(r.log) && !/^build /m.test(readFileSync(log, "utf8")),
     "a refused package stops the build before the install",
     r.log,
   );
