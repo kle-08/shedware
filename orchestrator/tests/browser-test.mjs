@@ -257,6 +257,8 @@ ok(
     far.ahead >= 6 && far.fps >= 25,
     `a far, wide link gets several frames on the way and keeps its frame rate (${far.ahead} out, ${far.fps} a second)`,
   );
+  const farther = over((t) => t + 700, 30);
+  ok(farther.fps >= 25, `…also when it answers after 700 ms (${farther.ahead} out, ${farther.fps} a second)`);
   // A narrow link: each frame takes 100 ms to get through, one after the other (ten a second, however many are out).
   let free = 0;
   const narrow = over((t) => (free = Math.max(free, t) + 100), 30);

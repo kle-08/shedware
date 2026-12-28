@@ -72,10 +72,11 @@ const ORCH_URL = localStorage.getItem("orchUrl") || `${location.protocol}//${loc
 // its caller waiting for ever (a boot step, a button stuck on "…"). Generous, because a chat turn waits for
 // the model's plan.
 const API_TIMEOUT_MS = 180000;
-const api = (path, body) =>
+/** @param {string} path @param {object} [body] @param {number} [timeoutMs] given up, and its connection freed, after this */
+const api = (path, body, timeoutMs = API_TIMEOUT_MS) =>
   fetch(ORCH_URL + path, {
     ...(body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
-    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   }).then((r) => r.json());
 
 // Kernel-owned confirm → signature. The ONLY way an owner gesture becomes a device

@@ -447,20 +447,23 @@ export const ACTIVE_FPS = 30;
  * at once, and what a phone's link cannot carry piled up on the way. Seen with a link of 1.3 MB/s: the picture
  * was 1.2 s late while a finger scrolled (30 frames a second are 2 MB/s) and later still after it.
  *
- * How many frames may be out (`ahead`) is found by trying. A link that is far but wide (a relay, 200 ms there and
- * back) needs several on the way to keep its frame rate; on a narrow one they would only queue. So when frames are
- * being held back, one more is let out for a second. On a wide link a frame is then drawn as soon after it was sent
- * as before, and the extra one stays (the next is tried); where frames queue, on the link or in the window, each
- * takes longer in proportion, and the extra one is taken back and not tried again for a while.
+ * How many frames may be out (`ahead`) is found by trying. A link that is far but wide (a relay, a phone's Wi-Fi
+ * that answers late) needs as many on the way as it is far to keep its frame rate; on a narrow one they would only
+ * queue. So when frames are being held back, more are let out: twice as many each time at first (a swipe lasts a few
+ * seconds), a quarter more once that has gone too far. Where a frame is then drawn as soon after it was sent as
+ * before, they stay. Where frames queue, on the link or in the window, each takes longer in proportion, and they are
+ * taken back and not tried again for a while.
  */
 export const AHEAD_MIN = 2;
-export const AHEAD_MAX = 8;
+export const AHEAD_MAX = 40;
 /** With no report for this long, one frame is sent anyway (a report was lost, or the page was hidden)… */
 export const SEEN_WAIT_MS = 1000;
-/** …then twice as long each time, up to this: a link that takes seconds for a frame is not sent a pile of them. */
+/** …then twice as long each time, up to this. (A link that takes 3 s or more for ONE frame still gets a pile of them:
+ *  each report puts the wait back. The window is of no use over such a link anyway.) */
 export const SEEN_WAIT_MAX_MS = 8000;
-/** How long one more frame is tried for, and over how long the frames drawn are counted. */
-const TRY_MS = 1000;
+/** How long a try lasts at the least, and how many times what a frame takes: the frames counted must be sent in it. */
+const TRY_MS = 300;
+const TRY_TIMES = 2;
 /** After a try that did not help, how long until the next. */
 const TRY_AGAIN_MS = 4000;
 /** The middle one of some numbers. */
@@ -476,6 +479,8 @@ export type Pace = {
   held: boolean; // …and whether a frame was held back in that time (the window was what limited the stream)
   since: number;
   tookBefore: number; // the middle `took` before the try
+  step: number; // how many more frames the try let out
+  fast: boolean; // nothing has gone too far yet: twice as many each time
   trying: boolean;
   notBefore: number; // no try before this
 };
@@ -489,6 +494,8 @@ export const newPace = (now: number): Pace => ({
   held: false,
   since: now,
   tookBefore: 0,
+  step: 0,
+  fast: true,
   trying: false,
   notBefore: 0,
 });
@@ -523,21 +530,23 @@ export const paceSeen = (p: Pace, n: number, now: number): boolean => {
   p.sent = p.sent.filter((f) => f.n > n);
   p.heardAt = now;
   p.wait = SEEN_WAIT_MS;
-  if (now - p.since >= TRY_MS) {
-    const took = middle(p.took);
+  const took = middle(p.took);
+  if (now - p.since >= Math.max(TRY_MS, took * TRY_TIMES)) {
     if (p.trying) {
       p.trying = false;
-      // With nothing held back meanwhile the page had no more to give: the try says nothing, and the extra frame
-      // does no harm. Where frames queue, one more of `ahead - 1` makes each take that much longer: half of it counts.
-      // Two back, not one: a try that seemed harmless by chance is undone by the next one that is not.
-      if (p.held && took > p.tookBefore * (1 + 0.5 / (p.ahead - 1))) {
-        p.ahead = Math.max(AHEAD_MIN, p.ahead - 2);
+      // With nothing held back meanwhile the page had no more to give: the try says nothing, and the extra frames do
+      // no harm. Where frames queue, each takes longer by the share that was added: half of that counts as a queue.
+      if (p.held && took > p.tookBefore * (1 + (0.5 * p.step) / (p.ahead - p.step))) {
+        // One more back than was let out: a try that seemed harmless by chance is undone by the next one that is not.
+        p.ahead = Math.max(AHEAD_MIN, p.ahead - p.step - 1);
         p.notBefore = now + TRY_AGAIN_MS;
+        p.fast = false;
       }
     }
     if (!p.trying && p.held && p.ahead < AHEAD_MAX && now >= p.notBefore) {
       p.tookBefore = took;
-      p.ahead++;
+      p.step = Math.min(AHEAD_MAX - p.ahead, p.fast ? p.ahead : Math.max(1, Math.floor(p.ahead / 4)));
+      p.ahead += p.step;
       p.trying = true;
     }
     p.took = [];

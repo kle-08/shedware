@@ -278,13 +278,33 @@ try {
   await page.waitForTimeout(2500);
   ok(sent.taken > 10 && sent.taken >= sent.seen - 2, `started again, its reports are taken (${sent.taken} of ${sent.seen})`);
 
-  // ── one report hangs (the phone changed networks): the next ones do not wait behind it ──
-  let hung = 0;
+  // ── one report hangs (the phone changed networks): the next ones do not wait behind it, and it is ended ──
+  let hung = 0,
+    ended = 0;
+  page.on("requestfailed", (r) => r.url().endsWith("/browser/seen") && ended++);
   await page.route("**/browser/seen", (route) => (hung++ ? route.continue() : undefined)); // the first is never answered
   await page.waitForTimeout(500);
   Object.assign(sent, { taken: 0 });
-  await page.waitForTimeout(4000);
+  await page.waitForTimeout(3500);
   ok(hung > 1 && sent.taken > 5, `a report that hangs is given up after 2 s (${sent.taken} taken after it)`);
+  ok(ended === 1, "…and ended, so that it does not hold a connection the owner's taps need", String(ended));
+
+  // ── a hard flick while a request is on its way: the steps that wait add up, but not past what the server takes ──
+  const steps = [];
+  await page.route("**/browser/input", async (route) => {
+    steps.push(...JSON.parse(route.request().postData()).events.filter((e) => e.t === "wheel"));
+    await new Promise((r) => setTimeout(r, 600));
+    await route.continue();
+  });
+  await page.evaluate(() => {
+    const img = document.querySelector(".br-frame");
+    const box = img.getBoundingClientRect();
+    const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2, bubbles: true, cancelable: true };
+    for (let i = 0; i < 9; i++) img.dispatchEvent(new WheelEvent("wheel", { ...at, deltaY: 1500 }));
+  });
+  await page.waitForTimeout(1800);
+  const flicked = steps.reduce((sum, e) => sum + e.dy, 0);
+  ok(flicked === 13500 && steps.every((e) => Math.abs(e.dy) <= 5000), `a hard flick loses nothing (${steps.map((e) => e.dy).join(" + ")})`);
 } catch (e) {
   ok(false, "exception", String(e.stack || e).slice(0, 500));
 } finally {

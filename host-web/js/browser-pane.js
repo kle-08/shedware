@@ -324,6 +324,7 @@ export const openBrowser = (which) => {
   // Moves and scrolling go out at most every INPUT_GAP_MS, and collapse while they wait: a finger gives 60 or more
   // moves a second, and each one was a request of its own. A press, a release or a key goes at once, with what waits.
   const INPUT_GAP_MS = 30;
+  const WHEEL_MAX = 5000;
   let inputSentAt = 0;
   let inputTimer = 0;
   const light = (e) => e.t === "wheel" || (e.t === "mouse" && e.type === "mouseMoved");
@@ -353,8 +354,13 @@ export const openBrowser = (which) => {
   const push = (ev) => {
     const last = queue[queue.length - 1];
     if (ev.t === "mouse" && ev.type === "mouseMoved" && last?.t === "mouse" && last.type === "mouseMoved") queue[queue.length - 1] = ev;
-    // Scrolling adds up: the page moves as far, in one step.
-    else if (ev.t === "wheel" && last?.t === "wheel" && last.modifiers === ev.modifiers)
+    // Scrolling adds up: the page moves as far, in one step. Not past what the server takes in one (toCommand).
+    else if (
+      ev.t === "wheel" &&
+      last?.t === "wheel" &&
+      last.modifiers === ev.modifiers &&
+      Math.max(Math.abs(last.dx + ev.dx), Math.abs(last.dy + ev.dy)) <= WHEEL_MAX
+    )
       queue[queue.length - 1] = { ...ev, dx: last.dx + ev.dx, dy: last.dy + ev.dy };
     else queue.push(ev);
     flush();
@@ -625,7 +631,9 @@ export const openBrowser = (which) => {
   // ── which frame is on screen, told to the server: it sends the next ones by that, not by what the connection takes ──
   // Each stream has its own token (the server's `pace` event) and its own frame numbers: all of it starts again
   // with a new stream (a reconnect, the other browser).
-  const REPORT_MS = 2000; // a report that takes longer is given up: the next one must not wait behind it
+  // A report that takes longer is ended, not only left: over HTTP/1.1 a few that hang would hold every connection to
+  // the server, and the owner's taps would wait behind them.
+  const REPORT_MS = 2000;
   let paceToken = "";
   let frameNo = 0; // the frame given to the picture
   let seenNo = 0; // …the last one it has drawn
@@ -642,8 +650,7 @@ export const openBrowser = (which) => {
     const token = paceToken;
     let told = false;
     try {
-      const r = await Promise.race([api("/browser/seen", { profile, token, n }), new Promise((res) => setTimeout(res, REPORT_MS))]);
-      told = !!r?.ok;
+      told = !!(await api("/browser/seen", { profile, token, n }, REPORT_MS))?.ok;
     } catch {
       /* the server is unreachable: it sends the next frame by itself after a wait */
     }

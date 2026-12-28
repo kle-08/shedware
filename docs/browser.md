@@ -237,9 +237,11 @@ once it has: a slow phone gets fewer frames instead of a backlog, and does not s
 The connection alone does not tell (behind `tailscale serve` it takes everything at once), so a window that asks
 for it (`paced` in the stream's address) is given a token in the stream's `pace` event and reports each frame it
 has drawn (`POST /browser/seen`: the token and the frame's number `n`; a number no frame has is refused). It is
-sent only so many frames it has not drawn: two at first, up to eight when the link carries more at a time (a
-relay), found by letting one more out and taking it back when frames then take longer to be drawn. With no report,
-a held-back frame goes out by itself after 1 second, then 2, 4 and 8. Measured with a link of 1.3 MB/s and a
+sent only so many frames it has not drawn: two at first, up to 40 (`AHEAD_MAX`) when the link
+answers late but carries much (a relay, a phone's Wi-Fi), found by letting more out and taking them back when
+frames then take longer to be drawn. With no report,
+a held-back frame goes out by itself after 1 second, then 2, 4 and 8.
+A link that takes 3 seconds or more for one frame still falls behind. Measured with a link of 1.3 MB/s and a
 finger scrolling: the picture was 0.5 to 0.9 s late during the scroll and 1 to 1.4 s after it; with the reports,
 0.2 s and less in the middle (`host-web/e2e/browser-pace.mjs`).
 Moves and scrolling are sent at most every 30 ms and collapse while they wait (scroll distances add up). `POST /browser/input` takes a batch of input events;
