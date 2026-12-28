@@ -220,6 +220,51 @@ const cursorProbe = (x: number, y: number) => `(() => {
 })()`;
 /** How often, at most, the pointer under the mouse is looked up while the owner moves it. */
 const CURSOR_MS = 100;
+/** How often the places where the page can be typed into are looked up, while a touch screen shows it. */
+const FIELDS_MS = 400;
+/**
+ * Asked in the page, in a world of its own: where it can be typed into, as `[x, y, width, height]` on the screen,
+ * and whether such a place has the keys (`on`; null when a frame of another site has them, which cannot be seen).
+ * With `reveal`, the one that has them is scrolled into view (a phone's keyboard has just taken half the window).
+ */
+const fieldsProbe = (reveal: boolean) => `(() => {
+  const TYPED = /^(text|search|url|tel|email|password|number|date|datetime-local|month|time|week|)$/;
+  const typed = (n) => n.isContentEditable || ((n.localName === "textarea" || (n.localName === "input" && TYPED.test((n.getAttribute("type") || "").toLowerCase()))) && !n.disabled && !n.readOnly);
+  const f = [];
+  let on = false, seen = 0;
+  const look = (root, dx, dy) => {
+    const has = root.activeElement;
+    if (has && typed(has)) {
+      on = true;
+      if (${reveal}) { const r = has.getBoundingClientRect(); if (r.bottom > innerHeight || r.top < 0) has.scrollIntoView({ block: "center" }); }
+    }
+    for (const n of root.querySelectorAll("*")) {
+      if (++seen > 20000 || f.length >= 60) return;
+      if (n.shadowRoot) look(n.shadowRoot, dx, dy);
+      if (n.localName === "iframe") {
+        let d = null;
+        try { d = n.contentDocument; } catch { /* a frame of another site */ }
+        const r = n.getBoundingClientRect();
+        if (d) look(d, dx + r.left + n.clientLeft, dy + r.top + n.clientTop);
+        else if (has === n) on = on || null;
+        continue;
+      }
+      if (!typed(n) || (n.isContentEditable && n.parentElement && n.parentElement.isContentEditable)) continue;
+      const r = n.getBoundingClientRect(), x = r.left + dx, y = r.top + dy;
+      if (r.width < 4 || r.height < 4 || x > innerWidth || y > innerHeight || x + r.width < 0 || y + r.height < 0) continue;
+      f.push([x, y, r.width, r.height].map(Math.round));
+    }
+  };
+  look(document, 0, 0);
+  return { f, on };
+})()`;
+/** What the page answered, as the windows get it: the page is not trusted with more than some numbers. */
+export const fieldsOf = (value: any): { f: number[][]; on: boolean | null } => ({
+  f: (Array.isArray(value?.f) ? value.f : [])
+    .slice(0, 60)
+    .filter((r: any) => Array.isArray(r) && r.length === 4 && r.every((n: any) => Number.isFinite(n) && Math.abs(n) < 100000)),
+  on: value?.on === true ? true : value?.on === null ? null : false,
+});
 
 type Tab = { id: string; url: string; title: string; private?: boolean };
 type Visit = { id: number; url: string; title: string; at: number };
@@ -631,7 +676,7 @@ export const createBrowser = ({
   let active: string | null = null;
   let casting = false;
   /** `pace`: only for a window that reports what it has shown (it asked for it in the stream's address). */
-  type Viewer = { busy: boolean; pace?: Pace; token?: string; retry?: NodeJS.Timeout };
+  type Viewer = { busy: boolean; pace?: Pace; token?: string; retry?: NodeJS.Timeout; touch?: boolean };
   const viewers = new Map<Res, Viewer>();
   /** The token a paced stream was given → the stream. One stream, one token: a new connection is a new one. */
   const paced = new Map<string, Res>();
@@ -1391,14 +1436,19 @@ export const createBrowser = ({
     // A window that will report the frames it draws says so (`paced`), and is given the token its reports carry.
     // The token is in the stream, not in an address, where any code of the shell's page could list it. It is this
     // connection's alone: a window that connects again gets a new one, and its reports never go to a dead one.
-    const viewer: Viewer = { busy: false };
-    if (new URL(String(req.url || "/"), "http://x").searchParams.has("paced")) {
+    const asked = new URL(String(req.url || "/"), "http://x").searchParams;
+    const viewer: Viewer = { busy: false, touch: asked.has("touch") };
+    if (asked.has("paced")) {
       viewer.pace = newPace(Date.now());
       viewer.token = randomBytes(18).toString("base64url");
       paced.set(viewer.token, res);
       res.write(`event: pace\ndata: ${JSON.stringify({ token: viewer.token })}\n\n`);
     }
     viewers.set(res, viewer);
+    if (viewer.touch) {
+      fields = ""; // told again: this window has not heard them
+      watchFields();
+    }
     if (idle) clearTimeout(idle);
     idle = null;
     const ping = setInterval(() => res.write(": ping\n\n"), 20000);
@@ -1444,12 +1494,8 @@ export const createBrowser = ({
   let cursorAt = 0;
   let cursorTimer: NodeJS.Timeout | null = null;
   let cursorPoint: { x: number; y: number } | null = null;
-  const lookCursor = async () => {
-    cursorTimer = null;
-    cursorAt = Date.now();
-    const s = activeSession();
-    const p = cursorPoint;
-    if (!s || !p) return;
+  /** Ask the page on screen something, in a world of its own that its scripts do not see. Undefined: no answer. */
+  const askPage = async (s: string, expression: string): Promise<any> => {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         let ctx = cursorWorlds.get(s);
@@ -1459,22 +1505,52 @@ export const createBrowser = ({
             .executionContextId as number;
           cursorWorlds.set(s, ctx);
         }
-        const r = await send(
-          "Runtime.evaluate",
-          { expression: cursorProbe(Math.round(p.x), Math.round(p.y)), contextId: ctx, returnByValue: true },
-          s,
-        );
+        const r = await send("Runtime.evaluate", { expression, contextId: ctx, returnByValue: true }, s);
         if (r.exceptionDetails) throw new Error("lookup failed");
-        const kind = cursorKind(r.result?.value);
-        if (kind !== cursor) {
-          cursor = kind;
-          sse("cursor", { c: cursor });
-        }
-        return;
+        return r.result?.value ?? null;
       } catch {
         /* the world went with its page: made again once */
       }
     }
+  };
+  const lookCursor = async () => {
+    cursorTimer = null;
+    cursorAt = Date.now();
+    const s = activeSession();
+    const p = cursorPoint;
+    if (!s || !p) return;
+    const value = await askPage(s, cursorProbe(Math.round(p.x), Math.round(p.y)));
+    if (value === undefined) return;
+    const kind = cursorKind(value);
+    if (kind !== cursor) {
+      cursor = kind;
+      sse("cursor", { c: cursor });
+    }
+  };
+
+  // ── where the page can be typed into, for touch screens ──
+  // A phone opens its keyboard only for a page that asks while the finger is there. Asking the server whether a tap
+  // is on a field takes a round trip, which is too late: the window is told beforehand where the fields are.
+  let fields = "";
+  let fieldsTimer: NodeJS.Timeout | null = null;
+  let revealField = false;
+  const watchFields = () => {
+    if (fieldsTimer) return;
+    fieldsTimer = setTimeout(async () => {
+      const s = activeSession();
+      const reveal = revealField;
+      revealField = false;
+      const value = s && control.by !== "agent" ? await askPage(s, fieldsProbe(reveal)).catch(() => undefined) : undefined;
+      if (value !== undefined && s === activeSession()) {
+        const now = JSON.stringify(fieldsOf(value));
+        if (now !== fields) {
+          fields = now;
+          for (const [r, st] of viewers) if (st.touch) r.write(`event: fields\ndata: ${now}\n\n`);
+        }
+      }
+      fieldsTimer = null;
+      if ([...viewers.values()].some((st) => st.touch)) watchFields();
+    }, FIELDS_MS);
   };
   /** The owner moved the mouse to (x, y): its pointer is looked up, at most every CURSOR_MS, at the last place. */
   const cursorAtPoint = (x: number, y: number) => {
@@ -1559,6 +1635,7 @@ export const createBrowser = ({
       else if (op === "stop") await send("Page.stopLoading", {}, s);
       else if (op === "view") {
         if (MASTER) return { ok: true }; // its size is fixed (handleStream)
+        revealField = true; // smaller, perhaps: the field being typed into stays in sight
         view = {
           width: int(body.width, 200, 3840, 1280),
           height: int(body.height, 150, 2160, 800),

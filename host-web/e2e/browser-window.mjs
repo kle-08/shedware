@@ -359,7 +359,7 @@ try {
   await ph.page.touchscreen.tap(st.x + 60, st.y + 30);
   ok(await until(() => got.includes("/focus")), "a tap clicks where it is made");
   const kbFocused = await ph.page.evaluate(() => document.activeElement?.classList.contains("br-keys"));
-  ok(!kbFocused, "a tap does not open the phone's keyboard; the keyboard button does");
+  ok(kbFocused, "a tap on a field opens the phone's keyboard (more in browser-keyboard)");
   ok(!ph.errors.length, "no page errors on the phone", ph.errors.join(" | "));
 } catch (e) {
   ok(false, "the check ran to the end", String(e?.stack || e));

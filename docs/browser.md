@@ -93,7 +93,10 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   pointer over a field or text), at most ten times a second while the mouse moves, and the window shows it over
   the picture: a hand over a link, a text bar over a field. Only CSS pointer keywords pass; a page's own picture
   of a pointer is shown as the keyword after it, or the default. Not inside a frame of another site.
-- **Touch:** a tap clicks, a drag scrolls. A tap does not open the phone's keyboard; the ⌨ button does.
+- **Touch:** a tap clicks, a drag scrolls. A tap on a field opens the phone's keyboard, and it closes when no field has
+  the keys any more. A phone allows that only while the finger is there, so the window is told beforehand where the
+  fields on the screen are (the stream's `fields` event, looked up every 0.4 s while a touch screen shows the page). A
+  field inside a frame of another site is not seen: the ⌨ button opens the keyboard for it.
 - **Keys:** every key press is sent as one, letters and Space included (Space scrolls, a site's one-key shortcuts
   work). On a Mac, Cmd is sent as Ctrl. AltGr (which Windows reports as Ctrl+Alt) types its character. An accent
   key is left to the device, and the letter it makes is sent. What an input method composes (Telex, a phone keyboard, which composes
