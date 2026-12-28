@@ -113,11 +113,28 @@ try {
 
   // ── desktop ──
   const { ctx, page, errors } = await open({ viewport: { width: 1400, height: 900 } });
+  // What pops up while it opens, and what the window asks of a browser that does not run yet.
+  await page.evaluate(() => {
+    window.__toasts = [];
+    new MutationObserver((l) =>
+      l.forEach((m) => m.addedNodes.forEach((n) => n.classList?.contains("toast") && window.__toasts.push(n.textContent))),
+    ).observe(document.body, { childList: true, subtree: true });
+  });
+  const answers = [];
+  page.on("response", async (r) => {
+    if (r.url().endsWith("/browser/do")) answers.push(await r.json().catch(() => null));
+  });
   await page.click("#browser-btn");
   const pane = page.locator(".browser-pane");
   ok(await pane.isVisible(), "the top-bar button opens the browser window");
   const frameSrc = () => page.locator(".br-frame").evaluate((i) => i.src.slice(0, 22));
   ok(await until(async () => (await frameSrc()) === "data:image/jpeg;base64"), "the page's frames show in it");
+  const toasts = await page.evaluate(() => window.__toasts);
+  ok(
+    !toasts.length && answers.length > 0 && answers.every((r) => r?.ok),
+    "it opens without saying that the browser has closed",
+    JSON.stringify({ toasts, answers }),
+  );
   await page.fill(".br-addr", SITE);
   await page.press(".br-addr", "Enter");
   ok(await until(() => got.includes("/")), "an address typed in the bar opens the page");
