@@ -5,7 +5,7 @@
 // tile is measured showing data rather than its "no network" state.
 // Prints one JSON line: {ok, renders, fits, size, w, h, overflowW, overflowH, clipped, narrow, withData, shot, error}.
 // Usage: node widget-fit.mjs <appId> [port] [shotPng] [--size <name>] [--fixtures <file.json>]
-import { launchBrowser } from "./browser.mjs";
+import { launchBrowser, SHELL_ENV, SHELL_HOST } from "./browser.mjs";
 import { createProbeGuard } from "./probe-guard.mjs";
 import { sizeBox, narrowBox, isWidgetSize, DEFAULT_APP_SIZE } from "../js/widget-sizes.mjs";
 import { spawn } from "node:child_process";
@@ -50,7 +50,7 @@ const out = (o) => {
   throw new Error("__done__");
 };
 try {
-  server = spawn("node", ["serve.mjs", PORT], { cwd: HOST_WEB });
+  server = spawn("node", ["serve.mjs", PORT], { cwd: HOST_WEB, env: { ...process.env, ...SHELL_ENV } });
   const actualPort = await new Promise((res, rej) => {
     const t = setTimeout(() => rej(new Error("server timeout")), 5000);
     server.stdout.on("data", (d) => {
@@ -73,7 +73,7 @@ try {
     await ctx.route("**/*", createProbeGuard({ fixtures })); // a measured tile writes nothing to the owner's instance
     const page = await ctx.newPage();
     try {
-      await page.goto(`http://localhost:${actualPort}`, { waitUntil: "load" });
+      await page.goto(`http://${SHELL_HOST}:${actualPort}`, { waitUntil: "load" });
       const r = await page.evaluate(
         async ({ app, box, replay }) => {
           const { launchApp } = await import("/js/sandbox.js");

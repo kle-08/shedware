@@ -29,7 +29,7 @@
 // output: the flow could not be checked, which is not a fault of the app (probes.ts probeFlows). An app whose
 // window does not open, that fails to start or that shows nothing is a failure, as a broken step is.
 // PAI_FLOW_READY_MS and PAI_FLOW_STEP_MS lower the ceilings for the runner's own test.
-import { launchBrowser } from "./browser.mjs";
+import { launchBrowser, SHELL_ENV, SHELL_HOST } from "./browser.mjs";
 import { createProbeGuard } from "./probe-guard.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -114,7 +114,7 @@ try {
   const unready = (what) => Object.assign(new Error(what), { unready: true });
   // The app's own start: its window did not open, it did not start, or it showed nothing. Every flow would say so.
   const startupFail = (what) => Object.assign(new Error(what), { startup: true });
-  server = spawn("node", ["serve.mjs", "0"], { cwd: HOST_WEB });
+  server = spawn("node", ["serve.mjs", "0"], { cwd: HOST_WEB, env: { ...process.env, ...SHELL_ENV } });
   const port = await new Promise((res, rej) => {
     const t = setTimeout(() => rej(unready(`the web server did not start in ${READY_MS / 1000} s`)), READY_MS);
     server.stdout.on("data", (d) => {
@@ -142,7 +142,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 } });
   await ctx.route("**/*", createProbeGuard({ fixtures, blank: true }));
   const page = await ctx.newPage();
-  await page.goto(`http://localhost:${port}`, { waitUntil: "load", timeout: READY_MS }).catch((e) => {
+  await page.goto(`http://${SHELL_HOST}:${port}`, { waitUntil: "load", timeout: READY_MS }).catch((e) => {
     throw unready("the shell did not load: " + why(e));
   });
   await page
