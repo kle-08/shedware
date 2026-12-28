@@ -623,21 +623,34 @@ export const openBrowser = (which) => {
     }, ms);
   };
   // ── which frame is on screen, told to the server: it sends the next ones by that, not by what the connection takes ──
-  const viewer = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+  // Each stream has its own token (the server's `pace` event) and its own frame numbers: all of it starts again
+  // with a new stream (a reconnect, the other browser).
+  const REPORT_MS = 2000; // a report that takes longer is given up: the next one must not wait behind it
+  let paceToken = "";
   let frameNo = 0; // the frame given to the picture
   let seenNo = 0; // …the last one it has drawn
+  let toldNo = 0; // …the last one the server was told
   let reporting = false;
+  const newPace = (token) => {
+    paceToken = token;
+    frameNo = seenNo = toldNo = 0;
+  };
   const reportSeen = async () => {
-    if (reporting || !seenNo) return;
+    if (reporting || !paceToken || !seenNo || seenNo === toldNo) return;
     reporting = true;
     const n = seenNo;
+    const token = paceToken;
+    let told = false;
     try {
-      await api("/browser/seen", { profile, v: viewer, n });
+      const r = await Promise.race([api("/browser/seen", { profile, token, n }), new Promise((res) => setTimeout(res, REPORT_MS))]);
+      told = !!r?.ok;
     } catch {
-      /* the server is unreachable: it counts the frame as lost after a second and goes on */
+      /* the server is unreachable: it sends the next frame by itself after a wait */
     }
     reporting = false;
-    if (seenNo > n) reportSeen();
+    if (token !== paceToken) return reportSeen(); // a new stream meanwhile: its own frames are reported
+    if (told) toldNo = n;
+    if (seenNo !== n) reportSeen();
   };
   const drawn = () => {
     seenNo = frameNo;
@@ -654,7 +667,9 @@ export const openBrowser = (which) => {
     // Its density in the address: if this window starts the browser, it draws at it (1x or 2x).
     const scale = Math.min(2, Math.round(window.devicePixelRatio || 1));
     // `paced`: this window reports each frame it has shown (reportSeen), and is sent no more than it can show.
-    es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}&profile=${profile}&paced=${viewer}`, { withCredentials: true }); // carries the session cookie
+    newPace("");
+    es = new EventSource(`${ORCH_URL}/browser/stream?scale=${scale}&profile=${profile}&paced=1`, { withCredentials: true }); // carries the session cookie
+    es.addEventListener("pace", (e) => newPace(String(JSON.parse(e.data).token || "")));
     es.addEventListener("control", (e) => showControl(JSON.parse(e.data)));
     // The page's mouse pointer where the mouse is (the server looks it up; the picture itself carries none).
     es.addEventListener("cursor", (e) => {

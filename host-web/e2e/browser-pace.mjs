@@ -2,7 +2,9 @@
 // not fall behind. The server used to pace frames by what the connection took in; behind a proxy that takes
 // everything at once (tailscale serve) frames piled up on the way: on a link of 1.3 MB/s the picture was up to
 // 0.9 s late during a scroll and 1.4 s after it. Now the window reports each frame it has drawn and is sent no
-// more than two it has not (POST /browser/seen), and finger moves collapse into fewer requests.
+// more than a few it has not (POST /browser/seen), and finger moves collapse into fewer requests. Two links are
+// tried: a narrow one (1.3 MB/s), where frames must not queue, and a far, wide one (100 ms each way, as through a
+// relay), where several frames must be on the way or the frame rate drops.
 // The page shows the time as a row of black and white cells; the test reads it off each frame that is drawn.
 // Throwaway orchestrator + temp DB; a real browser is streamed.   node host-web/e2e/browser-pace.mjs
 import { ISO_ENV } from "./iso.mjs";
@@ -19,7 +21,8 @@ const ORCH = fileURLToPath(new URL("../../orchestrator", import.meta.url));
 const WEB_PORT = 8931,
   ORCH_PORT = 8932,
   LINK_PORT = 8933;
-const LINK_BYTES_A_SECOND = 1300 * 1024;
+/** The link between the page and the orchestrator, changed between the parts of the test. */
+const LINK = { bytesASecond: Infinity, delayMs: 0 };
 const DIR = mkdtempSync(join(tmpdir(), "pai-browser-pace-"));
 
 let pass = 0,
@@ -65,30 +68,40 @@ setInterval(() => { if (log.length) { fetch("/log", { method: "POST", body: JSON
 });
 
 // The link: it takes what the orchestrator sends at once, as a proxy on the same machine does, and lets the
-// stream of frames out at LINK_BYTES_A_SECOND. Everything else passes as it is.
+// stream of frames out LINK.delayMs later, at LINK.bytesASecond. Requests take LINK.delayMs to arrive.
 const link = createServer((req, res) => {
-  const up = httpRequest(
-    { host: "127.0.0.1", port: ORCH_PORT, path: req.url, method: req.method, headers: { ...req.headers, host: `localhost:${ORCH_PORT}` } },
-    (r) => {
-      res.writeHead(r.statusCode, r.headers);
-      if (!String(req.url).startsWith("/browser/stream")) return r.pipe(res);
-      const chunks = [];
-      r.on("data", (d) => chunks.push(d));
-      const timer = setInterval(() => {
-        let room = LINK_BYTES_A_SECOND / 50;
-        while (room > 0 && chunks.length) {
-          const c = chunks[0];
-          if (c.length <= room) chunks.shift();
-          else chunks[0] = c.subarray(room);
-          res.write(c.subarray(0, room));
-          room -= Math.min(room, c.length);
-        }
-      }, 20);
-      res.on("close", () => (clearInterval(timer), r.destroy()));
-    },
-  );
-  up.on("error", () => res.destroy());
-  req.pipe(up);
+  const forward = () => {
+    const up = httpRequest(
+      {
+        host: "127.0.0.1",
+        port: ORCH_PORT,
+        path: req.url,
+        method: req.method,
+        headers: { ...req.headers, host: `localhost:${ORCH_PORT}` },
+      },
+      (r) => {
+        res.writeHead(r.statusCode, r.headers);
+        if (!String(req.url).startsWith("/browser/stream")) return r.pipe(res);
+        const chunks = []; // [when it may leave, the bytes]
+        r.on("data", (d) => chunks.push([Date.now() + LINK.delayMs, d]));
+        const timer = setInterval(() => {
+          let room = LINK.bytesASecond / 100;
+          while (room > 0 && chunks.length && chunks[0][0] <= Date.now()) {
+            const c = chunks[0][1];
+            if (c.length <= room) chunks.shift();
+            else chunks[0][1] = c.subarray(room);
+            res.write(c.subarray(0, room));
+            room -= Math.min(room, c.length);
+          }
+        }, 10);
+        res.on("close", () => (clearInterval(timer), r.destroy()));
+      },
+    );
+    up.on("error", () => res.destroy());
+    req.pipe(up);
+  };
+  if (LINK.delayMs && req.method === "POST") setTimeout(forward, LINK.delayMs);
+  else forward();
 });
 
 let orch, web, browser;
@@ -110,7 +123,10 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
   await ctx.addInitScript((u) => localStorage.setItem("orchUrl", u), `http://localhost:${LINK_PORT}`);
   const page = await ctx.newPage();
-  const sent = { input: 0, wheel: 0, seen: 0 };
+  const sent = { input: 0, wheel: 0, seen: 0, taken: 0 };
+  page.on("response", async (r) => {
+    if (r.url().endsWith("/browser/seen") && (await r.json().catch(() => null))?.ok) sent.taken++;
+  });
   page.on("request", (r) => {
     if (r.url().endsWith("/browser/seen")) sent.seen++;
     if (!r.url().endsWith("/browser/input")) return;
@@ -129,97 +145,146 @@ try {
   );
   ok(went.ok, "the long page opens", JSON.stringify(went));
   await page.waitForTimeout(2500);
-  sent.input = sent.wheel = 0;
 
   const MOVES = 120;
-  const out = await page.evaluate(
-    async ([CELLS, MOVES]) => {
-      const img = document.querySelector(".br-frame");
-      img.setPointerCapture = () => {}; // (a made-up pointer cannot be captured)
-      const stage = document.querySelector(".br-stage").getBoundingClientRect();
-      const canvas = document.createElement("canvas");
-      const pen = canvas.getContext("2d", { willReadFrequently: true });
-      const shown = []; // [when it was drawn, the time the page showed in it]
-      img.addEventListener("load", () => {
-        const k = img.naturalWidth / stage.width;
-        canvas.width = img.naturalWidth;
-        canvas.height = Math.ceil(40 * k);
-        pen.drawImage(img, 0, 0);
-        const row = pen.getImageData(0, Math.round(20 * k), img.naturalWidth, 1).data;
-        let v = 0;
-        for (let i = 0; i < CELLS; i++) {
-          const x = Math.floor(((i + 0.5) / CELLS) * img.naturalWidth) * 4;
-          if (row[x] + row[x + 1] + row[x + 2] > 384) v |= 1 << i;
+  /** Four swipes up with a finger; how late the frames drawn were, and how many were drawn a second. */
+  const swipe = () =>
+    page.evaluate(
+      async ([CELLS, MOVES]) => {
+        const img = document.querySelector(".br-frame");
+        img.setPointerCapture = () => {}; // (a made-up pointer cannot be captured)
+        const stage = document.querySelector(".br-stage").getBoundingClientRect();
+        const canvas = document.createElement("canvas");
+        const pen = canvas.getContext("2d", { willReadFrequently: true });
+        const shown = []; // [when it was drawn, the time the page showed in it]
+        const read = () => {
+          const k = img.naturalWidth / stage.width;
+          canvas.width = img.naturalWidth;
+          canvas.height = Math.ceil(40 * k);
+          pen.drawImage(img, 0, 0);
+          const row = pen.getImageData(0, Math.round(20 * k), img.naturalWidth, 1).data;
+          let v = 0;
+          for (let i = 0; i < CELLS; i++) {
+            const x = Math.floor(((i + 0.5) / CELLS) * img.naturalWidth) * 4;
+            if (row[x] + row[x + 1] + row[x + 2] > 384) v |= 1 << i;
+          }
+          shown.push([Date.now(), ((Math.floor(Date.now() / 20) & 0xffffff) - v) * 20]);
+        };
+        img.addEventListener("load", read);
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const box = img.getBoundingClientRect();
+        const finger = (type, y) =>
+          img.dispatchEvent(
+            new PointerEvent(type, {
+              pointerType: "touch",
+              pointerId: 7,
+              isPrimary: true,
+              clientX: box.left + box.width / 2,
+              clientY: y,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        await sleep(700);
+        const t0 = Date.now();
+        // As a thumb does them: about 60 moves a second, 12 px each.
+        for (let n = 0; n < 4; n++) {
+          let y = box.top + box.height * 0.8;
+          finger("pointerdown", y);
+          for (let i = 0; i < MOVES / 4; i++) {
+            await sleep(16);
+            finger("pointermove", (y -= 12));
+          }
+          finger("pointerup", y);
+          await sleep(120);
         }
-        shown.push([Date.now(), ((Math.floor(Date.now() / 20) & 0xffffff) - v) * 20]);
-      });
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const box = img.getBoundingClientRect();
-      const finger = (type, y) =>
-        img.dispatchEvent(
-          new PointerEvent(type, {
-            pointerType: "touch",
-            pointerId: 7,
-            isPrimary: true,
-            clientX: box.left + box.width / 2,
-            clientY: y,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
-      await sleep(1500);
-      const t0 = Date.now();
-      // Four swipes up, as a thumb does them: about 60 moves a second, 12 px each.
-      for (let swipe = 0; swipe < 4; swipe++) {
-        let y = box.top + box.height * 0.8;
-        finger("pointerdown", y);
-        for (let i = 0; i < MOVES / 4; i++) {
-          await sleep(16);
-          finger("pointermove", (y -= 12));
-        }
-        finger("pointerup", y);
-        await sleep(120);
-      }
-      const t1 = Date.now();
-      await sleep(2000);
-      // How late each frame was, against the freshest one seen (the cells are read with a fixed offset).
-      const best = Math.min(...shown.map(([, age]) => age));
-      const late = (from, to) =>
-        shown
-          .filter(([t]) => t >= from && t < to)
-          .map(([, age]) => age - best)
-          .sort((a, b) => a - b);
-      const mid = (a) => a[Math.floor(a.length / 2)] ?? -1;
-      return {
-        before: mid(late(t0 - 1500, t0)),
-        during: mid(late(t0, t1)),
-        worst: late(t0, t1).at(-1) ?? -1,
-        after: mid(late(t1, t1 + 2000)),
-        frames: late(t0, t1).length,
-      };
-    },
-    [CELLS, MOVES],
-  );
+        const t1 = Date.now();
+        await sleep(1200);
+        img.removeEventListener("load", read);
+        // How late each frame was, against the freshest one seen (the cells are read with a fixed offset).
+        const best = Math.min(...shown.map(([, age]) => age));
+        const late = (from, to) =>
+          shown
+            .filter(([t]) => t >= from && t < to)
+            .map(([, age]) => age - best)
+            .sort((a, b) => a - b);
+        const mid = (a) => a[Math.floor(a.length / 2)] ?? -1;
+        return {
+          before: mid(late(t0 - 700, t0)),
+          during: mid(late(t0, t1)),
+          worst: late(t0, t1).at(-1) ?? -1,
+          after: mid(late(t1, t1 + 1200)),
+          fps: Math.round(late(t0, t1).length / ((t1 - t0) / 1000)),
+        };
+      },
+      [CELLS, MOVES],
+    );
+  const far = () => Math.max(0, ...scrolls);
+
+  // ── a narrow link ──
+  LINK.bytesASecond = 1300 * 1024;
   await page.waitForTimeout(500);
-  const said = JSON.stringify({ ...out, ...sent, scrolled: Math.max(0, ...scrolls) });
+  Object.assign(sent, { input: 0, wheel: 0, seen: 0, taken: 0 });
+  let from = far();
+  let out = await swipe();
+  await page.waitForTimeout(500);
+  let said = JSON.stringify({ ...out, ...sent, scrolled: far() - from });
   ok(
-    out.frames > 20 && out.before >= 0 && out.before < 300,
+    out.fps > 5 && out.before >= 0 && out.before < 300,
     "(the time is read off the frames, and a still finger sees a fresh picture)",
     said,
   );
   ok(
     out.during < 300 && out.worst < 600,
-    `while the finger scrolls the picture stays fresh (${out.during} ms late, ${out.worst} at worst)`,
+    `a narrow link: while the finger scrolls the picture stays fresh (${out.during} ms late, ${out.worst} at worst)`,
     said,
   );
   ok(out.after < 300, `…and after it too (${out.after} ms late)`, said);
-  ok(sent.seen > 20, "the window reports the frames it draws", said);
+  ok(sent.taken > 20, "the window reports the frames it draws, with the token the stream gave it", said);
   ok(
     sent.wheel < MOVES * 0.8 && sent.input < MOVES * 0.8,
     `${MOVES} finger moves go out as fewer scroll steps (${sent.wheel} in ${sent.input} requests)`,
     said,
   );
-  ok(Math.abs(Math.max(0, ...scrolls) - MOVES * 12) <= 24, "…and the page scrolls as far as the finger went", said);
+  ok(Math.abs(far() - from - MOVES * 12) <= 24, "…and the page scrolls as far as the finger went", said);
+
+  // ── a far, wide link: 100 ms each way. Two frames out at a time would be about half the frames. ──
+  // Against what this machine draws over a link with no delay, in the same run: it may be busy with other things.
+  LINK.bytesASecond = Infinity;
+  await page.waitForTimeout(1500);
+  const near = await swipe();
+  LINK.delayMs = 100;
+  await page.waitForTimeout(1500);
+  await swipe(); // (the first swipes find how many frames the link can have on the way)
+  await swipe();
+  out = await swipe();
+  said = JSON.stringify({ near, far: out });
+  ok(out.fps >= near.fps * 0.7, `a far, wide link keeps its frame rate (${out.fps} a second, ${near.fps} with no delay)`, said);
+  ok(out.during < 300 && out.after < 300, `…and its picture fresh (${out.during} ms late over the link's own delay)`, said);
+
+  // ── the stream ends and starts again: a new one, with its own token and its own frame numbers ──
+  LINK.delayMs = 0;
+  // (The page is hidden and shown again, as when the owner leaves the tab and comes back: the stream ends and starts.)
+  const hidden = (yes) =>
+    page.evaluate((yes) => {
+      Object.defineProperty(document, "hidden", { value: yes, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, yes);
+  await hidden(true);
+  await page.waitForTimeout(500);
+  await hidden(false);
+  await page.waitForTimeout(800);
+  Object.assign(sent, { seen: 0, taken: 0 });
+  await page.waitForTimeout(2500);
+  ok(sent.taken > 10 && sent.taken >= sent.seen - 2, `started again, its reports are taken (${sent.taken} of ${sent.seen})`);
+
+  // ── one report hangs (the phone changed networks): the next ones do not wait behind it ──
+  let hung = 0;
+  await page.route("**/browser/seen", (route) => (hung++ ? route.continue() : undefined)); // the first is never answered
+  await page.waitForTimeout(500);
+  Object.assign(sent, { taken: 0 });
+  await page.waitForTimeout(4000);
+  ok(hung > 1 && sent.taken > 5, `a report that hangs is given up after 2 s (${sent.taken} taken after it)`);
 } catch (e) {
   ok(false, "exception", String(e.stack || e).slice(0, 500));
 } finally {
