@@ -5,6 +5,7 @@
 // does itself. The Claude CLI does the same work in its cage, with the same tools over MCP; nothing about that
 // changes here.
 import type { ToolResult } from "../browser/page-tools.ts";
+import { fitPicture } from "../files/shown-pictures.ts";
 import { WENT_SILENT, converse } from "./llm.mjs";
 import { type Work, choiceFor } from "./models.ts";
 
@@ -23,7 +24,9 @@ export const TURNS_MAX = 400;
 const PICTURES = { most: 12, keep: 4 };
 /** Letters of base64: a request may hold 32 MB with Anthropic. */
 const PICTURE_LETTERS = { most: 20_000_000, keep: 8_000_000 };
-const LETTERS = { most: 400_000, keep: 200_000 };
+const LETTERS = { most: 240_000, keep: 120_000 };
+/** When a provider refuses the request: the model's window may be smaller than this allows for. */
+const TIGHT = { pictures: { most: 1, keep: 1 }, letters: { most: 0, keep: 40_000 } };
 const DROPPED = "[an earlier answer, left out to save room]";
 /** How often in a row an answer that was cut for its length is asked for again, shorter. */
 const CUT_MAX = 3;
@@ -34,11 +37,15 @@ const wellFormed = (s: string): string => Buffer.from(s, "utf8").toString("utf8"
 const say = (text: string): Content => [{ type: "text", text }];
 const failed = (text: string): ToolResult => ({ content: say(`Error: ${text}`), isError: true });
 const weigh = (content: Content) => content.reduce((n, c) => n + (c.type === "text" ? c.text.length : 0), 0);
+/** Of a model's message its thinking is not counted: it can not be left out (providers want it back whole), and must
+ *  not take the room of what the tools answered. */
+const spoken = (raw: any): any =>
+  Array.isArray(raw) ? raw.filter((b) => !/thinking/.test(String(b?.type))) : [raw?.content, raw?.tool_calls];
 const weightOf = (t: Turn): number =>
   t.role === "user"
     ? t.text.length
     : t.role === "assistant"
-      ? JSON.stringify(t.raw).length
+      ? JSON.stringify(spoken(t.raw)).length
       : t.answers.reduce((n, a) => n + weigh(a.content), 0);
 
 /** Long texts in what a tool was asked to do (a whole file it wrote), cut to their beginning. */
@@ -68,9 +75,16 @@ const shorterCalls = (raw: any): any =>
 
 /**
  * Drop what is old when the conversation has grown too large. The last answers were not sent yet: they stay, but for
- * pictures that no request could hold together, and the model is told so.
+ * pictures that no request could hold together, and the model is told so. True when anything was dropped.
  */
-export const makeRoom = (turns: Turn[]): void => {
+export const makeRoom = (turns: Turn[], { pictures: some, letters: text } = { pictures: PICTURES, letters: LETTERS }): boolean => {
+  const size = () =>
+    turns.reduce(
+      (n, t) =>
+        n + weightOf(t) + (t.role === "tools" ? t.answers.flatMap((a) => a.content).filter((c) => c.type === "image").length * 1000 : 0),
+      0,
+    );
+  const before = size();
   const last = turns.at(-1);
   let letters = 0;
   if (last?.role === "tools")
@@ -86,8 +100,8 @@ export const makeRoom = (turns: Turn[]): void => {
   const older = turns.slice(0, -1).reverse();
   const answers = older.flatMap((t) => (t.role === "tools" ? [...t.answers].reverse() : []));
   const pictures = answers.flatMap((a) => a.content.flatMap((c) => (c.type === "image" ? [c.data.length] : [])));
-  if (pictures.length > PICTURES.most || letters + pictures.reduce((n, l) => n + l, 0) > PICTURE_LETTERS.most) {
-    let left = PICTURES.keep;
+  if (pictures.length > some.most || letters + pictures.reduce((n, l) => n + l, 0) > PICTURE_LETTERS.most) {
+    let left = some.keep;
     let room = Math.min(PICTURE_LETTERS.keep, PICTURE_LETTERS.most - letters);
     for (const a of answers)
       a.content = a.content.map((c) => {
@@ -97,8 +111,8 @@ export const makeRoom = (turns: Turn[]): void => {
       });
   }
 
-  if (turns.reduce((n, t) => n + weightOf(t), 0) <= LETTERS.most) return;
-  let left = LETTERS.keep;
+  if (turns.reduce((n, t) => n + weightOf(t), 0) <= text.most) return size() < before;
+  let left = text.keep;
   // The calls that the last answers belong to stay whole as well.
   for (const t of older.slice(1)) {
     left -= weightOf(t);
@@ -106,6 +120,20 @@ export const makeRoom = (turns: Turn[]): void => {
     if (t.role === "assistant") t.raw = shorterCalls(t.raw);
     else if (t.role === "tools") for (const a of t.answers) if (weigh(a.content) > DROPPED.length) a.content = say(DROPPED);
   }
+  return size() < before;
+};
+
+/** Pictures out of files, made ready for a provider: one that it can not read would end the whole run. A picture of the
+ *  page is not one of these: the model points at places in it, and it must keep its size. */
+export const fitFilePictures = async (said: ToolResult, fit: typeof fitPicture = fitPicture): Promise<ToolResult> => {
+  const content: Content = [];
+  for (const c of said.content) {
+    const ready = c.type === "image" ? await fit(Buffer.from(c.data, "base64")) : null;
+    if (c.type !== "image") content.push(c);
+    else if (ready) content.push({ type: "image", data: ready.bytes.toString("base64"), mimeType: ready.mime });
+    else return failed("this picture is damaged, too large or of a kind that cannot be shown. Convert it, or use another one.");
+  }
+  return { ...said, content };
 };
 
 export const workWithTools = async ({
@@ -123,7 +151,7 @@ export const workWithTools = async ({
   signal?: AbortSignal;
   /** The whole run. */
   timeoutMs: number;
-  /** One answer of the model. (A tool may take longer: it can wait for the owner.) */
+  /** The longest the model may say nothing. (A tool may take longer: it can wait for the owner.) */
   idleMs: number;
   ask?: typeof converse;
 }): Promise<{ ok: true; text: string } | { ok: false; error: string }> => {
@@ -151,9 +179,11 @@ export const workWithTools = async ({
   try {
     for (let i = 0; i < TURNS_MAX; i++) {
       if (ctrl.signal.aborted) return over();
-      const r = await ask({ choice, turns, tools: toolset.tools, signal: ctrl.signal, timeoutMs: idleMs });
+      const r = await ask({ choice, turns, tools: toolset.tools, signal: ctrl.signal, idleMs });
       if (ctrl.signal.aborted) return over();
       if (!r.ok) {
+        // Perhaps too long for this model: once more with less, as long as there is something to leave out.
+        if (r.refused && makeRoom(turns, TIGHT)) continue;
         if (!r.tooLong || ++cut > CUT_MAX)
           return { ok: false, error: r.silent ? `${WENT_SILENT} for ${Math.round(idleMs / 1000)}s` : r.error };
         turns.push({

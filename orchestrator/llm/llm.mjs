@@ -442,27 +442,123 @@ export const complete = async ({
 
 // ── a conversation with tools (llm/tool-loop.ts) ──
 
-/** One request whose whole JSON answer is wanted. Tried again when the provider is busy, as its programs do. */
-const askJson = async ({ url, headers, body, timeoutMs, signal }) => {
+const argumentsOf = (text) => {
+  try {
+    const v = text === "" || text == null ? {} : JSON.parse(text);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+};
+
+/** What an answer's events add up to: the JSON that the same server gives when it is not streamed. */
+const gatherAnthropic = () => {
+  const content = [];
+  const written = [];
+  let stop = null;
+  return {
+    take: (ev) => {
+      if (ev.type === "error") throw new Error(ev.error?.message || "the provider reported an error");
+      if (ev.type === "content_block_start") content[ev.index] = { ...ev.content_block };
+      const b = content[ev.index];
+      const d = ev.delta;
+      if (ev.type === "content_block_delta" && b) {
+        if (d.type === "text_delta") b.text = (b.text || "") + d.text;
+        else if (d.type === "thinking_delta") b.thinking = (b.thinking || "") + d.thinking;
+        else if (d.type === "signature_delta") b.signature = (b.signature || "") + d.signature;
+        else if (d.type === "input_json_delta") written[ev.index] = (written[ev.index] || "") + d.partial_json;
+      }
+      if (ev.type === "message_delta") stop = d?.stop_reason ?? stop;
+      return ev.type === "message_stop";
+    },
+    json: () => ({
+      content: content.map((b, i) => (written[i] ? { ...b, input: argumentsOf(written[i]) } : b)).filter(Boolean),
+      stop_reason: stop,
+    }),
+  };
+};
+
+const gatherOpenAI = () => {
+  const message = { content: null };
+  const calls = [];
+  let finish = null;
+  return {
+    take: (ev) => {
+      if (ev.error) throw new Error(ev.error.message || String(ev.error));
+      const choice = ev.choices?.[0];
+      const d = choice?.delta || {};
+      if (d.content) message.content = (message.content || "") + wordsOf(d.content);
+      if (d.reasoning_content) message.reasoning_content = (message.reasoning_content || "") + d.reasoning_content;
+      if (d.reasoning_details) message.reasoning_details = [...(message.reasoning_details || []), ...d.reasoning_details];
+      for (const c of d.tool_calls || []) {
+        // A piece belongs to the newest call with its number, unless it brings an id of its own: some servers number
+        // every call 0.
+        const open = calls.findLast((k) => (c.index === undefined || k.index === c.index) && (!c.id || !k.id || k.id === c.id));
+        if (!open) calls.push({ ...c, function: { ...c.function } });
+        else {
+          open.id ||= c.id;
+          open.function.name ||= c.function?.name;
+          open.function.arguments = (open.function.arguments || "") + (c.function?.arguments || "");
+        }
+      }
+      finish = choice?.finish_reason ?? finish;
+      return !!finish;
+    },
+    json: () => ({ choices: [{ message: { ...message, tool_calls: calls.map(({ index: _, ...c }) => c) }, finish_reason: finish }] }),
+  };
+};
+
+/**
+ * One request, its answer taken as it is written, so that only silence ends it: a model that writes a long file is not
+ * silent. Asked again when the provider is busy or the answer breaks off, as its programs do.
+ * `refused`: the request itself was not accepted; it may be too long.
+ */
+const askWhole = async ({ url, headers, body, idleMs, signal, gather }) => {
   for (let attempt = 0; ; attempt++) {
     const ctrl = new AbortController();
-    let late = false;
-    const timer = setTimeout(() => {
-      late = true;
-      ctrl.abort();
-    }, timeoutMs);
+    let silent = false;
+    let timer;
+    const heard = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        silent = true;
+        ctrl.abort();
+      }, idleMs);
+    };
     const stop = () => ctrl.abort();
     signal?.addEventListener("abort", stop, { once: true });
     if (signal?.aborted) stop();
     let wait;
     try {
+      heard();
       const r = await fetch(url, {
         method: "POST",
         signal: ctrl.signal,
         headers: { "content-type": "application/json", ...headers },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, stream: true }),
       });
-      if (r.ok) return { ok: true, json: await r.json() };
+      if (r.ok && !/text\/event-stream/i.test(r.headers.get("content-type") || "")) return { ok: true, json: await r.json() };
+      if (r.ok) {
+        const got = gather();
+        const decoder = new TextDecoder();
+        let rest = "";
+        let end = false;
+        const take = (line) => {
+          const data = line.startsWith("data:") ? line.slice(5).trim() : "";
+          if (data === "[DONE]") end = true;
+          else if (data && !end) end = got.take(JSON.parse(data));
+        };
+        for await (const chunk of r.body) {
+          heard();
+          const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+          rest = lines.pop();
+          for (const line of lines) take(line.trim());
+          if (end) break; // some servers leave the line open after the last word
+        }
+        if (!end) take(rest.trim());
+        if (!end) throw new Error("the provider's answer broke off");
+        return { ok: true, json: got.json() };
+      }
       const said = (await r.text()).slice(0, 4000);
       let why = said.slice(0, 300);
       try {
@@ -471,26 +567,17 @@ const askJson = async ({ url, headers, body, timeoutMs, signal }) => {
         /* not JSON: the text says it */
       }
       if (![408, 429, 500, 502, 503, 504, 529].includes(r.status) || attempt >= 3)
-        return { ok: false, error: `${r.status}: ${String(why).slice(0, 300)}` };
+        return { ok: false, error: `${r.status}: ${String(why).slice(0, 300)}`, refused: r.status === 400 || r.status === 413 };
       wait = Math.min(60, Number(r.headers.get("retry-after")) || 0) * 1000;
     } catch (e) {
       if (signal?.aborted) return { ok: false, error: "stopped" };
-      if (late) return { ok: false, silent: true, error: "provider timeout" };
+      if (silent) return { ok: false, silent: true, error: "provider timeout" };
       if (attempt >= 3) return { ok: false, error: failureOf(e?.cause || e).slice(0, 300) };
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
     }
     await sleep(wait || 1500 * 3 ** attempt, undefined, { signal }).catch(() => {}); // stopped meanwhile: the next request says so
-  }
-};
-
-const argumentsOf = (text) => {
-  try {
-    const v = text === "" || text == null ? {} : JSON.parse(text);
-    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
-  } catch {
-    return null;
   }
 };
 
@@ -520,8 +607,9 @@ const converseAnthropic = async ({ model, turns, tools, ...o }) => {
   );
   // The provider keeps what stands before this mark, and the next request pays a tenth for it.
   Object.assign(messages.at(-1).content.at(-1), { cache_control: { type: "ephemeral" } });
-  const r = await askJson({
+  const r = await askWhole({
     ...o,
+    gather: gatherAnthropic,
     url: "https://api.anthropic.com/v1/messages",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
     body: {
@@ -532,10 +620,12 @@ const converseAnthropic = async ({ model, turns, tools, ...o }) => {
     },
   });
   if (!r.ok) return r;
-  const content = Array.isArray(r.json?.content) ? r.json.content : [];
-  const calls = content
-    .filter((b) => b.type === "tool_use")
-    .map((b) => ({ id: b.id, name: b.name, args: b.input && typeof b.input === "object" ? b.input : {} }));
+  const came = Array.isArray(r.json?.content) ? r.json.content : [];
+  const calls = came.filter((b) => b.type === "tool_use").map((b) => ({ id: b.id, name: b.name, args: b.input ?? null }));
+  // What this API refuses to be sent back: a text with nothing in it, a call without its arguments.
+  const content = came
+    .filter((b) => b.type !== "text" || b.text.trim())
+    .map((b) => (b.type === "tool_use" && !b.input ? { ...b, input: {} } : b));
   if (UNFINISHED.has(r.json?.stop_reason)) return { ok: false, error: NOT_WHOLE, tooLong: r.json.stop_reason === "max_tokens" };
   const text = content
     .filter((b) => b.type === "text")
@@ -574,8 +664,9 @@ const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, ...o }) =
         : []),
     ];
   });
-  const r = await askJson({
+  const r = await askWhole({
     ...o,
+    gather: gatherOpenAI,
     url: `${base}/chat/completions`,
     headers: key ? { authorization: `Bearer ${key}` } : {},
     body: {
@@ -616,8 +707,8 @@ const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, ...o }) =
 /**
  * One turn of a conversation in which the model may ask for tools.
  * @param {{choice: ReturnType<typeof choiceFor>, turns: import("./tool-loop.ts").Turn[], tools: Array<{name: string, description: string, inputSchema: any}>,
- *  signal?: AbortSignal, timeoutMs: number}} o
- * @returns {Promise<{ok: true, raw: any, text: string, calls: Array<{id: string, name: string, args: any}>} | {ok: false, error: string, silent?: boolean, tooLong?: boolean}>}
+ *  signal?: AbortSignal, idleMs: number}} o
+ * @returns {Promise<{ok: true, raw: any, text: string, calls: Array<{id: string, name: string, args: any}>} | {ok: false, error: string, silent?: boolean, tooLong?: boolean, refused?: boolean}>}
  */
 export const converse = async ({ choice, ...o }) => {
   const { provider, model, base_url: baseUrl, key_name: keyName } = choice;

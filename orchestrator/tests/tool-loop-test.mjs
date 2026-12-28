@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createBrowserAgent } from "../browser/agent.ts";
 import { paths } from "../config/paths.ts";
-import { TURNS_MAX, makeRoom, workWithTools } from "../llm/tool-loop.ts";
+import { TURNS_MAX, fitFilePictures, makeRoom, workWithTools } from "../llm/tool-loop.ts";
 
 let pass = 0,
   total = 0;
@@ -34,6 +34,16 @@ globalThis.fetch = async (url, o) => {
   sent.push({ url: String(url), ...JSON.parse(o.body) });
   const a = answers.length > 1 ? answers.shift() : answers[0];
   if (a.hang) return new Promise((_, no) => o.signal.addEventListener("abort", () => no(o.signal.reason)));
+  if (a.events) {
+    const lines = a.events.map((e) => `data: ${typeof e === "string" ? e : JSON.stringify(e)}\n\n`);
+    const drip = async function* () {
+      for (const l of lines) {
+        await new Promise((f) => setTimeout(f, a.every || 0));
+        yield new TextEncoder().encode(l);
+      }
+    };
+    return new Response(ReadableStream.from(drip()), { headers: { "content-type": "text/event-stream" } });
+  }
   return new Response(JSON.stringify(a.body), { status: a.status || 200, headers: a.headers || {} });
 };
 const calls = (...list) => ({
@@ -196,6 +206,69 @@ try {
     sent.map((q) => q.url).join(),
   );
 
+  // ── an answer as it is written ──
+  const piece = (delta, finish = null) => ({ choices: [{ delta, finish_reason: finish }] });
+  const call = (id, name, text, index = 0) =>
+    piece({ tool_calls: [{ index, ...(id ? { id } : {}), function: { ...(name ? { name } : {}), arguments: text } }] });
+  used.length = 0;
+  plan(
+    {
+      every: 60,
+      events: [
+        piece({ reasoning_content: "h" }),
+        piece({ reasoning_content: "m" }),
+        call("a", "look", ""),
+        call("", "", '{"where":'),
+        call("", "", '"top"}'),
+        call("b", "look", '{"where":"end"}'),
+        piece({}, "tool_calls"),
+        "[DONE]",
+      ],
+    },
+    { events: [piece({ content: "Do" }), piece({ content: "ne" }), piece({}, "stop")] },
+  );
+  r = await go({ idleMs: 250 });
+  ok(
+    r.ok &&
+      r.text === "Done" &&
+      used.map((u) => u[1].where).join() === "top,end" &&
+      sent[1].messages[1].reasoning_content === "hm" &&
+      sent[0].stream === true,
+    "a long answer is taken as it is written: only silence ends it",
+    JSON.stringify([r, used]),
+  );
+  plan({ events: [piece({ content: "Do" })] }, says("whole"));
+  r = await go();
+  ok(r.ok && r.text === "whole" && sent.length === 2, "one that breaks off is asked for again", JSON.stringify(r));
+
+  // ── a model with a smaller window ──
+  const wide = { ...toolset, call: async () => ({ content: [{ type: "text", text: "y".repeat(50_000) }] }) };
+  const refusal = { status: 400, body: { error: { message: "too many tokens" } } };
+  plan(calls(["look", {}]), calls(["look", {}]), calls(["look", {}]), refusal, says("fits"));
+  r = await go({ toolset: wide });
+  ok(
+    r.ok && r.text === "fits" && JSON.stringify(sent[4]).length < JSON.stringify(sent[3]).length - 40_000,
+    "a refused request is sent once more with less",
+    JSON.stringify(r) + sent.map((q) => JSON.stringify(q).length),
+  );
+  plan(calls(["look", {}]), calls(["look", {}]), calls(["look", {}]), refusal);
+  r = await go({ toolset: wide });
+  ok(!r.ok && /too many tokens/.test(r.error) && sent.length === 5, "…and then given up", sent.length);
+  const deep = Array.from({ length: 60 }, () => [
+    { role: "assistant", raw: { role: "assistant", content: null, reasoning_content: "z".repeat(5000), tool_calls: [] } },
+    { role: "tools", answers: [{ id: "c", name: "look", content: [{ type: "text", text: "a page" }] }] },
+  ]).flat();
+  ok(
+    !makeRoom(deep) && deep.every((t) => !t.answers || t.answers[0].content[0].text === "a page"),
+    "a model's thinking does not take the room of the pages it read",
+  );
+  const junk = { content: [{ type: "image", data: Buffer.from("no picture").toString("base64"), mimeType: "image/png" }] };
+  ok(
+    (await fitFilePictures(junk)).isError &&
+      (await fitFilePictures(junk, async () => ({ mime: "image/jpeg", bytes: Buffer.from("small") }))).content[0].mimeType === "image/jpeg",
+    "a damaged picture out of a file is a failed tool, not the end of the run",
+  );
+
   // ── room ──
   const picture = (size) => ({ type: "image", data: "A".repeat(size), mimeType: "image/png" });
   const count = (list) =>
@@ -262,7 +335,7 @@ try {
       kept.at(-1).picture &&
       kept.at(-1).text &&
       !kept[0].text &&
-      kept.filter((k) => k.text).length === 8,
+      kept.filter((k) => k.text).length === 5,
     "of a long run the newest answers stay, the old ones are left out",
     JSON.stringify(kept.map((k) => +k.text + "" + +k.picture)),
   );
@@ -298,6 +371,57 @@ try {
   );
   await go({ toolset: { ...toolset, call: async () => ({ content: [{ type: "text", text: " \n" }] }) } });
   ok(sent[1].messages[2].content[0].content[0].text === "(nothing)", "an empty page is said to be one: that API refuses a blank text");
+
+  used.length = 0;
+  const block = (index, content_block, ...deltas) => [
+    { type: "content_block_start", index, content_block },
+    ...deltas.map((delta) => ({ type: "content_block_delta", index, delta })),
+    { type: "content_block_stop", index },
+  ];
+  plan(
+    {
+      events: [
+        { type: "message_start", message: { content: [] } },
+        { type: "ping" },
+        ...block(
+          0,
+          { type: "thinking", thinking: "", signature: "" },
+          { type: "thinking_delta", thinking: "hm" },
+          { type: "signature_delta", signature: "s" },
+        ),
+        ...block(
+          1,
+          { type: "tool_use", id: "t1", name: "look", input: {} },
+          { type: "input_json_delta", partial_json: "" },
+          { type: "input_json_delta", partial_json: '{"where":' },
+          { type: "input_json_delta", partial_json: '"top"}' },
+        ),
+        ...block(2, { type: "tool_use", id: "t2", name: "look", input: {} }, { type: "input_json_delta", partial_json: "{broken" }),
+        { type: "message_delta", delta: { stop_reason: "tool_use" } },
+        { type: "message_stop" },
+      ],
+    },
+    {
+      events: [
+        ...block(0, { type: "text", text: "" }, { type: "text_delta", text: "Do" }, { type: "text_delta", text: "ne" }),
+        { type: "message_delta", delta: { stop_reason: "end_turn" } },
+        { type: "message_stop" },
+      ],
+    },
+  );
+  r = await go();
+  const streamed = sent[1].messages[1].content;
+  ok(
+    r.ok &&
+      r.text === "Done" &&
+      used.length === 1 &&
+      used[0][1].where === "top" &&
+      JSON.stringify(streamed[0]) === JSON.stringify(thought) &&
+      JSON.stringify(streamed[2].input) === "{}" &&
+      /not valid JSON/.test(JSON.stringify(sent[1].messages[2])),
+    "Anthropic's answer is put together from its events",
+    JSON.stringify([r, streamed]),
+  );
 
   // ── the browser agent, from the card to its report ──
   provider(LOCAL);

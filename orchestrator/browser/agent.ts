@@ -20,7 +20,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { runClaudeOnce } from "../llm/claude-once.ts";
 import { opensFiles } from "../llm/models.ts";
-import { type Toolset, workWithTools } from "../llm/tool-loop.ts";
+import { type Toolset, fitFilePictures, workWithTools } from "../llm/tool-loop.ts";
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { log } from "../lib/log.ts";
 import { cleanFindings } from "../master/code-reader.ts";
@@ -56,8 +56,8 @@ export const RUN_MAX_MS = 60 * 60 * 1000;
 export const HANDOVER_MAX_MS = 20 * 60 * 1000;
 /** The model may print nothing while it waits for a tool (ask_owner): the silence allowed is longer than that. */
 const SILENCE_MS = HANDOVER_MAX_MS + 5 * 60 * 1000;
-/** One answer of a model that is handed the tools directly: the waits for the owner are not in it. */
-const ANSWER_MAX_MS = 5 * 60 * 1000;
+/** The longest a model that is handed the tools directly may say nothing: the waits for the owner are not in it. */
+const MODEL_SILENCE_MS = 5 * 60 * 1000;
 const STEPS_KEPT = 200;
 const RUNS_KEPT = 10;
 export const TASK_MAX = 2000;
@@ -306,7 +306,20 @@ export const createBrowserAgent = ({
       };
       const res =
         run === runClaudeOnce && !opensFiles("browse")
-          ? await workWithTools({ work: "browse", prompt, toolset, signal: abort.signal, timeoutMs: RUN_MAX_MS, idleMs: ANSWER_MAX_MS })
+          ? await workWithTools({
+              work: "browse",
+              prompt,
+              toolset: {
+                ...toolset,
+                call: async (name, args) => {
+                  const said = await toolset.call(name, args);
+                  return name === "read_file" ? fitFilePictures(said) : said;
+                },
+              },
+              signal: abort.signal,
+              timeoutMs: RUN_MAX_MS,
+              idleMs: MODEL_SILENCE_MS,
+            })
           : await byCli();
       if (abort.signal.aborted) finish(r, "stopped", tx("browse.stopped"));
       else if (res.ok) {
