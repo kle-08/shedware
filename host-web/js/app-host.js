@@ -7,7 +7,7 @@ import { renderTree } from "./renderer.js";
 import { S } from "./state.js";
 import { appRef } from "./store.js";
 import { hAppNotify } from "./activity.js";
-import { ORCH_URL, api, rePairDevice } from "./api.js";
+import { api, isBadSignature, ORCH_URL, rePairDevice } from "./api.js";
 import { $, copyText, el, stateView, toast } from "./dom.js";
 import { inlineHtmlMedia } from "./files-ui.js";
 import { dndEnd, dndMove, dndStart, openApp } from "./share-dnd.js";
@@ -38,6 +38,7 @@ export const hNetGet = async (manifest, url) => {
       status: r.status,
       body: String(r.body ?? "").slice(0, 1200),
       error: r.error,
+      ...(r.code ? { code: r.code } : {}),
     });
     return r.ok ? { status: r.status, body: r.body, headers: r.headers } : { error: r.error };
   } catch (e) {
@@ -82,7 +83,15 @@ export const hNetRequest = async (manifest, req) => {
   }
   try {
     const r = await api("/net/request", { app_id: manifest.id, req });
-    capPush({ kind: "net", url: what, ok: !!r.ok, status: r.status, body: String(r.body ?? "").slice(0, 1200), error: r.error });
+    capPush({
+      kind: "net",
+      url: what,
+      ok: !!r.ok,
+      status: r.status,
+      body: String(r.body ?? "").slice(0, 1200),
+      error: r.error,
+      ...(r.code ? { code: r.code } : {}),
+    });
     return r.ok ? { status: r.status, body: r.body, headers: r.headers } : { error: r.error };
   } catch (e) {
     capPush({ kind: "net", url: what, error: String(e) });
@@ -182,7 +191,7 @@ const uploadSingle = async (manifest, file) => {
     return r.json();
   };
   let r = await send();
-  if (!r.ok && /device signature/i.test(r.error || "")) {
+  if (isBadSignature(r)) {
     await rePairDevice(ORCH_URL);
     r = await send();
   }

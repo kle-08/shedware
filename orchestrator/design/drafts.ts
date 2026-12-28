@@ -155,7 +155,7 @@ export const createDesignDrafts = ({ db, entities, broadcast, builds, startBuild
       currentSource,
       ownerStyle: ownerStyle(entities, ALL_GRANTS as any),
     } as any);
-    if (!r.ok) return { ok: false, error: r.error };
+    if (!r.ok) return { ok: false, error: r.error, ...(r.code ? { code: r.code } : {}) };
     // On a live edit (prior), keep the ORIGINAL spec (undefined → handleDesignSave preserves prev.spec);
     // body.spec here is the feedback, not the app description.
     return handleDesignSave({

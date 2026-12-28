@@ -91,7 +91,7 @@ export const ensureNetwork = async () => {
   const have = await podman(["network", "exists", SVC_NETWORK], 10000);
   if (!have.ok) {
     const c = await podman(["network", "create", "--internal", SVC_NETWORK], 20000);
-    if (!c.ok && !/already exists/i.test(c.err || "")) return false;
+    if (!c.ok && !/already exists/i.test(c.err || "")) return false; // error-text-ok: podman's words
   }
   _netReady = true;
   return true;

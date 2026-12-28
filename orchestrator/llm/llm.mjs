@@ -144,6 +144,7 @@ const callClaudeCli = (prompt, model, timeoutMs, system = "", images = []) =>
       if (timedOut)
         return resolve({
           ok: false,
+          code: "timed_out",
           error: `provider timeout (killed after ${Math.round(timeoutMs / 1000)}s, no output — model overloaded/rate-limited?)`,
         });
       if (code !== 0)
@@ -317,8 +318,9 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     if (!got.end) return { ok: false, error: `the answer from ${where} broke off` };
     return got.text ? { ok: true, text: got.text } : { ok: false, error: `no text from ${where}` };
   } catch (e) {
-    if (silent) return { ok: false, error: `${WENT_SILENT} for ${Math.round(idleMs / 1000)}s` };
-    return { ok: false, error: String(e.name === "AbortError" ? "provider timeout" : e) };
+    if (silent) return { ok: false, code: "went_silent", error: `${WENT_SILENT} for ${Math.round(idleMs / 1000)}s` };
+    if (e.name === "AbortError") return { ok: false, code: "timed_out", error: "provider timeout" };
+    return { ok: false, error: String(e) };
   } finally {
     clearTimeout(total);
     clearTimeout(idle);

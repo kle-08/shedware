@@ -86,7 +86,7 @@ export const designDraft = async (
   } catch {
     /* best effort: nothing to do if it is already gone */
   }
-  if (!r.ok) return { ok: false, error: r.error };
+  if (!r.ok) return { ok: false, error: r.error, ...(r.code ? { code: r.code } : {}) };
   try {
     const draft = jsonObjectIn(r.text);
     if (!draft) return { ok: false, error: "no JSON in design output" };

@@ -61,6 +61,7 @@ import { loadR2, del as r2del, getBytes as r2getBytes } from "../storage/r2.mjs"
 import { THUMB_MAX, dropThumbs, getThumb, handleThumbPut } from "../files/thumbs.ts";
 import { SPEECH_MAX_BYTES } from "../integrations/speech.ts";
 import { getService, listServices, statusService, stopService } from "../runtime/services.mjs";
+import { badSignature } from "../lib/fail.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx"> & {
@@ -472,7 +473,7 @@ export const createHttpServer = ({
       const id = String(b.id || "");
       const ent = entities.get({ id, grants: ALL_GRANTS }).entity;
       if (!ent || ent.type !== "file") return send(404, { ok: false, error: "not found" });
-      if (!isPaired() || !verifyDevice(`delete:${id}`, b.sig || "")) return send(403, { ok: false, error: "bad device signature" });
+      if (!isPaired() || !verifyDevice(`delete:${id}`, b.sig || "")) return send(403, badSignature());
       try {
         const cfg = loadR2();
         if (cfg && ent.data.r2key) await r2del(cfg, ent.data.r2key);
@@ -823,14 +824,14 @@ export const createHttpServer = ({
     // a session was enough to become a signing device (AUDIT.md S29).
     "POST /devices/code": async ({ body, send }) => {
       const b = await body();
-      if (!verifyDevice("pair-code", b.signature)) return send(200, { ok: false, error: "bad device signature" });
+      if (!verifyDevice("pair-code", b.signature)) return send(200, badSignature());
       return send(200, { ok: true, code: pairingCode() });
     },
     // Removing a device is signed by a paired device (it may be the one being removed); its sessions end at once.
     "POST /devices/remove": async ({ body, send }) => {
       const b = await body();
       const id = String(b.id || "");
-      if (!verifyDevice(`device-remove:${id}`, b.signature)) return send(200, { ok: false, error: "bad device signature" });
+      if (!verifyDevice(`device-remove:${id}`, b.signature)) return send(200, badSignature());
       const r = removeDevice(id);
       if (r.ok && r.pub) {
         dropSessionsOf(r.pub);

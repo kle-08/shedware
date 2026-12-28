@@ -117,7 +117,7 @@ try {
   if (hang) await page.route(`${origin}/apps/${ID}/pictures/**`, () => {}); // never answered
   await page.goto(`${origin}/render-check`, { waitUntil: "load" });
   await page.evaluate(async (id) => {
-    window.__r = { launched: false, errors: [], logs: [], fps: [], tool: "" };
+    window.__r = { launched: false, errors: [], logs: [], fps: [], tool: "", hung: false, threw: false };
     let launchGraphicsApp;
     try {
       ({ launchGraphicsApp } = await import("/js/graphics/launch.js"));
@@ -131,7 +131,12 @@ try {
       await launchGraphicsApp(manifest, new URL(`/apps/${id}/`, location.href), {
         mount: document.getElementById("mount"),
         onLaunched: () => (window.__r.launched = true),
-        onError: (message, kind) => window.__r.errors.push(`${kind}: ${String(message).slice(0, 600)}`),
+        onError: (message, kind, code) => {
+          window.__r.errors.push(`${kind}: ${String(message).slice(0, 600)}`);
+          // Told by code, not by the words: the page stopped it for not answering, or it failed to start itself.
+          if (code === "app_hung") window.__r.hung = true;
+          else if (kind === "launch-error") window.__r.threw = true;
+        },
         onLog: (l) => window.__r.logs.length < 40 && window.__r.logs.push(`${l.level}: ${String(l.message).slice(0, 300)}`),
         onStats: (s) => window.__r.fps.push(s.fps),
         // The app's pictures, from the folder this check was given (none: every picture is missing).
@@ -139,6 +144,7 @@ try {
       });
     } catch (e) {
       window.__r.errors.push("launch-error: " + String((e && e.message) || e).slice(0, 600));
+      window.__r.threw = true;
     }
   }, ID);
   /** How many clearly different colours a coarse sample of the page shows: 1 = one flat colour. */
@@ -164,7 +170,7 @@ try {
   let state = null;
   while (Date.now() - t0 < seconds * 1000) {
     state = await page.evaluate(() => window.__r);
-    if (state.errors.some((e) => e.startsWith("launch-error"))) break;
+    if (state.hung || state.threw) break;
     await new Promise((r) => setTimeout(r, 400));
   }
   // Not started, and no word why: wait on. `alive`: the worker's own two-second report arrived, so its event
@@ -187,6 +193,8 @@ try {
     launched: state.launched,
     waited,
     alive: state.fps.length > 0,
+    hung: !!state.hung,
+    threw: !!state.threw,
     errors: [...state.errors, ...pageErrors.map((e) => "shell: " + e)].slice(0, 8),
     logs: state.logs.slice(0, 20),
     fps: state.fps,

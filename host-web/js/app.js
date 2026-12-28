@@ -44,7 +44,7 @@ import {
   toggleActivity,
   toggleNotifs,
 } from "./activity.js";
-import { ORCH_URL, api, openChatSettings, rePairDevice, showModelName } from "./api.js";
+import { api, isBadSignature, openChatSettings, ORCH_URL, rePairDevice, showModelName } from "./api.js";
 import { findInstalled } from "./app-sheet.js";
 import { actionCard, browseCard, surfacePending } from "./cards.js";
 import {
@@ -106,7 +106,7 @@ const doPurge = async () => {
   const run = () => OS.sign("purge:all").then((signature) => api("/purge", { signature }));
   try {
     let r = await run();
-    if (!r.ok && /device signature/i.test(r.error || "")) {
+    if (isBadSignature(r)) {
       await rePairDevice(ORCH_URL);
       r = await run();
     }
@@ -368,7 +368,7 @@ const deleteSkin = async (id, name, btn) => {
   let r;
   try {
     r = await send(sig);
-    if (r && !r.ok && /device signature/i.test(r.error || "")) {
+    if (isBadSignature(r)) {
       await rePairDevice(ORCH_URL);
       r = await send(await OS.sign(`delete-skin:${id}`));
     }
@@ -868,7 +868,7 @@ const appliedStamp = (a) => `${a.id}@${a.ts}`;
 const applySkinOnServer = async (id, signature, quiet = false) => {
   const send = async (sig) => api("/skin/apply", { id, signature: sig });
   let r = await send(signature || (await OS.sign(`apply-skin:${id}`)));
-  if (!quiet && !r.ok && /device signature/i.test(r.error || "")) {
+  if (!quiet && isBadSignature(r)) {
     await rePairDevice(ORCH_URL);
     r = await send(await OS.sign(`apply-skin:${id}`));
   }

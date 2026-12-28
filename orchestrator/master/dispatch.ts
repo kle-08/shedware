@@ -24,7 +24,6 @@ import { stopService } from "../runtime/services.mjs";
 import { improveAsk } from "../build/decisions.ts";
 import { langOf } from "../i18n/i18n.mjs";
 import { chatPlacePatch, chatPlaceUnused } from "./tools/appearance.ts";
-import { WENT_SILENT } from "../llm/claude-once.ts";
 import { appRuntime } from "../build/worktree.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
@@ -273,10 +272,10 @@ export const createDispatch = ({
           if (!r || !r.ok) {
             logActivity("build", tx("design.failed.log", { name: name || "", error: (r && r.error) || "?" }).slice(0, 120));
             // A design that ran out of time is too much for one drawing: "describe it in more detail" makes it bigger.
-            const tooBig = /timed out|timeout/i.test(String(r && r.error));
+            const tooBig = r?.code === "timed_out";
             // Stopped for its silence (llm/claude-once.ts): the model stalled. Neither "too big" nor an error
             // to show as it is: the owner is told what happened and that asking again is the thing to do.
-            const silent = String(r && r.error).startsWith(WENT_SILENT);
+            const silent = r?.code === "went_silent";
             broadcast({
               type: "reply",
               text: silent

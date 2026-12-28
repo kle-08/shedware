@@ -298,7 +298,7 @@ ok(
 // A design that fails: the owner is told in words that fit how it failed, and the chat's "designing…" card
 // is told to go (it used to stay until it gave up by itself).
 {
-  const run = async (error) => {
+  const run = async (error, code) => {
     const said = [];
     const { dispatchAction } = createDispatch({
       db: { latestVersion: () => null },
@@ -306,13 +306,14 @@ ok(
       tx: (k) => k,
       logActivity: () => {},
       designInflight: new Set(),
-      handleDesignGenerate: async () => ({ ok: false, error }),
+      handleDesignGenerate: async () => ({ ok: false, error, ...(code ? { code } : {}) }),
     });
     await dispatchAction({ tool: "design_app", text: "a tracker", name: "Tracker" });
     await new Promise((res) => setTimeout(res, 20));
     return said;
   };
-  const silent = await run("stopped: it printed nothing for 300s");
+  // Told by the call's code (issue #140), not by its words.
+  const silent = await run("stopped: it printed nothing for 300s", "went_silent");
   ok(
     silent.some((m) => m.type === "reply" && m.text === "design.silent") &&
       !silent.some((m) => /design\.(failed|tooBig)$/.test(m.text || "")),
@@ -324,11 +325,13 @@ ok(
     "…and the chat is told the design failed, so its card goes",
     JSON.stringify(silent),
   );
-  const timed = await run("timed out after 120s");
+  const timed = await run("timed out after 120s", "timed_out");
   ok(
     timed.some((m) => m.text === "design.tooBig") && timed.some((m) => m.type === "design-failed"),
     "a design that ran out of time is still said as too big",
   );
+  const words = await run("timed out after 120s");
+  ok(!words.some((m) => m.text === "design.tooBig"), "…by its code: the words alone are not taken for it");
   const other = await run("bad provider output");
   ok(
     other.some((m) => m.text === "design.failed") && other.some((m) => m.type === "design-failed"),

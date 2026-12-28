@@ -123,6 +123,10 @@ export type RenderReport = {
   /** The worker's event loop was free while the app had not started (its own regular report arrived). */
   alive?: boolean;
   errors?: string[];
+  /** The page stopped the app because it answered nothing (code app_hung, host.js). */
+  hung?: boolean;
+  /** The app failed to start by itself (a launch error that was not a stop). */
+  threw?: boolean;
   logs?: string[];
   fps?: number[];
   colours?: number;
@@ -140,7 +144,7 @@ export const renderProblem = (r: RenderReport): string => {
   const errors = r.errors || [];
   if (!r.launched) {
     const after = r.waited ? ` after ${r.waited} seconds` : "";
-    if (errors.some((e) => /did not answer/.test(e)))
+    if (r.hung)
       // The page ended the worker: it was in one long piece of work and answered nothing.
       lines.push(
         `The app did not start: start(canvas, env) was still running${after} and the app answered nothing in that time, so it was stopped. ` +
@@ -157,7 +161,7 @@ export const renderProblem = (r: RenderReport): string => {
               "Something at the start runs too long in one go. Do that work in pieces across frames, inside the render loop.",
       );
     else lines.push("The app did not start.");
-    if (!errors.some((e) => /^launch-error: (?!stopped)/.test(e)))
+    if (!r.threw)
       lines.push(
         (r.gpu
           ? ""

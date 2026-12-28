@@ -5,7 +5,7 @@ import { t } from "./i18n.js";
 import { glyph } from "./icons.js";
 import { OS } from "./kernel.js";
 import { S } from "./state.js";
-import { ORCH_URL, api, rePairDevice } from "./api.js";
+import { api, isBadSignature, ORCH_URL, rePairDevice } from "./api.js";
 import { $, el, toast } from "./dom.js";
 import { pill } from "./settings.js";
 import { shellQuery } from "./shell-state.js";
@@ -36,7 +36,7 @@ export const uploadFile = async (file) => {
   };
   try {
     let r = await send();
-    if (!r.ok && /device signature/i.test(r.error || "")) {
+    if (isBadSignature(r)) {
       await rePairDevice(ORCH_URL);
       r = await send();
     }

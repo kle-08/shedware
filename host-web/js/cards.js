@@ -3,7 +3,7 @@
 import { t } from "./i18n.js";
 import { OS } from "./kernel.js";
 import { S } from "./state.js";
-import { ORCH_URL, api, rePairDevice } from "./api.js";
+import { api, isBadSignature, ORCH_URL, rePairDevice } from "./api.js";
 import { sha256Hex } from "./app-host.js";
 import { onSay, sysLine } from "./chat.js";
 import { openDesignPreview } from "./design-pane.js";
@@ -219,7 +219,7 @@ export const connectorCard = (r) => {
     try {
       const send = async () => api("/connector/register", { record: rec, signature: await OS.sign(`register-mcp:${r.hash}`) });
       let res = await send();
-      if (!res.ok && /device signature/i.test(res.error || "")) {
+      if (isBadSignature(res)) {
         await rePairDevice(ORCH_URL);
         res = await send();
       }
@@ -263,7 +263,7 @@ export const connectorToolsCard = (r) => {
     try {
       const send = async () => api("/connector/tools", { id: r.id, tools: r.tools, signature: await OS.sign(`connector-tools:${r.hash}`) });
       let res = await send();
-      if (!res.ok && /device signature/i.test(res.error || "")) {
+      if (isBadSignature(res)) {
         await rePairDevice(ORCH_URL);
         res = await send();
       }
@@ -318,7 +318,7 @@ export const secretsCard = (r) => {
             signature: await OS.sign(`secret-set:${name}:${await sha256Hex(new TextEncoder().encode(value))}`),
           });
         let res = await send();
-        if (!res.ok && /device signature/i.test(res.error || "")) {
+        if (isBadSignature(res)) {
           await rePairDevice(ORCH_URL);
           res = await send();
         }
@@ -365,7 +365,7 @@ const postApproval = async (res, decision) => {
 export const approve = async (res, decision) => {
   try {
     let r = await postApproval(res, decision);
-    if (!r.ok && /device signature/i.test(r.error || "")) {
+    if (isBadSignature(r)) {
       await rePairDevice(ORCH_URL);
       r = await postApproval(res, decision);
     }
@@ -418,7 +418,7 @@ const browseOp = async (body, sign) => {
   try {
     const send = async () => api("/browser/agent", { ...body, ...(sign ? { signature: await OS.sign(sign) } : {}) });
     let r = await send();
-    if (sign && !r.ok && /device signature/i.test(r.error || "")) {
+    if (sign && isBadSignature(r)) {
       await rePairDevice(ORCH_URL);
       r = await send();
     }

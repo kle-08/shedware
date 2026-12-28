@@ -24,7 +24,7 @@ const jsonSize = (v) => {
 const RULES = {
   ready: {},
   launched: {},
-  "launch-error": { ok: (m) => optStr(m.message, 64 * KB) },
+  "launch-error": { ok: (m) => optStr(m.message, 64 * KB) && (m.code === undefined || m.code === "app_hung") },
   "app-error": { ok: (m) => optStr(m.message, 64 * KB) },
   render: { ok: (m) => str(m.tree, 256 * KB) },
   "view-text": { ok: (m) => str(m.text, 1024 * KB) },

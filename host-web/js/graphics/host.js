@@ -94,13 +94,14 @@ export const start = async (d, post) => {
   let picturesAsked = 0; // in this run
   let picturesOut = 0; // asked for and not answered yet
   let dropped = 0;
-  const end = (message) => {
+  /** Stop the app. `code`: why, for code that must tell it apart (app_hung; issue #140), beside the words. */
+  const end = (message, code) => {
     if (ended) return;
     ended = true;
     worker.terminate();
     clearInterval(watch);
     sound.stop();
-    if (message) post({ type: "launch-error", message });
+    if (message) post({ type: "launch-error", message, ...(code ? { code } : {}) });
   };
   /** Pass a message on to the shell, within this second's counts. Everything the shell hears goes through here. */
   const relay = (m) => {
@@ -127,7 +128,8 @@ export const start = async (d, post) => {
       picturesAsked++;
       picturesOut++;
     } else relayed++;
-    post(m);
+    // Why an app was stopped (`code`) is said by this page only (end), never by the app's own worker.
+    post(m.type === "launch-error" ? { type: m.type, message: m.message } : m);
   };
   worker.onmessage = (e) => {
     const m = e.data || {};
@@ -155,7 +157,8 @@ export const start = async (d, post) => {
     // And it is counted in pings left unanswered, not in time since the last answer: when this page's timers
     // are held back (a tab hidden for minutes, a laptop asleep), the time between two ticks says nothing about
     // the worker, and a healthy one used to be ended on the first tick after the pause.
-    if (waitingForPong && ++missed >= MISSED_PINGS) return end(`stopped: the app did not answer ${MISSED_PINGS} checks in a row`);
+    if (waitingForPong && ++missed >= MISSED_PINGS)
+      return end(`stopped: the app did not answer ${MISSED_PINGS} checks in a row`, "app_hung");
     waitingForPong = true;
     worker.postMessage({ type: "ping" });
   }, 1000);

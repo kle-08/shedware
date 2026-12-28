@@ -45,6 +45,12 @@ ok(
   exploreFindings({ steps: [step({ net: [{ ok: false, status: 429, url: "https://a/b" }] })] }).hard.length === 0,
   "a quota hit (429) is NOT a code bug",
 );
+{
+  const { isQuotaRefusal } = await import("../build/probes.ts");
+  ok(isQuotaRefusal("over_quota", 200, ""), "the OS's quota refusal is told by its code (issue #140)");
+  ok(!isQuotaRefusal(undefined, 200, "quá trần 50 lần/ngày"), "…not by its words, which may be reworded or translated");
+  ok(isQuotaRefusal(undefined, 503, "Too Many Requests"), "a remote service's rate limit is read from its words, as nothing else comes");
+}
 const collapsed = exploreFindings({ steps: [step({ beforeLen: 2600, afterLen: 60, text: "Chưa có tin cho gu này" })] });
 ok(
   collapsed.hard.length === 0 && collapsed.soft[0].includes("almost empty"),
