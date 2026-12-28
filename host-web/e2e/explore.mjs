@@ -206,12 +206,17 @@ const settle = async (f) => {
   }
 };
 
-/** Wait for the connector calls that have no answer yet, at most 20 s, and for the app to show it. */
+/**
+ * Wait for the connector calls that have no answer yet, at most 20 s, and for what the app does with it: an app that
+ * lists something may open the first of it, at once or a moment later (after asking its model, at the next tick).
+ */
+const QUIET_MS = 1500;
 const connectorsAnswered = async () => {
-  if (!guard.waiting()) return;
-  for (let i = 0; i < 80 && guard.waiting(); i++) await sleep(250);
+  const until = Date.now() + 20000;
+  while (Date.now() < until && !guard.settled(QUIET_MS)) await sleep(250);
+  if (guard.settled(QUIET_MS)) return;
   if (guard.waiting()) connectorCalls.push({ outcome: "unavailable" });
-  await sleep(700);
+  await sleep(700); // out of time: what came last is still to be drawn
 };
 /** Does the screen show something the connector answered with? Then its other words may be the owner's too. */
 const showsAnswer = (text) => [...values].some((v) => text.includes(v));

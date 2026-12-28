@@ -59,7 +59,21 @@ export const createProbeGuard = ({ fixtures = {}, blank = false, onRecord = () =
   const tried = new Map(); // a connector call that was read for real → its answer, for the rest of this run
   let heard = false; // the app has the words of a connected service: what it asks from then on may quote the owner's data
   const afterwards = {}; // …so those answers are kept for this run only, not in `fixtures`, which is a file
-  let waiting = 0;
+  // From its first connector call on, what the app being tried has asked for real and has no answer to yet, and when it
+  // last got one. An answer given again (from a recording, or from this run) is not new and does not count.
+  const pending = { connector: 0, other: 0 };
+  let answeredAt = 0;
+  const known = new Set(); // what it asked before: asking again (at every tick, say) is nothing new to wait for
+  const asked = async (kind, key, request) => {
+    pending[kind]++;
+    try {
+      return await request();
+    } finally {
+      pending[kind]--;
+      if (!known.has(key)) answeredAt = Date.now();
+      known.add(key);
+    }
+  };
   const guard = async (route) => {
     const req = route.request();
     // fallback, not continue: the next handler (browser.mjs) adds the probe token the orchestrator asks for.
@@ -79,8 +93,9 @@ export const createProbeGuard = ({ fixtures = {}, blank = false, onRecord = () =
       const fx = afterwards[key] || fixtures[key];
       if (fx && Date.now() - (fx.ts || 0) < FIX_TTL_MS) return json(route, fx.res);
       try {
-        const r = await route.fetch({ headers: probeHeaders(req.url(), req.headers()) });
-        const res = await r.json();
+        const ask = async () => (await route.fetch({ headers: probeHeaders(req.url(), req.headers()) })).json();
+        const ofApp = connectors && body.app_id === connectors.appId && (answeredAt || pending.connector);
+        const res = await (ofApp ? asked("other", key, ask) : ask());
         if (res && res.ok && (!isNet || (res.status >= 200 && res.status < 300))) {
           (heard ? afterwards : fixtures)[key] = { ts: Date.now(), res };
           if (!heard) onRecord();
@@ -108,14 +123,13 @@ export const createProbeGuard = ({ fixtures = {}, blank = false, onRecord = () =
       const key = JSON.stringify([body.app_id, body.connector, body.op]);
       let answer = tried.get(key);
       if (!answer) {
-        waiting++;
         try {
           const url = req.url().replace(/\/connector\/op$/, "/connector/try");
-          answer = await (await route.fetch({ url, headers: probeHeaders(url, req.headers()) })).json();
+          answer = await asked("connector", key, async () =>
+            (await route.fetch({ url, headers: probeHeaders(url, req.headers()) })).json(),
+          );
         } catch {
           answer = { ok: false, error: "the check could not reach the orchestrator", trial: { outcome: "unavailable" } };
-        } finally {
-          waiting--;
         }
         if (answer.trial?.outcome === "read") tried.set(key, answer);
       }
@@ -127,6 +141,8 @@ export const createProbeGuard = ({ fixtures = {}, blank = false, onRecord = () =
     return json(route, { ok: true, results: [], probe: true }); // a write → never reaches the orchestrator
   };
   /** How many connector calls have no answer yet. A tool server is started for each, which can take seconds. */
-  guard.waiting = () => waiting;
+  guard.waiting = () => pending.connector;
+  /** Has an app that uses a connector had all its answers, the last of them `ms` ago? */
+  guard.settled = (ms) => !pending.connector && !pending.other && Date.now() - answeredAt >= ms;
   return guard;
 };
