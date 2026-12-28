@@ -64,7 +64,7 @@ ok(
 );
 const crash = run([{ click: "anything" }], { app: FIXTURE_CRASH_APP.id });
 ok(
-  crash.code === 1 && !crash.out.unready && /did not start/.test(crash.out.error || ""),
+  crash.code === 1 && !crash.out.unready && crash.out.startup === true && /did not start/.test(crash.out.error || ""),
   "an app that fails as it starts fails the flow",
   JSON.stringify(crash.out),
 );
@@ -74,9 +74,14 @@ ok(
   "an app the shell cannot open fails the flow",
   JSON.stringify(absentApp.out),
 );
-// A run is bounded as a whole: past its limit it says so, closes its browser and ends (a frame stuck in a loop).
+// A run is bounded as a whole: past its limit it says so, closes its browser and ends. Before the app's first
+// screen, nothing of the app was checked: the run could not be made (unready), not a fault of the app.
 const capped = run([{ click: "Later +1" }], { app: FIXTURE_SLOW_APP.id, env: { PAI_FLOW_RUN_MS: "3000" } });
-ok(capped.code === 1 && /did not finish/.test(capped.out.error || ""), "a run past its limit ends and says so", JSON.stringify(capped.out));
+ok(
+  capped.code === 1 && capped.out.unready === true && /did not finish/.test(capped.out.error || ""),
+  "a run past its limit before the app's first screen ends, as one that could not be made",
+  JSON.stringify(capped.out),
+);
 // …while a press on a text the app does not have still fails, as a step, and says there is no such element.
 const missing = run([{ click: "No such button" }], { env: { PAI_FLOW_STEP_MS: "2000" } });
 ok(

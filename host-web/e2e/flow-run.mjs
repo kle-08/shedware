@@ -65,8 +65,19 @@ if (fi >= 0) flow = JSON.parse(argv[fi + 1]);
 else if (ffi >= 0) flow = JSON.parse(readFileSync(argv[ffi + 1], "utf8"));
 
 const HOST_WEB = fileURLToPath(new URL("..", import.meta.url));
+/** What the flow itself waits (its `wait` and `ticks` steps), added to the run's limit. */
+const flowWaits = (flow?.steps || []).reduce(
+  (t, s) =>
+    t +
+    ("wait" in s ? Number(s.wait) || 200 : 0) +
+    ("ticks" in s ? Math.max(1, Math.min(30, Math.round(Number(s.ticks) || 1))) * 1000 + 300 : 0),
+  0,
+);
 /** The longest a whole run may take: past it, it says so and closes its browser itself (a frame stuck in a loop). */
-const RUN_MS = ms("PAI_FLOW_RUN_MS", 4 * 60 * 1000);
+const RUN_MS = ms("PAI_FLOW_RUN_MS", 4 * 60 * 1000) + flowWaits;
+/** How far the run got: "start" until the app's first screen, then "steps" (the step running is `current`). */
+let phase = "start";
+let current = null;
 let fixtures = {};
 try {
   const fx = argv.indexOf("--fixtures");
@@ -88,12 +99,21 @@ const finish = async () => {
 };
 setTimeout(() => {
   out.ok = ok = false;
-  out.error = `the run did not finish in ${RUN_MS / 60000} min`;
+  const said = `the run did not finish in ${Math.round(RUN_MS / 1000)} s`;
+  // Before the app's first screen nothing of the app was checked: the run could not be made (a slow browser).
+  // During the steps, the step that was running is the one that did not finish.
+  if (phase === "start") Object.assign(out, { unready: true, error: said });
+  else {
+    out.error = said;
+    if (current && out.steps && !out.steps.some((x) => x.step === current)) out.steps.push({ step: current, ok: false, detail: said });
+  }
   void finish();
 }, RUN_MS).unref();
 try {
   // The web server, the browser and the shell: a run that never gets past them could not check anything.
   const unready = (what) => Object.assign(new Error(what), { unready: true });
+  // The app's own start: its window did not open, it did not start, or it showed nothing. Every flow would say so.
+  const startupFail = (what) => Object.assign(new Error(what), { startup: true });
   server = spawn("node", ["serve.mjs", "0"], { cwd: HOST_WEB });
   const port = await new Promise((res, rej) => {
     const t = setTimeout(() => rej(unready(`the web server did not start in ${READY_MS / 1000} s`)), READY_MS);
@@ -107,9 +127,18 @@ try {
   });
   // PAI_CHROME_PATH points at an installed Chrome/Chromium (e.g. /usr/bin/google-chrome in the Docker image,
   // where channel:"chrome" can't find it at the .deb path). Falls back to channel:"chrome" on a normal host.
-  browser = await launchBrowser().catch((e) => {
-    throw unready("the browser did not start: " + why(e));
-  });
+  const launching = launchBrowser();
+  browser = await bounded(
+    launching.catch((e) => {
+      throw unready("the browser did not start: " + why(e));
+    }),
+    READY_MS,
+    null,
+  );
+  if (!browser) {
+    launching.then((b) => b.close()).catch(() => {}); // one that comes up later is closed, not left running
+    throw unready(`the browser did not start in ${READY_MS / 1000} s`);
+  }
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 820 } });
   await ctx.route("**/*", createProbeGuard({ fixtures, blank: true }));
   const page = await ctx.newPage();
@@ -127,7 +156,7 @@ try {
     .waitFor({ timeout: READY_MS })
     .catch(() => {
       // The shell was ready: a window that does not open is the app's (not installed, not readable).
-      throw new Error(`the app's window did not open in ${READY_MS / 1000} s`);
+      throw startupFail(`the app's window did not open in ${READY_MS / 1000} s`);
     });
   const frame = page.frameLocator(".app-pane iframe.app-frame");
   // The app's first screen: anything shown in its frame. A frame busy starting the app does not answer at all,
@@ -137,23 +166,28 @@ try {
   const readyBy = Date.now() + READY_MS;
   for (;;) {
     const left = readyBy - Date.now();
-    if (left <= 0) throw new Error(`the app showed nothing in ${READY_MS / 1000} s`);
+    if (left <= 0) throw startupFail(`the app showed nothing in ${READY_MS / 1000} s`);
     if (await bounded(page.locator(".app-pane .state-error").count(), left, 0)) {
       const said = await bounded(page.locator(".app-pane .state-error").innerText(), 2000, "");
-      throw new Error("the app did not start: " + (String(said).replace(/\s+/g, " ").trim().slice(0, 200) || "error"));
+      throw startupFail("the app did not start: " + (String(said).replace(/\s+/g, " ").trim().slice(0, 200) || "error"));
     }
     const shown = await bounded(frame.locator("body *:visible").count(), left, 0);
     if (shown > 0) break;
+    // A canvas app (tier cards) draws into its window itself, with no frame.
+    if (await bounded(page.locator(".app-pane canvas:visible").count(), left, 0)) break;
     await page.waitForTimeout(200);
   }
   await page.waitForTimeout(300); // what it does right after its first screen (a fetch from the fixtures)
+  phase = "steps";
+  /** The frame's text, or null when the frame did not answer (busy in a loop, gone): never taken as "no text". */
   const bodyText = async () => {
     try {
       return (await frame.locator("body").innerText({ timeout: 5000 })).replace(/\s+/g, " ").trim();
     } catch {
-      return "";
+      return null;
     }
   };
+  const NO_ANSWER = "the app's frame did not answer";
   // What the fields hold. Text typed into an input or a textarea is on the screen but not in the page's text:
   // an editor that kept "Hello notes" in its field failed `expect: "Hello notes"`, and the OS rebuilt a
   // working app twice over it (the Notes app on the first VM install, 2026-12-15).
@@ -192,6 +226,7 @@ try {
     out.steps = [];
     for (const s of flow?.steps || []) {
       const r = { step: JSON.stringify(s) };
+      current = r.step;
       try {
         if ("wait" in s) {
           await page.waitForTimeout(Number(s.wait) || 200);
@@ -228,18 +263,23 @@ try {
           const want = String(s.expect);
           const by = Date.now() + EXPECT_MS;
           let txt = await bodyText();
-          while (!(txt.includes(want) || (await fieldText()).includes(want)) && Date.now() < by) {
+          while (!(txt?.includes(want) || (await fieldText()).includes(want)) && Date.now() < by) {
             await page.waitForTimeout(200);
             txt = await bodyText();
           }
-          r.ok = txt.includes(want) || (await fieldText()).includes(want);
-          if (!r.ok) r.detail = "not found in: " + txt.slice(0, 160);
+          r.ok = !!txt?.includes(want) || (await fieldText()).includes(want);
+          if (!r.ok) r.detail = txt === null ? NO_ANSWER : "not found in: " + txt.slice(0, 160);
         } else if ("expectGone" in s) {
+          // A frame that does not answer has not shown the text gone: it fails, as it would for `expect`.
           const gone = String(s.expectGone);
           const by = Date.now() + EXPECT_MS;
-          while ((await bodyText()).includes(gone) && Date.now() < by) await page.waitForTimeout(200);
-          r.ok = !(await bodyText()).includes(gone);
-          if (!r.ok) r.detail = "still present";
+          let txt = await bodyText();
+          while ((txt === null || txt.includes(gone)) && Date.now() < by) {
+            await page.waitForTimeout(200);
+            txt = await bodyText();
+          }
+          r.ok = txt !== null && !txt.includes(gone);
+          if (!r.ok) r.detail = txt === null ? NO_ANSWER : "still present";
         } else {
           r.ok = false;
           r.detail = "unknown step";
@@ -257,5 +297,6 @@ try {
 } catch (e) {
   out.error = why(e);
   if (e?.unready) out.unready = true;
+  if (e?.startup) out.startup = true;
 }
 await finish();

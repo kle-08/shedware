@@ -200,8 +200,19 @@ export const probeFunctional = async (id: any, expect: any) => {
   }
 };
 
-/** The longest one run of flow-run.mjs may take (a frame stuck in a loop must not hold the build for good). */
-const FLOW_RUN_MAX_MS = 5 * 60 * 1000;
+/**
+ * The longest one run of flow-run.mjs may take before it is killed from here: its own limit (4 min plus what the
+ * flow waits, flow-run.mjs RUN_MS) and a minute more. A frame stuck in a loop must not hold the build for good.
+ */
+const flowRunMaxMs = (f: any) =>
+  5 * 60 * 1000 +
+  (Array.isArray(f?.steps) ? f.steps : []).reduce(
+    (t: number, s: any) =>
+      t +
+      (s && "wait" in s ? Number(s.wait) || 200 : 0) +
+      (s && "ticks" in s ? Math.max(1, Math.min(30, Math.round(Number(s.ticks) || 1))) * 1000 + 300 : 0),
+    0,
+  );
 
 /** Why one run of flow-run.mjs failed: its failing step and detail, else the runner's error. */
 const flowReason = (out: Record<string, any>) => {
@@ -222,13 +233,15 @@ export const judgeFlowRuns = (
   if (!all.length) return { kind: "unchecked", reason: t("flow.error") };
   if (all[0].ok) return { kind: "pass", reason: "" };
   const failed = all.filter((r) => !r.ok && !r.unready);
-  if (all.some((r) => r.ok)) return { kind: "flaky", reason: flowReason(failed[0] || all[0]) };
+  // A pass after runs that only could not start is a pass; after a failure of the app's, it is flaky.
+  if (all.some((r) => r.ok)) return failed.length ? { kind: "flaky", reason: flowReason(failed[0]) } : { kind: "pass", reason: "" };
   if (failed.length < 2) return { kind: "unchecked", reason: String(all.at(-1)?.error || t("flow.error")).slice(0, 200) };
   // The run with a failed step says the most to a repair.
   const stepped = (r: Record<string, any>) => (r.steps || []).some((s: any) => !s.ok);
   const told = failed.slice().reverse().find(stepped) || failed.at(-1)!;
-  // No run got to a step: the app did not start, showed nothing or did not open. Every flow would say so.
-  const startup = !failed.some(stepped);
+  // The app itself did not start, showed nothing or did not open (flow-run.mjs says so: `startup`): every flow
+  // would say the same.
+  const startup = failed.every((r) => r.startup);
   return { kind: "failure", reason: flowReason(told), ...(startup ? { startup } : {}) };
 };
 
@@ -272,9 +285,11 @@ export const probeFlows = async (id: any) => {
           {
             PAI_PROBE_TOKEN: probeToken(),
           },
-          FLOW_RUN_MAX_MS,
+          flowRunMaxMs(f),
         );
-        if (r.timedOut) return { ok: false, error: `the flow did not finish in ${FLOW_RUN_MAX_MS / 60000} min` };
+        // Killed from here: the runner's own limit did not end it, which says nothing about the app.
+        if (r.timedOut)
+          return { ok: false, unready: true, error: `the flow runner did not end in ${Math.round(flowRunMaxMs(f) / 1000)} s` };
         // No result at all: the runner itself died (out of memory, killed); that says nothing about the app.
         return (jsonObjectIn(r.stdout) || { ok: false, unready: true, error: "the flow runner printed no result" }) as Record<string, any>;
       } catch (e) {

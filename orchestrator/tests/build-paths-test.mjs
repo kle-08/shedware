@@ -757,11 +757,13 @@ try {
         /no element shows this text/.test(judgeFlowRuns(step, crashed).reason),
         judgeFlowRuns(step, crashed).reason,
       );
-      const noStart = { ok: false, error: "the app did not start: Error" };
+      const noStart = { ok: false, startup: true, error: "the app did not start: Error" };
       check(
         "two runs that never got to a step are a failure of the app's start (the other flows are not run)",
         judgeFlowRuns(noStart, noStart).startup === true && !judgeFlowRuns(step, noStart).startup,
       );
+      check("a flow that failed with no step for another reason does not stop the other flows", !judgeFlowRuns(crashed, crashed).startup);
+      check("a run that could not start, then a pass, is a pass (not flaky)", judgeFlowRuns(unready, pass).kind === "pass");
       // One run of the runner is bounded: a frame stuck in a loop must not hold the build for good.
       const { run } = await import("../build/env.ts");
       const t0 = Date.now();

@@ -271,9 +271,12 @@ gets there is held for the whole ceiling. The run comes right after a build, on 
 browser that starts cold. The shell, the app's window and then the app's first screen (anything shown in its frame:
 a view's elements, a graphics app's canvas) are each waited for up to 30 s (`PAI_FLOW_READY_MS`). A run whose web
 server, browser or shell never comes up prints `unready: true` with its `error`: the flow could not be checked. A
-whole run is limited to 4 min (`PAI_FLOW_RUN_MS`): past it, it says so, closes its browser and ends. A window that does not
+whole run is limited to 4 min plus what the flow's own `wait` and `ticks` steps wait (`PAI_FLOW_RUN_MS`): past it, it
+says so, closes its browser and ends, as `unready` before the app's first screen, else as a failure of the step that
+was running. A canvas app (tier `cards`) draws into its window with no frame: its canvas counts as its first screen. A window that does not
 open, an app that fails to start (the shell shows its error view in place of the frame) or one that shows nothing
-is a failure, as a broken step is. Then it works inside
+is a failure, as a broken step is, marked `startup: true`. A frame that does not answer fails `expect` and
+`expectGone` ("the app's frame did not answer"): it is never taken for a page with no text. Then it works inside
 `.app-pane iframe.app-frame`:
 
 | Step | Browser behaviour |
@@ -365,9 +368,10 @@ of the first 5 flows, with the probe token and the fixture file, and parses the 
 output is not `ok` is run again (at most three runs, each killed after 5 min), and is a failure only when the app
 failed in two of them: a failure starts a repair, a model call that changes the app, and one run on a busy server
 was not enough to believe it (a press on a tab that was there timed out, and the repair renamed the tab). A run that
-is `unready`, or whose runner printed nothing, counts for nothing. A failure is named by the failing step of one of
-its runs, or by the runner's error; a failure of the app's start (no run got to a step) ends the check, as the other
-flows would say the same. A flow with no pass and fewer than two failures of the app's is not a failure: it is
+is `unready`, whose runner printed nothing or that was killed from here counts for nothing, and a pass after such
+runs is a pass. A failure is named by the failing step of one of
+its runs, or by the runner's error; a failure of the app's start (`startup` in every failed run) ends the check, as
+the other flows would say the same. A flow with no pass and fewer than two failures of the app's is not a failure: it is
 logged as not checked (`flow.unchecked`) and starts no repair, unless a repair has already been made, which is
 then reported as still failing. A flow that fails and then passes starts no repair and is logged (`flow.flaky`). `verifyNow`
 (`orchestrator/build/flow.ts`) then starts a repair: a `modify_app` request through `handleRequest`, marked
