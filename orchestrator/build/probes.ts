@@ -203,45 +203,63 @@ export const probeFunctional = async (id: any, expect: any) => {
 /**
  * Replay the app's authored interaction flows (host-web/apps/<id>/flows.json) by DRIVING the real app
  * headless (flow-run.mjs → Playwright: fill/click/expect inside the app iframe). A flow that passed on
- * create but FAILS after a modify = an interaction regression. Returns {ran, bad, failures:[{name,reason}]}.
+ * create but FAILS after a modify = an interaction regression. Returns {ran, bad, failures, unchecked}, each a list of
+ * {name, reason}: `failures` failed twice in a row; `unchecked` could not run (the shell or the app never came up).
  */
 export const probeFlows = async (id: any) => {
   const fp = join(WEB_APPS, id, "flows.json");
-  if (!existsSync(fp)) return { ran: 0, bad: false, failures: [] };
+  if (!existsSync(fp)) return { ran: 0, bad: false, failures: [], unchecked: [] };
   let flows = [];
   try {
     const j = JSON.parse(readFileSync(fp, "utf8"));
     flows = Array.isArray(j) ? j : j.flows || [];
   } catch {
-    return { ran: 0, bad: false, failures: [] };
+    return { ran: 0, bad: false, failures: [], unchecked: [] };
   }
   const failures = [];
+  const unchecked = [];
   for (const f of flows.slice(0, 5)) {
-    try {
-      const r = await run(
-        "node",
-        [join(REPO, "host-web", "e2e", "flow-run.mjs"), id, "--flow", JSON.stringify(f), "--fixtures", join(REGISTRY, id, ".netfix.json")],
-        REPO,
-        {
-          PAI_PROBE_TOKEN: probeToken(),
-        },
-      );
-      let out: Record<string, any> = {};
-      out = jsonObjectIn(r.stdout) || {};
-      if (!out.ok) {
-        const fail = (out.steps || []).find((s: any) => !s.ok);
-        failures.push({
-          name: f.name || "flow",
-          reason: fail
-            ? t("flow.stepFailed", { step: fail.step, detail: fail.detail || t("flow.failedWord") })
-            : out.error || t("flow.error"),
-        });
+    const once = async () => {
+      try {
+        const r = await run(
+          "node",
+          [
+            join(REPO, "host-web", "e2e", "flow-run.mjs"),
+            id,
+            "--flow",
+            JSON.stringify(f),
+            "--fixtures",
+            join(REGISTRY, id, ".netfix.json"),
+          ],
+          REPO,
+          {
+            PAI_PROBE_TOKEN: probeToken(),
+          },
+        );
+        return (jsonObjectIn(r.stdout) || {}) as Record<string, any>;
+      } catch (e) {
+        return { ok: false, error: String(e).slice(0, 120) } as Record<string, any>;
       }
-    } catch (e) {
-      failures.push({ name: f.name || "flow", reason: String(e).slice(0, 120) });
+    };
+    // A failure is believed only when a second run fails too: a flow that fails a repair follows it, and the
+    // repair is a model call that changes the app. Run right after a build, on a busy server, once was not enough
+    // (anh-hung-dai-viet, 2026-12-28: a press on a tab that was there timed out, and a repair renamed the tab).
+    let out = await once();
+    if (!out.ok) out = await once();
+    if (out.ok) continue;
+    // The shell or the app never came up (flow-run.mjs `unready`): the flow could not be checked. Said so, and
+    // not handed to a repair.
+    if (out.unready) {
+      unchecked.push({ name: f.name || "flow", reason: String(out.error || t("flow.error")).slice(0, 200) });
+      continue;
     }
+    const fail = (out.steps || []).find((s: any) => !s.ok);
+    failures.push({
+      name: f.name || "flow",
+      reason: fail ? t("flow.stepFailed", { step: fail.step, detail: fail.detail || t("flow.failedWord") }) : out.error || t("flow.error"),
+    });
   }
-  return { ran: flows.length, bad: failures.length > 0, failures };
+  return { ran: flows.length, bad: failures.length > 0, failures, unchecked };
 };
 
 /** True if the app opts into the 1s timer tick (manifest tick=true, or its code consumes source=timer/event=tick). */

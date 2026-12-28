@@ -20,11 +20,35 @@
 // ("add the first item from the empty state"); run on the owner's own data it failed as soon as there was
 // any, and what it added stayed in their data.
 // --fixtures <file.json>: recorded network/AI answers to replay (read only).
+//
+// Waiting. The run is made on a server that may be busy (it comes right after a build), in a browser that starts
+// cold. Each wait is for a condition, with a ceiling, never a fixed time: a working app goes on as soon as it is
+// ready, and only one that never gets there is held for the whole ceiling. The app is ready when its frame shows
+// anything (a view's first screen, a graphics app's canvas). A press waits for its element; `expect` and
+// `expectGone` look again until the text is there (or gone). A failure that says the app or the shell never
+// came up is `unready` in the output: the flow could not be checked, which is not a fault of the app
+// (probes.ts probeFlows). PAI_FLOW_READY_MS and PAI_FLOW_STEP_MS lower the ceilings for the runner's own test.
 import { launchBrowser } from "./browser.mjs";
 import { createProbeGuard } from "./probe-guard.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
+
+const ms = (name, dflt) => Math.max(100, Number(process.env[name]) || dflt);
+/** The longest wait for the shell and for the app's first screen. */
+const READY_MS = ms("PAI_FLOW_READY_MS", 30000);
+/** The longest wait for an element to press or fill, and for a text to appear or go. */
+const STEP_MS = ms("PAI_FLOW_STEP_MS", 15000);
+const EXPECT_MS = Math.min(STEP_MS, 10000);
+/** An error's first lines: the call log under the first line says why an element could not be pressed. */
+const why = (e) =>
+  String(e)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 4)
+    .join(" / ")
+    .slice(0, 400);
 
 const argv = process.argv.slice(2);
 const appId = argv[0];
@@ -61,12 +85,41 @@ const page = await ctx.newPage();
 const out = { appId, mode };
 let ok = false;
 try {
-  await page.goto(`http://localhost:${port}`, { waitUntil: "load" });
-  await page.waitForFunction(() => typeof window.__openAppById === "function", { timeout: 8000 });
+  // The shell and the app's window: a run that never gets this far could not check anything.
+  const unready = (what) => Object.assign(new Error(what), { unready: true });
+  await page.goto(`http://localhost:${port}`, { waitUntil: "load", timeout: READY_MS }).catch((e) => {
+    throw unready("the shell did not load: " + why(e));
+  });
+  await page
+    .waitForFunction(() => typeof window.__openAppById === "function", { timeout: READY_MS })
+    .catch(() => {
+      throw unready(`the shell was not ready in ${READY_MS / 1000} s`);
+    });
   await page.evaluate((id) => window.__openAppById(id, { capture: true }), appId);
-  await page.locator(".app-pane").waitFor({ timeout: 8000 });
-  await page.waitForTimeout(1500); // let the app render + any net/ai settle
+  await page
+    .locator(".app-pane")
+    .waitFor({ timeout: READY_MS })
+    .catch(() => {
+      throw unready(`the app's window did not open in ${READY_MS / 1000} s`);
+    });
   const frame = page.frameLocator(".app-pane iframe.app-frame");
+  // The app's first screen: anything shown in its frame. A frame busy starting the app does not answer at all,
+  // so each look is bounded by what is left of the ceiling.
+  const readyBy = Date.now() + READY_MS;
+  for (;;) {
+    const left = readyBy - Date.now();
+    if (left <= 0) throw unready(`the app showed nothing in ${READY_MS / 1000} s`);
+    const shown = await Promise.race([
+      frame
+        .locator("body *:visible")
+        .count()
+        .catch(() => 0),
+      new Promise((r) => setTimeout(() => r(0), left)),
+    ]);
+    if (shown > 0) break;
+    await page.waitForTimeout(200);
+  }
+  await page.waitForTimeout(300); // what it does right after its first screen (a fetch from the fixtures)
   const bodyText = async () => {
     try {
       return (await frame.locator("body").innerText()).replace(/\s+/g, " ").trim();
@@ -119,19 +172,35 @@ try {
           r.ok = true;
         } else if ("fill" in s) {
           const loc = s.placeholder ? frame.getByPlaceholder(s.placeholder) : frame.locator("input, textarea").first();
-          await loc.first().fill(String(s.fill), { timeout: 4000 });
+          await loc.first().fill(String(s.fill), { timeout: STEP_MS });
           r.ok = true;
         } else if ("click" in s) {
-          await frame.getByText(String(s.click), { exact: false }).first().click({ timeout: 4000 });
+          const target = frame.getByText(String(s.click), { exact: false });
+          try {
+            await target.first().click({ timeout: STEP_MS });
+          } catch (e) {
+            // Said apart for whoever reads it: no such text at all, or there but not pressable (covered, hidden).
+            const n = await target.count().catch(() => 0);
+            throw new Error(n ? `${n} element(s) show this text, none could be pressed: ${why(e)}` : "no element shows this text");
+          }
           r.ok = true;
           await page.waitForTimeout(250);
         } else if ("expect" in s) {
-          const txt = await bodyText();
-          r.ok = txt.includes(String(s.expect)) || (await fieldText()).includes(String(s.expect));
+          // Looked at again until it is there: an app may answer a press a moment later (a timer, a fetch).
+          const want = String(s.expect);
+          const by = Date.now() + EXPECT_MS;
+          let txt = await bodyText();
+          while (!(txt.includes(want) || (await fieldText()).includes(want)) && Date.now() < by) {
+            await page.waitForTimeout(200);
+            txt = await bodyText();
+          }
+          r.ok = txt.includes(want) || (await fieldText()).includes(want);
           if (!r.ok) r.detail = "not found in: " + txt.slice(0, 160);
         } else if ("expectGone" in s) {
-          const txt = await bodyText();
-          r.ok = !txt.includes(String(s.expectGone));
+          const gone = String(s.expectGone);
+          const by = Date.now() + EXPECT_MS;
+          while ((await bodyText()).includes(gone) && Date.now() < by) await page.waitForTimeout(200);
+          r.ok = !(await bodyText()).includes(gone);
           if (!r.ok) r.detail = "still present";
         } else {
           r.ok = false;
@@ -139,7 +208,7 @@ try {
         }
       } catch (e) {
         r.ok = false;
-        r.detail = String(e).split("\n")[0];
+        r.detail = why(e);
       }
       out.steps.push(r);
       if (!r.ok) break; // stop at first failure (that's the regression point)
@@ -148,7 +217,8 @@ try {
     ok = out.ok;
   }
 } catch (e) {
-  out.error = String(e).split("\n")[0];
+  out.error = why(e);
+  if (e?.unready) out.unready = true;
 } finally {
   console.log(JSON.stringify(out, null, 2));
   await browser.close();

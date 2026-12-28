@@ -1,0 +1,6 @@
+id = "gate-slow"
+name = { en = "Gate Slow", vi = "Gate Slow" }
+version = "0.1.0"
+tier = "view"
+lang = "js"
+tick = true

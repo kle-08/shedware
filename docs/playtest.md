@@ -266,20 +266,26 @@ storage and records, and its writes are faked.
 the app's buttons, inputs and text. `probeFlows` runs it once per flow. The guard is in `blank` mode: the app
 starts as a newly installed one would, with no storage and no records, and nothing it writes is kept.
 
-After the window opens it waits 1.5 s, then works inside `.app-pane iframe.app-frame`:
+Every wait is for a condition, with a ceiling: a working app goes on as soon as it is ready, and only one that never
+gets there is held for the whole ceiling. The run comes right after a build, on a server that may be busy, in a
+browser that starts cold. The shell, the app's window and then the app's first screen (anything shown in its frame:
+a view's elements, a graphics app's canvas) are each waited for up to 30 s (`PAI_FLOW_READY_MS`). A run that never
+gets that far prints `unready: true` with its `error`: the flow could not be checked. Then it works inside
+`.app-pane iframe.app-frame`:
 
 | Step | Browser behaviour |
 |---|---|
-| `fill` | Types into the input with that placeholder, else the first input or textarea (4 s timeout) |
-| `click` | Clicks the first element whose text contains the label (Playwright `getByText`, 4 s timeout), then waits 0.25 s |
-| `expect` | The frame's visible text, or the value of any input, textarea or select, contains the text |
-| `expectGone` | The frame's visible text does not contain it (input values are not looked at) |
+| `fill` | Types into the input with that placeholder, else the first input or textarea (waits up to 15 s, `PAI_FLOW_STEP_MS`) |
+| `click` | Clicks the first element whose text contains the label (Playwright `getByText`, waits up to 15 s), then waits 0.25 s. A failure says whether no element shows the text, or some do and none could be pressed (with the browser's reason) |
+| `expect` | The frame's visible text, or the value of any input, textarea or select, contains the text; looked at again until it does, up to 10 s |
+| `expectGone` | The frame's visible text does not contain it (input values are not looked at); looked at again until it does not, up to 10 s |
 | `wait` | Waits that many milliseconds |
 | `ticks` | Waits N seconds of real time plus 0.3 s (N at most 30): the shell sends a tick-enabled window one tick a second |
 | Anything else | Fails as `unknown step` |
 
-The run stops at the first failing step. It prints `{appId, mode, flow, steps:[{step, ok, detail}], ok, error}`
-as JSON; `ok` needs at least one step. `flow-run-test` checks the step rules on a fixture app.
+The run stops at the first failing step. It prints `{appId, mode, flow, steps:[{step, ok, detail}], ok, error, unready}`
+as JSON; `ok` needs at least one step. `flow-run-test` checks the step rules on a fixture app, and on one that is
+slow (its first screen 6 s after it starts, a press answered a second later), which must pass.
 
 ### 4.6 `shot.mjs`: one picture
 
@@ -353,7 +359,11 @@ and `ticks`. The two replays read them differently:
 
 **How a browser failure goes back.** `probeFlows` (`orchestrator/build/probes.ts`) runs `flow-run.mjs` for each
 of the first 5 flows, with the probe token and the fixture file, and parses the JSON it prints. A flow whose
-output is not `ok` is a failure, named by its failing step and detail, or by the runner's error. `verifyNow`
+output is not `ok` is run once more, and is a failure only when that run fails too: a failure starts a repair, a
+model call that changes the app, and one run on a busy server was not enough to believe it (a press on a tab that
+was there timed out, and the repair renamed the tab). A failure is named by its failing step and detail, or by the
+runner's error. A flow whose second run is `unready` (the shell or the app never came up) is not a failure: it is
+logged as not checked (`flow.unchecked`) and starts no repair. `verifyNow`
 (`orchestrator/build/flow.ts`) then starts a repair: a `modify_app` request through `handleRequest`, marked
 internal, whose text quotes the first two failures and says to fix the action without removing a flow or
 loosening an assert. It does this up to `PAI_REVIEW_FIX_ROUNDS` times (default 1), only with a real agent and

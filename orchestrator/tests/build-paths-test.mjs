@@ -699,6 +699,38 @@ try {
       check("two rounds of checks of ONE app run one after the other", top === 1, `${top} at the same time`);
       check("…so one failing flow starts one repair, not one per round", repairs === 1, `${repairs} repairs`);
     }
+
+    // A flow that could not run (the shell or the app never came up on a busy server) is not the app's fault: no
+    // repair, and the log says it was not checked rather than "OK" (anh-hung-dai-viet, 2026-12-28: a repair
+    // renamed a tab that worked).
+    {
+      let repairs = 0;
+      const logged = [];
+      const flowU = createBuildFlow({
+        db,
+        ctx,
+        useAgent: true,
+        builder: async () => void repairs++,
+        inflight: new Set(),
+        builds: createBuildControl(),
+        entities: { workspaces: () => [] },
+        broadcast: () => {},
+        logActivity: (_kind, text) => logged.push(text),
+        sayDone: () => {},
+        notifyOwner: () => {},
+        statusText: (s) => s,
+        tx: (k) => k,
+        flowCheck: async () => ({
+          bad: false,
+          ran: 2,
+          failures: [],
+          unchecked: [{ name: "opens a tab", reason: "the app showed nothing in 30 s" }],
+        }),
+      });
+      await flowU.verifyAndReport({ id: base.id, isModify: true }, base.id, "A");
+      check("a flow that could not run starts no repair", repairs === 0, `${repairs} repairs`);
+      check("…and is logged as not checked, not as OK", logged.includes("flow.unchecked") && !logged.includes("flow.ok"), logged.join(","));
+    }
     most = 0;
     await Promise.all([
       flow3.handleRequest({ kind: "create_app", text: "x", name: "lock-a" }),

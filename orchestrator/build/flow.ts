@@ -413,7 +413,16 @@ export const createBuildFlow = ({
         );
         // An outcome, so it is stored (survives a reload) — not a passing progress line.
         sayDone(repair ? tx("flow.stillBad", { name, which, rounds: fround }) : tx("import.flow", { name, which }));
-      } else if (flows.ran) logActivity("improve", tx("flow.ok", { name, n: flows.ran }));
+      } else if (!flows.unchecked?.length && flows.ran) logActivity("improve", tx("flow.ok", { name, n: flows.ran }));
+      // Flows that could not run (the shell or the app never came up on a busy server): not a fault of the app,
+      // so no repair, but not a pass either.
+      if (flows.unchecked?.length) {
+        const error = flows.unchecked
+          .slice(0, 2)
+          .map((f) => `“${f.name}”: ${f.reason}`)
+          .join("; ");
+        logActivity("improve", tx("flow.unchecked", { name, error: error.slice(0, 200) }));
+      }
     } catch (e) {
       // A cancellation is not a failure of the check: it must reach the build flow, which stops and says so
       // (this catch used to swallow it — AUDIT.md B11).
