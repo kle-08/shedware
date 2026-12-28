@@ -235,6 +235,65 @@ ok(
   ok("no module starts the model CLI itself, outside llm.mjs and claude-once.ts", hits.length === 0, hits.join(", "));
 }
 
+// Which model does what is decided in ONE place, llm/models.ts (issue #185): code that needs a model names the kind of
+// work. A module that names a provider, a model or a model's setting itself is one that would not follow when the
+// owner chooses another. (Comments may name them; so may the settings table and the list of build agents.)
+{
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const here = path.dirname(new URL(import.meta.url).pathname);
+  const SKIP = new Set([
+    "node_modules",
+    "registry",
+    "workspace",
+    "trash",
+    "backups",
+    "prompt-snapshots",
+    "tests",
+    "evals",
+    "experiments",
+    "scripts",
+    ".cargo-targets",
+  ]);
+  const MAY = new Set([
+    "llm/models.ts",
+    "llm/llm.mjs",
+    "llm/ai.mjs",
+    "llm/model-status.ts",
+    "llm/claude-once.ts",
+    "config/settings.ts",
+    "config/model-settings.ts",
+    "build/build-agents.mjs",
+    "security/vault-catalog.mjs",
+    "test-all.mjs",
+  ]);
+  const NAMES = [
+    /PAI_(MASTER|AGENT|LIGHT|DOCS|RESEARCH|BUILD)_MODEL\w*/,
+    /PAI_LLM_(MODEL|BASE_URL|KEY_NAME)/,
+    /["'`](claude-cli|(sonnet|opus|haiku|fable)(\[\w+\])?|claude-(sonnet|opus|haiku|fable|\d)[\w.-]*|gpt-\d[\w.-]*)["'`]/,
+  ];
+  const hits = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (!SKIP.has(e.name)) walk(full);
+      } else if (/\.(ts|mjs)$/.test(e.name) && !/-verify\.mjs$/.test(e.name)) {
+        const rel = path.relative(path.join(here, ".."), full);
+        if (MAY.has(rel)) continue;
+        fs.readFileSync(full, "utf8")
+          .split("\n")
+          .forEach((line, i) => {
+            const code = line.replace(/^\s*(\/\/|\*|\/\*).*$/, "").replace(/\s\/\/.*$/, "");
+            if (NAMES.some((re) => re.test(code))) hits.push(`${rel}:${i + 1}`);
+          });
+      }
+    }
+  };
+  walk(path.join(here, ".."));
+  ok("no module but llm/models.ts and its neighbours names a provider, a model or a model's setting", hits.length === 0, hits.join(", "));
+}
+
 // A data-change says what changed. One with no type and no kind makes every open shell redraw its home and
 // relaunch every widget (saving a memory flashed the whole screen on the first install). Only a full reset,
 // where everything did change, sends a bare one.

@@ -68,6 +68,7 @@ const FAST = [
   "log-test",
   "llm-test",
   "model-status-test",
+  "models-test",
   "master-test",
   "picture-maker-test",
   "speech-test",

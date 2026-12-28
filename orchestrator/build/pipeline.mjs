@@ -28,6 +28,7 @@ import {
 import { join } from "node:path";
 import { runClaudeOnce } from "../llm/claude-once.ts";
 import { signAs, verifyWith, sha256sums, sha256hex } from "../security/keys.mjs";
+import { hardBuildModel } from "./build-agents.mjs";
 import { slugify, shortTitle, runAgentPrompt, mockBuilder, fixToolsFor, selfTestFor, resumableSession } from "./builder.mjs";
 import { graphicsCapsFix, graphicsRunFix, graphicsSourceFix } from "../prompts/build/graphics.ts";
 import { kindChange } from "./graphics-build.ts";
@@ -267,7 +268,7 @@ export const buildVerify = async (
   const targetDir = await acquireTarget();
   // An import (build/import.ts) has no agent behind it either: what fails a gate is refused, not sent to a model.
   const canFix = builder !== mockBuilder && !isImport(builder);
-  const HARD_MODEL = settings.str("PAI_AGENT_MODEL_HARD");
+  const HARD_MODEL = hardBuildModel();
   // Functional repair needs a couple more passes than a compile fix — a parse bug is subtler.
   const rounds = probe ? Math.max(maxRounds, 4) : maxRounds;
   let snap = null; // the live install as it was before this build's first probe preview
@@ -767,7 +768,7 @@ const critique = async (imgBasename, request) => {
   const r = await runClaudeOnce({
     tag: "critic",
     prompt,
-    model: settings.str("PAI_AGENT_MODEL"),
+    work: "vision",
     tools: ["Read"],
     cwd: SHOTS_DIR,
     timeoutMs: 120000,

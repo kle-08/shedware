@@ -7,7 +7,6 @@
 // a self-contained skin from the working baseline; the agent path (later) has the model write
 // one from scratch against the core contract and gates it headless.
 import { jsonObjectIn } from "../lib/json-file.ts";
-import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, copyFileSync, existsSync, lstatSync, rmSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
@@ -71,7 +70,7 @@ export const visionCritique = async (shotPath, text) => {
   const r = await runClaudeOnce({
     tag: "skin-critic",
     prompt,
-    model: settings.str("PAI_AGENT_MODEL"),
+    work: "vision",
     tools: ["Read"],
     cwd: dir,
     timeoutMs: 120000,

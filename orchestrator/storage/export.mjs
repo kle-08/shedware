@@ -102,7 +102,7 @@ export const exportHtmlAsFile = async ({
 /** Completion layer (default claude-cli), no tools, returns raw text (the HTML). maxTokens high — a
  *  full HTML document is long. Tool-less → nothing to touch, no sandbox needed. */
 const runClaudeText = async (prompt) => {
-  const r = await complete({ prompt, model: settings.str("PAI_AGENT_MODEL"), maxTokens: 8192, timeoutMs: 120000 });
+  const r = await complete({ prompt, work: "data", maxTokens: 8192, timeoutMs: 120000 });
   if (!r.ok) throw new Error(r.error);
   return r.text;
 };

@@ -1,36 +1,18 @@
 // Provider abstraction for the `ai` capability (docs/design/ai-capability.md). The app is
 // provider-agnostic — it only has a tier; the owner configures the provider/model.
 // Keys live ONLY on the VM (vault) and NEVER appear in a request/response — this
-// module reads them locally at call time. No local models (per decision).
-import { paths } from "../config/paths.ts";
-import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
-import { homedir } from "node:os";
+// module reads them locally at call time.
 import { complete } from "./llm.mjs";
+import { choiceFor, providersFile } from "./models.ts";
 
-const CFG = paths.keyDir();
-// Default: claude-cli (already logged in, no key) for both tiers. Owner overrides
-// via ~/.config/pai-os/providers.json (a tier may set provider/model/base_url/key_name).
-const DEFAULTS = {
-  default: "fast",
-  tiers: { fast: { provider: "claude-cli", model: "haiku" }, smart: { provider: "claude-cli", model: "sonnet" } },
-};
-
-const loadProviders = () => {
-  const p = join(CFG, "providers.json");
-  if (existsSync(p)) {
-    try {
-      return JSON.parse(readFileSync(p, "utf8"));
-    } catch {
-      /* fall through to defaults */
-    }
-  }
-  return DEFAULTS;
-};
-
+/**
+ * Who answers a tier: the owner's own line for it in providers.json (`tiers.<tier>`, else `tiers.<default>`), else
+ * what does that work for the OS (models.ts). Until 2026-12-28 it was the Claude CLI whenever no tier was written
+ * down, also when the OS had another provider.
+ */
 const tierOf = (tier) => {
-  const cfg = loadProviders();
-  return cfg.tiers?.[tier] || cfg.tiers?.[cfg.default] || DEFAULTS.tiers.fast;
+  const { tiers, default: usual } = providersFile();
+  return tiers?.[tier] || tiers?.[usual] || choiceFor(tier === "smart" ? "app-smart" : "app-fast");
 };
 
 export const providerName = (tier = "fast") => tierOf(tier).provider || "claude-cli";

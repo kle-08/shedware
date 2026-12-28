@@ -10,7 +10,9 @@
 //   openai     — ANY OpenAI-compatible /chat/completions endpoint: OpenAI, Ollama, LM Studio,
 //                OpenRouter, Groq, LiteLLM, vLLM… (base_url + optional vault key). Covers local + hosted.
 //
-// complete({ prompt, model, json, system, maxTokens, timeoutMs, provider, baseUrl, keyName, images })
+// complete({ work, prompt, json, system, maxTokens, timeoutMs, images })
+//   `work` is the kind of work (models.ts): it decides the provider and the model. A caller that has a provider
+//   of its own passes { provider, model, baseUrl, keyName } instead.
 //   -> { ok:true, text } | { ok:false, error }
 // `images` ([{ mime, data: base64 }]) are pictures the model is SHOWN with the prompt, inside the message: it
 // still has no tool and reads no file.
@@ -19,14 +21,13 @@
 import { agentEnv } from "../lib/child-env.ts";
 import { log } from "../lib/log.ts";
 import { readVault, readVaultSecret } from "../security/vault.ts";
-import { paths } from "../config/paths.ts";
 import { spawn } from "node:child_process";
-import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
 import { COMPONENT_SYSTEM } from "../prompts/system.ts";
+import { choiceFor, effectiveModel, openAiKeyNames, resolveOsProvider } from "./models.ts";
 
-const CFG = paths.keyDir();
+// (which model does what is decided in models.ts; callers that ask about the default find it here as before)
+export { effectiveModel, resolveOsProvider };
 
 /** Read a provider key from the local vault — never leaves this process, never logged. */
 export const loadSecret = (name) => {
@@ -44,37 +45,6 @@ const firstSecret = (names) => {
   }
   return null;
 };
-
-/** Resolve the OS brain provider: env override → providers.json "os" section → default claude-cli.
- *  Pure wrt inputs (reads env + the config file). Shape: { provider, model?, base_url?, key_name? }. */
-export const resolveOsProvider = (env = process.env) => {
-  if (env.PAI_LLM_PROVIDER) {
-    return {
-      provider: env.PAI_LLM_PROVIDER,
-      model: env.PAI_LLM_MODEL || undefined,
-      base_url: env.PAI_LLM_BASE_URL || undefined,
-      key_name: env.PAI_LLM_KEY_NAME || undefined,
-    };
-  }
-  const p = join(CFG, "providers.json");
-  if (existsSync(p)) {
-    try {
-      const cfg = JSON.parse(readFileSync(p, "utf8"));
-      if (cfg && cfg.os && cfg.os.provider) return cfg.os;
-    } catch {
-      /* fall through */
-    }
-  }
-  return { provider: "claude-cli" };
-};
-
-/** The effective model: for claude-cli honour the caller's shorthand (sonnet/opus/haiku — the previous
- *  behaviour); for an API provider those shorthands are invalid, so the configured model wins. */
-export const effectiveModel = (provider, cfgModel, callerModel) =>
-  provider === "claude-cli" ? callerModel || cfgModel || "sonnet" : cfgModel || (isCliShorthand(callerModel) ? undefined : callerModel);
-// The CLI's short names ("sonnet", "opus[1m]") mean nothing to an API. With no configured model they used to
-// be sent as the model id (AUDIT.md B4); now the provider's built-in default applies instead.
-const isCliShorthand = (m) => typeof m === "string" && /^(sonnet|opus|haiku|fable|default)(\[[^\]]*\])?$/i.test(m.trim());
 
 // What a tool-less brain call is told when the caller gives no system text of its own: every caller's
 // prompt already carries its full instructions, so this only says "do that, nothing else".
@@ -305,7 +275,9 @@ const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, imag
 // Any OpenAI-compatible /chat/completions endpoint (OpenAI, Ollama, LM Studio, OpenRouter, Groq, …).
 const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, baseUrl, keyName, images = [] }) => {
   const base = (baseUrl || OPENAI_BASE).replace(/\/+$/, "");
-  const key = firstSecret([keyName || "OPENAI", "OPENAI_API_KEY", "openai"]); // local servers (Ollama) need no key
+  // Local servers (Ollama) need no key. A key that is named is the only one tried: OpenAI's own was sent in its place,
+  // to whatever server it was, when the named one was not in the vault. null: no key at all.
+  const key = firstSecret(openAiKeyNames(keyName));
   const messages = [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: openAiContent(prompt, images) }];
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -334,6 +306,7 @@ const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, b
 /** One completion from the configured provider (or an explicitly passed one). Tool-less. */
 export const complete = async ({
   prompt,
+  work,
   model,
   json = false,
   system = "",
@@ -346,10 +319,18 @@ export const complete = async ({
 } = {}) => {
   if (typeof prompt !== "string" || !prompt.trim()) return { ok: false, error: "empty prompt" };
   const shown = usableImages(images);
-  const cfg = provider ? { provider, model, base_url: baseUrl, key_name: keyName } : resolveOsProvider();
+  const cfg = provider ? { provider, model, base_url: baseUrl, key_name: keyName } : choiceFor(work || "plain");
   const prov = cfg.provider || "claude-cli";
-  const mdl = effectiveModel(prov, cfg.model, model);
-  const opts = { system, json, maxTokens, timeoutMs, baseUrl: cfg.base_url || baseUrl, keyName: cfg.key_name || keyName, images: shown };
+  const mdl = effectiveModel(prov, cfg.model, model || cfg.model);
+  const opts = {
+    system,
+    json,
+    maxTokens,
+    timeoutMs,
+    baseUrl: cfg.base_url || baseUrl,
+    keyName: cfg.key_name === null ? null : cfg.key_name || keyName,
+    images: shown,
+  };
   if (prov === "claude-cli") return callClaudeCli(prompt, mdl, timeoutMs, system, shown);
   if (prov === "anthropic") return callAnthropic(prompt, mdl, opts);
   if (prov === "openai") return callOpenAI(prompt, mdl, opts);

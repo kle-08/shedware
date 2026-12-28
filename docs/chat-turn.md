@@ -350,7 +350,8 @@ The owner picks the master's and the builder's model in the chat panel (`openCha
 `settings.json` in the registry folder and applies it to the next call (`config/model-settings.ts`). A
 session is enough.
 
-`resolveOsProvider` (`llm/llm.mjs`) picks the provider: `PAI_LLM_PROVIDER`, else the `os` entry of
+Which model does what is decided in `llm/models.ts` ([models.md](models.md)). `resolveOsProvider` picks the default
+provider: `PAI_LLM_PROVIDER`, else the `os` entry of
 `providers.json` in the key folder, else the `claude` command line program. With an API provider, the model
 configured for the provider is used for every call, and a short name such as `sonnet` from the settings
 above is ignored (`effectiveModel`).

@@ -8,6 +8,7 @@
 // Select with PAI_BUILD_AGENT (default "claude"). Adding an agent = one entry here.
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { cliModelFor } from "../llm/models.ts";
 import { makeT } from "../i18n/i18n.mjs";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 
@@ -206,4 +207,13 @@ export const buildAgentEnv = (agent, model, loadSecret) => {
 /** Default model for the selected agent — claude uses PAI_AGENT_MODEL; others use PAI_BUILD_MODEL (a litellm
  *  model string) since "sonnet" etc. are Claude-CLI shorthands, not valid for aider/codex. */
 export const buildAgentModel = (agent, env = process.env) =>
-  agent.name === "claude" ? env.PAI_AGENT_MODEL || "sonnet" : env.PAI_BUILD_MODEL || env.PAI_AGENT_MODEL || "sonnet";
+  agent.name === "claude"
+    ? env === process.env
+      ? cliModelFor("build")
+      : env.PAI_AGENT_MODEL || "sonnet"
+    : env.PAI_BUILD_MODEL || env.PAI_AGENT_MODEL || "sonnet";
+/** The model of the last try of a build that keeps failing. Another agent than claude takes
+ *  PAI_AGENT_MODEL_HARD only when it is set: the default is a name of the Claude CLI's, which that agent does not
+ *  know, so the try was lost. */
+export const hardBuildModel = (agent = selectBuildAgent(), env = process.env) =>
+  agent.name === "claude" ? cliModelFor("build-hard") : env.PAI_AGENT_MODEL_HARD || buildAgentModel(agent, env);

@@ -21,6 +21,7 @@ import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { logUsage } from "./llm.mjs";
+import { type Work, cliModelFor } from "./models.ts";
 import { wrapCommand } from "../build/sandbox.mjs";
 import { COMPONENT_SYSTEM } from "../prompts/system.ts";
 
@@ -30,7 +31,10 @@ export type OnceOptions = {
   /** For the usage log: which call this is. */
   tag: string;
   prompt: string;
-  model: string;
+  /** The kind of work (models.ts): it decides the model. */
+  work: Work;
+  /** A model of the caller's own instead. */
+  model?: string;
   /** The ONLY tools the model gets, e.g. ["Read"] or ["WebSearch", "WebFetch"]. */
   tools: string[];
   /** Working directory; with the cage, the only place the call can write. */
@@ -70,7 +74,7 @@ export const onceArgs = (
     stream = false,
     mcpConfig,
     mcpAllow = [],
-  }: Pick<OnceOptions, "model" | "tools" | "mcpConfig" | "mcpAllow"> & { stream?: boolean },
+  }: Pick<OnceOptions, "tools" | "mcpConfig" | "mcpAllow"> & { model: string; stream?: boolean },
   env: NodeJS.ProcessEnv = process.env,
 ): string[] => {
   const list = tools.join(",");
@@ -139,7 +143,8 @@ export const onceLimits = ({
 export const runClaudeOnce = ({
   tag,
   prompt,
-  model,
+  work,
+  model = cliModelFor(work),
   tools,
   cwd,
   timeoutMs,
