@@ -181,7 +181,8 @@ failed one does not undo the ones before it. Each handler calls the same functio
 | `open_app`, `open_files`, `show_file` | Returns a result; the shell opens the app, the file grid or the file |
 | `manage_windows` | Returns a result; the shell of the device that sent the message closes, minimises, restores, maximises, brings to the front or moves to a workspace one window, "all" or "others" (the windows of the workspace on screen), or tiles and untiles them (`windowAction` in `host-web/js/windows.js`). Nothing inside an app |
 | `remember`, `forget` | Creates a note; archives every note whose text contains the given words (section 8) |
-| `rename_app`, `restore_app`, `revert_app` | `renameApp`, `restoreApp`, `revertApp` in `build/pipeline.mjs` |
+| `rename_app`, `revert_app` | `renameApp`, `revertApp` in `build/pipeline.mjs` |
+| `restore_app` | Returns a card; the owner presses Restore and the device signs `restore:<entry>` (`POST /trash/restore`) |
 | `amend_build`, `cancel_build` | `amendBuild`, `cancelBuild` in `build/flow.ts`; see [build-control.md](build-control.md) |
 | `delete_data` | Archives every entity of a type (`handleDataDelete`) |
 | `import_file`, `revert_file` | `startImport`, `startRevert` in `files/ai-ops.ts` |

@@ -18,7 +18,7 @@ import { storageName } from "../lib/app-storage.ts";
 import { ALL_GRANTS } from "../storage/entities.mjs";
 import { improveText } from "../build/improver.mjs";
 import { STYLE_TOPIC } from "./owner-style.mjs";
-import { renameApp, restoreApp, revertApp } from "../build/pipeline.mjs";
+import { listTrash, renameApp, revertApp } from "../build/pipeline.mjs";
 import { stopService } from "../runtime/services.mjs";
 
 import { improveAsk } from "../build/decisions.ts";
@@ -52,7 +52,6 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sa
   workspaceOp: ReturnType<typeof createShellLayout>["workspaceOp"];
   addWidget: ReturnType<typeof createShellLayout>["addWidget"];
   removeWidget: ReturnType<typeof createShellLayout>["removeWidget"];
-  restoreWidgetsForApp: ReturnType<typeof createShellLayout>["restoreWidgetsForApp"];
   drawIcon: (appId: string, shows: string, style?: string) => Promise<{ ok: true } | { ok: false; error: string; stops?: boolean }>;
   resizeWidget: ReturnType<typeof createShellLayout>["resizeWidget"];
   moveWidget: ReturnType<typeof createShellLayout>["moveWidget"];
@@ -109,7 +108,6 @@ export const createDispatch = ({
   workspaceOp,
   addWidget,
   removeWidget,
-  restoreWidgetsForApp,
   drawIcon,
   makePicture,
   resizeWidget,
@@ -396,15 +394,13 @@ export const createDispatch = ({
     delete_app: async (action) => {
       return { tool: action.tool, status: "confirm_delete", app_id: action.app_id, name: db.appName(action.app_id) || action.app_id };
     },
-    // Restore from trash (non-destructive — brings back the owner's own deleted app). Runs directly.
+    // Restore from the trash: only proposed. The app comes back with its files, its storage and its permissions, so
+    // the owner confirms it on a card and the device signs (POST /trash/restore, apps/admin.ts handleRestore): text
+    // that steers the assistant cannot bring a deleted app back by itself (issue #160).
     restore_app: async (action) => {
-      const r = restoreApp(db, action.app_id, pending);
-      if (r.ok) {
-        const back = restoreWidgetsForApp(action.app_id);
-        logActivity("restore", tx("app.restored", { name: r.name, widgets: back ? tx("app.restored.widgets", { n: back }) : "" }));
-        broadcast({ type: "registry" });
-      }
-      return { tool: action.tool, status: r.ok ? "restored" : "answer", app_id: action.app_id, name: r.name, error: r.error };
+      const entry = listTrash().find((x) => x.id === action.app_id);
+      if (!entry) return { tool: action.tool, status: "answer", app_id: action.app_id, error: tx("trash.notFound", { id: action.app_id }) };
+      return { tool: action.tool, status: "confirm_restore", app_id: action.app_id, entry: entry.dir, name: entry.name || action.app_id };
     },
     // Revert an app to an older version (re-publish its kept bundle). Owner-trust; refuses if it would re-grant
     // a sensitive cap. Same primitive the owner UI (app sheet) uses.
