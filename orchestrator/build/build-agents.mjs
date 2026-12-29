@@ -232,7 +232,10 @@ export const BUILD_AGENTS = {
       OPENCODE_DISABLE_CLAUDE_CODE: "1",
       OPENCODE_DISABLE_PROJECT_CONFIG: "1",
     }),
-    files: ({ door, provider, model, context, tools }) => ({
+    files: ({ door, provider, model, context, tools, reference }) => ({
+      // The API reference of the app (the worktree's CLAUDE.md), which Claude Code loads by itself on every run. Project
+      // files are switched off above; its own instructions are what this program reads in every conversation.
+      ...(reference ? { ".config/opencode/AGENTS.md": reference } : {}),
       ".config/opencode/opencode.json": JSON.stringify({
         update: "disable",
         // One name for whatever model it is: the door puts the real one in (some have a "/" in them).

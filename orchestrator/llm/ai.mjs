@@ -2,8 +2,8 @@
 // provider-agnostic — it only has a tier; the owner configures the provider/model.
 // Keys live ONLY on the VM (vault) and NEVER appear in a request/response — this
 // module reads them locally at call time.
-import { complete } from "./llm.mjs";
-import { choiceFor, providersFile } from "./models.ts";
+import { OPENAI_BASE, complete } from "./llm.mjs";
+import { belongs, choiceFor, providersFile, resolveOsProvider } from "./models.ts";
 
 /**
  * Who answers a tier: the owner's own line for it in providers.json (`tiers.<tier>`, else `tiers.<default>`), else
@@ -13,6 +13,18 @@ import { choiceFor, providersFile } from "./models.ts";
 const tierOf = (tier) => {
   const { tiers, default: usual } = providersFile();
   return tiers?.[tier] || tiers?.[usual] || choiceFor(tier === "smart" ? "app-smart" : "app-fast");
+};
+
+/** The key of a tier's line. A name that is written counts, and an empty one says "no key". With none written: a line
+ *  with no address, or with OpenAI's own, gets OpenAI's key as before; one on the default's server gets the default's;
+ *  one at another address is sent none, as a line of `work` is (OpenAI's key used to go there). */
+const keyNameOf = (t) => {
+  if (t.key_name !== undefined) return t.key_name || null;
+  const address = (t.base_url || "").replace(/\/+$/, "");
+  if (!address || address === OPENAI_BASE) return undefined;
+  const usual = resolveOsProvider();
+  // (The default's own name, read as the default reads it: one that is written and empty is no key.)
+  return !belongs(t, usual) ? null : usual.key_name === undefined ? undefined : usual.key_name || null;
 };
 
 export const providerName = (tier = "fast") => tierOf(tier).provider || "claude-cli";
@@ -29,7 +41,7 @@ export const ask = async ({ tier = "fast", prompt }) => {
     provider: t.provider || "claude-cli",
     model: t.model,
     baseUrl: t.base_url,
-    keyName: t.key_name,
+    keyName: keyNameOf(t),
     maxTokens: 1024,
     timeoutMs: 90000,
   });

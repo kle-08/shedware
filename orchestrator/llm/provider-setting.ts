@@ -62,7 +62,8 @@ export const baseProblem = (base: string): "format" | "plain" | null => {
   } catch {
     return "format";
   }
-  if (!/^https?:$/.test(u.protocol) || u.username || u.password || u.search || u.hash || base.length > 300) return "format";
+  // (A bare "?" or "#" leaves `search` and `hash` empty, and what is added to the address would land behind it.)
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password || /[?#]/.test(base) || base.length > 300) return "format";
   return u.protocol === "http:" && !isNear(u.hostname) ? "plain" : null;
 };
 
@@ -78,7 +79,8 @@ const keyNamesOf = ({ provider, base_url }: { provider: string; base_url?: strin
         : OPENAI_KEYS;
 const inVault = (names: string[]) => names.find((n) => typeof readVaultSecret(n) === "string" && readVaultSecret(n));
 /** The names a line's key is looked for under. */
-const namesFor = (o: OsProvider): string[] => (o.provider === "openai" ? openAiKeyNames(o.key_name) : keyNamesOf(o));
+const namesFor = (o: OsProvider): string[] =>
+  o.provider !== "openai" ? keyNamesOf(o) : o.key_name !== undefined && !o.key_name ? [] : openAiKeyNames(o.key_name); // (an empty name: no key)
 
 /** Every line of providers.json that is about a server. */
 const linesOf = (file: any): any[] =>
@@ -139,8 +141,10 @@ export const wantedProvider = (body: any): ({ ok: true } & Wanted) | { ok: false
   const sees = text(body.sees);
   if (base && !model) return no("model");
   if ([model, sees].some((m) => m && !/^[\x21-\x7e]{1,200}$/.test(m))) return no("model");
-  const context = body.context ? Number(body.context) : 0;
-  if (context && !(Number.isInteger(context) && context >= 4000 && context <= 10_000_000)) return no("context");
+  // (What is no number is refused, not dropped: "32k" was saved as no size at all, and reported as saved.)
+  const sized = body.context !== undefined && body.context !== null && String(body.context).trim() !== "" && Number(body.context) !== 0;
+  const context = sized ? Number(body.context) : 0;
+  if (sized && !(Number.isInteger(context) && context >= 4000 && context <= 10_000_000)) return no("context");
   const key = text(body.key);
   if (key && !/^[\x21-\x7e]{1,8192}$/.test(key)) return no("key");
   const os: OsProvider = {
@@ -156,7 +160,7 @@ export const wantedProvider = (body: any): ({ ok: true } & Wanted) | { ok: false
   const there = linesOf({ os: resolveOsProvider(), kept: file.kept }).find((l) => placeOf(l) === placeOf(os));
   if (there?.base_url) os.base_url = there.base_url;
   if (there && !key) {
-    if (there.key_name !== undefined) os.key_name = there.key_name;
+    if (there.key_name !== undefined) os.key_name = there.key_name || null; // (an empty name: no key)
   } else if (base) {
     const own = keyNamesOf(os)[0]!;
     os.key_name = key || inVault([own]) ? own : null;

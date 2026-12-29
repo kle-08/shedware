@@ -113,6 +113,9 @@ export const cliModelFor = (work: Work): string => {
   return setting.startsWith("PAI_") ? settings.str(setting) : setting;
 };
 
+/** An address as it is compared: one written with a stroke at its end is the same server. */
+const sameAddress = (base?: string) => (base || "").replace(/\/+$/, "");
+
 /** Does this line of providers.json belong to the default provider? One that names another provider, or another address,
  *  is about another server and stands alone: the default's key must not be sent there, nor OpenAI's own in its place
  *  (`key_name: null`: no key), and its model is not known there. A line with OpenAI's own key and no address means
@@ -120,7 +123,7 @@ export const cliModelFor = (work: Work): string => {
 export const belongs = (line: Partial<Choice>, base: Choice): boolean =>
   !(
     (!!line.provider && line.provider !== base.provider) ||
-    (!!line.base_url && line.base_url !== base.base_url) ||
+    (!!line.base_url && sameAddress(line.base_url) !== sameAddress(base.base_url)) ||
     (!line.base_url && !!base.base_url && !!line.key_name && OPENAI_KEYS.includes(line.key_name))
   );
 
@@ -128,11 +131,17 @@ export const belongs = (line: Partial<Choice>, base: Choice): boolean =>
 export const choiceFor = (work: Work, { pictures = false } = {}): Choice => {
   if (!(work in KINDS)) throw new Error(`llm/models: "${work}" is not a kind of work`);
   const base = resolveOsProvider();
-  const own: Partial<Choice> = providersFile().work?.[work] || {};
+  const own: Partial<Choice> = { ...providersFile().work?.[work] };
+  // An address with no provider, beside the Claude CLI, is a server with OpenAI's interface: the CLI has no address, and
+  // was handed that server's model.
+  if (own.base_url && !own.provider && base.provider === CLI) own.provider = "openai";
   const elsewhere = !belongs(own, base);
   const chosen: OsProvider = elsewhere
     ? { ...own, provider: own.provider || base.provider, ...(own.base_url && !own.key_name ? { key_name: null } : {}) }
     : { ...base, ...own };
+  // A key name that is there and empty says "no key", on the default's line too: OpenAI's own must not be sent in its
+  // place.
+  if ("key_name" in chosen && chosen.key_name !== undefined && !chosen.key_name) chosen.key_name = null;
   // A line written for the Claude CLI ("opus") says nothing to the API that is the default now.
   if (chosen.provider !== CLI && isCliShorthand(chosen.model)) chosen.model = elsewhere ? undefined : base.model;
   // What was written down about the default's model does not hold for another one.
@@ -145,6 +154,10 @@ export const choiceFor = (work: Work, { pictures = false } = {}): Choice => {
   delete chosen.sees;
   return {
     ...chosen,
-    model: chosen.provider === CLI ? cliModelFor(work) : effectiveModel(chosen.provider, chosen.model, cliModelFor(work)),
+    // (A setting of the Claude CLI may hold a whole model id. Anthropic's API knows it; another server does not.)
+    model:
+      chosen.provider === CLI
+        ? cliModelFor(work)
+        : effectiveModel(chosen.provider, chosen.model, elsewhere && chosen.provider !== "anthropic" ? undefined : cliModelFor(work)),
   };
 };
