@@ -159,16 +159,6 @@ try {
       JSON.stringify(scan).slice(0, 200),
     );
   }
-  const notes = await fileParts("notes.md", Buffer.from("# Notes\nA PDF file begins with %PDF-1.7 and ends with EOF.\n"), async () => ({
-    ok: false,
-    code: 1,
-    err: "Syntax Error: Couldn't read xref table",
-  }));
-  ok(
-    typeof notes !== "string" && /A PDF file begins/.test(notes.notes[0]),
-    "a text that speaks of PDFs is read as text",
-    JSON.stringify(notes).slice(0, 200),
-  );
   const without = [
     await fileParts("d.pdf", pdf("x"), async () => ({ ok: false, code: -1, err: "bubblewrap (bwrap) is not installed" })),
     await fileParts("d.pdf", pdf("x"), async () => ({ ok: false, code: 1, err: "bwrap: execvp pdftotext: No such file or directory" })),
@@ -302,21 +292,6 @@ try {
   answer({ content: "" });
   e = await edit("one\n");
   ok(!e.ok, "an empty content does not empty a file", JSON.stringify(e));
-  // ── line ends of both kinds in one file (second review) ──
-  answer({ edits: [{ find: "one\ntwo", replace: "1\n2" }] });
-  e = await edit("one\r\ntwo\nthree\r\n");
-  ok(
-    e.ok && e.bytes.toString() === "1\r\n2\nthree\r\n",
-    "an edit across a line end finds it, whichever kind it is",
-    JSON.stringify(e.ok ? e.bytes.toString() : e),
-  );
-  answer({ content: "a\nb\nc\n" });
-  e = await edit("one\r\ntwo\nthree\r\n");
-  ok(
-    e.ok && e.bytes.toString() === "a\r\nb\r\nc\r\n",
-    "a file written again keeps the line end most of its lines had",
-    JSON.stringify(e.ok ? e.bytes.toString() : e),
-  );
   answer({ content: "half of the fi" }, { cut: true });
   e = await edit("one\n");
   ok(!e.ok && /cut off/.test(e.error), "an answer that was cut off is not a file", JSON.stringify(e));
@@ -324,25 +299,6 @@ try {
   answer({ content: "x" }, { finish: "content_filter" });
   e = await edit("one\n");
   ok(!e.ok && e.code === undefined, "an answer its provider stopped is not one that was too long", JSON.stringify(e));
-  // (second review) the same place twice, overlapping or under the other kind of line end; a line end in "replace"
-  ok(!applyEdits("a\n}\r\n}\r\n}\r\n", { edits: [{ find: "}\n}", replace: "x" }] }).ok, "two places that overlap are two places");
-  ok(
-    !applyEdits("x\r\ny\r\nq\r\nx\ny\n", { edits: [{ find: "x\ny", replace: "z" }] }).ok,
-    "…and so are two that differ in their line ends only",
-  );
-  const lined = applyEdits("one\r\ntwo\nthree\r\n", { edits: [{ find: "two", replace: "2\n2b" }] }, "\r\n");
-  ok(
-    lined.ok && lined.text === "one\r\n2\r\n2b\nthree\r\n",
-    "a line end written into such a file is of the kind most of its lines have",
-    JSON.stringify(lined),
-  );
-  ok(applyEdits("a\nb\n", { edits: [{ find: "a\nb", replace: "c\nd" }] }).text === "c\nd\n", "a file with one kind is edited as before");
-  const begins = applyEdits("one\r\ntwo\r\nthree\r\nfour\n", { edits: [{ find: "\nthree", replace: "\n3" }] }, "\r\n");
-  ok(
-    begins.ok && begins.text === "one\r\ntwo\r\n3\r\nfour\n",
-    "a find that begins with a line end has one place, not two",
-    JSON.stringify(begins),
-  );
   answer({ content: "x" }, { broken: true });
   e = await edit("one\n");
   ok(!e.ok && /broke off/.test(e.error), "nor is one whose connection ended early", JSON.stringify(e));

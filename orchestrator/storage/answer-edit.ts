@@ -15,7 +15,7 @@ const askEdit =
     complete({ work: "edit", prompt, maxTokens: 0, timeoutMs: LONGEST_MS, idleMs });
 
 /** The text after these edits, or why they cannot be made: each `find` must be there exactly once. */
-export const applyEdits = (text: string, answer: any, eol = "\n"): { ok: true; text: string } | { ok: false; error: string } => {
+export const applyEdits = (text: string, answer: any): { ok: true; text: string } | { ok: false; error: string } => {
   // Exactly the shape asked for: an answer with more in it may be the file itself, with a field called "content", and
   // one with both would have replaced the file by the empty half of the example.
   const keys = answer && typeof answer === "object" ? Object.keys(answer) : [];
@@ -24,37 +24,17 @@ export const applyEdits = (text: string, answer: any, eol = "\n"): { ok: true; t
   if (keys[0] === "content") {
     if (typeof answer.content !== "string") return { ok: false, error: '"content" must be text' };
     if (!answer.content.trim() && text.trim()) return { ok: false, error: '"content" is empty, and would empty the file' };
-    // (A file with both kinds of line end, written again with one: the kind most of its lines had.)
-    return { ok: true, text: eol === "\r\n" && !answer.content.includes("\r") ? answer.content.replaceAll("\n", "\r\n") : answer.content };
+    return { ok: true, text: answer.content };
   }
   if (!Array.isArray(answer.edits)) return { ok: false, error: '"edits" must be a list' };
   let out = text;
   for (const [i, e] of answer.edits.entries()) {
     if (typeof e?.find !== "string" || !e.find || typeof e.replace !== "string")
       return { ok: false, error: `edit ${i + 1} needs "find" (not empty) and "replace", both text` };
-    let at = out.indexOf(e.find);
-    let length = e.find.length;
-    let replace = e.replace;
-    let viaEither = false; // the places were counted with either kind of line end
-    const twice = { ok: false as const, error: `the "find" of edit ${i + 1} is in the file more than once` };
-    // In a file with both kinds of line end (only such a file comes here with "\r\n" in it), a line end in "find" stands
-    // for either kind, and one in "replace" is written as most of the file's are.
-    if (out.includes("\r\n")) {
-      if (e.find.includes("\n")) {
-        // (A line end is "\r\n", or "\n" that is not the second half of one: else one place would begin twice.)
-        const either = e.find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\r?\n/g, "(?:\\r\\n|(?<!\\r)\\n)");
-        // (Every place it begins at, also where two overlap.)
-        const starts = [...out.matchAll(new RegExp(`(?=${either})`, "g"))].map((m) => m.index);
-        viaEither = true;
-        if (starts.length > 1) return twice;
-        at = starts.length ? starts[0] : -1;
-        if (at >= 0) length = new RegExp(either, "y").exec(out.slice(at))![0].length;
-      }
-      replace = replace.replace(/\r?\n/g, eol);
-    }
+    const at = out.indexOf(e.find);
     if (at < 0) return { ok: false, error: `the "find" of edit ${i + 1} is not in the file` };
-    if (!viaEither && out.indexOf(e.find, at + 1) >= 0) return twice;
-    out = out.slice(0, at) + replace + out.slice(at + length);
+    if (out.indexOf(e.find, at + 1) >= 0) return { ok: false, error: `the "find" of edit ${i + 1} is in the file more than once` };
+    out = out.slice(0, at) + e.replace + out.slice(at + e.find.length);
   }
   return { ok: true, text: out };
 };
@@ -72,14 +52,11 @@ export const editByAnswer = async (
   const mark = whole.startsWith("\uFEFF") ? "\uFEFF" : "";
   const windows = whole.includes("\r\n") && !/(^|[^\r])\n/.test(whole);
   const text = windows ? whole.slice(mark.length).replaceAll("\r\n", "\n") : whole.slice(mark.length);
-  // A file with both kinds is given as it is; what is written into it follows the kind most of its lines have.
-  const pairs = whole.split("\r\n").length - 1;
-  const eol = !windows && pairs > 0 && pairs >= whole.split("\n").length - 1 - pairs ? "\r\n" : "\n";
   let said = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await ask(`${prompt}\n\n${editAnswerNote()}\n\n${quoted(safe, text)}${said}`);
     if (!r.ok) return r;
-    const done = applyEdits(text, jsonObjectIn(r.text), eol);
+    const done = applyEdits(text, jsonObjectIn(r.text));
     if (done.ok) {
       const made = Buffer.from(mark + (windows ? done.text.replaceAll("\r\n", "\n").replaceAll("\n", "\r\n") : done.text));
       return { ok: true, bytes: made, changed: !made.equals(bytes) };

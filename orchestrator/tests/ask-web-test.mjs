@@ -5,7 +5,7 @@ import "./test-env.mjs";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fetchApiDocs, foundDocs, lookupApiDocs } from "../build/fix-prompts.ts";
+import { fetchApiDocs, lookupApiDocs } from "../build/fix-prompts.ts";
 import { paths } from "../config/paths.ts";
 import { complete } from "../llm/llm.mjs";
 import { readAppCode, readerContext, sourceGiven } from "../master/code-reader.ts";
@@ -93,16 +93,6 @@ try {
         .join(""),
     ) && /a page of evil\.example/.test(asked.at(-1)),
     "a page is named by its host: its path and title are not among the instructions",
-  );
-  ok(
-    foundDocs("pay.example:\nPOST /v1/charges\n\nnas.example: NO DOCS FOUND") === "pay.example:\nPOST /v1/charges" &&
-      foundDocs("NO DOCS FOUND") === "" &&
-      foundDocs("  No docs found.  ") === "",
-    "what was found for one service is kept when nothing was found for another",
-  );
-  ok(
-    foundDocs("I searched for api.foo.example but could not find any documentation for it.\n\nNO DOCS FOUND") === "",
-    "…and nothing found, said with a sentence around it, is nothing found",
   );
   searched.length = 0;
   await lookupApiDocs("x", [

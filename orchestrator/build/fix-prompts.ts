@@ -58,18 +58,6 @@ export const apiHostsIn = (text: unknown): string[] => {
   return out;
 };
 
-/** What a lookup found. An answer may hold the documentation of one service and, in a line about another ("nas.lan: NO
- *  DOCS FOUND"), that nothing was found for it: such lines are left out. "" when nothing was found at all. */
-export const foundDocs = (answer: string): string => {
-  const lines = answer.split("\n");
-  // On a line of its own it is the answer to the whole question, whatever is said around it.
-  if (lines.some((line) => /^\W*NO DOCS FOUND\W*$/i.test(line))) return "";
-  return lines
-    .filter((line) => !/NO DOCS FOUND/i.test(line))
-    .join("\n")
-    .trim();
-};
-
 /**
  * Look the API up BEFORE the build, for a request that names an outside service. The build agent has no web
  * access; without this it writes the calls from memory. Same jail as fetchApiDocs: search + fetch only, an
@@ -100,7 +88,7 @@ export const lookupApiDocs = async (requestText: any, hosts: string[]) => {
       timeoutMs: 240000,
     });
     const txt = (r.ok ? r.text : "").trim();
-    return foundDocs(txt).slice(0, 6000);
+    return !txt || /NO DOCS FOUND/i.test(txt) ? "" : txt.slice(0, 6000);
   } catch {
     return "";
   } finally {
@@ -129,7 +117,7 @@ export const fetchApiDocs = async (host: any, errCtx: any) => {
       timeoutMs: 180000,
     });
     const txt = (r.ok ? r.text : "").trim();
-    return foundDocs(txt).slice(0, 2500);
+    return !txt || /NO DOCS FOUND/i.test(txt) ? "" : txt.slice(0, 2500);
   } catch {
     return "";
   } finally {

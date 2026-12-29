@@ -555,10 +555,7 @@ const gatherOpenAI = () => {
         // A piece belongs to the newest call with its number, unless it brings an id of its own, or a name when that
         // call is complete: some servers number every call 0, and some give no ids.
         const open = calls.findLast((k) => (c.index === undefined || k.index === c.index) && (!c.id || !k.id || k.id === c.id));
-        // A call with no arguments is complete too, when the piece names another tool (a server that repeats the name in
-        // every piece names the same one).
-        const whole = open && (open.function.arguments ? argumentsOf(open.function.arguments) : c.function?.name !== open.function.name);
-        const another = !c.id && c.function?.name && whole;
+        const another = !c.id && c.function?.name && open?.function.arguments && argumentsOf(open.function.arguments);
         if (c.function && typeof c.function.arguments === "object" && c.function.arguments)
           c.function.arguments = JSON.stringify(c.function.arguments);
         if (!open || another) calls.push({ ...c, function: { ...c.function } });

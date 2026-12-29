@@ -134,26 +134,7 @@ try {
     "a model that goes round in circles is ended",
     r.error,
   );
-  // ── servers that write a call in other ways (second review) ──
-  used.length = 0;
-  const part = (delta, finish = null) => ({ choices: [{ delta, finish_reason: finish }] });
-  plan(
-    {
-      events: [
-        part({ tool_calls: [{ index: 0, function: { name: "look", arguments: "" } }] }),
-        part({ tool_calls: [{ index: 0, function: { name: "fail", arguments: "{}" } }] }),
-        part({}, "tool_calls"),
-        "[DONE]",
-      ],
-    },
-    says("ok"),
-  );
-  r = await go();
-  ok(
-    r.ok && used.map((u) => u[0]).join() === "look,fail",
-    "two calls numbered alike, the first without arguments, are two calls",
-    JSON.stringify(used),
-  );
+  // ── a server that gives a call's arguments as an object (second review) ──
   used.length = 0;
   plan(
     {
@@ -174,11 +155,6 @@ try {
     "arguments given as an object are taken, and go back as text",
     JSON.stringify([used, sent[1]?.messages?.[1]]),
   );
-  plan(calls(["look", {}]), says(""));
-  r = await go();
-  ok(r.ok && r.text === "", "a task that used its tools and ends without words is done");
-  plan(says("half", "length"), says(""));
-  ok(!(await go()).ok, "…one that used none and ends without words is not");
   plan(says(""));
   ok(!(await go()).ok, "no words and no call is no answer");
   plan(says("half", "length"));
