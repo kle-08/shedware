@@ -91,7 +91,7 @@ import { openApp } from "./share-dnd.js";
 import { getShellState, pushThemeToApps, shellCommit, shellQuery } from "./shell-state.js";
 import { browserRegion } from "./region.js";
 import { browserLang } from "./lang.js";
-import { mountWidgetApp, renderStageFresh, showActiveStage } from "./stage.js";
+import { mountWidgetApp, remountTilesOf, renderStageFresh, showActiveStage } from "./stage.js";
 import { openAppById, renderTasks } from "./tasks-ui.js";
 import { clearWidgetApps, layoutBoard, resolveWants, widgetApps, withBoard } from "./widgets.js";
 import { appsForChange } from "./data-refresh.js";
@@ -629,7 +629,7 @@ export const subscribe = () => {
       const m = await findInstalled(d.app);
       appReadyCard(d.app, m ? nameOf(m) : d.app); // "<app> đã sẵn sàng · Mở tile" (replaces the in-progress card)
       if (m && appWins.has(d.app)) openApp(m, `${d.version}-${Date.now()}`); // refresh an already-open window
-      renderStageFresh(); // a widget panel may reference the just-installed app — mount it now
+      remountTilesOf(d.app); // a tile may show the app that was just installed or changed: that tile starts again, no other
     } else if (d.type === "escalated") {
       clearBuildCard();
       sysLine(t("heal.escalated"), "error");

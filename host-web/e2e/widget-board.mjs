@@ -12,7 +12,7 @@ import { installFixtureWidgets } from "./fixture-widgets.mjs";
 import { WIDGET_SIZES, sizeBox, boardCols, CELL, GAP } from "../js/widget-sizes.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { cpSync, lstatSync, rmSync, mkdirSync } from "node:fs";
+import { cpSync, lstatSync, readFileSync, rmSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 
 const argv = process.argv.slice(2);
@@ -495,6 +495,66 @@ try {
     st = await readBoard(desk.page);
     phoneSizes = { ...expectSizes, "w-b-count": "wide" };
     judge("desktop after resize", st, phoneSizes);
+  }
+  // An app that was installed, or got a new version, starts its OWN tiles again and no other tile (issue #212):
+  // the whole stage used to be drawn again, which started every tile's app again.
+  if (widgetApps.length > 1) {
+    const [changed, other] = widgetApps;
+    const tag = () =>
+      desk.page.evaluate(() => {
+        for (const f of document.querySelectorAll(".w-tile .app-frame")) f.dataset.before = "1";
+        for (const t of document.querySelectorAll(".w-board .w-tile")) t.dataset.before = "1";
+      });
+    const look = (id) =>
+      desk.page.evaluate((appId) => {
+        const frames = (sel) => [...document.querySelectorAll(sel)].map((t) => t.querySelector(".app-frame"));
+        const mine = frames(`.w-tile[data-wapp="${appId}"]`);
+        const rest = frames(`.w-tile[data-wapp]:not([data-wapp="${appId}"])`);
+        return {
+          mine: mine.length,
+          mineNew: mine.filter((f) => f && f.dataset.before !== "1").length,
+          rest: rest.length,
+          restKept: rest.filter((f) => f && f.dataset.before === "1").length,
+          tiles: document.querySelectorAll(".w-board .w-tile").length,
+          tilesKept: document.querySelectorAll('.w-board .w-tile[data-before="1"]').length,
+        };
+      }, id);
+    await tag();
+    const started = await desk.page.evaluate(async (id) => (await import("/js/stage.js")).remountTilesOf(id), changed);
+    await desk.page
+      .waitForFunction(
+        (appId) =>
+          [...document.querySelectorAll(`.w-tile[data-wapp="${appId}"]`)].every((t) =>
+            t.querySelector('.app-frame:not([data-before="1"])'),
+          ),
+        changed,
+        { timeout: 15000 },
+      )
+      .catch(() => {});
+    await desk.page.waitForTimeout(600);
+    let seen = await look(changed);
+    check(
+      "a new version of an app starts that app's tiles again",
+      started === seen.mine && seen.mine > 0 && seen.mineNew === seen.mine,
+      JSON.stringify({ started, ...seen }),
+    );
+    check("…and no tile of another app", seen.rest > 0 && seen.restKept === seen.rest, JSON.stringify(seen));
+    check("…and no tile is drawn again: each is the element it was", seen.tiles === seen.tilesKept, JSON.stringify(seen));
+    await tag();
+    const none = await desk.page.evaluate(async () => (await import("/js/stage.js")).remountTilesOf("an-app-no-tile-shows"));
+    await desk.page.waitForTimeout(600);
+    seen = await look(other);
+    check(
+      "an app that no tile shows (any app just installed) starts no tile again",
+      none === 0 && seen.mineNew === 0 && seen.restKept === seen.rest && seen.tiles === seen.tilesKept,
+      JSON.stringify({ none, ...seen }),
+    );
+    const appJs = readFileSync(join(HOST_WEB, "js", "app.js"), "utf8");
+    const onVersion = appJs.slice(appJs.indexOf('d.type === "version"'), appJs.indexOf('d.type === "escalated"'));
+    check(
+      "the shell does that when it is told of a new version, and does not draw the stage again",
+      /remountTilesOf\(d\.app\)/.test(onVersion) && !/renderStageFresh/.test(onVersion),
+    );
   }
   check("desktop: no page errors", desk.errs.length === 0, desk.errs.slice(0, 2).join(" | "));
   await desk.ctx.close();

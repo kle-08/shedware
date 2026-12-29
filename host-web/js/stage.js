@@ -99,7 +99,49 @@ export const renderStageFresh = () => {
   return S.skin.renderStage();
 };
 
+/** The stage element a workspace is drawn in, if it is drawn: the one on screen, or its kept one. */
+const stageOf = (wsId) => (wsId === S.stageWs ? document.querySelector("#stage") : stageCache.get(wsId)) || null;
+
+/**
+ * An app was installed, or got a new version: start the tiles that show THAT app again, and no other tile.
+ * The whole stage used to be drawn again for this, which started the app of every tile again: each one
+ * blinked, lost what it showed and fetched its data anew, for an app it has nothing to do with (issue #212).
+ * A stage where the app's tile cannot be found (a skin that draws its tiles another way) is drawn again whole,
+ * as before.
+ * @param {string} appId
+ * @returns {number} how many tiles were started again
+ */
+export const remountTilesOf = (appId) => {
+  let started = 0,
+    missed = false;
+  for (const ws of S.workspaces) {
+    if (!(ws.panels || []).some((p) => p.source?.app === appId)) continue;
+    const stage = stageOf(ws.id);
+    if (!stage) continue; // not drawn yet: it is drawn from the installed apps when the owner goes there
+    const tiles = [...stage.querySelectorAll("[data-wapp]")].filter((c) => /** @type {HTMLElement} */ (c).dataset.wapp === appId);
+    if (!tiles.length) missed = true;
+    for (const container of tiles) {
+      if (container.classList.contains("w-expanded")) collapseExpandedWidget(container);
+      const handle = widgetApps.get(container);
+      widgetApps.delete(container);
+      try {
+        handle?.destroy();
+      } catch {
+        /* best effort: a failure here must not stop what follows */
+      }
+      for (const c of [...container.children]) if (!c.classList?.contains("wgrip") && !c.classList?.contains("edge-h")) c.remove();
+      mountWidgetApp(container, appId);
+      started++;
+    }
+  }
+  if (missed) renderStageFresh();
+  return started;
+};
+
 export const mountWidgetApp = async (container, appId) => {
+  container.dataset.wapp = appId; // which app this tile shows: how the tile is found again (remountTilesOf)
+  // A tile started again while its app was still loading: only the last start may stay in it.
+  const turn = (container._wTurn = (container._wTurn || 0) + 1);
   const m = await findInstalled(appId);
   if (!m) {
     container.append(el("div", "w-sub", t("widget.noapp")));
@@ -203,7 +245,7 @@ export const mountWidgetApp = async (container, appId) => {
     );
     // The tile was taken off the board while its app was loading (the board re-rendered, the widget was
     // removed): do not keep the app running in a tile nobody sees.
-    if (!container.isConnected) {
+    if (!container.isConnected || container._wTurn !== turn) {
       handle.destroy();
       return;
     }
