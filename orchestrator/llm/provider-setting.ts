@@ -79,7 +79,8 @@ const keyNamesOf = ({ provider, base_url }: { provider: string; base_url?: strin
         : OPENAI_KEYS;
 const inVault = (names: string[]) => names.find((n) => typeof readVaultSecret(n) === "string" && readVaultSecret(n));
 /** The names a line's key is looked for under. */
-const namesFor = (o: OsProvider): string[] => (o.provider === "openai" ? openAiKeyNames(o.key_name) : keyNamesOf(o));
+const namesFor = (o: OsProvider): string[] =>
+  o.provider !== "openai" ? keyNamesOf(o) : o.key_name !== undefined && !o.key_name ? [] : openAiKeyNames(o.key_name); // (an empty name: no key)
 
 /** Every line of providers.json that is about a server. */
 const linesOf = (file: any): any[] =>

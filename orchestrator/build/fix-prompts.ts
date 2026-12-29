@@ -50,7 +50,8 @@ const NOT_A_TLD = new Set([
 export const apiHostsIn = (text: unknown): string[] => {
   const out: string[] = [];
   // A mail address is a person, not a service: no part of it is looked up, or named to a search.
-  const text0 = String(text || "").replace(/\S*@\S*/g, " ");
+  // (Only what has the form of one: an "@" in an address's path, as in /users/@me or /npm/three@0.160, is no mail.)
+  const text0 = String(text || "").replace(/(?<![\w.%+/:@-])[\w.%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,8}/gi, " ");
   for (const m of text0.matchAll(/\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})\b/gi)) {
     const host = m[1].toLowerCase();
     if (NOT_A_TLD.has(host.split(".").pop() as string) || out.includes(host)) continue;

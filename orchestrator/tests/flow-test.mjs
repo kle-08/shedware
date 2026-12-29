@@ -115,6 +115,18 @@ check("vision review: undefined spec → NO (safe)", shouldVisionReview(undefine
       ["api.mailer.example"],
     ),
   );
+  check(
+    "api hosts: an @ in an address's path is no mail address",
+    eq(
+      apiHostsIn("my servers from https://discord.com/api/v10/users/@me/guilds, three from https://cdn.jsdelivr.net/npm/three@0.160/x.js"),
+      ["discord.com", "cdn.jsdelivr.net"],
+    ) && eq(apiHostsIn("ask https://api.x.example/v1?mail=a@b.example"), ["api.x.example"]),
+  );
+  {
+    const t0 = Date.now();
+    apiHostsIn("x".repeat(200_000) + "@" + "y".repeat(200_000));
+    check("api hosts: a long run without spaces takes no time", Date.now() - t0 < 500, `${Date.now() - t0} ms`);
+  }
   check("api hosts: file names are not hosts", eq(apiHostsIn("put the items from packing.txt and notes.md into app.js"), []));
   check("api hosts: a plain request names none", eq(apiHostsIn("make me a packing list app, grouped by category"), []));
   check("api hosts: at most three", apiHostsIn("a.example.com b.example.com c.example.com d.example.com").length === 3);

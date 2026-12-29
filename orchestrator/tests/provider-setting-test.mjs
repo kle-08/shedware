@@ -275,6 +275,7 @@ const server = createServer(async (req, res) => {
   if (kind === "stream-page") return (res.writeHead(200, { "content-type": "text/event-stream" }), res.end("data: pw=hunter2 ROUTER\n\n"));
   if (kind === "stalls") return (res.writeHead(200, { "content-type": "application/json" }), res.write('{"choices":'));
   if (kind === "odd-error") return send(500, { error: { message: { a: 1 } } });
+  if (kind === "odd-fine") return send(200, { error: { message: { a: 1 } } });
   if (kind === "elsewhere") return (res.writeHead(307, { location: "/moved" + req.url }), res.end());
   if (kind === "locked") return send(401, { error: { message: `bad key ${String(req.headers.authorization).slice(7)}` } });
   if (req.url.endsWith("/models")) return send(200, { data: [{ id: "one" }, { id: "two words" }, { id: 3 }, { id: "two" }] });
@@ -328,6 +329,9 @@ ok(!slow.ok && slow.code === "timed_out", 'an answer that stops in its middle is
 kind = "odd-error";
 t = await set.handleTryProvider(near);
 ok(!t.answers && typeof t.error === "string", "an error in a form of its own is still a result", JSON.stringify(t));
+kind = "odd-fine";
+t = await set.handleTryProvider({ ...near, key: "TYPED-KEY" });
+ok(t.ok && !t.answers && typeof t.error === "string", "…also when it comes with a 200", JSON.stringify(t));
 write(file, { os: { provider: "openai", model: "m", base_url: near.baseUrl, key_name: "" } });
 write(vault, { OPENAI: "OPENAI-SECRET" });
 kind = "able";
@@ -338,6 +342,7 @@ ok(
   "a default whose key name is empty is tried with no key, not OpenAI's",
   JSON.stringify(asked),
 );
+ok(set.handleGetProvider().now.keySet === false, "…and the picker does not say that its key is stored");
 write(file, {});
 kind = "elsewhere";
 asked.length = 0;

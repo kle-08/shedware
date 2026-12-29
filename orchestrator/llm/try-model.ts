@@ -75,7 +75,11 @@ export const tryModel = async (c: OsProvider): Promise<Tried> => {
     };
   }
   const secret = secretOf(c);
-  const plain = (error: string) => (secret ? error.split(secret).join("…") : error).slice(0, 300);
+  // (A server may give its reason as something that is not text.)
+  const plain = (error: unknown) => {
+    const text = typeof error === "string" ? error : (JSON.stringify(error) ?? "?");
+    return (secret ? text.split(secret).join("…") : text).slice(0, 300);
+  };
   const ask = (prompt: string, o: { model?: string; images?: { mime: string; data: string }[] } = {}) =>
     complete({
       provider: c.provider,
