@@ -439,14 +439,24 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   if (settings.num("PAI_REVIEW_FIX_ROUNDS") > 0) ctx.designReview = reviewUnderOwnersLook;
   // Skins: building a new look for the shell, repairing a broken one, which one is active, and deleting one:
   // skins/skins.ts.
-  const { pendingSkins, readActiveSkin, appliedSkin, storedSkins, applySkin, handleSkinDelete, startRedesign, startRepair, skinJobs } =
-    createSkins({
-      broadcast,
-      logActivity,
-      sayDone,
-      useAgent,
-      tx,
-    });
+  const {
+    pendingSkins,
+    readActiveSkin,
+    appliedSkin,
+    storedSkins,
+    skinPreviews,
+    applySkin,
+    handleSkinDelete,
+    startRedesign,
+    startRepair,
+    skinJobs,
+  } = createSkins({
+    broadcast,
+    logActivity,
+    sayDone,
+    useAgent,
+    tx,
+  });
 
   // The entity data API for apps, the master's data edits, the owner's data browser and the app key-value store: data/app-data.ts.
   const {
@@ -888,6 +898,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     readActiveSkin,
     appliedSkin,
     storedSkins,
+    skinPreviews,
     applySkin,
     handleSkinDelete,
     startRedesign,

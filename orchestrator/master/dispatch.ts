@@ -421,6 +421,8 @@ export const createDispatch = ({
       ...(action.workspace ? { workspace: action.workspace } : {}),
     }),
     open_files: async (action) => ({ tool: action.tool, status: "open_files" }),
+    // The looks there are, shown in the chat for the owner to pick from (the shell draws them: app.js showSkinChoices).
+    show_skins: async (action) => ({ tool: action.tool, status: "show_skins" }),
     // The image model draws a picture; it is kept as a file of the owner's and shown like any file. The turn
     // waits for it (some twenty seconds): the picture is what the turn answers with.
     make_picture: async (action) => {

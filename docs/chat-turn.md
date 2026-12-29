@@ -148,7 +148,7 @@ that every tool except `answer` and `research` has a handler in the dispatcher.
 | files (9) | `files.ts` | `read_file`, `edit_file`, `process_files`, `import_file`, `export_pdf`, `revert_file`, `show_file`, `open_files`, `organize_files` |
 | data (2) | `data.ts` | `edit_data`, `delete_data` |
 | widgets (9) | `widgets.ts` | `add_widget`, `remove_widget`, `move_widget`, `resize_widget`, `set_home`, `new_workspace`, `switch_workspace`, `rename_workspace`, `delete_workspace` |
-| appearance (5) | `appearance.ts` | `set_theme`, `set_background`, `set_language`, `set_chat_position`, `redesign_shell` |
+| appearance (6) | `appearance.ts` | `set_theme`, `set_background`, `set_language`, `set_chat_position`, `redesign_shell`, `show_skins` |
 | services (10) | `services.ts` | `create_service`, `modify_service`, `add_backing_service`, `start_service`, `stop_service`, `set_service_config`, `ask_secrets`, `propose_connector`, `propose_connector_tools`, `propose_context` |
 | notify (5) | `notify.ts` | `set_notifications`, `set_notify_timing`, `propose_task`, `remind`, `set_task` |
 
@@ -178,7 +178,7 @@ failed one does not undo the ones before it. Each handler calls the same functio
 
 | Tools | What the handler does |
 |---|---|
-| `open_app`, `open_files`, `show_file` | Returns a result; the shell opens the app, the file grid or the file |
+| `open_app`, `open_files`, `show_file`, `show_skins` | Returns a result; the shell opens the app, the file grid or the file, or shows the looks there are in the chat |
 | `manage_windows` | Returns a result; the shell of the device that sent the message closes, minimises, restores, maximises, brings to the front or moves to a workspace one window, "all" or "others" (the windows of the workspace on screen), or tiles and untiles them (`windowAction` in `host-web/js/windows.js`). Nothing inside an app |
 | `remember`, `forget` | Creates a note; archives every note whose text contains the given words (section 8) |
 | `rename_app`, `revert_app` | `renameApp`, `revertApp` in `build/pipeline.mjs` |

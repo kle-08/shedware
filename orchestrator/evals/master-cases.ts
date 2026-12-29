@@ -143,6 +143,12 @@ export const CASES: Case[] = [
     expect: { tools: ["redesign_shell"] },
   },
   {
+    id: "look-show-existing",
+    lesson: "switching to a look that exists shows the looks (show_skins); it does not build a new one",
+    say: "đổi sang giao diện khác trong mấy cái đã có đi",
+    expect: { tools: ["show_skins"] },
+  },
+  {
     id: "look-bottom-dock",
     lesson: "what a look can change: a bar of app icons at the bottom is a redesign_shell, not a refusal",
     say: "đưa icon các app xuống một thanh ở dưới đáy màn hình, kiểu dock",

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { shortTitle } from "../build/builder.mjs";
 import { paths } from "../config/paths.ts";
 import { readJsonOr } from "../lib/json-file.ts";
-import { buildSkin, buildSkinMock, buildSkinRepair } from "../build/skin-builder.mjs";
+import { buildSkin, buildSkinMock, buildSkinRepair, SKIN_PREVIEW } from "../build/skin-builder.mjs";
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { isPlainFile } from "../lib/no-links.ts";
 import { badSignature } from "../lib/fail.ts";
@@ -108,6 +108,8 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
       return e && e.code === "ENOENT" ? [] : null;
     }
   };
+  /** The stored skins that have a small picture of themselves (`/presentations/<id>/preview.jpg`). */
+  const skinPreviews = (): string[] => (storedSkins() || []).filter((id) => isPlainFile(paths.registry("presentations", id, SKIN_PREVIEW)));
   /**
    * Make a skin (or "baseline", the built-in one) the applied one for every device.
    * @param body {id, signature}: the signature of a paired device over "apply-skin:<id>"
@@ -254,5 +256,16 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     runRepairFlow(body.id);
     return { ok: true, status: "queued" };
   };
-  return { pendingSkins, readActiveSkin, appliedSkin, storedSkins, applySkin, handleSkinDelete, startRedesign, startRepair, skinJobs };
+  return {
+    pendingSkins,
+    readActiveSkin,
+    appliedSkin,
+    storedSkins,
+    skinPreviews,
+    applySkin,
+    handleSkinDelete,
+    startRedesign,
+    startRepair,
+    skinJobs,
+  };
 };
