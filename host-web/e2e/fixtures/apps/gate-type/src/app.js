@@ -4,7 +4,7 @@
 //         with "!" is cleared by the app; one that holds "q" puts the field inside another box (the tree changes
 //         shape around it); one that ends with "#" gives its box another key (another node).
 //   todo  never said back: the tree always names it empty, and a `change` adds the item.
-//   code  written back in capitals at each keystroke.
+//   code  written back in capitals at each keystroke, in a card with a key that shakes while the code ends with "?".
 //   both  heard at each keystroke AND on `change`, with an Add button beside it.
 //   msg   heard at each keystroke by an action that changes nothing (no new tree), and sent on `change`.
 //   inbox heard at each keystroke, inside a box that hears `change`.
@@ -28,7 +28,8 @@ const render = () => {
     JSON.stringify({
       style:
         ".wrap{font-family:system-ui,sans-serif;padding:16px;animation:enter 1.5s linear 1}" +
-        "@keyframes enter{from{opacity:.4}to{opacity:1}}",
+        "@keyframes enter{from{opacity:.4}to{opacity:1}}" +
+        ".shake{animation:shake 1s linear 1}@keyframes shake{from{margin-left:6px}to{margin-left:0}}",
       root: {
         t: "div",
         c: "wrap",
@@ -39,7 +40,12 @@ const render = () => {
           { t: "div", c: "echo", txt: "Echo: " + text },
           { t: "input", a: { name: "todo", value: "", placeholder: "Add an item" }, x: { change: "add" } },
           { t: "div", c: "items", txt: "Items: " + items.join(", ") },
-          { t: "input", a: { name: "code", value: code, placeholder: "A code" }, x: { input: "coded" } },
+          {
+            t: "div",
+            k: "card",
+            c: code.endsWith("?") ? "card shake" : "card",
+            ch: [{ t: "input", a: { name: "code", value: code, placeholder: "A code" }, x: { input: "coded" } }],
+          },
           { t: "input", a: { name: "both", value: draft, placeholder: "Heard twice" }, x: { input: "draft", change: "add2" } },
           { t: "button", c: "add2", txt: "Add it", x: { click: "add2" } },
           { t: "div", c: "adds", txt: "Adds: " + adds },

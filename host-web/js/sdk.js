@@ -320,6 +320,7 @@ const buildViewNode = (node, fire, inSvg, counters) => {
     for (const [ev, action] of Object.entries(node.x)) {
       if (!VIEW_EVENTS.has(ev) || typeof action !== "string") continue;
       const h = (evt) => {
+        if (ev === "change") onLeavingField();
         if (ev !== "input" && ev !== "change") {
           evt.preventDefault && evt.preventDefault();
           // Only the INNERMOST clickable's action fires. Without this, a click bubbles to EVERY ancestor
@@ -631,8 +632,13 @@ const keepMovements = (times, stayed = []) => {
       else if (played && lastMovements.has(played)) a.finish();
     }
     for (const el of stayed)
-      for (const move of el._viewMoves || [])
-        now.add((typeof el._vk === "string" ? "k\u0001" + el._vk : placeOf(el)) + "\n" + move + "\n" + holds(el));
+      for (const move of [...(el._viewMoves || [])]) {
+        // Only one it still has: a movement the app took away (a class removed) starts anew when it comes back.
+        const [pseudo, name] = move.split("\n");
+        const names = getComputedStyle(el, pseudo || null).animationName.split(",");
+        if (!names.some((n) => n.trim() === name)) el._viewMoves.delete(move);
+        else now.add((typeof el._vk === "string" ? "k\u0001" + el._vk : placeOf(el)) + "\n" + move + "\n" + holds(el));
+      }
     lastMovements = now;
   } catch {
     /* best effort: a movement that starts again is the old behaviour, not a failure */
@@ -771,6 +777,18 @@ const writeField = (field, text) => {
       /* best effort: the browser may refuse this, and nothing depends on it */
     }
 };
+/** A composition is over: what waited for its end is written and drawn. */
+const afterComposition = () => {
+  if (composing) return; // the next word has begun: what waits goes on waiting
+  const value = heldValue;
+  heldValue = null;
+  if (value && document.body.contains(value.field) && value.text !== value.field.value) writeField(value.field, value.text);
+  const redraw = heldRedraw;
+  heldRedraw = null;
+  if (redraw) redraw();
+};
+/** Told when a `change` goes to the app: the owner is leaving a field (renderParsedDoc holds redraws meanwhile). */
+let onLeavingField = () => {};
 if (typeof document !== "undefined") {
   document.addEventListener("compositionstart", () => (composing = true), true);
   document.addEventListener(
@@ -778,15 +796,19 @@ if (typeof document !== "undefined") {
     () => {
       composing = false;
       // After the field's own last event of the composition, which tells the app the finished word.
-      setTimeout(() => {
-        if (composing) return; // the next word has begun: what waits goes on waiting
-        const value = heldValue;
-        heldValue = null;
-        if (value && document.body.contains(value.field) && value.text !== value.field.value) writeField(value.field, value.text);
-        const redraw = heldRedraw;
-        heldRedraw = null;
-        if (redraw) redraw();
-      }, 0);
+      setTimeout(afterComposition, 0);
+    },
+    true,
+  );
+  // The owner is done with the field (Enter, or it lost the keys) while a keyboard still held its word open, as a
+  // phone keyboard's Enter key may: nothing waits for an end that may not come. What the app says now is written
+  // (an app that empties the field on Enter), which ends the composition as a rebuild did.
+  document.addEventListener(
+    "change",
+    () => {
+      if (!composing) return;
+      composing = false;
+      afterComposition();
     },
     true,
   );
@@ -864,6 +886,11 @@ const renderView = (doc, fire, mediaMap = {}, mediaEls = null, onPlayerSlot = nu
   scrolls.pageKinds = kindsIn(document.body.firstElementChild || document.body);
   const focusName = active && active.getAttribute ? active.getAttribute("name") : null;
   const selStart = active && "selectionStart" in active ? active.selectionStart : null;
+  // A control with no name that has the focus (a button the owner tabbed to): found again by its place.
+  const focusSpot =
+    !focusName && active && active !== document.body && active.tagName && document.body.contains(active)
+      ? { tag: active.tagName, spot: spotOf(active) }
+      : null;
   let styleTag = document.getElementById("view-css");
   if (!styleTag) {
     styleTag = document.createElement("style");
@@ -915,6 +942,14 @@ const renderView = (doc, fire, mediaMap = {}, mediaEls = null, onPlayerSlot = nu
         }
       }
     }
+  } else if (!kept && focusSpot) {
+    // The focus fell on the page with the rebuilt control (a Tab from a field to a button, then the redraw for
+    // the field's `change`): it goes to the control at the same place.
+    for (const el of /** @type {NodeListOf<any>} */ (document.body.querySelectorAll(focusSpot.tag)))
+      if (spotOf(el) === focusSpot.spot) {
+        el.focus({ preventScroll: true });
+        break;
+      }
   }
   // Probe: surface what the user actually sees so the shell's review/repair loop can tell
   // a working render from an error/blank state (and feed it back to the builder agent).
@@ -1162,15 +1197,39 @@ export async function start(d, post) {
     },
     true,
   );
-  const releasePointer = () => {
-    pointerHeld = false;
+  // The same while the owner LEAVES a field. A `change` comes as the keys go elsewhere: a Tab to the next control, a
+  // press or a tap on a button (on a touch screen the pointer is already up by then: the tap's own mouse events,
+  // the `change` among them, come after it). The app's redraw for that `change` rebuilt the control the keys or
+  // the tap were going to: the focus fell on the page, and the button's click never came. So from a `change`
+  // until the keys have arrived (`focusin`) or the press is done (`click`), a redraw waits; and no longer than
+  // LEAVING_MS, when neither comes (Enter in the field: the keys stay).
+  const LEAVING_MS = 350;
+  let leavingField = false;
+  let leavingTimer = null;
+  const flushSoon = () =>
     requestAnimationFrame(() => {
-      if (!pointerHeld && pendingRender) {
+      if (!pointerHeld && !leavingField && pendingRender) {
         const r = pendingRender;
         pendingRender = null;
         r();
       }
     });
+  const arrived = () => {
+    if (!leavingField) return;
+    leavingField = false;
+    clearTimeout(leavingTimer);
+    flushSoon();
+  };
+  onLeavingField = () => {
+    leavingField = true;
+    clearTimeout(leavingTimer);
+    leavingTimer = setTimeout(arrived, LEAVING_MS);
+  };
+  addEventListener("focusin", arrived, true);
+  addEventListener("click", arrived, true);
+  const releasePointer = () => {
+    pointerHeld = false;
+    flushSoon();
   };
   addEventListener("pointerup", releasePointer, true);
   addEventListener("pointercancel", releasePointer, true);
@@ -1287,7 +1346,8 @@ export async function start(d, post) {
       // menu was open) flushes on the next rAF and clobbers the fresh one — the "modal closes then instantly
       // reopens" bug. Clearing pendingRender here makes the immediate render win.
       const show = () => {
-        if (pointerHeld) pendingRender = apply;
+        if (heldRedraw !== show) heldRedraw = null; // a newer tree: the one that waited for a composition's end is not drawn over it
+        if (pointerHeld || leavingField) pendingRender = apply;
         else {
           pendingRender = null;
           apply();

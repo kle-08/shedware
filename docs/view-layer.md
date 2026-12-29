@@ -119,8 +119,11 @@ sends the complete page. Four things are carried across:
   the middle of a composition that redraw waits for the composition's end, then goes the way every redraw does.
   Any other element that had the focus is found again by its `name`. `change` comes as in any page: once, when the owner is done with the field (Enter, or the field loses the
   keys), not while they type. (Rebuilt at each letter, an edited field taken off the page made the browser send
-  `change` at most letters, and none on leaving.) A movement a kept element has played stays remembered, so
-  the next rebuild does not play it again.  `e2e/ime-input-test`.
+  `change` at most letters, and none on leaving.) A redraw that comes while the owner leaves a field (its `change`: a Tab, a press or a tap on a button) waits
+  until the keys have arrived or the press is done, 350 ms at most, so the control they go to is not rebuilt under
+  them; a control with no name that has the focus is found again by its place after a rebuild. A `change` also ends
+  the waiting for a composition's end (a phone keyboard's Enter key may leave its word open). A movement a kept
+  element has played, and still has, stays remembered, so the next rebuild does not play it again. `e2e/ime-input-test`.
 - **Scroll.** Every scrolled box is recorded before the rebuild (`takeScrolls`) and restored after it
   (`keepScrolls`) on the box at the same place (by key, or by position, tag and class), but only when it
   still holds the same kinds of children. A list that grew a row keeps its place; another screen drawn in the

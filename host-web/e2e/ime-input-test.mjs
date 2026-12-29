@@ -198,6 +198,51 @@ try {
     "a box around such a field hears one `change`, when the owner leaves the field",
     whileTyping + " / " + (await frame.locator(".boxchanges").innerText()),
   );
+
+  // Enter while the keyboard still holds its word open (a phone keyboard's Enter key): the app adds the item and
+  // empties the field, and the field is emptied, not left for the composition's end.
+  await todo.click();
+  for (const step of ["m", "mi", "mil", "milk"])
+    await cdp.send("Input.imeSetComposition", { text: step, selectionStart: step.length, selectionEnd: step.length });
+  await page.keyboard.press("Enter");
+  for (let i = 0; i < 40 && !(await frame.locator(".items").innerText()).endsWith("milk, milk"); i++) await page.waitForTimeout(50);
+  ok(
+    (await frame.locator(".items").innerText()) === "Items: milk, milk" && (await todo.inputValue()) === "",
+    "Enter with a word still open: the item is added and the field emptied",
+    JSON.stringify({ items: await frame.locator(".items").innerText(), field: await todo.inputValue() }),
+  );
+
+  // A movement the app takes away and gives again on a keyed box around the field plays again.
+  const shaking = () =>
+    inner.evaluate(() => document.getAnimations().filter((x) => x.animationName === "shake" && x.playState === "running").length);
+  await codeField.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("?");
+  await page.waitForTimeout(150);
+  const firstShake = await shaking();
+  await page.waitForTimeout(1300);
+  await page.keyboard.type("b");
+  await page.waitForTimeout(150);
+  await page.keyboard.type("?");
+  await page.waitForTimeout(150);
+  ok(
+    firstShake === 1 && (await shaking()) === 1,
+    "a movement taken away and given again plays again on a kept box",
+    `${firstShake} then ${await shaking()}`,
+  );
+
+  // Leaving a field with the keyboard: its `change` reaches the app, and the keys arrive at the next control.
+  await both.click();
+  await page.keyboard.type("x");
+  const addsBefore = await frame.locator(".adds").innerText();
+  await page.keyboard.press("Tab");
+  await page.waitForTimeout(700);
+  ok(
+    (await frame.locator(".adds").innerText()) !== addsBefore &&
+      (await inner.evaluate(() => (document.activeElement && document.activeElement.className) || "")) === "add2",
+    "a Tab out of the field sends its `change`, and the next control has the keys after the redraw",
+    await inner.evaluate(() => document.activeElement && document.activeElement.tagName + "." + document.activeElement.className),
+  );
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
   ok(false, "exception", String(e).split("\n")[0]);
