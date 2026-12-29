@@ -83,6 +83,9 @@ try {
     "192.168.1.5",
     "nas.tail12.ts.net",
     "nas.local:8080",
+    "fritz.box",
+    "nas.office",
+    "api.localhost",
     "nas.local.",
   ]);
   ok(
