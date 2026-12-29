@@ -12,6 +12,7 @@ The codes and the helper that makes such an answer (`fail(code, message)`) are i
 | `bad_signature` | every route that verifies a paired device's signature (`badSignature()`) | the shell pairs the device again and retries (`isBadSignature` in `host-web/js/api.js`) |
 | `over_quota` | a capability whose daily limit for the app is reached (`runtime/cap-handlers.ts`) | the build's checks do not take it for a fault of the app (`isQuotaRefusal` in `build/probes.ts`) |
 | `timed_out` | a model call that ran past its limit (`llm/claude-once.ts`, `llm/llm.mjs`) | the master's reply when it could not be called (`failureReply`); a design that ran out of time (`master/dispatch.ts`) |
+| `cut_off` | a model's answer that reached the longest it may write, with another provider than the Claude CLI (`llm/llm.mjs`) | a design too large for one answer (`master/dispatch.ts`) |
 | `went_silent` | a model call stopped for printing nothing (same places) | the same |
 | `app_hung` | the page of a graphics app's frame, when it stopped the app for not answering (`host-web/js/graphics/host.js`) | the build's run check (`renderProblem` in `build/graphics-build.ts`) |
 | `no_board` | the home board check, when the skin's page has no board (`host-web/e2e/widget-board.mjs`) | the skin build (`build/skin-builder.mjs`) |

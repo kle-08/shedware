@@ -256,6 +256,8 @@ export const WENT_SILENT = "stopped: it printed nothing";
 
 /** The endings of an answer that is not whole: too long, no room left, or stopped by the provider. */
 const UNFINISHED = new Set(["max_tokens", "length", "model_context_window_exceeded", "refusal", "content_filter"]);
+/** …those of them that say it was its length. */
+const TOO_LONG = new Set(["max_tokens", "length", "model_context_window_exceeded"]);
 const NOT_WHOLE = "the model's answer was cut off: it reached the longest it may write, or its provider stopped it";
 /** Some servers give the text as a list of parts. */
 const wordsOf = (content) =>
@@ -305,13 +307,13 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece, noRed
         if (!(e instanceof SyntaxError)) throw e;
         return { ok: false, error: `${where} answered ${r.status} with something that is not JSON`, status: r.status, named: false };
       }
-      const { text, error, cut } = whole(answer);
-      if (idleMs && text && cut) return { ok: false, error: NOT_WHOLE };
+      const { text, error, cut, long } = whole(answer);
+      if (idleMs && text && cut) return { ok: false, ...(long ? { code: "cut_off" } : {}), error: NOT_WHOLE };
       return text
         ? { ok: true, text }
         : { ok: false, error: (typeof error === "string" && error) || `no text from ${where}`, status: r.status };
     }
-    const got = { text: "", error: "", cut: false, end: false };
+    const got = { text: "", error: "", cut: false, long: false, end: false };
     const take = (line) => {
       const data = line.startsWith("data:") ? line.slice(5).trim() : "";
       if (data === "[DONE]") got.end = true;
@@ -325,6 +327,7 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece, noRed
       got.text += p.text || "";
       got.error ||= p.error || "";
       got.cut ||= !!p.cut;
+      got.long ||= !!p.long;
       got.end ||= !!p.end;
     };
     const decoder = new TextDecoder();
@@ -338,7 +341,7 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece, noRed
     }
     if (!got.end) take(rest.trim());
     if (got.error) return { ok: false, error: got.error };
-    if (got.cut) return { ok: false, error: NOT_WHOLE };
+    if (got.cut) return { ok: false, ...(got.long ? { code: "cut_off" } : {}), error: NOT_WHOLE };
     if (!got.end) return { ok: false, error: `the answer from ${where} broke off` };
     return got.text ? { ok: true, text: got.text } : { ok: false, error: `no text from ${where}` };
   } catch (e) {
@@ -376,11 +379,13 @@ const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idle
         .join(""),
       error: j?.error?.message,
       cut: UNFINISHED.has(j?.stop_reason),
+      long: TOO_LONG.has(j?.stop_reason),
     }),
     piece: (j) => ({
       text: j.type === "content_block_delta" && j.delta?.type === "text_delta" ? j.delta.text : "",
       error: j.type === "error" ? j.error?.message || "the provider reported an error" : "",
       cut: UNFINISHED.has(j.delta?.stop_reason),
+      long: TOO_LONG.has(j.delta?.stop_reason),
       end: j.type === "message_stop",
     }),
   });
@@ -414,11 +419,13 @@ const callOpenAI = async (
       text: wordsOf(j?.choices?.[0]?.message?.content),
       error: j?.error?.message,
       cut: UNFINISHED.has(j?.choices?.[0]?.finish_reason),
+      long: TOO_LONG.has(j?.choices?.[0]?.finish_reason),
     }),
     piece: (j) => ({
       text: wordsOf(j.choices?.[0]?.delta?.content),
       error: j.error ? j.error.message || "the provider reported an error" : "",
       cut: UNFINISHED.has(j.choices?.[0]?.finish_reason),
+      long: TOO_LONG.has(j.choices?.[0]?.finish_reason),
       end: !!j.choices?.[0]?.finish_reason,
     }),
   });
@@ -501,7 +508,8 @@ export const providerCall = ({ provider, model, base_url: baseUrl, key_name: key
 
 const argumentsOf = (text) => {
   try {
-    const v = text === "" || text == null ? {} : JSON.parse(text);
+    // (Some servers give the arguments as an object, not as its text.)
+    const v = text === "" || text == null ? {} : typeof text === "object" ? text : JSON.parse(text);
     return v && typeof v === "object" && !Array.isArray(v) ? v : null;
   } catch {
     return null;
@@ -565,6 +573,8 @@ const gatherOpenAI = () => {
         // call is complete: some servers number every call 0, and some give no ids.
         const open = calls.findLast((k) => (c.index === undefined || k.index === c.index) && (!c.id || !k.id || k.id === c.id));
         const another = !c.id && c.function?.name && open?.function.arguments && argumentsOf(open.function.arguments);
+        if (c.function && typeof c.function.arguments === "object" && c.function.arguments)
+          c.function.arguments = JSON.stringify(c.function.arguments);
         if (!open || another) calls.push({ ...c, function: { ...c.function } });
         else {
           open.id ||= c.id;
@@ -787,7 +797,12 @@ const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, key: give
     function: {
       ...c.function,
       name: String(c.function?.name || ""),
-      arguments: args[i] && c.function.arguments ? c.function.arguments : "{}",
+      arguments:
+        !args[i] || !c.function.arguments
+          ? "{}"
+          : typeof c.function.arguments === "string"
+            ? c.function.arguments
+            : JSON.stringify(args[i]),
     },
   }));
   // The names under which servers give a model's thinking, and want it back.

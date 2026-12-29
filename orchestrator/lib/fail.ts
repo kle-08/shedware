@@ -10,6 +10,8 @@ export const ERROR_CODES = {
   over_quota: "the app's daily limit for this capability is reached",
   /** A model call ran past its time limit. */
   timed_out: "the model call ran past its time limit",
+  /** A model's answer reached the longest it may write, or its provider stopped it (llm/llm.mjs). */
+  cut_off: "the model's answer was cut off before its end",
   /** A model call was stopped because it printed nothing for too long (llm/claude-once.ts). */
   went_silent: "the model call printed nothing for too long and was stopped",
   /** A graphics app's worker answered nothing and was ended. */

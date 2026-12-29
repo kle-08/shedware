@@ -97,6 +97,9 @@ npm install -g @opencode/cli@2.6.7        # in Docker: --build-arg INSTALL_OPENC
 - It never holds the provider's key. It reaches the model through an address on 127.0.0.1 that is open for this run
   only and asks for this run's token; the orchestrator adds the key and offers the model only the
   tools of this build (`llm/model-door.ts`).
+- It is given the app's API reference (the worktree's `CLAUDE.md`) as its own instructions.
+- A command the agent starts and leaves running (a server, to try it) is waited for by the program: such a run ends
+  as silent after five minutes, and counts as failed. Not solved yet (issue #202).
 - A follow-up change starts a new conversation (`claude` can continue the last one), and what the owner adds while it
   works waits until the run is over.
 - `PAI_BUILD_AGENT` (`claude`, `opencode`, `aider`) overrides the choice. `aider` is older support for Rust apps only:

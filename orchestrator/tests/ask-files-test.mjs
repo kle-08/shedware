@@ -47,7 +47,8 @@ const server = createServer((req, res) => {
     const line = (j) => `data: ${JSON.stringify(j)}\n\n`;
     let all = "";
     for (let i = 0; i < next.text.length; i += 7) all += line({ choices: [{ delta: { content: next.text.slice(i, i + 7) } }] });
-    if (!next.broken) all += line({ choices: [{ delta: {}, finish_reason: next.cut ? "length" : "stop" }] }) + "data: [DONE]\n\n";
+    if (!next.broken)
+      all += line({ choices: [{ delta: {}, finish_reason: next.finish || (next.cut ? "length" : "stop") }] }) + "data: [DONE]\n\n";
     const bytes = Buffer.from(all); // cut anywhere, also inside a letter
     for (let i = 0; i < bytes.length; i += 501) res.write(bytes.subarray(i, i + 501));
     if (next.silent) return; // says nothing more, and does not end
@@ -307,6 +308,10 @@ try {
   answer({ content: "half of the fi" }, { cut: true });
   e = await edit("one\n");
   ok(!e.ok && /cut off/.test(e.error), "an answer that was cut off is not a file", JSON.stringify(e));
+  ok(e.code === "cut_off", "…and says so by a code, for whoever decides on it");
+  answer({ content: "x" }, { finish: "content_filter" });
+  e = await edit("one\n");
+  ok(!e.ok && e.code === undefined, "an answer its provider stopped is not one that was too long", JSON.stringify(e));
   answer({ content: "x" }, { broken: true });
   e = await edit("one\n");
   ok(!e.ok && /broke off/.test(e.error), "nor is one whose connection ended early", JSON.stringify(e));
