@@ -14,7 +14,7 @@ export type BundledSkin = { id: string; name: { en: string; vi: string } };
 
 export const BUNDLED_SKINS: BundledSkin[] = [
   { id: "skin-99f26795", name: { en: "Neo-brutalism", vi: "Neo-brutalism" } },
-  { id: "skin-b52f2744", name: { en: "Glass taskbar", vi: "Thanh tác vụ kính" } },
+  { id: "skin-b52f2744", name: { en: "Totally Not Windows", vi: "Cửa Sổ 11" } },
   { id: "skin-0296db85", name: { en: "Terminal", vi: "Terminal" } },
 ];
 
