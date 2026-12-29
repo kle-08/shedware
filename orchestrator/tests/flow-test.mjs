@@ -108,7 +108,12 @@ check("vision review: undefined spec → NO (safe)", shouldVisionReview(undefine
   );
   check(
     "api hosts: a mail address is a person, not a service",
-    eq(apiHostsIn("mail my report to jane.doe@acme-clinic.com every week, through api.mailer.example"), ["api.mailer.example"]),
+    eq(
+      apiHostsIn(
+        "mail my report to jane.doe@acme-clinic.com, jane.doe+news@acme.com and anna.smith-jones@acme.com, through api.mailer.example",
+      ),
+      ["api.mailer.example"],
+    ),
   );
   check("api hosts: file names are not hosts", eq(apiHostsIn("put the items from packing.txt and notes.md into app.js"), []));
   check("api hosts: a plain request names none", eq(apiHostsIn("make me a packing list app, grouped by category"), []));

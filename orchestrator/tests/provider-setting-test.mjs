@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { dirname } from "node:path";
 import { createModelSettings } from "../config/model-settings.ts";
 import { paths } from "../config/paths.ts";
+import { complete } from "../llm/llm.mjs";
 import { workWithTools } from "../llm/tool-loop.ts";
 import { BUILD_AGENTS } from "../build/build-agents.mjs";
 import { choiceFor } from "../llm/models.ts";
@@ -270,6 +271,10 @@ const server = createServer(async (req, res) => {
   const send = (code, o) => (res.writeHead(code, { "content-type": "application/json" }), res.end(JSON.stringify(o)));
   if (req.url.startsWith("/moved")) return send(200, { choices: [{ message: { content: "ready" }, finish_reason: "stop" }] });
   if (kind === "page") return (res.writeHead(503, { "content-type": "text/html" }), res.end("<h1>ROUTER ADMIN password=hunter2</h1>"));
+  if (kind === "fine-page") return (res.writeHead(200, { "content-type": "text/html" }), res.end("pw=hunter2 ROUTER admin"));
+  if (kind === "stream-page") return (res.writeHead(200, { "content-type": "text/event-stream" }), res.end("data: pw=hunter2 ROUTER\n\n"));
+  if (kind === "stalls") return (res.writeHead(200, { "content-type": "application/json" }), res.write('{"choices":'));
+  if (kind === "odd-error") return send(500, { error: { message: { a: 1 } } });
   if (kind === "elsewhere") return (res.writeHead(307, { location: "/moved" + req.url }), res.end());
   if (kind === "locked") return send(401, { error: { message: `bad key ${String(req.headers.authorization).slice(7)}` } });
   if (req.url.endsWith("/models")) return send(200, { data: [{ id: "one" }, { id: "two words" }, { id: 3 }, { id: "two" }] });
@@ -312,6 +317,28 @@ ok(
   "what an address that is no model server answers is not passed on, only its number",
   JSON.stringify(t),
 );
+for (const page of ["fine-page", "stream-page"]) {
+  kind = page;
+  t = await set.handleTryProvider(near);
+  ok(!t.answers && !/hunter2|ROUTER|pw=/.test(JSON.stringify(t)), `…nor when it answers 200 (${page})`, JSON.stringify(t));
+}
+kind = "stalls";
+const slow = await complete({ provider: "openai", model: "m", baseUrl: near.baseUrl, keyName: null, prompt: "x", timeoutMs: 400 });
+ok(!slow.ok && slow.code === "timed_out", 'an answer that stops in its middle is a timeout, not "no JSON"', JSON.stringify(slow));
+kind = "odd-error";
+t = await set.handleTryProvider(near);
+ok(!t.answers && typeof t.error === "string", "an error in a form of its own is still a result", JSON.stringify(t));
+write(file, { os: { provider: "openai", model: "m", base_url: near.baseUrl, key_name: "" } });
+write(vault, { OPENAI: "OPENAI-SECRET" });
+kind = "able";
+asked.length = 0;
+await set.handleTryProvider(near);
+ok(
+  asked.length > 0 && asked.every((a) => !a.key),
+  "a default whose key name is empty is tried with no key, not OpenAI's",
+  JSON.stringify(asked),
+);
+write(file, {});
 kind = "elsewhere";
 asked.length = 0;
 t = await set.handleTryProvider(near);

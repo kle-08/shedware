@@ -49,11 +49,9 @@ const NOT_A_TLD = new Set([
 ]); // prettier-ignore
 export const apiHostsIn = (text: unknown): string[] => {
   const out: string[] = [];
-  const text0 = String(text || "");
+  // A mail address is a person, not a service: no part of it is looked up, or named to a search.
+  const text0 = String(text || "").replace(/\S*@\S*/g, " ");
   for (const m of text0.matchAll(/\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})\b/gi)) {
-    // Part of a mail address is a person, not a service: it is neither looked up nor named to a search.
-    const [before, after] = [text0[m.index - 1], text0[m.index + m[1].length]];
-    if (before === "@" || after === "@") continue;
     const host = m[1].toLowerCase();
     if (NOT_A_TLD.has(host.split(".").pop() as string) || out.includes(host)) continue;
     out.push(host);

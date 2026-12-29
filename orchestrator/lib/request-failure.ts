@@ -11,4 +11,4 @@ export const failureOf = (e: any): string =>
 /** The same for a place that showed the error's own message: that message, but for a refused header. */
 export const messageOf = (e: any): string =>
   // error-text-ok: fetch's own words for a header it refuses
-  /header/i.test(String(e?.message)) ? failureOf(e) : String(e?.message || e);
+  /is an invalid header value/i.test(String(e?.message)) ? failureOf(e) : String(e?.message || e);

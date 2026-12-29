@@ -202,13 +202,43 @@ ok(threw, "a kind of work that does not exist is an error, not a silent default"
   });
   await askAi({ tier: "fast", prompt: "x" });
   await askAi({ tier: "smart", prompt: "x" });
-  globalThis.fetch = realFetch;
-  rmSync(vault, { force: true });
   ok(
     sent[0].key === "none" && sent[1].key === "Bearer router-key",
     "a tier on another server is not sent OpenAI's key; one on the default's gets the default's",
     JSON.stringify(sent),
   );
+  sent.length = 0;
+  written({
+    os: router,
+    work: { "app-fast": { model: "z", key_name: null } },
+    tiers: { smart: { provider: "openai", model: "y", base_url: router.base_url + "/", key_name: "" } },
+  });
+  await askAi({ tier: "fast", prompt: "x" });
+  await askAi({ tier: "smart", prompt: "x" });
+  written({
+    tiers: {
+      fast: { provider: "openai", model: "gpt", base_url: "https://api.openai.com/v1" },
+      smart: { provider: "openai", model: "y", base_url: router.base_url + "/" },
+    },
+    os: router,
+  });
+  await askAi({ tier: "fast", prompt: "x" });
+  await askAi({ tier: "smart", prompt: "x" });
+  written({ os: { ...router, key_name: "" } });
+  await complete({ work: "light", prompt: "x" });
+  globalThis.fetch = realFetch;
+  rmSync(vault, { force: true });
+  ok(
+    sent[0].key === "none" && sent[1].key === "none",
+    "a tier that says it needs no key is sent none, on the default's server too",
+    JSON.stringify(sent),
+  );
+  ok(
+    sent[2].key === "Bearer openai-key" && sent[3].key === "Bearer router-key",
+    "OpenAI's own address written out still gets OpenAI's key; a stroke at the end is the same server",
+    JSON.stringify(sent),
+  );
+  ok(sent[4].key === "none", "an empty key name on the default's line is no key either", JSON.stringify(sent[4]));
 }
 written(null);
 

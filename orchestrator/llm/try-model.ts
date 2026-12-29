@@ -92,7 +92,7 @@ export const tryModel = async (c: OsProvider): Promise<Tried> => {
   // An address that is no model server answers with a page of its own: of that only the number is passed on. This
   // needs a session and no signature, and must not be a way to read what a machine in the owner's network says.
   const reason = (r: { error?: string; status?: number; named?: boolean }) =>
-    r.status && r.named === false ? `${r.status}, and no answer of a model server` : plain(r.error || "?");
+    r.status && r.named === false ? `it answered ${r.status}, with no reason in the form a model server gives one` : plain(r.error || "?");
   const can = (r: { ok: boolean; error?: string; status?: number; named?: boolean }, did: boolean): Can =>
     r.ok ? { able: did } : CANNOT.includes(r.status || 0) ? { able: false } : { able: null, why: reason(r) };
   // One after the other: a small server, or a small account, takes one request at a time.

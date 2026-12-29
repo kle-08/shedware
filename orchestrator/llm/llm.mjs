@@ -298,12 +298,16 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
       let answer;
       try {
         answer = await r.json();
-      } catch {
+      } catch (e) {
+        // (Only that: a limit on the time, or a line that broke, is told as what it is.)
+        if (!(e instanceof SyntaxError)) throw e;
         return { ok: false, error: `${where} answered ${r.status} with something that is not JSON`, status: r.status, named: false };
       }
       const { text, error, cut } = whole(answer);
       if (idleMs && text && cut) return { ok: false, error: NOT_WHOLE };
-      return text ? { ok: true, text } : { ok: false, error: error || `no text from ${where}`, status: r.status };
+      return text
+        ? { ok: true, text }
+        : { ok: false, error: (typeof error === "string" && error) || `no text from ${where}`, status: r.status };
     }
     const got = { text: "", error: "", cut: false, end: false };
     const take = (line) => {
@@ -588,6 +592,7 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = fal
     signal?.addEventListener("abort", stop, { once: true });
     if (signal?.aborted) stop();
     let wait;
+    let status = 0;
     try {
       heard();
       const r = await fetch(url, {
@@ -597,6 +602,7 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = fal
         headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify({ ...body, stream: true }),
       });
+      status = r.status;
       if (r.ok && !/text\/event-stream/i.test(r.headers.get("content-type") || "")) return { ok: true, json: await r.json() };
       if (r.ok) {
         const got = gather();
@@ -642,7 +648,11 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = fal
       if (signal?.aborted) return { ok: false, error: "stopped" };
       if (silent) return { ok: false, silent: true, error: "provider timeout" };
       if (e?.refused) return { ok: false, error: e.message.slice(0, 300), refused: true };
-      if (attempt >= last) return { ok: false, error: unreached(e, url) };
+      if (attempt >= last)
+        // What is no JSON is not a model server's answer: a parser quotes the start of it, and that is not passed on.
+        return e instanceof SyntaxError && status
+          ? { ok: false, error: `${new URL(url).host} answered ${status} with something that is not JSON`, status, named: false }
+          : { ok: false, error: unreached(e, url) };
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);

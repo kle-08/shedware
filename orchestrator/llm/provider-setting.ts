@@ -157,7 +157,7 @@ export const wantedProvider = (body: any): ({ ok: true } & Wanted) | { ok: false
   const there = linesOf({ os: resolveOsProvider(), kept: file.kept }).find((l) => placeOf(l) === placeOf(os));
   if (there?.base_url) os.base_url = there.base_url;
   if (there && !key) {
-    if (there.key_name !== undefined) os.key_name = there.key_name;
+    if (there.key_name !== undefined) os.key_name = there.key_name || null; // (an empty name: no key)
   } else if (base) {
     const own = keyNamesOf(os)[0]!;
     os.key_name = key || inVault([own]) ? own : null;

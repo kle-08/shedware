@@ -82,7 +82,11 @@ export const handleMcpConnectorOp = async ({ rec, appAllow = null, op, open = op
         (op.method || op.path ? `, not an HTTP request ({"method","path"})` : ""),
     };
   } catch (e) {
-    return { ok: false, error: "mcp call failed: " + messageOf(e).slice(0, 160), stage: e?.fromServer ? stage : "open" };
+    return {
+      ok: false,
+      error: "mcp call failed: " + (e?.fromServer ? String(e.message || e) : messageOf(e)).slice(0, 160),
+      stage: e?.fromServer ? stage : "open",
+    };
   } finally {
     client.close();
   }

@@ -2,7 +2,7 @@
 // provider-agnostic — it only has a tier; the owner configures the provider/model.
 // Keys live ONLY on the VM (vault) and NEVER appear in a request/response — this
 // module reads them locally at call time.
-import { complete } from "./llm.mjs";
+import { OPENAI_BASE, complete } from "./llm.mjs";
 import { belongs, choiceFor, providersFile, resolveOsProvider } from "./models.ts";
 
 /**
@@ -15,10 +15,13 @@ const tierOf = (tier) => {
   return tiers?.[tier] || tiers?.[usual] || choiceFor(tier === "smart" ? "app-smart" : "app-fast");
 };
 
-/** The key of a tier's line. One with an address of its own and no key named is sent none, as a line of `work` is:
- *  OpenAI's key used to go there. On the default's own server it gets the default's. */
+/** The key of a tier's line. A name that is written counts, and an empty one says "no key". With none written: a line
+ *  with no address, or with OpenAI's own, gets OpenAI's key as before; one on the default's server gets the default's;
+ *  one at another address is sent none, as a line of `work` is (OpenAI's key used to go there). */
 const keyNameOf = (t) => {
-  if (t.key_name || !t.base_url) return t.key_name;
+  if (t.key_name !== undefined) return t.key_name || null;
+  const address = (t.base_url || "").replace(/\/+$/, "");
+  if (!address || address === OPENAI_BASE) return undefined;
   const usual = resolveOsProvider();
   return belongs(t, usual) ? usual.key_name : null;
 };
