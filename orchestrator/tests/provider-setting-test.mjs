@@ -186,26 +186,56 @@ ok(
   "two addresses on one host do not share a key",
 );
 
-// ── lines of the provider before, and a line that means OpenAI itself (second review) ──
+// ── lines of the provider before, and lines that say everything themselves (second review) ──
 write(file, {
   os: { provider: "anthropic" },
-  work: { build: { provider: "anthropic", model: "strong" }, data: { provider: "openai", model: "o3" } },
+  work: {
+    build: { provider: "anthropic", model: "strong" },
+    design: { model: "pretty" },
+    code: { provider: "anthropic" },
+    data: { provider: "openai", model: "o3" },
+  },
 });
 write(vault, { ANTHROPIC: "K", OPENAI: "OPENAI-SECRET" });
 r = save({ ...other, key: "KEY-A" });
 const data = choiceFor("data");
 ok(
-  choiceFor("build").model === "vendor/big" &&
-    data.base_url === "https://api.openai.com/v1" &&
-    data.model === "o3" &&
-    data.key_name === "OPENAI",
-  "a line of the provider before steps aside; one that means OpenAI itself is not taken for the new server's",
+  choiceFor("build").provider === "anthropic" &&
+    choiceFor("build").model === "strong" &&
+    choiceFor("design").model === "vendor/big" &&
+    choiceFor("code").model === "vendor/big",
+  "a line that names its provider and model stays; one that left its model to the default steps aside",
   readFileSync(file, "utf8"),
+);
+ok(
+  data.base_url === "https://api.openai.com/v1" && data.model === "o3" && data.key_name === "OPENAI",
+  "a line that means OpenAI itself is not taken for the new server's",
+  JSON.stringify(data),
 );
 r = save({ provider: "anthropic" });
 ok(
-  choiceFor("build").model === "strong" && choiceFor("data").model === "o3" && choiceFor("data").base_url === "https://api.openai.com/v1",
-  "back again: the one comes back, the other is still OpenAI's",
+  choiceFor("build").model === "strong" &&
+    choiceFor("design").model === "pretty" &&
+    choiceFor("code").provider === "anthropic" &&
+    choiceFor("data").base_url === "https://api.openai.com/v1",
+  "back again: what stepped aside comes back, the rest is as it was",
+  readFileSync(file, "utf8"),
+);
+// There and back over the provider a line names: it is still there (it was kept with the provider passed through).
+write(file, { work: { data: { provider: "anthropic", model: "s" }, code: { provider: "openai", model: "o3" } } });
+save({ provider: "anthropic" });
+save({ provider: "claude-cli" });
+save({ provider: "openai", model: "gpt", key: "OPENAI-KEY-2" });
+save({ ...other, key: "KEY-A" });
+save({ provider: "claude-cli" });
+ok(
+  choiceFor("data").provider === "anthropic" &&
+    choiceFor("data").model === "s" &&
+    choiceFor("code").provider === "openai" &&
+    choiceFor("code").model === "o3" &&
+    choiceFor("code").base_url === "https://api.openai.com/v1" &&
+    choiceFor("chat").provider === "claude-cli",
+  "passing through the provider a line names does not take the line away",
   readFileSync(file, "utf8"),
 );
 
