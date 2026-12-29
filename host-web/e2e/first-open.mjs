@@ -78,6 +78,12 @@ try {
   ok((await settings()).langFrom === "default", "a fresh install has a language nobody chose yet");
   const a = await open("vi-VN", "Asia/Ho_Chi_Minh");
   const s1 = await settings();
+  // A new install starts in the light mode (issue #142); an install that already has a mode keeps it.
+  ok(
+    s1.theme === "light" && (await a.page.evaluate(() => document.querySelector("#os").classList.contains("light"))),
+    "a fresh install starts in the light mode, and the page shows it",
+    String(s1.theme),
+  );
   ok(
     s1.lang === "vi" && s1.langFrom === "browser",
     "a Vietnamese browser turns it to Vietnamese",
