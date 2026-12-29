@@ -6,6 +6,8 @@
 //   todo  never said back: the tree always names it empty, and a `change` adds the item.
 //   code  written back in capitals at each keystroke.
 //   both  heard at each keystroke AND on `change`, with an Add button beside it.
+//   msg   heard at each keystroke by an action that changes nothing (no new tree), and sent on `change`.
+// The page's box plays a movement once, when it comes (1.5 s).
 // Static, English.
 import { present } from "pai:os/view@0.1.0";
 
@@ -15,12 +17,15 @@ let items = [];
 let code = "";
 let draft = "";
 let adds = 0;
+let sent = "";
 
 const render = () => {
   const field = { t: "input", a: { name: "f", value: text, placeholder: "Type here" }, x: { input: "typed" } };
   present(
     JSON.stringify({
-      style: ".wrap{font-family:system-ui,sans-serif;padding:16px}",
+      style:
+        ".wrap{font-family:system-ui,sans-serif;padding:16px;animation:enter 1.5s linear 1}" +
+        "@keyframes enter{from{opacity:.4}to{opacity:1}}",
       root: {
         t: "div",
         c: "wrap",
@@ -35,6 +40,8 @@ const render = () => {
           { t: "input", a: { name: "both", value: draft, placeholder: "Heard twice" }, x: { input: "draft", change: "add2" } },
           { t: "button", c: "add2", txt: "Add it", x: { click: "add2" } },
           { t: "div", c: "adds", txt: "Adds: " + adds },
+          { t: "input", a: { name: "msg", value: "", placeholder: "A message" }, x: { input: "noop", change: "send" } },
+          { t: "div", c: "sent", txt: "Sent: " + sent },
         ],
       },
     }),
@@ -60,5 +67,7 @@ export function onEvent(eventJson) {
   if (e.action === "coded") code = String(v.code ?? "").toUpperCase();
   if (e.action === "draft") draft = String(v.both ?? "");
   if (e.action === "add2") adds++;
+  if (e.action === "send") sent = String(v.msg ?? "");
+  if (e.action === "noop") return; // nothing changed: no new tree
   render();
 }

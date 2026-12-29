@@ -150,10 +150,31 @@ try {
   await page.keyboard.type("eggs");
   await frame.getByText("Add it", { exact: true }).click();
   await page.waitForTimeout(400);
+  // The page's box played its movement when it came, and was kept through the redraws since: the rebuild this
+  // press makes (the page holds the same kinds of things) does not play it again.
+  ok(
+    (await inner.evaluate(
+      () => document.getAnimations().filter((a) => a.animationName === "enter" && a.playState === "running").length,
+    )) === 0,
+    "a movement a kept box has played is not played again at the next rebuild",
+  );
+
   ok(
     (await frame.locator(".adds").innerText()) === "Adds: 1",
     "a press on the button beside such a field acts once",
     await frame.locator(".adds").innerText(),
+  );
+
+  // A field whose `input` action draws nothing anew is edited, not redrawn: its `change` reaches the app.
+  const msg = frame.locator("input[name=msg]");
+  await msg.click();
+  await page.keyboard.type("hello");
+  await page.keyboard.press("Enter");
+  for (let i = 0; i < 40 && (await frame.locator(".sent").innerText()) !== "Sent: hello"; i++) await page.waitForTimeout(50);
+  ok(
+    (await frame.locator(".sent").innerText()) === "Sent: hello",
+    "a field that was not redrawn since its edit still sends `change`",
+    await frame.locator(".sent").innerText(),
   );
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {

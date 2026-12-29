@@ -320,12 +320,12 @@ const buildViewNode = (node, fire, inSvg, counters) => {
     for (const [ev, action] of Object.entries(node.x)) {
       if (!VIEW_EVENTS.has(ev) || typeof action !== "string") continue;
       const h = (evt) => {
-        // A field the app hears at each keystroke used to be a new element after each one, so the browser never
-        // sent `change` for it when it lost the keys. Kept across redraws it would: not sent for a text the app
-        // was already told by `input` (an Add button beside it would add the item twice).
+        // A field that was redrawn after its last edit used to be a new element, which the browser sends no
+        // `change` for when it loses the keys. Kept across the redraw (keepField) it would get one: not delivered
+        // while the field holds what it held at that redraw (an Add button beside a field heard at each keystroke
+        // would add the item twice). A field edited since, or never kept, gets its `change` as always.
         const el = evt && evt.currentTarget;
-        if (ev === "input" && el) el._viewTold = el.value;
-        if (ev === "change" && el && typeof node.x.input === "string" && el._viewTold === el.value) return;
+        if (ev === "change" && el && typeof el._viewKept === "string" && el._viewKept === el.value) return;
         if (ev !== "input" && ev !== "change") {
           evt.preventDefault && evt.preventDefault();
           // Only the INNERMOST clickable's action fires. Without this, a click bubbles to EVERY ancestor
@@ -612,8 +612,14 @@ const holds = (el) => {
     s += c.tagName + "." + (c.getAttribute("class") || "") + ",";
   return s;
 };
-/** After the rebuild: put each animation back where it was (reading the animations makes the browser start them). */
-const keepMovements = (times) => {
+/**
+ * After the rebuild: put each animation back where it was (reading the animations makes the browser start them).
+ * @param {Map<string, number>} times
+ * @param {any[]} [stayed] the elements a redraw kept (keepField). A movement of theirs that has ended is not
+ *   among the page's animations and is not started again, so it would be forgotten here, and played again at the
+ *   next rebuild (a sheet sliding up again after a letter was typed in it): it is remembered from the element.
+ */
+const keepMovements = (times, stayed = []) => {
   const now = new Set();
   try {
     for (const anim of document.getAnimations()) {
@@ -621,12 +627,18 @@ const keepMovements = (times) => {
       if (!a.animationName) continue; // a transition, or one made by script: not ours to move
       const id = movementId(a);
       const played = id ? id + "\n" + holds(a.effect.target) : null;
-      if (played) now.add(played);
+      if (played) {
+        now.add(played);
+        (a.effect.target._viewMoves ||= new Set()).add((a.effect.pseudoElement || "") + "\n" + a.animationName);
+      }
       const endless = a.effect && a.effect.getComputedTiming().iterations === Infinity;
       if (id && times.has(id)) a.currentTime = times.get(id);
       else if (endless) a.startTime = 0;
       else if (played && lastMovements.has(played)) a.finish();
     }
+    for (const el of stayed)
+      for (const move of el._viewMoves || [])
+        now.add((typeof el._vk === "string" ? "k\u0001" + el._vk : placeOf(el)) + "\n" + move + "\n" + holds(el));
     lastMovements = now;
   } catch {
     /* best effort: a movement that starts again is the old behaviour, not a failure */
@@ -803,7 +815,7 @@ const takeOver = (old, nu) => {
  * @param {Element} oldRoot the page's tree
  * @param {Element} newRoot the tree just built, not on the page
  * @param {any} field the field that has the keys
- * @returns {boolean} false when it was not done (the caller rebuilds the page)
+ * @returns {Element[] | false} the elements that stayed, or false when it was not done (the caller rebuilds the page)
  */
 const keepField = (oldRoot, newRoot, field) => {
   const name = field.getAttribute("name");
@@ -835,10 +847,13 @@ const keepField = (oldRoot, newRoot, field) => {
   }
   takeOver(field, twin);
   field.defaultValue = want;
-  if (want === field.value) heldValue = null;
-  else if (composing) heldValue = { field, text: want };
-  else writeField(field, want);
-  return true;
+  if (want !== field.value && composing) heldValue = { field, text: want };
+  else {
+    heldValue = null; // an older text that waited is not written over this one
+    if (want !== field.value) writeField(field, want);
+  }
+  field._viewKept = field.value; // what it holds at this redraw (a `change` for it is not delivered: buildViewNode)
+  return olds;
 };
 
 const renderView = (doc, fire, mediaMap = {}, mediaEls = null, onPlayerSlot = null, onDragStart = null, onCopy = null, onOpen = null) => {
@@ -891,7 +906,7 @@ const renderView = (doc, fire, mediaMap = {}, mediaEls = null, onPlayerSlot = nu
     composing = false; // the field it was in is gone
     heldValue = null;
   }
-  keepMovements(movements);
+  keepMovements(movements, kept || []);
   keepScrolls(scrolls);
   if (!kept && focusName) {
     const next = /** @type {any} */ (
