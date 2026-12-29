@@ -41,8 +41,10 @@ the manifest declares, the pre-install run), and no model is called. Two things 
 
 ## Once
 
-The shell settings of a new install carry `starter: "pending"`; when the attempt ends, however it ended, it
-is set to `done` (`orchestrator/server.mjs`). So:
+The shell settings of a new install carry `starter: "pending"`; when the attempt ends it is set to `done`
+(`orchestrator/server.mjs`). An app that could not be installed (the machine was not ready to build yet) is
+owed: the mark then lists it, the next start tries it again and nothing else, and after three starts it is
+`done` whatever is left. So:
 
 - An install that was in use before this existed has no such mark and is given nothing.
 - An app the owner deletes does not come back at a later start.
@@ -52,7 +54,10 @@ is set to `done` (`orchestrator/server.mjs`). So:
 - A start that was cut short tries again at the next one; an id that is installed, being built or waiting
   for approval is left alone.
 
-`PAI_STARTER_APPS=off` gives a new install none. The test boxes set it.
+`PAI_STARTER_APPS=off` gives a new install none. The test boxes and the playthrough's box set it.
+
+Each app has one name, the same in English and Vietnamese: the registry, the assistant's list and the tile
+then all say the same.
 
 ## Changing one
 

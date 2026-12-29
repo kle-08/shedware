@@ -105,7 +105,7 @@ const boot = async () => {
   } catch {}
   sh(
     `docker run -d --name ${NAME} -p 127.0.0.1:${OPORT}:8790 -p 127.0.0.1:${WPORT}:8787 ` +
-      `-e AGENT=1 -e PAI_VIEW_RUNTIME=js -e PAI_FIRST_LANG=en ${LIVE_NET ? "" : "-e PAI_NET_MOCK=1 "}` + // the mock only knows weather and news
+      `-e AGENT=1 -e PAI_VIEW_RUNTIME=js -e PAI_FIRST_LANG=en -e PAI_STARTER_APPS=off ${LIVE_NET ? "" : "-e PAI_NET_MOCK=1 "}` + // the mock only knows weather and news
       `-e PAI_MASTER_MODEL=sonnet -e PAI_AGENT_MODEL=sonnet ` + // builds on sonnet
       (SCENARIO === "regress" ? `-e PAI_POLISH_ROUNDS=0 ` : "") + // a game is built without the picture-and-critic rounds
       `-e PAI_CHROME_PATH=/usr/bin/google-chrome ` + // so the flow-gate browser launches

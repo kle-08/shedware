@@ -62,6 +62,7 @@ import { createFileOps } from "./files/ai-ops.ts";
 import { createServiceSockets } from "./services/sockets.ts";
 import { createServices } from "./services/services.ts";
 import { createBuildFlow } from "./build/flow.ts";
+import { STARTER_APPS } from "./apps/starter.ts";
 import { createSkins } from "./skins/skins.ts";
 import { skinFile } from "./skins/bundled.ts";
 import { createDispatch } from "./master/dispatch.ts";
@@ -971,16 +972,29 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     tx,
   });
 
-  // A new install gets the apps that come with the code, once (apps/starter.ts): the shell made at this start
-  // says they are still to come. It is written down as done when the attempt ends, however it ended, so that an
-  // app the owner deletes later never comes back at a start; a start that was cut short tries again.
-  const starterApps = async () => {
-    if (entities.shellSettings()?.data?.starter !== "pending") return [];
+  // A new install gets the apps that come with the code, once (apps/starter.ts): the shell made as a new install
+  // says they are still to come ("pending"). When the attempt ends it is written down as done, so that an app
+  // the owner deletes later never comes back at a start. An app that could not be installed (the machine was
+  // not ready to build yet) is owed: the next start tries those again, and only those, up to STARTER_TRIES
+  // starts in all. A start that was cut short tries again too.
+  const STARTER_TRIES = 3;
+  const starterApps = async (apps = STARTER_APPS, root = undefined) => {
+    const mark = entities.shellSettings()?.data?.starter;
+    const owed = mark === "pending" ? apps.map((a) => a.id) : Array.isArray(mark?.left) ? mark.left.map(String) : null;
+    if (!owed) return [];
+    const tries = (Number(mark?.tries) || 0) + 1;
+    let out = [];
+    let left = owed;
     try {
-      return await installStarterApps();
+      out = await installStarterApps(
+        apps.filter((a) => owed.includes(a.id)),
+        root,
+      );
+      left = out.filter((r) => r.status === "failed").map((r) => r.id);
     } finally {
-      patchShell({ starter: "done" });
+      patchShell({ starter: left.length && tries < STARTER_TRIES ? { left, tries } : "done" });
     }
+    return out;
   };
   server.once("listening", () => {
     starterApps().catch((e) => log.warn("server", "the starter apps were not installed", e));

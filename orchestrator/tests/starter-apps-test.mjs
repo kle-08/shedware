@@ -216,12 +216,19 @@ check("the owner deleted one", !db.latestVersion("clock") && !existsSync(join(TE
   const { createOrchestrator } = await import("../server.mjs");
   const a = createOrchestrator();
   check("a fresh install's shell is marked", a.entities.shellSettings()?.data?.starter === "pending");
+  // The first start could not install one of them (here: its folder is not the reviewed one).
+  const broken = STARTER_APPS.map((x) => (x.id === "clock" ? { ...x, sha256: "0".repeat(64) } : x));
+  const failed = await a.starterApps(broken);
+  check(
+    "what could not be installed at the first start is owed, and only that",
+    failed.find((r) => r.id === "clock")?.status === "failed" &&
+      JSON.stringify(a.entities.shellSettings()?.data?.starter) === JSON.stringify({ left: ["clock"], tries: 1 }),
+    JSON.stringify([failed, a.entities.shellSettings()?.data?.starter]),
+  );
   const first = await a.starterApps();
   check(
-    "the start makes the attempt: what is missing is installed, what is there is left alone",
-    first.length === 6 &&
-      first.find((r) => r.id === "clock")?.status === "published" &&
-      first.filter((r) => r.status === "exists").length === 5,
+    "the next start installs what is owed, and asks for nothing else",
+    first.length === 1 && first[0].id === "clock" && first[0].status === "published",
     JSON.stringify(first),
   );
   check("…and writes down that it was made", a.entities.shellSettings()?.data?.starter === "done");
@@ -233,6 +240,12 @@ check("the owner deleted one", !db.latestVersion("clock") && !existsSync(join(TE
   check("a later start makes none", (await a.starterApps()).length === 0);
   check("…so an app the owner deleted stays deleted", !a.db.latestVersion("clock") && !existsSync(join(TEST_WEB_APPS, "clock")));
   a.db._db?.close?.();
+  // A box that never becomes able to install one stops trying after three starts.
+  process.env.PAI_DB = join(dir, "never.db");
+  const c = createOrchestrator();
+  for (let i = 0; i < 3; i++) await c.starterApps(STARTER_APPS.map((x) => ({ ...x, sha256: "0".repeat(64) })));
+  check("after three starts that could not, it is not tried again", c.entities.shellSettings()?.data?.starter === "done");
+  c.db._db?.close?.();
   // An install that was in use before this change: its shell carries no mark, and it is given nothing.
   process.env.PAI_STARTER_APPS = "off";
   process.env.PAI_DB = join(dir, "old.db");

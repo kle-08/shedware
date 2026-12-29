@@ -1,5 +1,5 @@
 id = "calendar"
-name = { en = "Calendar", vi = "Lịch" }
+name = { en = "Calendar", vi = "Calendar" }
 version = "0.1.1"
 tier = "view"
 lang = "js"

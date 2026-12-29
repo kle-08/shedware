@@ -21,7 +21,7 @@ export type StarterApp = { id: string; surface: "widget" | "view" | "graphics"; 
 
 /** The apps, in the order they are installed. `sha256` is `starterHash` of the folder. */
 export const STARTER_APPS: StarterApp[] = [
-  { id: "calendar", surface: "widget", sha256: "c7bbb1b724172e37dcb531a09f33fc5eab8a79e3416d5f909e6bf5208fc9a9a4" },
+  { id: "calendar", surface: "widget", sha256: "fa80817fe8e5c4b9b849adb1b47cdc6f89cd46536292456a9855e750faf7708f" },
   { id: "units", surface: "widget", sha256: "55b44271a7ced624d7f9563681e72c6f10d2e309cd8a3805815e6943843475b1" },
   { id: "clock", surface: "widget", sha256: "cfbb674ffa0be71499e1ebce74ec051ef747ae01946c9a6363404671975717f5" },
   { id: "notes", surface: "view", sha256: "2f3540a4b1a3189e055c71dfd0179f0f06a2cb646a5badd371a7471716395af6" },
