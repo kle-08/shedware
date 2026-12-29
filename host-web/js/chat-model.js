@@ -10,7 +10,9 @@ import { ORCH_URL, isBadSignature, rePairDevice } from "./api.js";
 const CLI = "claude-cli";
 /** What the picker calls a server that is not one of the known ones. */
 const OTHER = "other";
-const TRY_MS = 300000;
+// The orchestrator asks up to four questions, each of which may take two minutes on a server that loads its model first
+// (orchestrator/llm/try-model.ts), and reads the list of models.
+const TRY_MS = 4 * 120000 + 30000;
 
 /** What is signed names the key by its hash. */
 const hashOf = async (/** @type {string} */ text) => {
