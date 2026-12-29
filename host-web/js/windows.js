@@ -464,8 +464,6 @@ export const restoreSession = async () => {
       if (w.maximized) win.panel.classList.add("maximized");
       else if (typeof w.left === "number") win.setGeom?.({ left: w.left, top: w.top, width: w.width, height: w.height });
       if (w.minimized) minimizeWin(win); // was running in background → it loads there (re-inits from storage)
-      // openApp took it for a window of the workspace on screen: it gave it the focus.
-      if (!inWs(win) && S.focusedId === win.id) S.focusedId = null;
       // Tiled: the place saved is the one among ALL the tiles; the tiles there are so far are laid out again.
       if (S.tileMode) relayout();
     };
