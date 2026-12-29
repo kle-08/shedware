@@ -226,6 +226,8 @@ ok(threw, "a kind of work that does not exist is an error, not a silent default"
   await askAi({ tier: "smart", prompt: "x" });
   written({ os: { ...router, key_name: "" } });
   await complete({ work: "light", prompt: "x" });
+  written({ os: { ...router, key_name: "" }, tiers: { fast: { provider: "openai", model: "x", base_url: router.base_url } } });
+  await askAi({ tier: "fast", prompt: "x" });
   globalThis.fetch = realFetch;
   rmSync(vault, { force: true });
   ok(
@@ -239,6 +241,7 @@ ok(threw, "a kind of work that does not exist is an error, not a silent default"
     JSON.stringify(sent),
   );
   ok(sent[4].key === "none", "an empty key name on the default's line is no key either", JSON.stringify(sent[4]));
+  ok(sent[5].key === "none", "…nor for a tier on that server", JSON.stringify(sent[5]));
 }
 written(null);
 

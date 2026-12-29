@@ -23,7 +23,8 @@ const keyNameOf = (t) => {
   const address = (t.base_url || "").replace(/\/+$/, "");
   if (!address || address === OPENAI_BASE) return undefined;
   const usual = resolveOsProvider();
-  return belongs(t, usual) ? usual.key_name : null;
+  // (The default's own name, read as the default reads it: one that is written and empty is no key.)
+  return !belongs(t, usual) ? null : usual.key_name === undefined ? undefined : usual.key_name || null;
 };
 
 export const providerName = (tier = "fast") => tierOf(tier).provider || "claude-cli";
