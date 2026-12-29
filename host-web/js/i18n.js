@@ -401,8 +401,8 @@ export const I18N = {
   "skins.choose": { vi: "Mở", en: "Open" },
   "skins.picker.title": { vi: "Giao diện", en: "Looks" },
   "skins.chat.body": {
-    vi: "Trượt ngang để xem. Chọn một cái để xem thử trước khi áp dụng.",
-    en: "Slide sideways to see them. Pick one to try it before you apply it.",
+    vi: "Trượt ngang để xem. Chọn một cái để xem thử trước khi áp dụng; giao diện gốc thì áp dụng ngay.",
+    en: "Slide sideways to see them. Pick one to try it before you apply it; the original look applies at once.",
   },
   "skins.picker.hint": {
     vi: "Muốn kiểu khác? Tả cho trợ lý trong khung chat.",

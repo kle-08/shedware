@@ -262,6 +262,8 @@ const adoptBrowserDefaults = async () => {
 /** The skin list on screen, if any: drawn again when a skin is deleted (here or on another device). */
 // The skin lists on screen (the picker, the one in the chat): drawn again when a skin is deleted or one is refused.
 const skinListViews = new Map();
+// The number of the last draw started on each list: an answer that comes back after a later draw began is dropped.
+const skinListDraws = new WeakMap();
 const redrawSkinLists = () => {
   for (const [grid, onPick] of [...skinListViews]) {
     if (grid.isConnected) renderSkinList(grid, onPick);
@@ -270,6 +272,8 @@ const redrawSkinLists = () => {
 };
 export const renderSkinList = async (grid, onPick) => {
   skinListViews.set(grid, onPick);
+  const draw = (skinListDraws.get(grid) || 0) + 1;
+  skinListDraws.set(grid, draw);
   // A list already on screen keeps its rows until the answer is there: emptied first, the pane lost its
   // scroll position at every deletion.
   if (!grid.querySelector(".skin-card")) grid.replaceChildren(el("div", "set-empty", t("skins.loading")));
@@ -294,6 +298,9 @@ export const renderSkinList = async (grid, onPick) => {
   } catch {
     /* the orchestrator is unreachable or refused: what is on screen stays as it is */
   }
+  // A later draw of this list began meanwhile (a skin was deleted): its answer is the newer one, this one
+  // could put a deleted skin back.
+  if (skinListDraws.get(grid) !== draw) return;
   const active = activeSkinId();
   const seen = new Set();
   const items = [SKIN_BASELINE];
@@ -968,7 +975,10 @@ export const showSkinChoices = () => {
   card.closest(".turn")?.classList.add("skin-choices");
   const strip = el("div", "skins-grid skin-strip in-chat");
   card.append(strip);
-  renderSkinList(strip, null);
+  // The card was scrolled to while it held its words only: the row of pictures comes after, so the end is
+  // found again, twice (the empty row, then the pictures).
+  chatToEnd();
+  renderSkinList(strip, null).then(chatToEnd);
 };
 const skinOfferCard = (id, label) => {
   for (const t of document.querySelectorAll("#may-thread .turn.skin-offer")) t.remove(); // only ONE offer at a time — a newer build supersedes the previous card (no pile-up)

@@ -154,7 +154,7 @@ The built-in skin's picture is a file of the shell, `icons/look-baseline.jpg`, m
 `node host-web/e2e/skin-gate.mjs <a copy of js/skin.js with the registration line>` and copy the
 `_gate_preview.jpg` it leaves beside that copy. It is not checked against the skin, so it has to be made again
 when the built-in look changes. The same row of cards is shown in the chat when the assistant
-asks for it (`show_skins`; `showSkinChoices` in `app.js`): it changes nothing, and picking one opens the review.
+asks for it (`show_skins`; `showSkinChoices` in `app.js`): the tool changes nothing, and picking one opens the review (the built-in look is applied at once, as in the dialog).
 
 **One applied skin for every device.** The orchestrator holds the applied skin (`active-skin.json` in the skin
 state folder: `{id, ts, signed: true}`), written only by `applySkin` in `skins/skins.ts` after `verifyDevice`.
