@@ -19,3 +19,5 @@ scratchpad
 *.css
 # the baseline skin: the skin builder edits its source text and hands it to the agent as the reference
 host-web/js/skin.js
+# the skins that come with the code: kept as they were built (their id is the hash of the source)
+host-web/skins

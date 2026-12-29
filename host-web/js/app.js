@@ -270,6 +270,15 @@ const redrawSkinLists = () => {
     else skinListViews.delete(grid);
   }
 };
+/**
+ * The skins that come with the code, as rows of the list: `bundled` of GET /skins, each named in this language.
+ * @param {unknown} list
+ * @returns {Array<{id:string, label:string, bundled:true}>}
+ */
+const bundledLooks = (list) =>
+  (Array.isArray(list) ? list : [])
+    .filter((s) => s && typeof s.id === "string" && s.name)
+    .map((s) => ({ id: s.id, label: String(s.name[getLang()] || s.name.en || s.id), bundled: true }));
 export const renderSkinList = async (grid, onPick) => {
   skinListViews.set(grid, onPick);
   const draw = (skinListDraws.get(grid) || 0) + 1;
@@ -286,6 +295,8 @@ export const renderSkinList = async (grid, onPick) => {
   let stored;
   // The skins that have a small picture of themselves (the gate takes one when a skin is built).
   let previews = [];
+  // The skins that come with the code: listed after the built-in look, each under its name in the owner's language.
+  let bundled = [];
   try {
     const r = await api("/skins");
     pend = (r && r.pending) || [];
@@ -294,6 +305,10 @@ export const renderSkinList = async (grid, onPick) => {
       inUse = r.active || null;
       stored = r.stored;
       previews = Array.isArray(r.previews) ? r.previews : [];
+      bundled = bundledLooks(r.bundled);
+      // Known to this device from now on: the review and the boot look a skin up among the ones it knows, and
+      // one it does not know is drawn as the built-in look.
+      for (const s of bundled) registerSkinVersion(s.id, s.label);
     }
   } catch {
     /* the orchestrator is unreachable or refused: what is on screen stays as it is */
@@ -304,7 +319,7 @@ export const renderSkinList = async (grid, onPick) => {
   const active = activeSkinId();
   const seen = new Set();
   const items = [SKIN_BASELINE];
-  for (const s of [...pend, ...skinVersions()]) {
+  for (const s of [...bundled, ...pend, ...skinVersions()]) {
     if (!s || !s.id || s.id === "baseline" || seen.has(s.id)) continue;
     seen.add(s.id);
     if (skinIsGone(s.id, stored)) continue; // deleted: only its stale offer is left
@@ -381,7 +396,7 @@ export const renderSkinList = async (grid, onPick) => {
     // as in use (it refuses those too). Not offered while the orchestrator cannot be asked.
     // (`stored` missing: an orchestrator from before skins could be deleted.)
     const kept = isActive || rendered || s.id === inUse || (applied && applied.id === s.id);
-    if (s.id !== "baseline" && !kept && applied !== undefined && Array.isArray(stored)) {
+    if (s.id !== "baseline" && !s.bundled && !kept && applied !== undefined && Array.isArray(stored)) {
       const del = iconBtn(IC.trash, t("skins.delete"), "danger skin-del");
       del.onclick = () => deleteSkin(s.id, s.label || s.id, del);
       side.append(del);

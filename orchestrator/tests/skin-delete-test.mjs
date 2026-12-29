@@ -20,6 +20,7 @@ const signMsg = (msg, key = privateKey) => {
 
 const { createSkins } = await import("../skins/skins.ts");
 const { buildSkinMock } = await import("../build/skin-builder.mjs");
+const { isBundledSkin } = await import("../skins/bundled.ts");
 
 let pass = 0,
   fail = 0;
@@ -40,17 +41,22 @@ const skins = createSkins({
   tx: (k, vars) => (vars ? `${k} ${JSON.stringify(vars)}` : k), // the key, and what it was given
   useAgent: false,
 });
+// The skins built here: the ones that come with the code are always listed too (bundled-skins-test.mjs).
+const builtHere = () => {
+  const all = skins.storedSkins();
+  return all && all.filter((id) => !isBundledSkin(id));
+};
 const file = (id) => join(PRES, id, "skin.js");
 const del = (id, signature) => skins.handleSkinDelete({ id, signature });
 const deleted = () => said.filter((m) => m.type === "skin-deleted");
 const offered = (id) => skins.pendingSkins.some((p) => p.id === id && !p.deleted);
 
 // ── nothing was ever built ──────────────────────────────────────────────────────────────────────────────
-const before = skins.storedSkins();
+const before = builtHere();
 ok(Array.isArray(before) && before.length === 0, "with no skin built, the stored list is empty (not unknown)", JSON.stringify(before));
 // A store that cannot be read says nothing about what is stored: a device that took it for "empty" would hide every skin.
 writeFileSync(PRES, "not a folder");
-ok(skins.storedSkins() === null, "a store that cannot be read is unknown (null), not empty", JSON.stringify(skins.storedSkins()));
+ok(builtHere() === null, "a store that cannot be read is unknown (null), not empty", JSON.stringify(builtHere()));
 rmSync(PRES);
 
 // Three skins, built the way the owner gets them (an offer each), and one more that was never offered.
@@ -70,9 +76,9 @@ ok(
   [A, B, C, D].join(" "),
 );
 ok(
-  [A, B, C, D].every((id) => skins.storedSkins().includes(id)) && skins.storedSkins().length === 4,
+  [A, B, C, D].every((id) => builtHere().includes(id)) && builtHere().length === 4,
   "the stored list names each skin whose source is there",
-  JSON.stringify(skins.storedSkins()),
+  JSON.stringify(builtHere()),
 );
 // What is not a skin is not listed: a folder with another name, a skin folder with no source, a source that is a link.
 mkdirSync(join(PRES, "notes"), { recursive: true });
@@ -81,7 +87,7 @@ mkdirSync(join(PRES, "skin-00000001"), { recursive: true });
 const LINK = "skin-abcdef01";
 mkdirSync(join(PRES, LINK), { recursive: true });
 symlinkSync(process.env.PAI_DEVICE_PUB, file(LINK));
-ok(skins.storedSkins().length === 4, "a folder that holds no skin source is not listed", JSON.stringify(skins.storedSkins()));
+ok(builtHere().length === 4, "a folder that holds no skin source is not listed", JSON.stringify(builtHere()));
 
 // ── only a paired device's signature over this deletion deletes ─────────────────────────────────────────
 said.length = 0;
@@ -122,11 +128,7 @@ const sig = signMsg(`delete-skin:${B}`);
 const done = del(B, sig);
 ok(done.ok && done.id === B, "with the device's signature a skin that is not in use is deleted", JSON.stringify(done));
 ok(!existsSync(join(PRES, B)), "its source and its folder are gone");
-ok(
-  !skins.storedSkins().includes(B) && skins.storedSkins().length === 3,
-  "the stored list no longer names it",
-  JSON.stringify(skins.storedSkins()),
-);
+ok(!builtHere().includes(B) && builtHere().length === 3, "the stored list no longer names it", JSON.stringify(builtHere()));
 ok(
   !offered(B) &&
     offered(A) &&
@@ -174,7 +176,7 @@ ok(skins.pendingSkins.at(-1)?.id === C, "(the third skin is the last one built)"
 ok(del(C, signMsg(`delete-skin:${C}`)).ok && !existsSync(join(PRES, C)), "the last build is deleted like any other");
 ok(skins.pendingSkins.at(-1)?.id === C && !offered(C) && offered(A), "…and it is still the last build, no longer offered");
 const again = await build("third"); // the same source gives the same id
-ok(again === C && offered(C) && skins.storedSkins().includes(C), "a skin built again after it was deleted is offered again");
+ok(again === C && offered(C) && builtHere().includes(C), "a skin built again after it was deleted is offered again");
 
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

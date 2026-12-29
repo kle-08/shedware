@@ -21,6 +21,7 @@ import { makeT } from "../i18n/i18n.mjs";
 import { skinCriticPrompt, skinModifyPrompt, skinPrompt, skinRepairPrompt } from "../prompts/skin/prompts.ts";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 import { isPlainFile, readPlainFile } from "../lib/no-links.ts";
+import { SKIN_ID, skinFile } from "../skins/bundled.ts";
 
 const t = makeT(MESSAGES);
 
@@ -298,8 +299,9 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
  * @returns {Promise<{ok:boolean, id?:string, error?:string}>}
  */
 export const buildSkinRepair = async ({ id, reason, onProgress }) => {
-  const brokenPath = join(PRES_DIR, id, "skin.js");
-  if (!existsSync(brokenPath)) return { ok: false, error: t("skin.noOldSkin") };
+  // The id comes from a request: anything but a skin's id would be joined into a path as it is.
+  const brokenPath = SKIN_ID.test(String(id)) ? skinFile(id, "skin.js") : "";
+  if (!brokenPath || !existsSync(brokenPath)) return { ok: false, error: t("skin.noOldSkin") };
   const seed = readFileSync(brokenPath, "utf8");
   return buildSkinAgent({
     text: "(keep the idea/aesthetic of the old version, only fix it so it runs)",
@@ -320,8 +322,8 @@ export const buildSkin = async ({ text, useAgent = false, baseId = null, onProgr
     // Build ON the currently-applied skin (if any + on disk) so a redesign is incremental, not
     // a reset to baseline. baseId === "baseline"/absent → write fresh from the baseline contract.
     let base = null;
-    if (baseId && baseId !== "baseline") {
-      const p = join(PRES_DIR, baseId, "skin.js");
+    if (baseId && SKIN_ID.test(String(baseId))) {
+      const p = skinFile(baseId, "skin.js");
       if (existsSync(p)) base = readFileSync(p, "utf8");
     }
     return await buildSkinAgent({ text, base, onProgress });

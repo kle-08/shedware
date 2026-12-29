@@ -46,6 +46,7 @@ const SET = [
   "shot-look-test",
   "app-icon-test",
   "skin-gate-test",
+  "bundled-skins-test",
   "light-mode-test",
   "first-open",
   "phone-settings",

@@ -493,6 +493,36 @@ try {
       { timeout: 6000 },
     )
     .catch(() => {});
+  {
+    // The skins that come with the code: listed with nothing built, each with its picture and its name, none
+    // with a delete button; the orchestrator serves their source.
+    const bundled = (await (await fetch(`http://localhost:${ORCH_PORT}/skins`)).json()).bundled || [];
+    const first = bundled[0]?.id;
+    const cards = await page2.evaluate(
+      (list) =>
+        list.map(({ id }) => {
+          const card = document.querySelector(`.skin-picker .skin-card[data-skin="${id}"]`);
+          return {
+            title: card?.querySelector(".skin-card-title")?.textContent || "",
+            del: card ? card.querySelectorAll(".skin-del").length : -1,
+          };
+        }),
+      bundled,
+    );
+    await page2
+      .waitForFunction((id) => document.querySelector(`.skin-card[data-skin="${id}"] .skin-thumb img`)?.naturalWidth > 0, first, {
+        timeout: 6000,
+      })
+      .catch(() => {});
+    check(
+      "the skins that come with the code are listed under their names, with a picture, and cannot be deleted",
+      bundled.length > 0 &&
+        cards.every((c, i) => c.del === 0 && [bundled[i].name.en, bundled[i].name.vi].includes(c.title)) &&
+        (await drawn(first)).join() === "480" &&
+        (await sourceStatus(first)) === 200,
+      JSON.stringify(cards),
+    );
+  }
   check(
     "a skin's card shows its picture when it has one (the built-in look has one too), and an empty frame when it has none",
     (await drawn(KEPT)).join() === "48" && (await drawn(active)).length === 0 && (await drawn("baseline")).join() === "480",
@@ -553,6 +583,23 @@ try {
     .waitFor({ timeout: 8000 })
     .catch(() => {});
   check("picking one there opens its review", (await page2.locator(".skin-preview").count()) === 1);
+  {
+    // A bundled skin on a device that never saw it: the review runs that skin, not the built-in look under its name.
+    const first = (await (await fetch(`http://localhost:${ORCH_PORT}/skins`)).json()).bundled[0].id;
+    await page2.evaluate((id) => document.querySelector(`#may-thread .skin-strip .skin-card[data-skin="${id}"] .set-btn`).click(), first);
+    await page2
+      .waitForFunction((id) => (document.querySelector(".skin-preview iframe")?.getAttribute("src") || "").includes(id), first, {
+        timeout: 8000,
+      })
+      .catch(() => {});
+    let ran = null;
+    for (let i = 0; i < 80 && ran !== first; i++) {
+      const frame = page2.frames().find((f) => f.url().includes(`skin=${first}`));
+      ran = frame ? await frame.evaluate(async () => (await import("/js/state.js")).S._renderedSkinId).catch(() => null) : null;
+      if (ran !== first) await page2.waitForTimeout(150);
+    }
+    check("the review of a bundled skin runs that skin", ran === first, String(ran));
+  }
   clearInterval(watchConfirm);
   await ctx2.close();
   // ---- the card of a skin build (issue #101) ----

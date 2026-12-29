@@ -3,7 +3,7 @@
 import type { CoreDeps } from "../types/os.ts";
 import { writeJsonAtomic } from "../lib/json-file.ts";
 import { log } from "../lib/log.ts";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { shortTitle } from "../build/builder.mjs";
 import { paths } from "../config/paths.ts";
@@ -12,9 +12,7 @@ import { buildSkin, buildSkinMock, buildSkinRepair, SKIN_PREVIEW } from "../buil
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { isPlainFile } from "../lib/no-links.ts";
 import { badSignature } from "../lib/fail.ts";
-
-/** The id of a built skin: "skin-" and eight hex digits of its source's hash (build/skin-builder.mjs). */
-const SKIN_ID = /^skin-[0-9a-f]{8}$/;
+import { bundledSkins, isBundledSkin, SKIN_ID, skinFile } from "./bundled.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "broadcast" | "logActivity" | "sayDone" | "tx"> & {
@@ -95,21 +93,38 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     const v = readStored();
     return v && v.signed === true && typeof v.id === "string" && typeof v.ts === "string" ? { id: v.id, ts: v.ts } : null;
   };
-  const skinExists = (id: string) => SKIN_ID.test(id) && isPlainFile(paths.registry("presentations", id, "skin.js"));
+  const skinExists = (id: string) => SKIN_ID.test(id) && isPlainFile(skinFile(id, "skin.js"));
   /**
    * The ids of the skins whose source is stored. Each device shows only these in its list of skins, so a skin
    * deleted while a device was away leaves that device's list too.
    * @returns null when the folder could not be read, which says nothing about what is stored
    */
   const storedSkins = (): string[] | null => {
+    const bundled = bundledSkins().map((s) => s.id);
     try {
-      return readdirSync(paths.registry("presentations")).filter(skinExists);
+      return [...new Set([...bundled, ...readdirSync(paths.registry("presentations")).filter(skinExists)])];
     } catch (e: any) {
-      return e && e.code === "ENOENT" ? [] : null;
+      return e && e.code === "ENOENT" ? bundled : null;
     }
   };
   /** The stored skins that have a small picture of themselves (`/presentations/<id>/preview.jpg`). */
-  const skinPreviews = (): string[] => (storedSkins() || []).filter((id) => isPlainFile(paths.registry("presentations", id, SKIN_PREVIEW)));
+  /**
+   * Keep a copy of a bundled skin in the registry when the owner applies it. Its id is the hash of its file, so
+   * a later version of the code that changes or drops the skin no longer has that id: the copy is what the
+   * applied skin is then served and built upon from, and it stays the owner's until they delete it.
+   */
+  const keepBundledCopy = (id: string) => {
+    try {
+      mkdirSync(paths.registry("presentations", id), { recursive: true });
+      for (const file of ["skin.js", SKIN_PREVIEW]) {
+        const to = paths.registry("presentations", id, file);
+        if (isPlainFile(paths.bundledSkins(id, file)) && !isPlainFile(to)) copyFileSync(paths.bundledSkins(id, file), to);
+      }
+    } catch (e) {
+      log.warn("skins/skins", "the applied bundled skin could not be copied to the registry", e);
+    }
+  };
+  const skinPreviews = (): string[] => (storedSkins() || []).filter((id) => isPlainFile(skinFile(id, SKIN_PREVIEW)));
   /**
    * Make a skin (or "baseline", the built-in one) the applied one for every device.
    * @param body {id, signature}: the signature of a paired device over "apply-skin:<id>"
@@ -119,6 +134,7 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     if (!isPaired()) return { ok: false, error: "no paired device" };
     if (id !== "baseline" && !skinExists(id)) return { ok: false, error: "no such skin" };
     if (!verifyDevice(`apply-skin:${id}`, body.signature)) return badSignature();
+    if (isBundledSkin(id)) keepBundledCopy(id);
     const ts = new Date().toISOString();
     try {
       writeJsonAtomic(ACTIVE_SKIN, { id, ts, signed: true });
@@ -142,6 +158,8 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     const id = String((body && body.id) || "");
     if (!isPaired()) return { ok: false, error: "no paired device" };
     if (!SKIN_ID.test(id)) return { ok: false, error: "no such skin" };
+    // A skin that comes with the code is not the owner's to delete: it would be back at the next start.
+    if (isBundledSkin(id)) return { ok: false, error: tx("skin.delete.bundled") };
     if (mayBeInUse(id)) return { ok: false, error: tx("skin.delete.inuse") };
     if (!verifyDevice(`delete-skin:${id}`, body?.signature)) return badSignature();
     const label = pendingSkins.findLast((p: any) => p && p.id === id)?.label;
@@ -262,6 +280,7 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     appliedSkin,
     storedSkins,
     skinPreviews,
+    bundledSkins,
     applySkin,
     handleSkinDelete,
     startRedesign,
