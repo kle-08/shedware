@@ -248,15 +248,11 @@ const runAgent = (
       { cwd: worktree, env, stdio: [live || agent.stdin ? "pipe" : "ignore", "pipe", "pipe"] }, // one-shot: EOF stdin -> no "no stdin" flake
     );
     const IDLE_MS = settings.num("PAI_AGENT_IDLE_MS"); // kill after this much silence
-    /** How long a command the agent left running is waited for after its turn (opencode moves one there after 2 min). */
-    const LEFT_RUNNING_MS = Math.min(IDLE_MS / 2, 2 * 60 * 1000);
     // The limit on the whole run: none (0) for a build the owner asked for and can stop.
     const HARD_MS = build && build.watched ? settings.num("PAI_AGENT_HARD_WATCHED_MS") : settings.num("PAI_AGENT_HARD_MS");
     const startedAt = Date.now();
     const minutes = (ms: number) => Math.round(ms / 6000) / 10; // to a tenth: a test's limit is seconds
     let killedBy: any = null;
-    let finished = false; // the agent's turn was over, and the program was ended here while it waited for a command
-    let waitsFor: any = null;
     let out = "";
     let err = "";
     let buf = "";
@@ -412,24 +408,8 @@ const runAgent = (
           }
         }
       }
-      clearTimeout(waitsFor);
       const r = agent.parseLine(line);
       if (!r) return;
-      if (r.waits) {
-        // The agent's turn is over and the program stays for a command the agent left running. When that command ends
-        // the program goes on (the model is told what it printed): any line, or a request to the model, ends this
-        // wait. A command that does not end (a server started to try) is not waited for longer than this: the run is
-        // ended, and what the agent did stands.
-        waitsFor = setTimeout(() => {
-          finished = true;
-          try {
-            p.kill("SIGKILL");
-          } catch {
-            /* best effort: nothing to do if it is already gone */
-          }
-        }, LEFT_RUNNING_MS);
-        return;
-      }
       if (r.result) {
         resultReason = r.result;
         return;
@@ -453,18 +433,13 @@ const runAgent = (
       bump();
     });
     bump();
-    if (door)
-      door.heard.at = () => {
-        bump();
-        clearTimeout(waitsFor);
-      };
+    if (door) door.heard.at = bump;
     p.on("error", (e: any) => {
       if (door) door.heard.at = () => {};
       clearTimeout(idle);
       clearTimeout(hard);
       clearTimeout(echoWait);
       clearTimeout(exitGrace);
-      clearTimeout(waitsFor);
       detach();
       cleanupHome();
       reject(e);
@@ -475,7 +450,6 @@ const runAgent = (
       clearTimeout(hard);
       clearTimeout(echoWait);
       clearTimeout(exitGrace);
-      clearTimeout(waitsFor);
       closed = true;
       detach();
       if (!killedBy && turnOk === true) saveSession();
@@ -504,7 +478,7 @@ const runAgent = (
           }),
         );
       // Live: the last turn's result is the outcome (the exit code only says how the CLI shut down after).
-      if ((live && turnOk === true) || (finished && !resultReason)) return resolve();
+      if (live && turnOk === true) return resolve();
       if (code === 0 && turnOk !== false) resolve();
       else {
         // Clean, bounded reason only: the structured result event, else the FINAL exception line of stderr

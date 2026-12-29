@@ -24,17 +24,3 @@ if (!r.ok) {
   process.exit(1);
 }
 print({ type: "tool_use", part: { tool: "write", state: { status: "completed", input: { path: "src/app.js" } } } });
-// A command the agent left running: the real program says so and waits for it. When the command ends it goes on (or
-// fails, which it says at the very end); one that never ends leaves it waiting.
-if (prompt.includes("LEAVE A COMMAND RUNNING")) {
-  print({ type: "background_wait", jobs: [{ id: "sh_1", kind: "shell", title: "node check.js" }] });
-  if (prompt.includes("THAT NEVER ENDS")) setInterval(() => {}, 1000);
-  else
-    setTimeout(() => {
-      if (prompt.includes("THEN FAIL")) {
-        print({ type: "error", error: { type: "provider.auth", message: "key revoked" } });
-        process.exit(1);
-      }
-      print({ type: "tool_use", part: { tool: "edit", state: { status: "completed", input: { path: "src/fixed.js" } } } });
-    }, 400);
-}

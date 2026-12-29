@@ -337,6 +337,12 @@ try {
     JSON.stringify(lined),
   );
   ok(applyEdits("a\nb\n", { edits: [{ find: "a\nb", replace: "c\nd" }] }).text === "c\nd\n", "a file with one kind is edited as before");
+  const begins = applyEdits("one\r\ntwo\r\nthree\r\nfour\n", { edits: [{ find: "\nthree", replace: "\n3" }] }, "\r\n");
+  ok(
+    begins.ok && begins.text === "one\r\ntwo\r\n3\r\nfour\n",
+    "a find that begins with a line end has one place, not two",
+    JSON.stringify(begins),
+  );
   answer({ content: "x" }, { broken: true });
   e = await edit("one\n");
   ok(!e.ok && /broke off/.test(e.error), "nor is one whose connection ended early", JSON.stringify(e));

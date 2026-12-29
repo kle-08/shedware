@@ -93,22 +93,6 @@ try {
   r = await run();
   ok(/printed nothing/.test(r.error), "a model that goes silent is still ended", r.error);
   mode = "slow";
-  // A command the agent left running (second review). The limit on silence is 2 s here, so it is waited for 1 s.
-  r = await run({ prompt: "BUILD THIS AND LEAVE A COMMAND RUNNING" });
-  ok(
-    !r.error && r.phases.join() === "editing app.js,editing fixed.js",
-    "when the command ends, the agent goes on and its work is waited for",
-    JSON.stringify(r),
-  );
-  r = await run({ prompt: "BUILD THIS AND LEAVE A COMMAND RUNNING, THEN FAIL" });
-  ok(/key revoked/.test(r.error), "a run that fails after such a wait is a failed run", r.error);
-  const t0 = Date.now();
-  r = await run({ prompt: "BUILD THIS AND LEAVE A COMMAND RUNNING THAT NEVER ENDS" });
-  ok(
-    !r.error && Date.now() - t0 > 900 && Date.now() - t0 < 12000,
-    "a command that never ends is not waited for longer than the wait: the run ends with the agent's work, not as silent",
-    JSON.stringify([r.error, Date.now() - t0]),
-  );
   mode = "refuse";
   const bin = mkdtempSync(join(tmpdir(), "pai-opencode-bin-"));
   copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-opencode.mjs"), join(bin, "opencode"));
