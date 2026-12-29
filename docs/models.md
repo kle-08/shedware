@@ -16,8 +16,8 @@ next call on.
   server (`MODEL_KEY.<host>.<mark of the address>`), and is sent to that server alone.
 - "More options" takes another model for pictures (what the owner attaches, screenshots, the assistant's browser), and
   the size of a model with a small window: long builds and browser tasks are then shortened in time.
-- What was chosen for the provider before is kept in the file and comes back with it, with the lines of `work` that name
-  a model alone.
+- What was chosen for the provider before is kept in the file and comes back with it, with the lines of `work` that ran
+  on its server: those that name a model alone, and those that name the same provider and no other address.
 - Where the provider is set in the environment (`PAI_LLM_PROVIDER`), the picker shows it and cannot change it.
 
 The choice is kept as `os` in `providers.json`, which may also be written by hand.
@@ -54,6 +54,8 @@ Two things to know when writing the file by hand:
 - A default with a `base_url` and no `key_name` is sent OpenAI's key, if the vault has one: that is how a router is set
   up with one variable (`docker/README.md`). For a server that must not get it, name its own key, or write
   `"key_name": null`.
+- A line of `tiers` with an address of its own and no `key_name` is sent no key (until 2026-12-29 it was sent OpenAI's);
+  on the default's own server it gets the default's. An empty `key_name` means no key.
 - A line with only a `model` belongs to the default provider of that moment. The picker sets these lines aside when the
   provider changes. After changing the default by hand, look at them too: another provider does not know the name.
 
@@ -95,6 +97,9 @@ npm install -g @opencode/cli@2.6.7        # in Docker: --build-arg INSTALL_OPENC
 - It never holds the provider's key. It reaches the model through an address on 127.0.0.1 that is open for this run
   only and asks for this run's token; the orchestrator adds the key and offers the model only the
   tools of this build (`llm/model-door.ts`).
+- It is given the app's API reference (the worktree's `CLAUDE.md`) as its own instructions.
+- A command the agent starts and leaves running (a server, to try it) is waited for by the program: such a run ends
+  as silent after five minutes, and counts as failed. Not solved yet (issue #202).
 - A follow-up change starts a new conversation (`claude` can continue the last one), and what the owner adds while it
   works waits until the run is over.
 - `PAI_BUILD_AGENT` (`claude`, `opencode`, `aider`) overrides the choice. `aider` is older support for Rust apps only:

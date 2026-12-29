@@ -10,6 +10,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readPlainFile } from "../lib/no-links.ts";
 import { sandboxRun } from "../build/sandbox.mjs";
 import { SHOWN_MAX_BYTES, SHOWN_SIDE, fitPicture, pictureKind } from "../files/shown-pictures.ts";
 import { runClaudeOnce, type OnceOptions, type OnceResult } from "./claude-once.ts";
@@ -77,7 +78,8 @@ const pdfParts = async (name: string, bytes: Buffer, cage: Cage, max: number): P
     if (!asText.ok && /execvp|not found/i.test(asText.err))
       return "a PDF cannot be read with this model provider here: the program pdftotext (poppler-utils) is needed";
     // The reader ends each page with a form feed.
-    const pages = asText.ok ? readFileSync(join(dir, "out.txt"), "utf8").split("\f").slice(0, -1) : [];
+    // What the readers leave is read as plain files: one of them, taken over by the file it reads, could leave a link.
+    const pages = asText.ok ? readPlainFile(join(dir, "out.txt"), "utf8").split("\f").slice(0, -1) : [];
     const more = pages.length > PDF_TEXT_PAGES;
     const text = pages.slice(0, PDF_TEXT_PAGES).join("\f");
     const words = text.trim() ? [quoted(name, text, max)] : [];
@@ -97,7 +99,7 @@ const pdfParts = async (name: string, bytes: Buffer, cage: Cage, max: number): P
     const drawnPages = (drawn.ok ? readdirSync(dir) : [])
       .flatMap((f) => {
         const page = Number(/^page-(\d+)\.jpg$/.exec(f)?.[1] || 0);
-        return page ? [{ page, picture: readFileSync(join(dir, f)) }] : [];
+        return page ? [{ page, picture: readPlainFile(join(dir, f)) }] : [];
       })
       .filter(({ picture }) => picture.length <= SHOWN_MAX_BYTES)
       .sort((x, y) => x.page - y.page);

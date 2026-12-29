@@ -20,6 +20,7 @@
 // doing their own JSON extraction on `text` (the models already return the same shape).
 import { agentEnv } from "../lib/child-env.ts";
 import { log } from "../lib/log.ts";
+import { failureOf } from "../lib/request-failure.ts";
 import { readVault, readVaultSecret } from "../security/vault.ts";
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -247,20 +248,16 @@ export const openAiContent = (prompt, images) =>
     ? [...images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime};base64,${i.data}` } })), { type: "text", text: prompt }]
     : prompt;
 
+export { failureOf };
+
 /** How the error of a call that was stopped for its silence begins. A caller tells it from other failures by its
  *  code, went_silent (lib/fail.ts), not by these words. */
 export const WENT_SILENT = "stopped: it printed nothing";
 
-/** What went wrong with a request, in words that may be shown. `fetch` quotes a header it refuses, key and all: a key
- *  pasted with a line break in it was printed whole. */
-export const failureOf = (e) =>
-  // error-text-ok: fetch's own words for a header it refuses
-  /header/i.test(String(e?.message))
-    ? "a key in the vault holds characters that no key has (a line break, perhaps): enter it again"
-    : String(e);
-
 /** The endings of an answer that is not whole: too long, no room left, or stopped by the provider. */
 const UNFINISHED = new Set(["max_tokens", "length", "model_context_window_exceeded", "refusal", "content_filter"]);
+/** …those of them that say it was its length. */
+const TOO_LONG = new Set(["max_tokens", "length", "model_context_window_exceeded"]);
 const NOT_WHOLE = "the model's answer was cut off: it reached the longest it may write, or its provider stopped it";
 /** Some servers give the text as a list of parts. */
 const wordsOf = (content) =>
@@ -275,7 +272,7 @@ const wordsOf = (content) =>
  * for silence: a long answer neither meets a limit on its whole time nor is cut without a word.
  * `whole` and `piece` say what a provider's JSON holds: { text, error, cut, end }.
  */
-const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => {
+const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece, noRedirect = false }) => {
   const ctrl = new AbortController();
   const total = timeoutMs > 0 ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   let idle = null;
@@ -293,16 +290,30 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     heard();
     const r = await fetch(url, {
       method: "POST",
+      // "Try it" asks an address that nobody signed: where that address points is not asked as well (the answer is
+      // then the redirect itself, which is no model server's answer).
+      redirect: noRedirect ? "manual" : "follow",
       signal: ctrl.signal,
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(idleMs ? { ...body, stream: true } : body),
     });
     if (!idleMs || !/text\/event-stream/i.test(r.headers?.get("content-type") || "")) {
-      const { text, error, cut } = whole(await r.json());
-      if (idleMs && text && cut) return { ok: false, error: NOT_WHOLE };
-      return text ? { ok: true, text } : { ok: false, error: error || `no text from ${where}`, status: r.status };
+      // What is no JSON is not a model server's answer: its words are not passed on (a parser quotes the start of them).
+      let answer;
+      try {
+        answer = await r.json();
+      } catch (e) {
+        // (Only that: a limit on the time, or a line that broke, is told as what it is.)
+        if (!(e instanceof SyntaxError)) throw e;
+        return { ok: false, error: `${where} answered ${r.status} with something that is not JSON`, status: r.status, named: false };
+      }
+      const { text, error, cut, long } = whole(answer);
+      if (idleMs && text && cut) return { ok: false, ...(long ? { code: "cut_off" } : {}), error: NOT_WHOLE };
+      return text
+        ? { ok: true, text }
+        : { ok: false, error: (typeof error === "string" && error) || `no text from ${where}`, status: r.status };
     }
-    const got = { text: "", error: "", cut: false, end: false };
+    const got = { text: "", error: "", cut: false, long: false, end: false };
     const take = (line) => {
       const data = line.startsWith("data:") ? line.slice(5).trim() : "";
       if (data === "[DONE]") got.end = true;
@@ -316,6 +327,7 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
       got.text += p.text || "";
       got.error ||= p.error || "";
       got.cut ||= !!p.cut;
+      got.long ||= !!p.long;
       got.end ||= !!p.end;
     };
     const decoder = new TextDecoder();
@@ -329,7 +341,7 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     }
     if (!got.end) take(rest.trim());
     if (got.error) return { ok: false, error: got.error };
-    if (got.cut) return { ok: false, error: NOT_WHOLE };
+    if (got.cut) return { ok: false, ...(got.long ? { code: "cut_off" } : {}), error: NOT_WHOLE };
     if (!got.end) return { ok: false, error: `the answer from ${where} broke off` };
     return got.text ? { ok: true, text: got.text } : { ok: false, error: `no text from ${where}` };
   } catch (e) {
@@ -345,10 +357,11 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
 /** What the Messages API may write when the caller sets no limit (it wants a number). */
 const ANTHROPIC_LONGEST = 32000;
 
-const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idleMs, key: given, images = [] }) => {
+const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idleMs, key: given, noRedirect, images = [] }) => {
   const key = given || firstSecret(ANTHROPIC_KEYS);
   if (!key) return { ok: false, error: "anthropic key not configured on the VM" };
   return send({
+    noRedirect,
     url: "https://api.anthropic.com/v1/messages",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
     timeoutMs,
@@ -366,18 +379,24 @@ const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idle
         .join(""),
       error: j?.error?.message,
       cut: UNFINISHED.has(j?.stop_reason),
+      long: TOO_LONG.has(j?.stop_reason),
     }),
     piece: (j) => ({
       text: j.type === "content_block_delta" && j.delta?.type === "text_delta" ? j.delta.text : "",
       error: j.type === "error" ? j.error?.message || "the provider reported an error" : "",
       cut: UNFINISHED.has(j.delta?.stop_reason),
+      long: TOO_LONG.has(j.delta?.stop_reason),
       end: j.type === "message_stop",
     }),
   });
 };
 
 // Any OpenAI-compatible /chat/completions endpoint (OpenAI, Ollama, LM Studio, OpenRouter, Groq, …).
-const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, idleMs, baseUrl, keyName, key: given, images = [] }) => {
+const callOpenAI = async (
+  prompt,
+  model,
+  { system, json, maxTokens, timeoutMs, idleMs, baseUrl, keyName, key: given, noRedirect, images = [] },
+) => {
   const base = (baseUrl || OPENAI_BASE).replace(/\/+$/, "");
   // Local servers (Ollama) need no key. A key that is named is the only one tried: OpenAI's own was sent in its place,
   // to whatever server it was, when the named one was not in the vault. null: no key at all.
@@ -385,6 +404,7 @@ const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, i
   // OpenAI renamed the limit, and its reasoning models refuse the old name; other servers know the old one.
   const limit = base === OPENAI_BASE ? "max_completion_tokens" : "max_tokens";
   return send({
+    noRedirect,
     url: `${base}/chat/completions`,
     headers: key ? { authorization: `Bearer ${key}` } : {},
     timeoutMs,
@@ -399,11 +419,13 @@ const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, i
       text: wordsOf(j?.choices?.[0]?.message?.content),
       error: j?.error?.message,
       cut: UNFINISHED.has(j?.choices?.[0]?.finish_reason),
+      long: TOO_LONG.has(j?.choices?.[0]?.finish_reason),
     }),
     piece: (j) => ({
       text: wordsOf(j.choices?.[0]?.delta?.content),
       error: j.error ? j.error.message || "the provider reported an error" : "",
       cut: UNFINISHED.has(j.choices?.[0]?.finish_reason),
+      long: TOO_LONG.has(j.choices?.[0]?.finish_reason),
       end: !!j.choices?.[0]?.finish_reason,
     }),
   });
@@ -412,7 +434,7 @@ const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, i
 /** One completion from the configured provider (or an explicitly passed one). Tool-less. `maxTokens: 0`: as long as
  *  the model may write. `idleMs`: taken as it is written, and stopped when nothing came for that long.
  *  @param {{prompt?: string, work?: import("./models.ts").Work, model?: string, json?: boolean, system?: string, maxTokens?: number,
- *   timeoutMs?: number, idleMs?: number, provider?: string, baseUrl?: string, keyName?: string | null, key?: string, images?: Array<{mime: string, data: string}>}} [o]
+ *   timeoutMs?: number, idleMs?: number, provider?: string, baseUrl?: string, keyName?: string | null, key?: string, noRedirect?: boolean, images?: Array<{mime: string, data: string}>}} [o]
  *  @returns {Promise<{ok: true, text: string} | {ok: false, error: string, status?: number}>} `status`: the server's, when it gave one */
 export const complete = async ({
   prompt,
@@ -427,6 +449,7 @@ export const complete = async ({
   baseUrl,
   keyName,
   key,
+  noRedirect = false,
   images,
 } = {}) => {
   if (typeof prompt !== "string" || !prompt.trim()) return { ok: false, error: "empty prompt" };
@@ -445,6 +468,7 @@ export const complete = async ({
     baseUrl: cfg.base_url || baseUrl,
     keyName: cfg.key_name === null ? null : cfg.key_name || keyName,
     key,
+    noRedirect,
     images: shown,
   };
   if (prov === "claude-cli") return callClaudeCli(prompt, mdl, idleMs || timeoutMs || 90000, system, shown);
@@ -484,7 +508,8 @@ export const providerCall = ({ provider, model, base_url: baseUrl, key_name: key
 
 const argumentsOf = (text) => {
   try {
-    const v = text === "" || text == null ? {} : JSON.parse(text);
+    // (Some servers give the arguments as an object, not as its text.)
+    const v = text === "" || text == null ? {} : typeof text === "object" ? text : JSON.parse(text);
     return v && typeof v === "object" && !Array.isArray(v) ? v : null;
   } catch {
     return null;
@@ -548,6 +573,8 @@ const gatherOpenAI = () => {
         // call is complete: some servers number every call 0, and some give no ids.
         const open = calls.findLast((k) => (c.index === undefined || k.index === c.index) && (!c.id || !k.id || k.id === c.id));
         const another = !c.id && c.function?.name && open?.function.arguments && argumentsOf(open.function.arguments);
+        if (c.function && typeof c.function.arguments === "object" && c.function.arguments)
+          c.function.arguments = JSON.stringify(c.function.arguments);
         if (!open || another) calls.push({ ...c, function: { ...c.function } });
         else {
           open.id ||= c.id;
@@ -568,7 +595,7 @@ const gatherOpenAI = () => {
  * `refused`: the request itself was not accepted; it may be too long. (429 too: a request larger than the account's whole
  * limit for a minute gets it, and no waiting helps.)
  */
-const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = false }) => {
+const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = false, noRedirect = false }) => {
   const last = once ? 0 : 3;
   for (let attempt = 0; ; attempt++) {
     const ctrl = new AbortController();
@@ -585,14 +612,17 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = fal
     signal?.addEventListener("abort", stop, { once: true });
     if (signal?.aborted) stop();
     let wait;
+    let status = 0;
     try {
       heard();
       const r = await fetch(url, {
         method: "POST",
+        redirect: noRedirect ? "manual" : "follow",
         signal: ctrl.signal,
         headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify({ ...body, stream: true }),
       });
+      status = r.status;
       if (r.ok && !/text\/event-stream/i.test(r.headers.get("content-type") || "")) return { ok: true, json: await r.json() };
       if (r.ok) {
         const got = gather();
@@ -617,8 +647,11 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = fal
       }
       const said = (await r.text()).slice(0, 4000);
       let why = said.slice(0, 300);
+      let named = false; // the server gave a reason in the form of an API; else `why` is whatever the address answered
       try {
-        why = JSON.parse(said)?.error?.message || why;
+        const reason = JSON.parse(said)?.error?.message;
+        named = typeof reason === "string" && !!reason;
+        if (named) why = reason;
       } catch {
         /* not JSON: the text says it */
       }
@@ -628,13 +661,18 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = fal
           error: `${r.status}: ${String(why).slice(0, 300)}`,
           refused: [400, 413, 429].includes(r.status),
           status: r.status,
+          named,
         };
       wait = Math.min(60, Number(r.headers.get("retry-after")) || 0) * 1000;
     } catch (e) {
       if (signal?.aborted) return { ok: false, error: "stopped" };
       if (silent) return { ok: false, silent: true, error: "provider timeout" };
       if (e?.refused) return { ok: false, error: e.message.slice(0, 300), refused: true };
-      if (attempt >= last) return { ok: false, error: unreached(e, url) };
+      if (attempt >= last)
+        // What is no JSON is not a model server's answer: a parser quotes the start of it, and that is not passed on.
+        return e instanceof SyntaxError && status
+          ? { ok: false, error: `${new URL(url).host} answered ${status} with something that is not JSON`, status, named: false }
+          : { ok: false, error: unreached(e, url) };
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
@@ -759,7 +797,12 @@ const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, key: give
     function: {
       ...c.function,
       name: String(c.function?.name || ""),
-      arguments: args[i] && c.function.arguments ? c.function.arguments : "{}",
+      arguments:
+        !args[i] || !c.function.arguments
+          ? "{}"
+          : typeof c.function.arguments === "string"
+            ? c.function.arguments
+            : JSON.stringify(args[i]),
     },
   }));
   // The names under which servers give a model's thinking, and want it back.
@@ -775,8 +818,8 @@ const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, key: give
 /**
  * One turn of a conversation in which the model may ask for tools.
  * @param {{choice: ReturnType<typeof choiceFor>, turns: import("./tool-loop.ts").Turn[], tools: Array<{name: string, description: string, inputSchema: any}>,
- *  signal?: AbortSignal, idleMs: number, once?: boolean}} o `once`: a failure is not tried again
- * @returns {Promise<{ok: true, raw: any, text: string, calls: Array<{id: string, name: string, args: any}>} | {ok: false, error: string, silent?: boolean, tooLong?: boolean, refused?: boolean, status?: number}>}
+ *  signal?: AbortSignal, idleMs: number, once?: boolean, noRedirect?: boolean}} o `once`: a failure is not tried again
+ * @returns {Promise<{ok: true, raw: any, text: string, calls: Array<{id: string, name: string, args: any}>} | {ok: false, error: string, silent?: boolean, tooLong?: boolean, refused?: boolean, status?: number, named?: boolean}>}
  */
 export const converse = async ({ choice, ...o }) => {
   const { provider, model, base_url: baseUrl, key_name: keyName, key } = choice;

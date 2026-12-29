@@ -270,7 +270,7 @@ export const createDispatch = ({
           if (!r || !r.ok) {
             logActivity("build", tx("design.failed.log", { name: name || "", error: (r && r.error) || "?" }).slice(0, 120));
             // A design that ran out of time is too much for one drawing: "describe it in more detail" makes it bigger.
-            const tooBig = r?.code === "timed_out";
+            const tooBig = r?.code === "timed_out" || r?.code === "cut_off"; // (or too long for the model to write)
             // Stopped for its silence (llm/claude-once.ts): the model stalled. Neither "too big" nor an error
             // to show as it is: the owner is told what happened and that asking again is the thing to do.
             const silent = r?.code === "went_silent";
