@@ -7,6 +7,7 @@ import type { createApprovals } from "../approvals/approvals.ts";
 import type { createAppAdmin } from "../apps/admin.ts";
 import type { createBuildFlow } from "../build/flow.ts";
 import type { createModelSettings } from "../config/model-settings.ts";
+import type { createProviderSetting } from "../llm/provider-setting.ts";
 import type { createPictureMaker } from "../integrations/picture-maker.ts";
 import type { createSpeech } from "../integrations/speech.ts";
 import type { createAppData } from "../data/app-data.ts";
@@ -85,6 +86,10 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   handlePictureUrl: ReturnType<typeof createAppPictures>["handlePictureUrl"];
   handlePicture: ReturnType<typeof createAppPictures>["handlePicture"];
   handleIconUrls: ReturnType<typeof createAppPictures>["handleIconUrls"];
+  handleGetProvider: ReturnType<typeof createProviderSetting>["handleGetProvider"];
+  handleSetProvider: ReturnType<typeof createProviderSetting>["handleSetProvider"];
+  handleCheckProvider: ReturnType<typeof createProviderSetting>["handleCheckProvider"];
+  handleTryProvider: ReturnType<typeof createProviderSetting>["handleTryProvider"];
   handleGetPictures: ReturnType<typeof createPictureMaker>["handleGetPictures"];
   handleSetPictures: ReturnType<typeof createPictureMaker>["handleSetPictures"];
   handleGetPictureModels: ReturnType<typeof createPictureMaker>["handleGetPictureModels"];
@@ -310,6 +315,10 @@ export const createHttpServer = ({
   handlePictureUrl,
   handlePicture,
   handleIconUrls,
+  handleGetProvider,
+  handleSetProvider,
+  handleCheckProvider,
+  handleTryProvider,
   handleGetPictures,
   handleSetPictures,
   handleGetPictureModels,
@@ -682,6 +691,11 @@ export const createHttpServer = ({
     "GET /settings/models": async ({ send }) => send(200, handleGetModels()),
     "POST /settings/models": async ({ body, send }) => send(200, handleSetModels(await body())),
     // The owner's choice of image model, and which providers have a key (docs/graphics.md). Never the key.
+    // Which provider does the work (llm/provider-setting.ts). A change of place is signed by the device.
+    "GET /settings/provider": async ({ send }) => send(200, handleGetProvider()),
+    "POST /settings/provider/set": async ({ body, send }) => send(200, handleSetProvider(await body())),
+    "POST /settings/provider/check": async ({ body, send }) => send(200, handleCheckProvider(await body())),
+    "POST /settings/provider/try": async ({ body, send }) => send(200, await handleTryProvider(await body())),
     "GET /settings/pictures": async ({ send }) => send(200, handleGetPictures()),
     "POST /settings/pictures": async ({ body, send }) => send(200, handleSetPictures(await body())),
     // The image models the chosen provider's account offers (asked from the provider with the vault's key).

@@ -232,7 +232,7 @@ export const BUILD_AGENTS = {
       OPENCODE_DISABLE_CLAUDE_CODE: "1",
       OPENCODE_DISABLE_PROJECT_CONFIG: "1",
     }),
-    files: ({ door, provider, model, tools }) => ({
+    files: ({ door, provider, model, context, tools }) => ({
       ".config/opencode/opencode.json": JSON.stringify({
         update: "disable",
         // One name for whatever model it is: the door puts the real one in (some have a "/" in them).
@@ -242,7 +242,13 @@ export const BUILD_AGENTS = {
             name: "OS",
             package: `@opencode/ai/providers/${provider === "anthropic" ? "anthropic" : "openai-compatible"}`,
             settings: { baseURL: door.url, apiKey: door.token },
-            models: { model: { name: model } },
+            models: {
+              model: {
+                name: model,
+                // How much it holds: a long build is summed up before it no longer fits.
+                ...(context ? { limit: { context, output: Math.min(32000, Math.floor(context / 4)) } } : {}),
+              },
+            },
           },
         },
         agents: { title: { disabled: true } }, // it sent the whole prompt once more, for a title nobody reads

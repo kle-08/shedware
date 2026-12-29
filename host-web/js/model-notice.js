@@ -1,7 +1,7 @@
 // The notice that no model is set up: without one the assistant cannot answer anything. Shown when the shell
 // starts and when a message could not be answered for that reason; it goes away by itself once a model is there.
 // The orchestrator decides (llm/model-status.ts); this only draws it.
-import { api } from "./api.js";
+import { api, openChatSettings } from "./api.js";
 import { el } from "./dom.js";
 import { t } from "./i18n.js";
 import { IC, iconBtn, openSettings, smallBtn } from "./settings.js";
@@ -36,6 +36,9 @@ const show = (/** @type {string} */ reason) => {
     keys.onclick = () => openSettings("keys");
     row.append(keys);
   }
+  const other = smallBtn(t("nomodel.other"));
+  other.onclick = () => openChatSettings();
+  row.append(other);
   const again = smallBtn(t("nomodel.again"));
   again.onclick = async () => {
     again.disabled = true;
@@ -67,3 +70,5 @@ export const checkModel = async () => {
     /* the orchestrator is unreachable: what is on screen stays as it is */
   }
 };
+
+addEventListener("model-changed", () => checkModel());

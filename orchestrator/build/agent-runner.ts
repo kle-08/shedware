@@ -103,6 +103,7 @@ export const runAgentPrompt = async (
     return await runAgent(worktree, prompt, onProgress, model, tools, sandbox, cargoTarget, session, {
       ...door,
       provider: choice.provider,
+      context: choice.context,
       heard,
     });
   } finally {
@@ -119,7 +120,7 @@ const runAgent = (
   sandbox = false,
   cargoTarget: any,
   session: any = null,
-  door: (ModelDoor & { provider: string; heard: { at: () => void } }) | null = null,
+  door: (ModelDoor & { provider: string; context?: number; heard: { at: () => void } }) | null = null,
 ) =>
   new Promise<any>((resolve: any, reject) => {
     const env: any = agentEnv();
@@ -190,7 +191,9 @@ const runAgent = (
         if (door) {
           // The door is on this machine: a proxy for the web is not the way to it.
           env.NO_PROXY = env.no_proxy = [env.NO_PROXY || env.no_proxy, "127.0.0.1"].filter(Boolean).join(",");
-          for (const [name, text] of Object.entries(agent.files({ door, provider: door.provider, model: mdl, tools }))) {
+          for (const [name, text] of Object.entries(
+            agent.files({ door, provider: door.provider, context: door.context, model: mdl, tools }),
+          )) {
             mkdirSync(dirname(join(freshHome, name)), { recursive: true });
             writeFileSync(join(freshHome, name), String(text), { mode: 0o600 });
           }

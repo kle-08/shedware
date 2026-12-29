@@ -3,6 +3,25 @@
 Checked against the code on 2026-12-28. The work to make every feature run on any provider is issue #185; this page
 says what holds today.
 
+## Changing it
+
+In the chat, the button with the model's name opens the picker. It takes the provider (Claude's program, Anthropic,
+OpenAI, or any server with OpenAI's interface), the model and the key; every kind of work below then follows, from the
+next call on.
+
+- **Try it** asks the model a few short questions and changes nothing: does it answer, can it call tools (builds and the
+  assistant's browser need that), can it see pictures, and is the program that builds installed. It says what a model
+  can do, not how well.
+- Another provider, or a new key, is confirmed and signed by the device. The key goes to the vault under the name of its
+  server (`MODEL_KEY.<host>.<mark of the address>`), and is sent to that server alone.
+- "More options" takes another model for pictures (what the owner attaches, screenshots, the assistant's browser), and
+  the size of a model with a small window: long builds and browser tasks are then shortened in time.
+- What was chosen for the provider before is kept in the file and comes back with it, with the lines of `work` that name
+  a model alone.
+- Where the provider is set in the environment (`PAI_LLM_PROVIDER`), the picker shows it and cannot change it.
+
+The choice is kept as `os` in `providers.json`, which may also be written by hand.
+
 ## One place decides
 
 `orchestrator/llm/models.ts` decides which provider and model does each **kind of work**. Code that needs a model
@@ -35,8 +54,8 @@ Two things to know when writing the file by hand:
 - A default with a `base_url` and no `key_name` is sent OpenAI's key, if the vault has one: that is how a router is set
   up with one variable (`docker/README.md`). For a server that must not get it, name its own key, or write
   `"key_name": null`.
-- A line with only a `model` belongs to the default provider of that moment. After changing the default, look at these
-  lines too: another provider does not know the name, and that kind of work fails with its error.
+- A line with only a `model` belongs to the default provider of that moment. The picker sets these lines aside when the
+  provider changes. After changing the default by hand, look at them too: another provider does not know the name.
 
 With the Claude CLI, the model of a kind with no line is a setting:
 

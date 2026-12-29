@@ -349,7 +349,7 @@ tasks (`tasks.json`), the activity feed (`activity.log`), approved context packs
 The owner picks the master's and the builder's model in the chat panel (`openChatSettings` in
 `host-web/js/api.js`): `POST /settings/models` accepts `sonnet`, `opus` or `haiku`, stores the choice in
 `settings.json` in the registry folder and applies it to the next call (`config/model-settings.ts`). A
-session is enough.
+session is enough. Another provider is chosen in the same place, with a device signature ([models.md](models.md)).
 
 Which model does what is decided in `llm/models.ts` ([models.md](models.md)). `resolveOsProvider` picks the default
 provider: `PAI_LLM_PROVIDER`, else the `os` entry of

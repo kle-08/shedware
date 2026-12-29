@@ -25,8 +25,16 @@ const PICTURES = { most: 12, keep: 4 };
 /** Letters of base64: a request may hold 32 MB with Anthropic. */
 const PICTURE_LETTERS = { most: 20_000_000, keep: 8_000_000 };
 const LETTERS = { most: 240_000, keep: 120_000 };
+/** …less for a model whose window is known to be small: about two letters for each token it holds. */
+const lettersFor = (context?: number) => {
+  const most = Math.min(LETTERS.most, context ? Math.max(8_000, context * 2) : LETTERS.most);
+  return { most, keep: most / 2 };
+};
 /** When a provider refuses the request: the model's window may be smaller than this allows for. */
-const TIGHT = { pictures: { most: 1, keep: 1 }, letters: { most: 0, keep: 40_000 } };
+const tightFor = (context?: number) => ({
+  pictures: { most: 1, keep: 1 },
+  letters: { most: 0, keep: Math.min(40_000, lettersFor(context).keep) },
+});
 const DROPPED = "[an earlier answer, left out to save room]";
 /** How often in a row an answer that was cut for its length is asked for again, shorter. */
 const CUT_MAX = 3;
@@ -124,10 +132,10 @@ export const makeRoom = (turns: Turn[], { pictures: some, letters: text } = { pi
 };
 
 /** When there is nothing older to leave out: the last answers themselves, each cut to its share. True when any was. */
-const cutLast = (turns: Turn[]): boolean => {
+const cutLast = (turns: Turn[], keep: number): boolean => {
   const last = turns.findLast((t) => t.role === "tools");
   if (!last) return false;
-  const share = Math.max(1000, Math.floor(TIGHT.letters.keep / last.answers.length));
+  const share = Math.max(1000, Math.floor(keep / last.answers.length));
   let any = false;
   for (const a of last.answers) {
     if (weigh(a.content) <= share + 200) continue;
@@ -175,6 +183,7 @@ export const workWithTools = async ({
 }): Promise<{ ok: true; text: string } | { ok: false; error: string }> => {
   // Once for the whole run: the conversation is in this provider's form, and is for its server alone.
   const choice = choiceFor(work);
+  const tight = tightFor(choice.context);
   const turns: Turn[] = [{ role: "user", text: wellFormed(prompt) }];
   // The owner's Stop and the end of the time, in one: whatever is under way then is not waited for.
   const ctrl = new AbortController();
@@ -201,11 +210,11 @@ export const workWithTools = async ({
       if (ctrl.signal.aborted) return over();
       if (!r.ok) {
         // Perhaps too long for this model: once more with less, as long as there is something to leave out.
-        if (r.refused && (makeRoom(turns, TIGHT) || cutLast(turns))) continue;
+        if (r.refused && (makeRoom(turns, tight) || cutLast(turns, tight.letters.keep))) continue;
         if (!r.tooLong || ++cut > CUT_MAX)
           return { ok: false, error: r.silent ? `${WENT_SILENT} for ${Math.round(idleMs / 1000)}s` : r.error };
         // Cut again, though it was told to be short: the window may be full, which some servers report the same way.
-        if (cut > 1) makeRoom(turns, TIGHT);
+        if (cut > 1) makeRoom(turns, tight);
         turns.push({
           role: "user",
           text: "Your last message was too long: it was cut off, and nothing in it was done. Go on in smaller parts.",
@@ -225,7 +234,7 @@ export const workWithTools = async ({
         answers.push({ id: c.id, name: c.name, content, ...(said.isError ? { isError: true } : {}) });
       }
       turns.push({ role: "tools", answers });
-      makeRoom(turns);
+      makeRoom(turns, { pictures: PICTURES, letters: lettersFor(choice.context) });
     }
     return { ok: false, error: `the model asked for tools ${TURNS_MAX} times without coming to an end` };
   } finally {

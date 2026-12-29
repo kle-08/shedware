@@ -20,6 +20,7 @@ export const DEVICE_SIGNED = new Set([
   "/file/delete",
   "/secret/set",
   "/secret/delete",
+  "/settings/provider/set",
   "/devices/remove",
   "/approvals",
   "/delete",

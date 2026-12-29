@@ -40,6 +40,7 @@ import { complete } from "./llm/llm.mjs";
 import { createLimits } from "./runtime/limits.ts";
 import { createActivity } from "./activity/log.ts";
 import { createModelSettings } from "./config/model-settings.ts";
+import { createProviderSetting } from "./llm/provider-setting.ts";
 import { createPictureMaker } from "./integrations/picture-maker.ts";
 import { createSpeech } from "./integrations/speech.ts";
 import { createPictureOrders } from "./build/pictures.ts";
@@ -203,6 +204,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
 
   // Which models the master and the build agent use, set from Settings: config/model-settings.ts.
   const { handleGetModels, handleSetModels } = createModelSettings({ logActivity, tx });
+  const providerSetting = createProviderSetting({ logActivity, tx });
   // The picture maker: an image model the owner chooses, asked with a key from the vault (docs/graphics.md).
   const pictures = createPictureMaker({ tx, logActivity });
   const speech = createSpeech({ tx });
@@ -858,6 +860,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     logActivity,
     handleGetModels,
     handleSetModels,
+    ...providerSetting,
     handlePictureUrl: appPictures.handlePictureUrl,
     handlePicture: appPictures.handlePicture,
     handleIconUrls: appPictures.handleIconUrls,

@@ -7,6 +7,7 @@ import type { createConnectors } from "../integrations/connectors.ts";
 import type { createServiceSockets } from "./sockets.ts";
 import type { CoreDeps } from "../types/os.ts";
 import { updateVault } from "../security/vault.ts";
+import { modelKeyNames } from "../llm/provider-setting.ts";
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -281,6 +282,7 @@ export const createServices = ({
       mcps: Object.values(loadMcps(MCP_REGISTRY)),
       connectors: Object.values(loadConnectors(CONNECTORS_REGISTRY)),
       buckets: Object.values(loadBuckets(BUCKETS_REGISTRY)),
+      models: modelKeyNames(),
     });
   };
   // Why a vault entry cannot be edited (keyed by vault-catalog's `locked` value); undefined for an unknown one.
