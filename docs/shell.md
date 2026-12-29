@@ -169,6 +169,16 @@ before). In the skin list, a skin in use on this device only shows "Use on every
 the preview and signature. A redesign builds on the applied skin (`redesignBase`), whichever
 device asked for it.
 
+**Skins that come with the code.** A few skins are files of the repository: `host-web/skins/<id>/skin.js` with
+its picture `preview.jpg`, listed by hand with their names in `orchestrator/skins/bundled.ts`. They show what a
+skin can change before the owner has had one built. The orchestrator treats one like a stored skin: it is in
+`stored` and `previews` of `GET /skins` (and, with its names, in `bundled`), `/presentations/<id>/…` serves its
+files from the repository, a redesign builds on it when it is the applied one, and applying it takes the same
+signature. It has no delete button and the orchestrator refuses to delete it. The id is the hash of the source,
+as for a built skin, so a file that is changed has to be listed under its new id (`tests/bundled-skins-test`).
+`e2e/bundled-skins-test` runs the skin gate on each one; to add one, build it, check it with the gate on an
+empty install, and copy its `skin.js` and the gate's `_gate_preview.jpg` there.
+
 **Deleting a skin.** Every redesign leaves a skin behind. In the skin list, each skin that is not in use has a
 delete button: not the built-in skin, the skin this device runs, or the one the orchestrator holds as in use.
 It calls `OS.confirm` with the message `delete-skin:<id>` and sends the signature to the orchestrator

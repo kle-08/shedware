@@ -21,6 +21,7 @@ import { makeT } from "../i18n/i18n.mjs";
 import { skinCriticPrompt, skinModifyPrompt, skinPrompt, skinRepairPrompt } from "../prompts/skin/prompts.ts";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 import { isPlainFile, readPlainFile } from "../lib/no-links.ts";
+import { skinFile } from "../skins/bundled.ts";
 
 const t = makeT(MESSAGES);
 
@@ -298,7 +299,7 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
  * @returns {Promise<{ok:boolean, id?:string, error?:string}>}
  */
 export const buildSkinRepair = async ({ id, reason, onProgress }) => {
-  const brokenPath = join(PRES_DIR, id, "skin.js");
+  const brokenPath = skinFile(id, "skin.js");
   if (!existsSync(brokenPath)) return { ok: false, error: t("skin.noOldSkin") };
   const seed = readFileSync(brokenPath, "utf8");
   return buildSkinAgent({
@@ -321,7 +322,7 @@ export const buildSkin = async ({ text, useAgent = false, baseId = null, onProgr
     // a reset to baseline. baseId === "baseline"/absent → write fresh from the baseline contract.
     let base = null;
     if (baseId && baseId !== "baseline") {
-      const p = join(PRES_DIR, baseId, "skin.js");
+      const p = skinFile(baseId, "skin.js");
       if (existsSync(p)) base = readFileSync(p, "utf8");
     }
     return await buildSkinAgent({ text, base, onProgress });

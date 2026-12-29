@@ -26,6 +26,7 @@ import type { createScheduleSweep } from "../runtime/schedule-sweep.ts";
 import type { createServices } from "../services/services.ts";
 import type { createShellLayout } from "../shell/layout.ts";
 import type { createSkins } from "../skins/skins.ts";
+import { isBundledSkin } from "../skins/bundled.ts";
 import type { createBrowser } from "../browser/browser.ts";
 import type { createBrowserAgent } from "../browser/agent.ts";
 import type { CoreDeps } from "../types/os.ts";
@@ -116,6 +117,7 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   appliedSkin: ReturnType<typeof createSkins>["appliedSkin"];
   storedSkins: ReturnType<typeof createSkins>["storedSkins"];
   skinPreviews: ReturnType<typeof createSkins>["skinPreviews"];
+  bundledSkins: ReturnType<typeof createSkins>["bundledSkins"];
   applySkin: ReturnType<typeof createSkins>["applySkin"];
   handleSkinDelete: ReturnType<typeof createSkins>["handleSkinDelete"];
   startRedesign: ReturnType<typeof createSkins>["startRedesign"];
@@ -345,6 +347,7 @@ export const createHttpServer = ({
   appliedSkin,
   storedSkins,
   skinPreviews,
+  bundledSkins,
   applySkin,
   handleSkinDelete,
   startRedesign,
@@ -547,6 +550,8 @@ export const createHttpServer = ({
         stored: storedSkins(),
         // The skins that have a small picture: the list the owner picks from shows it.
         previews: skinPreviews(),
+        // The skins that come with the code, with their names: listed for the owner beside the ones built here.
+        bundled: bundledSkins(),
       });
     },
     // Pending owner-approvals (apps/services built + awaiting the owner's device-signature). The approval
@@ -1181,7 +1186,8 @@ export const createHttpServer = ({
       if (req.method === "GET" && url.pathname.startsWith("/presentations/")) {
         const rel = decodeURIComponent(url.pathname.slice("/presentations/".length));
         if (!/^[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(rel) || rel.includes("..")) return send(404, { error: "bad path" });
-        const PRES = paths.registry("presentations");
+        // A skin that comes with the code is served from the repository (skins/bundled.ts).
+        const PRES = isBundledSkin(rel.split("/")[0]) ? paths.bundledSkins() : paths.registry("presentations");
         const full = join(PRES, rel);
         if (!full.startsWith(PRES)) return send(404, { error: "bad path" });
         try {

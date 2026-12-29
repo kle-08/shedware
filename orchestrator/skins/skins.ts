@@ -12,6 +12,7 @@ import { buildSkin, buildSkinMock, buildSkinRepair, SKIN_PREVIEW } from "../buil
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { isPlainFile } from "../lib/no-links.ts";
 import { badSignature } from "../lib/fail.ts";
+import { bundledSkins, isBundledSkin, skinFile } from "./bundled.ts";
 
 /** The id of a built skin: "skin-" and eight hex digits of its source's hash (build/skin-builder.mjs). */
 const SKIN_ID = /^skin-[0-9a-f]{8}$/;
@@ -95,21 +96,22 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     const v = readStored();
     return v && v.signed === true && typeof v.id === "string" && typeof v.ts === "string" ? { id: v.id, ts: v.ts } : null;
   };
-  const skinExists = (id: string) => SKIN_ID.test(id) && isPlainFile(paths.registry("presentations", id, "skin.js"));
+  const skinExists = (id: string) => SKIN_ID.test(id) && isPlainFile(skinFile(id, "skin.js"));
   /**
    * The ids of the skins whose source is stored. Each device shows only these in its list of skins, so a skin
    * deleted while a device was away leaves that device's list too.
    * @returns null when the folder could not be read, which says nothing about what is stored
    */
   const storedSkins = (): string[] | null => {
+    const bundled = bundledSkins().map((s) => s.id);
     try {
-      return readdirSync(paths.registry("presentations")).filter(skinExists);
+      return [...new Set([...bundled, ...readdirSync(paths.registry("presentations")).filter(skinExists)])];
     } catch (e: any) {
-      return e && e.code === "ENOENT" ? [] : null;
+      return e && e.code === "ENOENT" ? bundled : null;
     }
   };
   /** The stored skins that have a small picture of themselves (`/presentations/<id>/preview.jpg`). */
-  const skinPreviews = (): string[] => (storedSkins() || []).filter((id) => isPlainFile(paths.registry("presentations", id, SKIN_PREVIEW)));
+  const skinPreviews = (): string[] => (storedSkins() || []).filter((id) => isPlainFile(skinFile(id, SKIN_PREVIEW)));
   /**
    * Make a skin (or "baseline", the built-in one) the applied one for every device.
    * @param body {id, signature}: the signature of a paired device over "apply-skin:<id>"
@@ -142,6 +144,8 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     const id = String((body && body.id) || "");
     if (!isPaired()) return { ok: false, error: "no paired device" };
     if (!SKIN_ID.test(id)) return { ok: false, error: "no such skin" };
+    // A skin that comes with the code is not the owner's to delete: it would be back at the next start.
+    if (isBundledSkin(id)) return { ok: false, error: tx("skin.delete.bundled") };
     if (mayBeInUse(id)) return { ok: false, error: tx("skin.delete.inuse") };
     if (!verifyDevice(`delete-skin:${id}`, body?.signature)) return badSignature();
     const label = pendingSkins.findLast((p: any) => p && p.id === id)?.label;
@@ -262,6 +266,7 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     appliedSkin,
     storedSkins,
     skinPreviews,
+    bundledSkins,
     applySkin,
     handleSkinDelete,
     startRedesign,

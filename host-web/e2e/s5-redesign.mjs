@@ -493,6 +493,36 @@ try {
       { timeout: 6000 },
     )
     .catch(() => {});
+  {
+    // The skins that come with the code: listed with nothing built, each with its picture and its name, none
+    // with a delete button; the orchestrator serves their source.
+    const bundled = (await (await fetch(`http://localhost:${ORCH_PORT}/skins`)).json()).bundled || [];
+    const first = bundled[0]?.id;
+    const cards = await page2.evaluate(
+      (list) =>
+        list.map(({ id }) => {
+          const card = document.querySelector(`.skin-picker .skin-card[data-skin="${id}"]`);
+          return {
+            title: card?.querySelector(".skin-card-title")?.textContent || "",
+            del: card ? card.querySelectorAll(".skin-del").length : -1,
+          };
+        }),
+      bundled,
+    );
+    await page2
+      .waitForFunction((id) => document.querySelector(`.skin-card[data-skin="${id}"] .skin-thumb img`)?.naturalWidth > 0, first, {
+        timeout: 6000,
+      })
+      .catch(() => {});
+    check(
+      "the skins that come with the code are listed under their names, with a picture, and cannot be deleted",
+      bundled.length > 0 &&
+        cards.every((c, i) => c.del === 0 && [bundled[i].name.en, bundled[i].name.vi].includes(c.title)) &&
+        (await drawn(first)).join() === "480" &&
+        (await sourceStatus(first)) === 200,
+      JSON.stringify(cards),
+    );
+  }
   check(
     "a skin's card shows its picture when it has one (the built-in look has one too), and an empty frame when it has none",
     (await drawn(KEPT)).join() === "48" && (await drawn(active)).length === 0 && (await drawn("baseline")).join() === "480",
