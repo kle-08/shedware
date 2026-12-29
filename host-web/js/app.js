@@ -260,9 +260,16 @@ const adoptBrowserDefaults = async () => {
 // original, not only when a transient offer card happens to be sitting in the chat. A skin that is not in use
 // can be deleted here, for every device (issue #95).
 /** The skin list on screen, if any: drawn again when a skin is deleted (here or on another device). */
-let skinListView = null;
+// The skin lists on screen (the picker, the one in the chat): drawn again when a skin is deleted or one is refused.
+const skinListViews = new Map();
+const redrawSkinLists = () => {
+  for (const [grid, onPick] of [...skinListViews]) {
+    if (grid.isConnected) renderSkinList(grid, onPick);
+    else skinListViews.delete(grid);
+  }
+};
 export const renderSkinList = async (grid, onPick) => {
-  skinListView = { grid, onPick };
+  skinListViews.set(grid, onPick);
   // A list already on screen keeps its rows until the answer is there: emptied first, the pane lost its
   // scroll position at every deletion.
   if (!grid.querySelector(".skin-card")) grid.replaceChildren(el("div", "set-empty", t("skins.loading")));
@@ -404,7 +411,7 @@ const deleteSkin = async (id, name, btn) => {
     btn.disabled = false;
     toast(t("skins.del.fail"), String((r && r.error) || "").slice(0, 160));
     // What was refused may be news (the skin was applied on another device meanwhile): draw the list again.
-    if (skinListView && skinListView.grid.isConnected) renderSkinList(skinListView.grid, skinListView.onPick);
+    redrawSkinLists();
   }
 };
 // ---------- SSE ----------
@@ -864,7 +871,7 @@ const skinDeleted = (id) => {
     location.reload();
     return;
   }
-  if (skinListView && skinListView.grid.isConnected) renderSkinList(skinListView.grid, skinListView.onPick);
+  redrawSkinLists();
 };
 // Persisted decision log (localStorage) so a skin offer stays actionable ACROSS reloads until the
 // user decides, then leaves a read-only record. "Decided" = applied (it's the active skin) or
@@ -950,6 +957,18 @@ const offerWaitingSkin = async (answer) => {
   const shown = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("#may-thread .turn.skin-offer"))];
   if (shown.some((turn) => turn.dataset.skin === newest.id)) return; // its card is already in the chat
   skinOfferCard(newest.id, newest.label);
+};
+/**
+ * The skins there are, in the chat: a card with the same row of small pictures as the picker, which slides sideways.
+ * The assistant asks for it (its `show_skins`); picking one opens the review, as from the picker. One at a time.
+ */
+export const showSkinChoices = () => {
+  for (const turn of document.querySelectorAll("#may-thread .turn.skin-choices")) turn.remove();
+  const card = actionCard(t("skins.picker.title"), t("skins.chat.body"));
+  card.closest(".turn")?.classList.add("skin-choices");
+  const strip = el("div", "skins-grid skin-strip in-chat");
+  card.append(strip);
+  renderSkinList(strip, null);
 };
 const skinOfferCard = (id, label) => {
   for (const t of document.querySelectorAll("#may-thread .turn.skin-offer")) t.remove(); // only ONE offer at a time — a newer build supersedes the previous card (no pile-up)

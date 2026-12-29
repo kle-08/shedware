@@ -518,6 +518,41 @@ try {
     (await known(page2)).includes(GONE) && (await row2(GONE).count()) === 0 && (await row2(active).count()) === 1,
     `kept in its own storage=${(await known(page2)).includes(GONE)} rows=${await row2(GONE).count()}`,
   );
+  // The same row in the chat, when the assistant asks for it (its show_skins): it slides sideways, and changes nothing.
+  await page2.keyboard.press("Escape"); // the picker
+  await page2.keyboard.press("Escape"); // Settings under it
+  const inChat = await page2.evaluate(async (kept) => {
+    const { handleResult } = await import("/js/chat.js");
+    await handleResult({ tool: "show_skins", status: "show_skins" });
+    await handleResult({ tool: "show_skins", status: "show_skins" }); // asked twice: still one card
+    const strip = document.querySelector("#may-thread .turn.skin-choices .skin-strip");
+    for (let i = 0; i < 60 && !strip?.querySelector(".skin-card"); i++) await new Promise((r) => setTimeout(r, 100));
+    const style = getComputedStyle(strip);
+    const cards = [...strip.querySelectorAll(".skin-card")];
+    const wide = cards.reduce((w, c) => w + c.getBoundingClientRect().width, 0);
+    const chat = document.querySelector("#may").getBoundingClientRect();
+    const got = {
+      cards: document.querySelectorAll("#may-thread .turn.skin-choices").length,
+      listed: !!strip.querySelector(`.skin-card[data-skin="${kept}"]`) && !!strip.querySelector('.skin-card[data-skin="baseline"]'),
+      oneRow: style.display === "flex" && style.flexWrap === "nowrap" && /auto|scroll/.test(style.overflowX),
+      top: new Set(cards.map((c) => Math.round(c.getBoundingClientRect().top))).size,
+      slides: strip.scrollWidth > strip.clientWidth,
+      wider: wide > strip.clientWidth,
+      inside: chat.width === 0 || strip.getBoundingClientRect().right <= chat.right + 1,
+    };
+    strip.querySelector(`.skin-card[data-skin="${kept}"] .set-btn`).click();
+    return got;
+  }, KEPT);
+  check(
+    "asked by the assistant, the skins are shown in the chat: one card, one row that slides sideways when it is too wide, inside the chat",
+    inChat.cards === 1 && inChat.listed && inChat.oneRow && inChat.top === 1 && inChat.slides === inChat.wider && inChat.inside,
+    JSON.stringify(inChat),
+  );
+  await page2
+    .locator(".skin-preview iframe")
+    .waitFor({ timeout: 8000 })
+    .catch(() => {});
+  check("picking one there opens its review", (await page2.locator(".skin-preview").count()) === 1);
   clearInterval(watchConfirm);
   await ctx2.close();
   // ---- the card of a skin build (issue #101) ----
