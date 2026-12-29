@@ -320,6 +320,12 @@ const buildViewNode = (node, fire, inSvg, counters) => {
     for (const [ev, action] of Object.entries(node.x)) {
       if (!VIEW_EVENTS.has(ev) || typeof action !== "string") continue;
       const h = (evt) => {
+        // A field the app hears at each keystroke used to be a new element after each one, so the browser never
+        // sent `change` for it when it lost the keys. Kept across redraws it would: not sent for a text the app
+        // was already told by `input` (an Add button beside it would add the item twice).
+        const el = evt && evt.currentTarget;
+        if (ev === "input" && el) el._viewTold = el.value;
+        if (ev === "change" && el && typeof node.x.input === "string" && el._viewTold === el.value) return;
         if (ev !== "input" && ev !== "change") {
           evt.preventDefault && evt.preventDefault();
           // Only the INNERMOST clickable's action fires. Without this, a click bubbles to EVERY ancestor
@@ -685,9 +691,12 @@ const keepScrolls = (was) => {
 // it still held into the field that got the focus; and one that replays keys was reset at every letter, since the
 // field lost the focus (issue #204). So the field that has the keys STAYS: the same element, with its ancestors,
 // while everything around them is replaced by the new tree, and each of them takes the new node's attributes and
-// listeners. That needs the new tree to have the field at the same place (the same tags from the root down);
-// when it does not, the page is rebuilt as before, but not in the middle of a composition: that redraw waits for
-// its end.
+// listeners. That needs the new tree to have the field at the same place (the same tags and keys from the root
+// down); when it does not, the page is rebuilt as before, but not in the middle of a composition: that redraw
+// waits for its end.
+// What the field holds stays the app's to say, as when it was rebuilt: a tree that names another text than the
+// field shows is written into it (an app that empties the field after a submit, one that formats what is typed),
+// with the caret left where it was. Only not in the middle of a composition: then it is written at its end.
 const TEXT_FIELD_TYPES = new Set(["", "text", "search", "email", "url", "tel", "password", "number"]);
 /** The text field or text area that has the keys and a name, or null. */
 const fieldWithKeys = () => {
@@ -696,16 +705,18 @@ const fieldWithKeys = () => {
   if (a.tagName === "TEXTAREA") return a;
   return a.tagName === "INPUT" && TEXT_FIELD_TYPES.has(String(a.getAttribute("type") || "").toLowerCase()) ? a : null;
 };
-/** The tags from the tree's root down to the first field of this tag and name, or null (also when one on the way
- *  has a listener tied to its own element: a copy control, something to drag). */
-const tagsDownTo = (node, tag, name, path = []) => {
+/** The nodes from the tree's root down to the first field of this tag and name, or null: also when one on the way
+ *  is not a node the page takes, or has a listener tied to its own element (a copy control, something to drag). */
+const nodesDownTo = (node, tag, name, path = []) => {
   if (!node || typeof node !== "object" || typeof node.t !== "string" || path.length > DEPTH_MAX) return null;
-  const here = [...path, node.t.toLowerCase()];
+  const t = node.t.toLowerCase();
+  if (!VIEW_TAGS.has(t)) return null;
+  const here = [...path, node];
   const a = node.a && typeof node.a === "object" ? node.a : {};
   if (typeof a.copy === "string" || typeof a["copy-from"] === "string" || typeof a.drag === "string") return null;
-  if (node.t.toLowerCase() === tag && a.name === name) return here;
+  if (t === tag && a.name === name) return here;
   for (const c of Array.isArray(node.ch) ? node.ch : []) {
-    const found = tagsDownTo(c, tag, name, here);
+    const found = nodesDownTo(c, tag, name, here);
     if (found) return found;
   }
   return null;
@@ -719,12 +730,41 @@ const downTo = (root, el) => {
   }
   return null;
 };
-/** Is a composition under way (an input method is in the middle of a word)? */
+/** Can the field stay through a redraw to this tree: is it there at the same place, under the same tags and keys? */
+const fieldStays = (doc, oldRoot, field) => {
+  const nodes = nodesDownTo(doc && doc.root, field.tagName.toLowerCase(), field.getAttribute("name"));
+  const olds = downTo(oldRoot, field);
+  if (!nodes || !olds || nodes.length !== olds.length) return false;
+  return nodes.every((n, i) => {
+    const old = /** @type {any} */ (olds[i]);
+    // Another key is another node (how an app plays a movement again): not the same element.
+    return n.t.toLowerCase() === old.tagName.toLowerCase() && (typeof n.k === "string" ? n.k : undefined) === old._vk && !old._viewTied;
+  });
+};
+/** Is a composition under way (an input method is in the middle of a word)? Only while a field has the keys. */
 let composing = false;
-/** The redraw that waits for the composition's end (its arguments), when the field could not be kept. */
+/** The redraw that waits for the composition's end, when the field could not be kept: how to make it (renderParsedDoc). */
 let heldRedraw = null;
-/** What the app was last told each named field holds (fireViewAction): a tree that says the same only echoes it. */
-const valuesSent = new Map();
+/** What the app's tree said the field holds while a composition was under way: written at its end. */
+let heldValue = null;
+/** renderView's answer when it did not draw: the redraw waits for the end of a composition. */
+const HELD = "held";
+/** Write the app's text into the kept field, the caret left where it was (at the end when the text is shorter). */
+const writeField = (field, text) => {
+  let at = null;
+  try {
+    at = field.selectionStart;
+  } catch {
+    /* a field with no caret to read (a number field): it goes to the end */
+  }
+  field.value = text;
+  if (at != null)
+    try {
+      field.setSelectionRange(Math.min(at, text.length), Math.min(at, text.length));
+    } catch {
+      /* best effort: the browser may refuse this, and nothing depends on it */
+    }
+};
 if (typeof document !== "undefined") {
   document.addEventListener("compositionstart", () => (composing = true), true);
   document.addEventListener(
@@ -733,9 +773,13 @@ if (typeof document !== "undefined") {
       composing = false;
       // After the field's own last event of the composition, which tells the app the finished word.
       setTimeout(() => {
-        const held = heldRedraw;
+        if (composing) return; // the next word has begun: what waits goes on waiting
+        const value = heldValue;
+        heldValue = null;
+        if (value && document.body.contains(value.field) && value.text !== value.field.value) writeField(value.field, value.text);
+        const redraw = heldRedraw;
         heldRedraw = null;
-        if (held && !composing) renderView(...held);
+        if (redraw) redraw();
       }, 0);
     },
     true,
@@ -774,11 +818,7 @@ const keepField = (oldRoot, newRoot, field) => {
   for (let i = 0; i < olds.length; i++)
     if (olds[i].tagName !== news[i].tagName || olds[i].namespaceURI !== news[i].namespaceURI || news[i]._viewTied || olds[i]._viewTied)
       return false;
-  // What the app's tree says the field holds. Written into the kept field only when the app changed it (a Clear
-  // button): not when it says what it said before, nor when it only says back what it was last told, as a tree
-  // made a moment ago does while the owner has typed on. Never in the middle of a composition.
-  const want = twin.value;
-  const before = field.defaultValue;
+  const want = twin.value; // what the app's tree says the field holds
   for (let i = 0; i < olds.length - 1; i++) {
     const old = olds[i],
       nu = news[i],
@@ -795,27 +835,20 @@ const keepField = (oldRoot, newRoot, field) => {
   }
   takeOver(field, twin);
   field.defaultValue = want;
-  if (!composing && want !== field.value && want !== before && want !== valuesSent.get(name)) field.value = want;
+  if (want === field.value) heldValue = null;
+  else if (composing) heldValue = { field, text: want };
+  else writeField(field, want);
   return true;
 };
 
 const renderView = (doc, fire, mediaMap = {}, mediaEls = null, onPlayerSlot = null, onDragStart = null, onCopy = null, onOpen = null) => {
   // The field that has the keys, when the new tree has it at the same place: it is kept (keepField). When it has
-  // not, in the middle of a composition, this redraw waits for the composition's end.
+  // not, in the middle of a composition, this redraw waits for the composition's end (the caller keeps it: HELD).
   const field = fieldWithKeys();
+  if (!field) composing = false; // a composition is only ever in the field that has the keys
   const oldRoot = document.body.firstElementChild;
-  const keep =
-    field && oldRoot && document.body.childNodes.length === 1
-      ? (() => {
-          const tags = tagsDownTo(doc && doc.root, field.tagName.toLowerCase(), field.getAttribute("name"));
-          const olds = downTo(oldRoot, field);
-          return !!tags && !!olds && tags.length === olds.length && tags.every((t, i) => t === olds[i].tagName.toLowerCase());
-        })()
-      : false;
-  if (field && !keep && composing) {
-    heldRedraw = [doc, fire, mediaMap, mediaEls, onPlayerSlot, onDragStart, onCopy, onOpen];
-    return;
-  }
+  const keep = !!field && !!oldRoot && document.body.childNodes.length === 1 && fieldStays(doc, oldRoot, field);
+  if (field && !keep && composing) return HELD;
   heldRedraw = null;
   const active = document.activeElement;
   const movements = takeMovements();
@@ -853,7 +886,11 @@ const renderView = (doc, fire, mediaMap = {}, mediaEls = null, onPlayerSlot = nu
     onOpen,
   });
   const kept = keep && tree && keepField(oldRoot, tree, field);
-  if (!kept) document.body.replaceChildren(tree || document.createTextNode(""));
+  if (!kept) {
+    document.body.replaceChildren(tree || document.createTextNode(""));
+    composing = false; // the field it was in is gone
+    heldValue = null;
+  }
   keepMovements(movements);
   keepScrolls(scrolls);
   if (!kept && focusName) {
@@ -980,7 +1017,6 @@ export async function start(d, post) {
       const n = inp.getAttribute("name");
       if (!n) continue;
       values[n] = inp.type === "checkbox" || inp.type === "radio" ? inp.checked : inp.value;
-      if (typeof values[n] === "string") valuesSent.set(n, values[n]); // what a tree made from this event will say back (keepField)
     }
     // Reserved action "export:<entityType>[:<format>]" — the platform renders that entity to a document
     // (PDF/md) in the user's files. Apps can't produce documents themselves; this is the bridge. It's
@@ -1211,7 +1247,7 @@ export async function start(d, post) {
         );
       const apply = () => {
         try {
-          renderView(
+          const drawn = renderView(
             parsed,
             fireViewAction,
             map,
@@ -1221,6 +1257,11 @@ export async function start(d, post) {
             copyOut,
             widgetMode ? openOut : null,
           );
+          // Not drawn: it waits for the end of a composition (renderView), and then goes the way every redraw does.
+          if (drawn === HELD) {
+            heldRedraw = show;
+            return;
+          }
           const live = new Set(keys);
           // Keep "player:<slot>" entries — they're cap-managed (not in collectMediaKeys) and must persist.
           for (const k of [...mediaElCache.keys()])
@@ -1237,11 +1278,14 @@ export async function start(d, post) {
       // still-pending older render, else a stale deferred frame (e.g. a timeupdate captured mid-tap while a
       // menu was open) flushes on the next rAF and clobbers the fresh one — the "modal closes then instantly
       // reopens" bug. Clearing pendingRender here makes the immediate render win.
-      if (pointerHeld) pendingRender = apply;
-      else {
-        pendingRender = null;
-        apply();
-      }
+      const show = () => {
+        if (pointerHeld) pendingRender = apply;
+        else {
+          pendingRender = null;
+          apply();
+        }
+      };
+      show();
     })();
   };
   const renderPreviewScreen = () => {

@@ -110,13 +110,16 @@ sends the complete page. Four things are carried across:
 - **The field that has the keys.** A text field or text area with a `name` that has the focus is not rebuilt: the
   same element stays on the page, with its ancestors, while everything around them is replaced by the new tree, and
   each of them takes the new node's attributes and listeners (`keepField`). A rebuilt field cut an input method's
-  composition off at every letter ("tiếng" came out as "ttitietiê…", issue #204). Its text is written only when the
-  app changed it: not when the app's tree says what it said before, nor what the app was last told the field
-  holds, and never in the middle of a composition. This needs the new tree to have the field at the same place
-  (the same tags from the root down, none of them a copy control or something to drag). When it has not, the
-  page is rebuilt and the field with the same `name` gets the focus and the caret back; in the middle of a
-  composition that redraw waits for the composition's end. Any other element that had the focus is found again
-  by its `name`. `e2e/ime-input-test`.
+  composition off at every letter ("tiếng" came out as "ttitietiê…", issue #204). What the field holds stays the
+  app's to say, as when it was rebuilt: a tree that names another text than the field shows is written into it (an
+  app that empties the field after a submit, one that formats what is typed), the caret left where it was; in the
+  middle of a composition it is written at the composition's end. This needs the new tree to have the field at the
+  same place: the same tags and keys (`k`) from the root down, none of them a copy control or something to drag.
+  When it has not, the page is rebuilt and the field with the same `name` gets the focus and the caret back; in
+  the middle of a composition that redraw waits for the composition's end, then goes the way every redraw does.
+  Any other element that had the focus is found again by its `name`. A field heard at each keystroke used to be a
+  new element after each one, so the browser never sent `change` for it; kept, it would, so a `change` is not
+  delivered for a text the app was already told by `input`. `e2e/ime-input-test`.
 - **Scroll.** Every scrolled box is recorded before the rebuild (`takeScrolls`) and restored after it
   (`keepScrolls`) on the box at the same place (by key, or by position, tag and class), but only when it
   still holds the same kinds of children. A list that grew a row keeps its place; another screen drawn in the

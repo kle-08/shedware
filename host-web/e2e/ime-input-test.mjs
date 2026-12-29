@@ -105,6 +105,56 @@ try {
   await frame.getByText("Clear", { exact: true }).click();
   await page.waitForTimeout(300);
   ok((await frame.locator("input[name=f]").inputValue()) === "" && (await said()) === "", "the app's own Clear button empties it");
+
+  // A text the app clears in the middle of a composition (the "!" comes inside it): written at its end.
+  await frame.locator("input[name=f]").click();
+  await compose(["a", "a!"]);
+  got = await settle("");
+  ok(got.field === "" && got.echo === "", "a value the app set during a composition is shown once it ends", JSON.stringify(got));
+
+  // Another key on the field's box is another node: the page is rebuilt, and the field has the keys and its text.
+  await frame.locator("input[name=f]").evaluate((el) => (el.__mark = "second"));
+  await page.keyboard.type("ab#");
+  got = await settle("ab#");
+  ok(
+    got.field === "ab#" && (await frame.locator("input[name=f]").evaluate((el) => el.__mark !== "second" && document.activeElement === el)),
+    "a box given another key is built again, the field in it too",
+    JSON.stringify(got),
+  );
+
+  // A field the app never says back (its tree always names it empty): a redraw empties it, as a rebuild did.
+  const todo = frame.locator("input[name=todo]");
+  await todo.click();
+  await page.keyboard.type("milk");
+  await page.keyboard.press("Enter");
+  for (let i = 0; i < 40 && (await frame.locator(".items").innerText()) !== "Items: milk"; i++) await page.waitForTimeout(50);
+  ok(
+    (await frame.locator(".items").innerText()) === "Items: milk" && (await todo.inputValue()) === "",
+    "a field the app empties after a submit is emptied, though it kept the keys",
+    JSON.stringify({ items: await frame.locator(".items").innerText(), field: await todo.inputValue() }),
+  );
+
+  // A field the app writes back in another form: the caret stays where the owner put it.
+  const codeField = frame.locator("input[name=code]");
+  await codeField.click();
+  await page.keyboard.type("abcd");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type("xy");
+  await page.waitForTimeout(300);
+  ok((await codeField.inputValue()) === "ABXYCD", "the caret stays in place when the app rewrites the text", await codeField.inputValue());
+
+  // A field heard at each keystroke and on `change`, with a button beside it: one press, one action.
+  const both = frame.locator("input[name=both]");
+  await both.click();
+  await page.keyboard.type("eggs");
+  await frame.getByText("Add it", { exact: true }).click();
+  await page.waitForTimeout(400);
+  ok(
+    (await frame.locator(".adds").innerText()) === "Adds: 1",
+    "a press on the button beside such a field acts once",
+    await frame.locator(".adds").innerText(),
+  );
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
   ok(false, "exception", String(e).split("\n")[0]);
