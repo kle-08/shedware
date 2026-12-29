@@ -128,7 +128,10 @@ export const belongs = (line: Partial<Choice>, base: Choice): boolean =>
 export const choiceFor = (work: Work, { pictures = false } = {}): Choice => {
   if (!(work in KINDS)) throw new Error(`llm/models: "${work}" is not a kind of work`);
   const base = resolveOsProvider();
-  const own: Partial<Choice> = providersFile().work?.[work] || {};
+  const own: Partial<Choice> = { ...providersFile().work?.[work] };
+  // An address with no provider, beside the Claude CLI, is a server with OpenAI's interface: the CLI has no address, and
+  // was handed that server's model.
+  if (own.base_url && !own.provider && base.provider === CLI) own.provider = "openai";
   const elsewhere = !belongs(own, base);
   const chosen: OsProvider = elsewhere
     ? { ...own, provider: own.provider || base.provider, ...(own.base_url && !own.key_name ? { key_name: null } : {}) }
@@ -145,6 +148,10 @@ export const choiceFor = (work: Work, { pictures = false } = {}): Choice => {
   delete chosen.sees;
   return {
     ...chosen,
-    model: chosen.provider === CLI ? cliModelFor(work) : effectiveModel(chosen.provider, chosen.model, cliModelFor(work)),
+    // (A setting of the Claude CLI may hold a whole model id. Anthropic's API knows it; another server does not.)
+    model:
+      chosen.provider === CLI
+        ? cliModelFor(work)
+        : effectiveModel(chosen.provider, chosen.model, elsewhere && chosen.provider !== "anthropic" ? undefined : cliModelFor(work)),
   };
 };

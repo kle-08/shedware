@@ -299,7 +299,7 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     });
     if (!idleMs || !/text\/event-stream/i.test(r.headers?.get("content-type") || "")) {
       const { text, error, cut } = whole(await r.json());
-      if (idleMs && text && cut) return { ok: false, error: NOT_WHOLE };
+      if (idleMs && text && cut) return { ok: false, code: "cut_off", error: NOT_WHOLE };
       return text ? { ok: true, text } : { ok: false, error: error || `no text from ${where}`, status: r.status };
     }
     const got = { text: "", error: "", cut: false, end: false };
@@ -329,7 +329,7 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     }
     if (!got.end) take(rest.trim());
     if (got.error) return { ok: false, error: got.error };
-    if (got.cut) return { ok: false, error: NOT_WHOLE };
+    if (got.cut) return { ok: false, code: "cut_off", error: NOT_WHOLE };
     if (!got.end) return { ok: false, error: `the answer from ${where} broke off` };
     return got.text ? { ok: true, text: got.text } : { ok: false, error: `no text from ${where}` };
   } catch (e) {
@@ -484,7 +484,8 @@ export const providerCall = ({ provider, model, base_url: baseUrl, key_name: key
 
 const argumentsOf = (text) => {
   try {
-    const v = text === "" || text == null ? {} : JSON.parse(text);
+    // (Some servers give the arguments as an object, not as its text.)
+    const v = text === "" || text == null ? {} : typeof text === "object" ? text : JSON.parse(text);
     return v && typeof v === "object" && !Array.isArray(v) ? v : null;
   } catch {
     return null;
@@ -547,7 +548,12 @@ const gatherOpenAI = () => {
         // A piece belongs to the newest call with its number, unless it brings an id of its own, or a name when that
         // call is complete: some servers number every call 0, and some give no ids.
         const open = calls.findLast((k) => (c.index === undefined || k.index === c.index) && (!c.id || !k.id || k.id === c.id));
-        const another = !c.id && c.function?.name && open?.function.arguments && argumentsOf(open.function.arguments);
+        // A call with no arguments is complete too, when the piece names another tool (a server that repeats the name in
+        // every piece names the same one).
+        const whole = open && (open.function.arguments ? argumentsOf(open.function.arguments) : c.function?.name !== open.function.name);
+        const another = !c.id && c.function?.name && whole;
+        if (c.function && typeof c.function.arguments === "object" && c.function.arguments)
+          c.function.arguments = JSON.stringify(c.function.arguments);
         if (!open || another) calls.push({ ...c, function: { ...c.function } });
         else {
           open.id ||= c.id;
@@ -759,7 +765,12 @@ const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, key: give
     function: {
       ...c.function,
       name: String(c.function?.name || ""),
-      arguments: args[i] && c.function.arguments ? c.function.arguments : "{}",
+      arguments:
+        !args[i] || !c.function.arguments
+          ? "{}"
+          : typeof c.function.arguments === "string"
+            ? c.function.arguments
+            : JSON.stringify(args[i]),
     },
   }));
   // The names under which servers give a model's thinking, and want it back.

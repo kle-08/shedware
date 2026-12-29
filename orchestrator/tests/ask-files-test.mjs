@@ -158,6 +158,16 @@ try {
       JSON.stringify(scan).slice(0, 200),
     );
   }
+  const notes = await fileParts("notes.md", Buffer.from("# Notes\nA PDF file begins with %PDF-1.7 and ends with EOF.\n"), async () => ({
+    ok: false,
+    code: 1,
+    err: "Syntax Error: Couldn't read xref table",
+  }));
+  ok(
+    typeof notes !== "string" && /A PDF file begins/.test(notes.notes[0]),
+    "a text that speaks of PDFs is read as text",
+    JSON.stringify(notes).slice(0, 200),
+  );
   const without = [
     await fileParts("d.pdf", pdf("x"), async () => ({ ok: false, code: -1, err: "bubblewrap (bwrap) is not installed" })),
     await fileParts("d.pdf", pdf("x"), async () => ({ ok: false, code: 1, err: "bwrap: execvp pdftotext: No such file or directory" })),
@@ -291,9 +301,25 @@ try {
   answer({ content: "" });
   e = await edit("one\n");
   ok(!e.ok, "an empty content does not empty a file", JSON.stringify(e));
+  // ── line ends of both kinds in one file (second review) ──
+  answer({ edits: [{ find: "one\ntwo", replace: "1\n2" }] });
+  e = await edit("one\r\ntwo\nthree\r\n");
+  ok(
+    e.ok && e.bytes.toString() === "1\r\n2\nthree\r\n",
+    "an edit across a line end finds it, whichever kind it is",
+    JSON.stringify(e.ok ? e.bytes.toString() : e),
+  );
+  answer({ content: "a\nb\nc\n" });
+  e = await edit("one\r\ntwo\nthree\r\n");
+  ok(
+    e.ok && e.bytes.toString() === "a\r\nb\r\nc\r\n",
+    "a file written again keeps the line end most of its lines had",
+    JSON.stringify(e.ok ? e.bytes.toString() : e),
+  );
   answer({ content: "half of the fi" }, { cut: true });
   e = await edit("one\n");
   ok(!e.ok && /cut off/.test(e.error), "an answer that was cut off is not a file", JSON.stringify(e));
+  ok(e.code === "cut_off", "…and says so by a code, for whoever decides on it");
   answer({ content: "x" }, { broken: true });
   e = await edit("one\n");
   ok(!e.ok && /broke off/.test(e.error), "nor is one whose connection ended early", JSON.stringify(e));

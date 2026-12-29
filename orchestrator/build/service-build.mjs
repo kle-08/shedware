@@ -14,7 +14,8 @@
 import { REPO } from "../config/paths.ts";
 import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { readPlainFile } from "../lib/no-links.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +44,22 @@ const copyTemplate = (id, seedDir) => {
   mkdirSync(dir, { recursive: true });
   cpSync(seedDir || TEMPLATE, dir, { recursive: true });
   return dir;
+};
+/** A mark of everything in a folder: has the agent changed anything? (Links are marked by where they point, not read.) */
+const markOf = (dir) => {
+  const h = createHash("sha256");
+  const walk = (d, rel) => {
+    for (const name of readdirSync(d).sort()) {
+      const p = join(d, name);
+      const st = lstatSync(p);
+      h.update(`${rel}/${name}\0`);
+      if (st.isDirectory()) walk(p, `${rel}/${name}`);
+      else h.update(st.isSymbolicLink() ? readlinkSync(p) : st.isFile() ? readFileSync(p) : "");
+      h.update("\0");
+    }
+  };
+  walk(dir, "");
+  return h.digest("hex");
 };
 const parsePort = (dir) => {
   try {
@@ -245,9 +262,18 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
     const closeAmend = openAmendWindow((t) => {
       text += `\n\nAlso (added by the owner while this was being built): ${t}`;
     });
+    const asGiven = markOf(dir);
+    let failed = null;
     await runAgentPrompt(dir, serviceBuildPrompt(text, "", modify), onProgress, undefined, TOOLS, true)
-      .catch(unlessNotStarted)
+      .catch((e) => {
+        unlessNotStarted(e);
+        failed = e;
+      })
       .finally(closeAmend);
+    throwIfCancelled();
+    // The run failed and left the folder as it was given (a wrong key, a model that cannot call tools): what the checks
+    // below would look at is the starter, or the service as it was, and both pass. The reason is the agent's.
+    if (failed && markOf(dir) === asGiven) return { ok: false, error: String(failed.message || failed).slice(0, 300) };
     for (let round = 0; round < ROUNDS; round++) {
       throwIfCancelled(); // the agent rounds swallow their errors — a cancel stops here, before another build
       const tag = `localhost/pai-${id}:${version}`;

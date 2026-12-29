@@ -222,7 +222,9 @@ export const workWithTools = async ({
         continue;
       }
       cut = 0;
-      if (!r.calls.length) return r.text.trim() ? { ok: true, text: r.text } : { ok: false, error: "the model gave no answer" };
+      // Without words after it used its tools, the work is done (the Claude CLI ends so too); without any, there is none.
+      if (!r.calls.length)
+        return r.text.trim() || i > 0 ? { ok: true, text: r.text.trim() ? r.text : "" } : { ok: false, error: "the model gave no answer" };
       turns.push({ role: "assistant", raw: r.raw });
       const answers: ToolAnswer[] = [];
       // One after the other: they act on one page.

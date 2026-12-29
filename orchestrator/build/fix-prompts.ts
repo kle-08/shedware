@@ -58,6 +58,17 @@ export const apiHostsIn = (text: unknown): string[] => {
   return out;
 };
 
+/** What a lookup found, without the lines that say nothing was found: an answer may hold the documentation of one
+ *  service and that sentence about another. "" when that sentence is all there is. */
+export const foundDocs = (answer: string): string => {
+  const kept = answer
+    .split("\n")
+    .filter((line) => !/NO DOCS FOUND/i.test(line))
+    .join("\n")
+    .trim();
+  return kept;
+};
+
 /**
  * Look the API up BEFORE the build, for a request that names an outside service. The build agent has no web
  * access; without this it writes the calls from memory. Same jail as fetchApiDocs: search + fetch only, an
@@ -88,7 +99,7 @@ export const lookupApiDocs = async (requestText: any, hosts: string[]) => {
       timeoutMs: 240000,
     });
     const txt = (r.ok ? r.text : "").trim();
-    return !txt || /NO DOCS FOUND/i.test(txt) ? "" : txt.slice(0, 6000);
+    return foundDocs(txt).slice(0, 6000);
   } catch {
     return "";
   } finally {
@@ -117,7 +128,7 @@ export const fetchApiDocs = async (host: any, errCtx: any) => {
       timeoutMs: 180000,
     });
     const txt = (r.ok ? r.text : "").trim();
-    return !txt || /NO DOCS FOUND/i.test(txt) ? "" : txt.slice(0, 2500);
+    return foundDocs(txt).slice(0, 2500);
   } catch {
     return "";
   } finally {

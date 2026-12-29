@@ -132,6 +132,17 @@ ok(
     opencode.parseLine("null") === null,
   "a refused step and a line that is not one are not",
 );
+ok(
+  line({ type: "background_wait", jobs: [{ id: "sh_1", kind: "shell" }] })?.done === true,
+  "waiting for a command the agent left running is the end of its work",
+);
+ok(
+  opencode.files({ door: { url: "u", token: "t" }, provider: "openai", model: "m", tools: "Read", reference: "THE REFERENCE" })[
+    ".config/opencode/AGENTS.md"
+  ] === "THE REFERENCE" &&
+    !(".config/opencode/AGENTS.md" in opencode.files({ door: { url: "u", token: "t" }, provider: "openai", model: "m", tools: "Read" })),
+  "the app's API reference is given as its own instructions",
+);
 ok(line({ type: "error", error: { type: "provider.auth", message: "bad key" } })?.result === "bad key", "an error is given as the reason");
 
 // ── a program that is not there ──
@@ -298,6 +309,36 @@ ok(
   "the same for the Messages API, which must be told a length",
   JSON.stringify(sent),
 );
+// The length of an answer is passed on when the model's size is written down (second review).
+{
+  writeFileSync(vault, JSON.stringify({ ROUTER: "ROUTER-KEY" }));
+  const lengths = [];
+  const upstream = createServer(async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    lengths.push(JSON.parse(body).max_completion_tokens);
+    res.end("{}");
+  });
+  await new Promise((done) => upstream.listen(0, "127.0.0.1", done));
+  const to = { provider: "openai", model: "m", base_url: `http://127.0.0.1:${upstream.address().port}/v1`, key_name: "ROUTER" };
+  for (const choice of [to, { ...to, context: 32000 }]) {
+    const d = await openModelDoor(choice, { tools: [] });
+    await fetch(`${d.url}/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${d.token}` },
+      body: JSON.stringify({ messages: [], max_completion_tokens: 64000 }),
+    });
+    d.close();
+  }
+  upstream.closeAllConnections();
+  upstream.close();
+  writeFileSync(vault, "{}");
+  ok(
+    lengths[0] === undefined && lengths[1] === 32000,
+    "the length the program asks for is passed on (capped) when the model's size is known",
+    JSON.stringify(lengths),
+  );
+}
 const none = await openModelDoor({ provider: "anthropic" });
 ok(
   !none.ok && /key/.test(none.error) && !(await openModelDoor({ provider: "claude-cli" })).ok,

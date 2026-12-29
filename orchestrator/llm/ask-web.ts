@@ -64,6 +64,16 @@ export const publicHosts = (hosts: string[]): string[] =>
     .map((h) => h.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.+$/, ""))
     .filter((h) => /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*$/.test(h) && !PRIVATE.test(h));
 
+/** The name a page is given outside its quoted text: its host alone. Its path and its title are words of whoever wrote
+ *  the page, and would stand among the instructions. */
+const siteOf = (url: string): string => {
+  try {
+    return `a page of ${new URL(url).hostname.replace(/[^a-z0-9.-]/gi, "").slice(0, 80)}`;
+  } catch {
+    return "a page";
+  }
+};
+
 export type AskWebOptions = Pick<OnceOptions, "tag" | "prompt" | "tools" | "cwd" | "timeoutMs"> & {
   work: Work;
   /** What to search for when the model cannot search itself. It goes to the search service: nothing the owner wrote. */
@@ -87,13 +97,13 @@ export const askWithWeb = async ({ queries, ...call }: AskWebOptions): Promise<O
     const text = p.raw || p.content;
     if (!text) continue;
     if (left < 500) {
-      leftOut.push(p.url);
+      leftOut.push(siteOf(p.url));
       continue;
     }
     const max = Math.min(PAGE_MAX, left);
     // Of a page that is cut, the lines that matched the search are given as well: they may be further down.
-    const lines = p.raw.length > max && p.content ? `${quoted(`the lines of ${p.url} that matched`, p.content, 4000)}\n\n` : "";
-    pages.push(lines + quoted(p.url || p.title, text, max));
+    const lines = p.raw.length > max && p.content ? `${quoted(`the lines of ${siteOf(p.url)} that matched`, p.content, 4000)}\n\n` : "";
+    pages.push(lines + quoted(siteOf(p.url), text, max));
     left -= Math.min(text.length, max);
   }
   if (!pages.length) return { ok: false, error: "the search found no page with text" };

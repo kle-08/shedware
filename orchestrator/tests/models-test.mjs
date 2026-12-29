@@ -172,6 +172,26 @@ ok(threw, "a kind of work that does not exist is an error, not a silent default"
   written({ os: { provider: "openai", model: "big" }, work: { light: { model: "opus" } } });
   ok(choiceFor("light").model === "big", "a line written for the Claude CLI falls back to the new default's model");
 }
+// ── a file written by hand (second review) ──
+written({ work: { light: { base_url: "http://127.0.0.1:11434/v1", model: "llama3" } } });
+ok(
+  choiceFor("light").provider === "openai" &&
+    choiceFor("light").model === "llama3" &&
+    choiceFor("light").base_url === "http://127.0.0.1:11434/v1",
+  "an address with no provider, beside the Claude CLI, is a server of its own: its model is not handed to claude",
+  JSON.stringify(choiceFor("light")),
+);
+process.env.PAI_AGENT_MODEL = "claude-sonnet-4-5";
+written({
+  os: { provider: "anthropic" },
+  work: { data: { provider: "openai", base_url: "http://o/v1" }, code: { provider: "anthropic" } },
+});
+ok(
+  choiceFor("data").model === undefined && choiceFor("code").model === "claude-sonnet-4-5",
+  "a whole Claude model id from a setting goes to Anthropic's API, not to another server",
+  JSON.stringify(choiceFor("data")),
+);
+delete process.env.PAI_AGENT_MODEL;
 written(null);
 
 // ── the last try of a failing build ──

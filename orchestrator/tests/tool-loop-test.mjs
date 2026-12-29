@@ -134,6 +134,49 @@ try {
     "a model that goes round in circles is ended",
     r.error,
   );
+  // ── servers that write a call in other ways (second review) ──
+  used.length = 0;
+  const part = (delta, finish = null) => ({ choices: [{ delta, finish_reason: finish }] });
+  plan(
+    {
+      events: [
+        part({ tool_calls: [{ index: 0, function: { name: "look", arguments: "" } }] }),
+        part({ tool_calls: [{ index: 0, function: { name: "fail", arguments: "{}" } }] }),
+        part({}, "tool_calls"),
+        "[DONE]",
+      ],
+    },
+    says("ok"),
+  );
+  r = await go();
+  ok(
+    r.ok && used.map((u) => u[0]).join() === "look,fail",
+    "two calls numbered alike, the first without arguments, are two calls",
+    JSON.stringify(used),
+  );
+  used.length = 0;
+  plan(
+    {
+      body: {
+        choices: [
+          {
+            message: { content: null, tool_calls: [{ id: "c0", function: { name: "look", arguments: { where: "top" } } }] },
+            finish_reason: "tool_calls",
+          },
+        ],
+      },
+    },
+    says("ok"),
+  );
+  r = await go();
+  ok(
+    r.ok && used[0]?.[1]?.where === "top" && sent[1].messages[1].tool_calls[0].function.arguments === '{"where":"top"}',
+    "arguments given as an object are taken, and go back as text",
+    JSON.stringify([used, sent[1]?.messages?.[1]]),
+  );
+  plan(calls(["look", {}]), says(""));
+  r = await go();
+  ok(r.ok && r.text === "", "a task that used its tools and ends without words is done");
   plan(says(""));
   ok(!(await go()).ok, "no words and no call is no answer");
   plan(says("half", "length"));

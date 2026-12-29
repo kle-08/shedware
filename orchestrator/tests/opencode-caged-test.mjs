@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runAgentPrompt } from "../build/agent-runner.ts";
+import { buildServiceApp } from "../build/service-build.mjs";
 import { paths } from "../config/paths.ts";
 
 let pass = 0,
@@ -42,7 +43,7 @@ writeFileSync(
   }),
 );
 const PATH0 = process.env.PATH;
-const run = async ({ installed = true, tmp } = {}) => {
+const run = async ({ installed = true, tmp, prompt = "BUILD THIS" } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "pai-opencode-"));
   mkdirSync(join(dir, ".bin"));
   if (installed) {
@@ -55,9 +56,8 @@ const run = async ({ installed = true, tmp } = {}) => {
   if (tmp) process.env.TMPDIR = tmp;
   const phases = [];
   let error = "";
-  await runAgentPrompt(dir, "BUILD THIS", (p) => phases.push(p.phase), undefined, "Read,Write,Bash(node:*)").catch(
-    (e) => (error = e.message),
-  );
+  writeFileSync(join(dir, "CLAUDE.md"), "THE REFERENCE OF THIS APP");
+  await runAgentPrompt(dir, prompt, (p) => phases.push(p.phase), undefined, "Read,Write,Bash(node:*)").catch((e) => (error = e.message));
   if (TMP0 === undefined) delete process.env.TMPDIR;
   else process.env.TMPDIR = TMP0;
   const saw = existsSync(join(dir, "saw.json")) ? JSON.parse(readFileSync(join(dir, "saw.json"), "utf8")) : null;
@@ -77,6 +77,7 @@ try {
     "a run ends well: four seconds of an answer, a limit of two on silence",
     JSON.stringify([r.error, r.phases]),
   );
+  ok(r.saw?.reference === "THE REFERENCE OF THIS APP", "the app's API reference is in the program's own instructions");
   ok(r.saw?.prompt === "BUILD THIS" && !JSON.stringify(r.saw.argv).includes("BUILD"), "the prompt goes in on stdin");
   ok(
     keys[0] === "Bearer REAL-KEY" && !/REAL-KEY|OTHER-KEY/.test(JSON.stringify(r.saw)),
@@ -91,7 +92,27 @@ try {
   mode = "silent";
   r = await run();
   ok(/printed nothing/.test(r.error), "a model that goes silent is still ended", r.error);
+  mode = "slow";
+  const t0 = Date.now();
+  r = await run({ prompt: "BUILD THIS AND LEAVE A SERVER RUNNING" });
+  ok(
+    !r.error && Date.now() - t0 < 12000,
+    "a run whose agent left a command running ends with the agent's work, not as silent",
+    JSON.stringify([r.error, Date.now() - t0]),
+  );
   mode = "refuse";
+  const bin = mkdtempSync(join(tmpdir(), "pai-opencode-bin-"));
+  copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-opencode.mjs"), join(bin, "opencode"));
+  chmodSync(join(bin, "opencode"), 0o755);
+  process.env.PATH = `${bin}:${PATH0}`;
+  const service = await buildServiceApp({ id: "test-service", text: "a service" });
+  process.env.PATH = PATH0;
+  rmSync(bin, { recursive: true, force: true });
+  ok(
+    !service.ok && /the builder did not finish/.test(service.error),
+    "a service whose agent failed and wrote nothing is not checked as if it were built: the reason is the agent's",
+    JSON.stringify(service),
+  );
   r = await run();
   ok(/no such key/.test(r.error), "the provider's reason reaches the owner", r.error);
   r = await run({ installed: false });

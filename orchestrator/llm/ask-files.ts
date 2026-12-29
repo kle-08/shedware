@@ -128,8 +128,12 @@ export const fileParts = async (name: string, bytes: Buffer, cage: Cage = inCage
     };
   }
   // (Readers take a PDF whose first line comes a little later.)
-  if (bytes.subarray(0, 1024).includes("%PDF-")) return pdfParts(name, bytes, cage, max);
   const text = readableText(bytes);
+  if (bytes.subarray(0, 1024).includes("%PDF-")) {
+    const parts = await pdfParts(name, bytes, cage, max);
+    // A text that only speaks of PDFs near its start (notes, a program's source) is no PDF: it is read as text.
+    if (typeof parts !== "string" || bytes.subarray(0, 5).toString("latin1") === "%PDF-" || text === null) return parts;
+  }
   if (text === null) return "this kind of file cannot be read with this model provider";
   return { images: [], notes: [quoted(name, text, max)] };
 };

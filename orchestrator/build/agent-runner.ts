@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { isPlainFile, readPlainFile } from "../lib/no-links.ts";
 import { selectBuildAgent, buildAgentModel, buildAgentEnv, buildChoice, hardBuildModel } from "./build-agents.mjs";
 import { type ModelDoor, openModelDoor } from "../llm/model-door.ts";
 import { currentBuild, cancelledError, isCancelled } from "./build-control.mjs";
@@ -59,6 +60,17 @@ export const fixToolsFor = (spec: { runtime?: string }): string | undefined =>
 /** What every prompt and fix round ends with: how the agent tries its own work. A graphics app is checked, not run. */
 export const selfTestFor = (spec: { runtime?: string }): string =>
   spec.runtime === "graphics" ? GRAPHICS_SELF_TEST : SELF_TEST_INSTRUCTION;
+
+/** The API reference the pipeline put in the worktree, for an agent that does not load it by itself. A plain file only:
+ *  an earlier run of the agent could have left a link in its place. */
+const referenceOf = (worktree: string): string => {
+  const file = join(worktree, "CLAUDE.md");
+  try {
+    return isPlainFile(file) ? readPlainFile(file, "utf8").slice(0, 200_000) : "";
+  } catch {
+    return "";
+  }
+};
 
 /** An error of a run that never began: trying again, or checking what it wrote, is of no use. */
 const notStarted = (message: string) => Object.assign(new Error(message), { notStarted: true });
@@ -192,7 +204,7 @@ const runAgent = (
           // The door is on this machine: a proxy for the web is not the way to it.
           env.NO_PROXY = env.no_proxy = [env.NO_PROXY || env.no_proxy, "127.0.0.1"].filter(Boolean).join(",");
           for (const [name, text] of Object.entries(
-            agent.files({ door, provider: door.provider, context: door.context, model: mdl, tools }),
+            agent.files({ door, provider: door.provider, context: door.context, model: mdl, tools, reference: referenceOf(worktree) }),
           )) {
             mkdirSync(dirname(join(freshHome, name)), { recursive: true });
             writeFileSync(join(freshHome, name), String(text), { mode: 0o600 });
@@ -241,6 +253,7 @@ const runAgent = (
     const startedAt = Date.now();
     const minutes = (ms: number) => Math.round(ms / 6000) / 10; // to a tenth: a test's limit is seconds
     let killedBy: any = null;
+    let finished = false; // the agent said its work is done, and was ended here
     let out = "";
     let err = "";
     let buf = "";
@@ -398,6 +411,16 @@ const runAgent = (
       }
       const r = agent.parseLine(line);
       if (!r) return;
+      if (r.done && !finished) {
+        // The program says the agent's turn is over and stays for something else: it is ended, and the run stands.
+        finished = true;
+        try {
+          p.kill("SIGKILL");
+        } catch {
+          /* best effort: nothing to do if it is already gone */
+        }
+        return;
+      }
       if (r.result) {
         resultReason = r.result;
         return;
@@ -466,7 +489,7 @@ const runAgent = (
           }),
         );
       // Live: the last turn's result is the outcome (the exit code only says how the CLI shut down after).
-      if (live && turnOk === true) return resolve();
+      if ((live && turnOk === true) || (finished && !resultReason)) return resolve();
       if (code === 0 && turnOk !== false) resolve();
       else {
         // Clean, bounded reason only: the structured result event, else the FINAL exception line of stderr
