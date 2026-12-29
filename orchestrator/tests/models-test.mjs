@@ -5,7 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { paths } from "../config/paths.ts";
 import { hardBuildModel, BUILD_AGENTS, buildAgentModel } from "../build/build-agents.mjs";
-import { providerName } from "../llm/ai.mjs";
+import { ask as askAi, providerName } from "../llm/ai.mjs";
 import { complete } from "../llm/llm.mjs";
 import { modelStatus } from "../llm/model-status.ts";
 import { choiceFor, cliModelFor } from "../llm/models.ts";
@@ -171,6 +171,77 @@ ok(threw, "a kind of work that does not exist is an error, not a silent default"
   ok(missing.ready === false && missing.reason === "no-key" && there.ready, "a named key that is missing is reported as missing");
   written({ os: { provider: "openai", model: "big" }, work: { light: { model: "opus" } } });
   ok(choiceFor("light").model === "big", "a line written for the Claude CLI falls back to the new default's model");
+}
+{
+  // ── a key name that is empty, and the tiers of the `ai` in apps (second review) ──
+  const router = { provider: "openai", model: "big", base_url: "https://router.example/v1", key_name: "ROUTER" };
+  const vault = paths.keyDir("secrets.json");
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, o) => {
+    sent.push({ url: String(url), key: o.headers.authorization || "none" });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { headers: { "content-type": "application/json" } });
+  };
+  mkdirSync(dirname(vault), { recursive: true });
+  writeFileSync(vault, JSON.stringify({ ROUTER: "router-key", OPENAI: "openai-key" }));
+  written({ os: router, work: { light: { model: "m", key_name: "" }, data: { model: "m", key_name: false } } });
+  await complete({ work: "light", prompt: "x" });
+  await complete({ work: "data", prompt: "x" });
+  ok(
+    sent.every((s) => s.url.startsWith("https://router.example/") && s.key === "none"),
+    "an empty key name is no key, not OpenAI's",
+    JSON.stringify(sent),
+  );
+  sent.length = 0;
+  written({
+    os: router,
+    tiers: {
+      fast: { provider: "openai", model: "x", base_url: "http://other/v1" },
+      smart: { provider: "openai", model: "y", base_url: router.base_url },
+    },
+  });
+  await askAi({ tier: "fast", prompt: "x" });
+  await askAi({ tier: "smart", prompt: "x" });
+  ok(
+    sent[0].key === "none" && sent[1].key === "Bearer router-key",
+    "a tier on another server is not sent OpenAI's key; one on the default's gets the default's",
+    JSON.stringify(sent),
+  );
+  sent.length = 0;
+  written({
+    os: router,
+    work: { "app-fast": { model: "z", key_name: null } },
+    tiers: { smart: { provider: "openai", model: "y", base_url: router.base_url + "/", key_name: "" } },
+  });
+  await askAi({ tier: "fast", prompt: "x" });
+  await askAi({ tier: "smart", prompt: "x" });
+  written({
+    tiers: {
+      fast: { provider: "openai", model: "gpt", base_url: "https://api.openai.com/v1" },
+      smart: { provider: "openai", model: "y", base_url: router.base_url + "/" },
+    },
+    os: router,
+  });
+  await askAi({ tier: "fast", prompt: "x" });
+  await askAi({ tier: "smart", prompt: "x" });
+  written({ os: { ...router, key_name: "" } });
+  await complete({ work: "light", prompt: "x" });
+  written({ os: { ...router, key_name: "" }, tiers: { fast: { provider: "openai", model: "x", base_url: router.base_url } } });
+  await askAi({ tier: "fast", prompt: "x" });
+  globalThis.fetch = realFetch;
+  rmSync(vault, { force: true });
+  ok(
+    sent[0].key === "none" && sent[1].key === "none",
+    "a tier that says it needs no key is sent none, on the default's server too",
+    JSON.stringify(sent),
+  );
+  ok(
+    sent[2].key === "Bearer openai-key" && sent[3].key === "Bearer router-key",
+    "OpenAI's own address written out still gets OpenAI's key; a stroke at the end is the same server",
+    JSON.stringify(sent),
+  );
+  ok(sent[4].key === "none", "an empty key name on the default's line is no key either", JSON.stringify(sent[4]));
+  ok(sent[5].key === "none", "…nor for a tier on that server", JSON.stringify(sent[5]));
 }
 written(null);
 

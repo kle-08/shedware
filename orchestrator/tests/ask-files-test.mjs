@@ -2,7 +2,7 @@
 // editing one, writing a script. A stand-in server with OpenAI's interface answers; a stand-in `claude` on the PATH
 // notes when it is started, which must not happen.   node orchestrator/tests/ask-files-test.mjs
 import "./test-env.mjs";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -183,6 +183,19 @@ try {
       else made.forEach((bytes, i) => writeFileSync(join(dir, `page-${i + 1}.jpg`), bytes));
       return { ok: true, code: 0, err: "" };
     };
+  // A reader that was taken over leaves links where its output should be (second review).
+  const secret = join(tmpdir(), `pai-not-for-the-model-${process.pid}.txt`);
+  writeFileSync(secret, "THE VAULT");
+  const linked = await fileParts("l.pdf", pdf("x"), async (cmd, _args, { dir }) => {
+    symlinkSync(secret, join(dir, cmd === "pdftotext" ? "out.txt" : "page-1.jpg"));
+    return { ok: true, code: 0, err: "" };
+  }).catch((e) => String(e.message));
+  rmSync(secret, { force: true });
+  ok(
+    !JSON.stringify(linked).includes("THE VAULT") && !JSON.stringify(linked).includes("VEhFIFZBVUxU"),
+    "a link left by a PDF reader is not followed",
+    JSON.stringify(linked).slice(0, 200),
+  );
   const stamped = await fileParts(
     "s.pdf",
     pdf("x"),

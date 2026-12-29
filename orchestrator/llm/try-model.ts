@@ -77,7 +77,11 @@ export const tryModel = async (c: OsProvider): Promise<Tried> => {
     };
   }
   const secret = secretOf(c);
-  const plain = (error: string) => (secret ? error.split(secret).join("…") : error).slice(0, 300);
+  // (A server may give its reason as something that is not text.)
+  const plain = (error: unknown) => {
+    const text = typeof error === "string" ? error : (JSON.stringify(error) ?? "?");
+    return (secret ? text.split(secret).join("…") : text).slice(0, 300);
+  };
   const ask = (prompt: string, o: { model?: string; images?: { mime: string; data: string }[] } = {}) =>
     complete({
       provider: c.provider,
@@ -90,9 +94,14 @@ export const tryModel = async (c: OsProvider): Promise<Tried> => {
       maxTokens: 0,
       timeoutMs: 0,
       idleMs: PATIENCE_MS,
+      noRedirect: true,
     });
-  const can = (r: { ok: boolean; error?: string; status?: number }, did: boolean): Can =>
-    r.ok ? { able: did } : CANNOT.includes(r.status || 0) ? { able: false } : { able: null, why: plain(r.error || "?") };
+  // An address that is no model server answers with a page of its own: of that only the number is passed on. This
+  // needs a session and no signature, and must not be a way to read what a machine in the owner's network says.
+  const reason = (r: { error?: string; status?: number; named?: boolean }) =>
+    r.status && r.named === false ? `it answered ${r.status}, with no reason in the form a model server gives one` : plain(r.error || "?");
+  const can = (r: { ok: boolean; error?: string; status?: number; named?: boolean }, did: boolean): Can =>
+    r.ok ? { able: did } : CANNOT.includes(r.status || 0) ? { able: false } : { able: null, why: reason(r) };
   // One after the other: a small server, or a small account, takes one request at a time.
   const models = await modelsOf(c);
   const callsTool = (model?: string) =>
@@ -102,6 +111,7 @@ export const tryModel = async (c: OsProvider): Promise<Tried> => {
       tools: [NOTE],
       idleMs: PATIENCE_MS,
       once: true,
+      noRedirect: true,
     }).catch((e) => ({ ok: false as const, error: failureOf(e), status: 0 }));
   const called = (r: Awaited<ReturnType<typeof callsTool>>) =>
     can(r, r.ok && r.calls.some((call) => call.name === NOTE.name && call.args?.word));
@@ -109,7 +119,7 @@ export const tryModel = async (c: OsProvider): Promise<Tried> => {
   const tools = called(used);
   // A server that takes no tools refuses the whole question: does it answer a plain one?
   const said = used.ok ? used : await ask("Answer with the one word: ready");
-  if (!said.ok) return { answers: false, error: plain(said.error), tools, pictures: { able: null }, builder, models };
+  if (!said.ok) return { answers: false, error: reason(said), tools, pictures: { able: null }, builder, models };
   const seen = await ask("What colour is this square? Answer with one word, in English.", {
     model: c.sees,
     images: [{ mime: "image/png", data: RED }],
