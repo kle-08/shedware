@@ -583,6 +583,23 @@ try {
     .waitFor({ timeout: 8000 })
     .catch(() => {});
   check("picking one there opens its review", (await page2.locator(".skin-preview").count()) === 1);
+  {
+    // A bundled skin on a device that never saw it: the review runs that skin, not the built-in look under its name.
+    const first = (await (await fetch(`http://localhost:${ORCH_PORT}/skins`)).json()).bundled[0].id;
+    await page2.evaluate((id) => document.querySelector(`#may-thread .skin-strip .skin-card[data-skin="${id}"] .set-btn`).click(), first);
+    await page2
+      .waitForFunction((id) => (document.querySelector(".skin-preview iframe")?.getAttribute("src") || "").includes(id), first, {
+        timeout: 8000,
+      })
+      .catch(() => {});
+    let ran = null;
+    for (let i = 0; i < 80 && ran !== first; i++) {
+      const frame = page2.frames().find((f) => f.url().includes(`skin=${first}`));
+      ran = frame ? await frame.evaluate(async () => (await import("/js/state.js")).S._renderedSkinId).catch(() => null) : null;
+      if (ran !== first) await page2.waitForTimeout(150);
+    }
+    check("the review of a bundled skin runs that skin", ran === first, String(ran));
+  }
   clearInterval(watchConfirm);
   await ctx2.close();
   // ---- the card of a skin build (issue #101) ----

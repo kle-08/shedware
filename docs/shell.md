@@ -176,6 +176,9 @@ skin can change before the owner has had one built. The orchestrator treats one 
 files from the repository, a redesign builds on it when it is the applied one, and applying it takes the same
 signature. It has no delete button and the orchestrator refuses to delete it. The id is the hash of the source,
 as for a built skin, so a file that is changed has to be listed under its new id (`tests/bundled-skins-test`).
+When the owner applies one, the orchestrator copies it to the registry (`keepBundledCopy`): a later version of
+the code that changes or drops it has no skin under that id, and the copy is what the applied skin is then
+served from; from then on it is a stored skin like any other.
 `e2e/bundled-skins-test` runs the skin gate on each one; to add one, build it, check it with the gate on an
 empty install, and copy its `skin.js` and the gate's `_gate_preview.jpg` there.
 

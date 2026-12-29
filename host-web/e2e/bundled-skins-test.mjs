@@ -1,6 +1,7 @@
 // The skins that come with the code (host-web/skins/, listed in orchestrator/skins/bundled.ts) still pass the
 // skin gate on an empty install: each loads, draws the home, keeps the command bar, follows dark and light, and
 // lets a wallpaper picture show. A change to the shell that breaks one shows here. No picture is compared.
+// A gate takes about 20 s; each gets 55 s, so three stay under the 180 s the runner gives a script.
 // Each is judged from a copy, so the gate's own pictures are not left in the repository.
 // Needs Chrome. Run: node host-web/e2e/bundled-skins-test.mjs
 import { spawnSync } from "node:child_process";
@@ -25,7 +26,7 @@ for (const id of ids) {
   const copy = join(dir, id, "skin.js");
   mkdirSync(dirname(copy), { recursive: true });
   cpSync(join(SKINS, id, "skin.js"), copy);
-  const r = spawnSync(process.execPath, [join(HERE, "skin-gate.mjs"), copy], { encoding: "utf8", timeout: 100000 });
+  const r = spawnSync(process.execPath, [join(HERE, "skin-gate.mjs"), copy], { encoding: "utf8", timeout: 55000 });
   let verdict;
   try {
     verdict = JSON.parse(String(r.stdout).trim().split("\n").pop());

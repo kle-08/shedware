@@ -20,7 +20,7 @@ const signMsg = (msg) => {
 
 const { createSkins } = await import("../skins/skins.ts");
 const { BUNDLED_SKINS, isBundledSkin, skinFile } = await import("../skins/bundled.ts");
-const { buildSkinMock, SKIN_PREVIEW } = await import("../build/skin-builder.mjs");
+const { buildSkinMock, buildSkinRepair, SKIN_PREVIEW } = await import("../build/skin-builder.mjs");
 const { paths } = await import("../config/paths.ts");
 
 let pass = 0,
@@ -83,6 +83,18 @@ ok(
 );
 const applied = skins.applySkin({ id, signature: signMsg(`apply-skin:${id}`) });
 ok(applied.ok === true && skins.appliedSkin()?.id === id, "…and is applied with one", JSON.stringify(applied));
+// Its id is the hash of its file: a later version of the code that changes it no longer has that id.
+const kept = join(TEST_REGISTRY, "presentations", id, "skin.js");
+ok(
+  existsSync(kept) &&
+    readFileSync(kept).equals(readFileSync(paths.bundledSkins(id, "skin.js"))) &&
+    existsSync(join(TEST_REGISTRY, "presentations", id, SKIN_PREVIEW)),
+  "an applied bundled skin is copied to the registry, so it outlives a version of the code that drops it",
+);
+ok(!existsSync(join(TEST_REGISTRY, "presentations", ids[1] || "x")), "…one that was not applied is not copied");
+// An id from a request is never joined into a path as it is.
+const odd = await buildSkinRepair({ id: "../../../host-web/js", onProgress: () => {} });
+ok(odd.ok === false, "a repair asked for something that is not a skin id reads no file", JSON.stringify(odd));
 const other = ids[1] || id;
 const gone = skins.handleSkinDelete({ id: other, signature: signMsg(`delete-skin:${other}`) });
 ok(

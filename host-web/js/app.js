@@ -306,6 +306,9 @@ export const renderSkinList = async (grid, onPick) => {
       stored = r.stored;
       previews = Array.isArray(r.previews) ? r.previews : [];
       bundled = bundledLooks(r.bundled);
+      // Known to this device from now on: the review and the boot look a skin up among the ones it knows, and
+      // one it does not know is drawn as the built-in look.
+      for (const s of bundled) registerSkinVersion(s.id, s.label);
     }
   } catch {
     /* the orchestrator is unreachable or refused: what is on screen stays as it is */

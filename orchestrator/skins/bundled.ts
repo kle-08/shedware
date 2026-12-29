@@ -7,6 +7,9 @@
 import { paths } from "../config/paths.ts";
 import { isPlainFile } from "../lib/no-links.ts";
 
+/** The id of a skin: "skin-" and eight hex digits of its source's hash (build/skin-builder.mjs). */
+export const SKIN_ID = /^skin-[0-9a-f]{8}$/;
+
 export type BundledSkin = { id: string; name: { en: string; vi: string } };
 
 export const BUNDLED_SKINS: BundledSkin[] = [
