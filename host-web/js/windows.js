@@ -12,6 +12,7 @@ import { installedApps, nameOf } from "./launcher.js";
 import { move, towards } from "./motion.js";
 import { openApp } from "./share-dnd.js";
 import { ensureAppTicker } from "./widgets.js";
+import { isGraphicsApp } from "./graphics/launch.js";
 import { settleGraphics } from "./graphics/running.js";
 
 // CORE chrome strings live in i18n.js: t(key, vars) + applyI18n(root). New text goes there, never inline.
@@ -463,19 +464,22 @@ export const restoreSession = async () => {
       if (w.maximized) win.panel.classList.add("maximized");
       else if (typeof w.left === "number") win.setGeom?.({ left: w.left, top: w.top, width: w.width, height: w.height });
       if (w.minimized) minimizeWin(win); // was running in background → it loads there (re-inits from storage)
-      if (!inWs(win)) {
-        // openApp took it for a window of the workspace on screen: it gave it the focus and a place among the tiles.
-        if (S.focusedId === win.id) S.focusedId = null;
-        if (S.tileMode) relayout();
-      }
+      // openApp took it for a window of the workspace on screen: it gave it the focus.
+      if (!inWs(win) && S.focusedId === win.id) S.focusedId = null;
+      // Tiled: the place saved is the one among ALL the tiles; the tiles there are so far are laid out again.
+      if (S.tileMode) relayout();
     };
+    // A graphics app reads the size of its frame once, when it starts, and chooses how finely it draws from it.
+    // One that lives in another workspace is therefore put there after it has started, as before: hidden
+    // first, it would start in a frame without a size. (A minimized one has always started hidden.)
+    const late = isGraphicsApp(m) && !w.minimized && !!w.ws && w.ws !== activeWs()?.id;
     const opening = openApp(m);
     const first = appWins.get(w.id);
-    if (first) put(first);
+    if (first && !late) put(first);
     await opening;
     // A new version that came while it loaded put another window in its place: that one is put back too.
     const now = appWins.get(w.id);
-    if (now && now !== first) put(now);
+    if (now && (late || now !== first)) put(now);
   }
   S.restoring = false;
   const f = s.focused && appWins.get(s.focused);
