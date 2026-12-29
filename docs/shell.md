@@ -448,7 +448,8 @@ always or never hold, and for `reduced` it also cuts animation and transition ti
 
 **Theme.** `theme` is `dark` or `light`. An optional `palette` sets the roles `bg`, `surface`, `fg`, `accent`,
 `line` and `muted` as CSS variables. `themeVars` hands those six values to every running app and tile, and
-`pushThemeToApps` sends them again after a change. **Wallpaper.** The setting `background` can be a hex
+`pushThemeToApps` sends them again after a change. A palette holds in both modes, so a switch of mode clears it,
+in Settings as in the assistant's `set_theme` without colours. **Wallpaper.** The setting `background` can be a hex
 colour, a CSS gradient, a preset (`aurora`, `calm`, `none`) or `theme` (a gradient from the palette); the skin
 writes it to `--wallpaper`. The core handles two more forms under any skin (`applyBgImage`):
 `image:<file id>` shows one stored picture, and `random:<id>,<id>,…` picks one of them on each load.

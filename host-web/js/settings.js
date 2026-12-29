@@ -840,6 +840,9 @@ const renderConfig = (container, close) => {
   apply.onclick = async () => {
     const patch = Object.fromEntries(dirty().map((k) => [k, want[k]]));
     if (!Object.keys(patch).length) return;
+    // A custom palette holds in both modes, so the switch would seem to do nothing under one. It is cleared with
+    // the mode, as the assistant's own switch clears it (set_theme without colours, issue #209).
+    if ("theme" in patch) patch.palette = null;
     apply.disabled = true;
     apply.textContent = "…";
     try {
