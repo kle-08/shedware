@@ -78,8 +78,26 @@ if (skinPath) {
     readFileSync(skinPath, "utf8"),
   );
 }
+// Every frame the page draws, note which app windows are on screen and where: a window that stands open for
+// a moment while the shell loads is seen here, and by nothing that looks only once loading is over.
+await ctx.addInitScript(() => {
+  const shown = (window.__shown = {});
+  const look = () => {
+    for (const p of document.querySelectorAll("#windows .app-pane")) {
+      if (!p.getClientRects().length || getComputedStyle(p).opacity === "0") continue; // hidden, or kept unseen
+      const id = (p.querySelector(".tag")?.textContent || "").replace("app · ", "");
+      const r = p.getBoundingClientRect();
+      (shown[id] ||= []).push(`${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`);
+    }
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+});
 const page = await ctx.newPage();
 page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
+/** Where each app window was drawn since the page loaded: app id -> the different boxes it had, in order. */
+const shownSinceLoad = () =>
+  page.evaluate(() => Object.fromEntries(Object.entries(window.__shown).map(([id, boxes]) => [id, [...new Set(boxes)]])));
 
 const pane = (id) => page.locator(`#windows .app-pane:has(.tag:text-is("app · ${id}"))`);
 const goWs = async (name) => {
@@ -255,6 +273,50 @@ try {
     "after a reload the workspace on screen has its windows back",
     (await wsName()) === WORK && (await pane(A).isVisible()) && (await page.locator("#running-dock .run-chip").count()) === 1,
   );
+  // …and while the shell loaded, each window was only ever where it had been left (issue #211): the minimized
+  // one never stood open, and the open one was never at the default place first.
+  {
+    const seen = await shownSinceLoad();
+    const box = await pane(A).boundingBox();
+    const want = [box.x, box.y, box.width, box.height].map(Math.round).join(",");
+    check("a window that was minimized is never drawn open while the shell loads", !seen[B], JSON.stringify(seen[B] || []));
+    check(
+      "…and once its app has started it is hidden like any minimized window",
+      (await page.locator("#windows .app-pane.unseen").count()) === 0 &&
+        (await pane(B).evaluate((p) => getComputedStyle(p).display)) === "none",
+    );
+    check(
+      "a window that was open comes back at its place at once, not at the default place first",
+      (seen[A] || []).join(" | ") === want,
+      JSON.stringify({ seen: seen[A], want }),
+    );
+    // The app that loaded while its window was minimized runs: its chip brings it back, drawn.
+    await page.locator("#running-dock .run-chip").first().click();
+    await page.waitForTimeout(500);
+    const drawn = await pane(B)
+      .locator("iframe.app-frame")
+      .first()
+      .evaluate((f) => {
+        const r = f.getBoundingClientRect();
+        return r.width > 100 && r.height > 100;
+      })
+      .catch(() => false);
+    const text = await page
+      .frames()
+      .filter((f) => f !== page.mainFrame())
+      .reduce(
+        async (acc, f) =>
+          (await acc) +
+          (await f
+            .locator("body")
+            .innerText({ timeout: 500 })
+            .catch(() => "")),
+        Promise.resolve(""),
+      );
+    check("…and its chip in the dock brings it back, with its app running", (await pane(B).isVisible()) && drawn && text.trim().length > 0);
+    await pane(B).locator(".pane-ctrl .icon-btn").first().click();
+    await page.waitForTimeout(400);
+  }
   await goWs(HOME);
   check(
     "…and the other workspace has none of them",
@@ -262,6 +324,19 @@ try {
       (await page.locator("#running-dock .run-chip").count()) === 0 &&
       (await page.locator("#windows .app-pane:visible").count()) === 0,
   );
+  // A reload in a workspace that has no window: the windows of the other one are never drawn here.
+  await page.reload({ waitUntil: "load" });
+  await page.locator("#rail .wsitem").nth(1).waitFor({ state: "attached", timeout: 12000 });
+  await page.waitForFunction(() => document.querySelectorAll("#windows .app-pane iframe.app-frame").length === 2, null, { timeout: 15000 });
+  await page.waitForTimeout(800);
+  {
+    const seen = await shownSinceLoad();
+    check(
+      "a window that lives in another workspace is never drawn while the shell loads",
+      (await wsName()) === HOME && !Object.keys(seen).length,
+      JSON.stringify(seen),
+    );
+  }
 
   // ---- create / rename / delete from the rail ----
   const names = () => page.evaluate(() => [...document.querySelectorAll("#rail .wsitem .wname")].map((n) => n.textContent.trim()));

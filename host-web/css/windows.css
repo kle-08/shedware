@@ -6,9 +6,13 @@
 .os-top .icon-btn.on { color: var(--accent); background: var(--surface-2); }
 
 /* Minimized = running in the background: hide the window, keep the iframe alive. */
-.pane.app-pane.minimized { display: none; }
+.pane.app-pane.minimized:not(.unseen) { display: none; }
 /* A window of another workspace: hidden, still running (same as minimized, but it has no dock chip here). */
-#os .pane.app-pane.other-ws { display: none !important; }
+#os .pane.app-pane.other-ws:not(.unseen) { display: none !important; }
+/* A window put back minimized, or in another workspace, while the shell loads (js/windows.js restoreSession):
+   until its app has started it keeps its box, so the app starts in a frame of its real size as it always
+   did, but nobody sees it or can press it. Then it is hidden like the others. */
+#os .pane.app-pane.unseen { opacity: 0 !important; pointer-events: none !important; }
 /* A window's title bar is being dragged over this workspace in the rail: dropping moves the window there. */
 #rail .wsitem.ws-drop { outline: 2px solid var(--accent) !important; outline-offset: -2px; background: var(--accent-dim) !important; color: var(--fg) !important; }
 /* Top-bar dock of backgrounded apps (CORE chrome; a skin may reposition/restyle via these selectors). */

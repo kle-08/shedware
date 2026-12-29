@@ -453,14 +453,23 @@ export const restoreSession = async () => {
   for (const w of s.wins) {
     const m = await findInstalled(w.id);
     if (!m) continue;
-    await openApp(m);
+    // The window is there as soon as openApp starts; its app loads after that. So where it was and how it was
+    // (its workspace, its place, minimized) is put back BEFORE the app loads, not after: a window that was
+    // minimized, or lives in another workspace, used to stand open on screen for as long as its app took to
+    // load, and every window stood at the default place first (issue #211). Such a window is not seen while
+    // its app starts (css/windows.css, .unseen), and is hidden for good once it has.
+    const opening = openApp(m);
     const win = appWins.get(w.id);
     if (win) {
       if (w.ws && S.workspaces.some((x) => x.id === w.ws)) win.ws = w.ws; // back in the workspace it was in
+      win.panel.classList.toggle("other-ws", !inWs(win));
       if (w.maximized) win.panel.classList.add("maximized");
       else if (typeof w.left === "number") win.setGeom?.({ left: w.left, top: w.top, width: w.width, height: w.height });
-      if (w.minimized) minimizeWin(win); // was running in background → re-minimize (re-inits from storage)
+      if (w.minimized) minimizeWin(win); // was running in background → it loads there (re-inits from storage)
+      win.panel.classList.toggle("unseen", !!win.minimized || !inWs(win));
     }
+    await opening;
+    win?.panel.classList.remove("unseen");
   }
   S.restoring = false;
   const f = s.focused && appWins.get(s.focused);
