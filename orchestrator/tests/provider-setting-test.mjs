@@ -85,6 +85,9 @@ ok(
 ok(
   !wantedProvider({ ...other, model: "" }).ok &&
     !wantedProvider({ ...other, context: "12" }).ok &&
+    wantedProvider({ ...other, context: "32k" }).error === "err.provider.context" &&
+    wantedProvider({ ...other, context: "" }).ok &&
+    wantedProvider({ ...other, context: 32000 }).os.context === 32000 &&
     !wantedProvider({ ...other, key: "a b" }).ok &&
     !wantedProvider({ provider: "x" }).ok,
   "a missing model, a wrong size, a broken key, an unknown provider",
@@ -260,6 +263,24 @@ const small = await workWithTools({
 ok(small.ok && sizes.length === 2, "a page too long for a small model is cut to what it holds", JSON.stringify([small, sizes]));
 write(file, {});
 
+// ── Claude's two models, one of them named in the environment ──
+{
+  const { settings } = await import("../config/settings.ts");
+  const models = createModelSettings({ logActivity: () => {}, tx: (k) => k });
+  settings.set("PAI_MASTER_MODEL", "fable");
+  const kept = models.handleSetModels({ master: "fable", builder: "opus" });
+  ok(
+    kept.ok && settings.str("PAI_MASTER_MODEL") === "fable" && settings.str("PAI_AGENT_MODEL") === "opus",
+    "a name that is none of the three stays when the other is changed",
+    JSON.stringify(kept),
+  );
+  ok(
+    !models.handleSetModels({ master: "nonsense", builder: "opus" }).ok && !models.handleSetModels({ master: "", builder: "opus" }).ok,
+    "…and no other name is taken",
+  );
+  settings.set("PAI_MASTER_MODEL", "sonnet");
+}
+
 // ── trying it ──
 let kind = "able";
 const asked = [];
@@ -282,6 +303,7 @@ const server = createServer(async (req, res) => {
   const say = (message) => send(200, { choices: [{ message, finish_reason: "stop" }] });
   if (j.tools) {
     if (kind === "busy") return send(429, { error: { message: "slow down" } });
+    if (j.model === "eyes-without-hands") return send(400, { error: { message: "tools are not supported" } });
     if (kind === "plain") return send(400, { error: { message: "tools are not supported" } });
     return say({ content: null, tool_calls: [{ id: "1", type: "function", function: { name: "note", arguments: '{"word":"blue"}' } }] });
   }
@@ -310,6 +332,17 @@ ok(
   t.answers && t.tools.able === false && t.pictures.able === false && asked.every((a) => !a.key),
   "a model without tools or eyes still answers; no key of another provider is sent to it",
   JSON.stringify([t, asked]),
+);
+kind = "able";
+asked.length = 0;
+t = await set.handleTryProvider({ ...near, sees: "eyes-without-hands" });
+ok(
+  t.tools.able &&
+    t.seesTools?.able === false &&
+    (await set.handleTryProvider({ ...near, sees: "eyes" })).seesTools.able &&
+    !("seesTools" in (await set.handleTryProvider({ ...near, sees: "" }))),
+  "the model for pictures is asked whether it can call tools: it does the assistant's browser",
+  JSON.stringify(t),
 );
 kind = "page";
 t = await set.handleTryProvider(near);

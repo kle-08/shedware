@@ -141,8 +141,10 @@ export const wantedProvider = (body: any): ({ ok: true } & Wanted) | { ok: false
   const sees = text(body.sees);
   if (base && !model) return no("model");
   if ([model, sees].some((m) => m && !/^[\x21-\x7e]{1,200}$/.test(m))) return no("model");
-  const context = body.context ? Number(body.context) : 0;
-  if (context && !(Number.isInteger(context) && context >= 4000 && context <= 10_000_000)) return no("context");
+  // (What is no number is refused, not dropped: "32k" was saved as no size at all, and reported as saved.)
+  const sized = body.context !== undefined && body.context !== null && String(body.context).trim() !== "" && Number(body.context) !== 0;
+  const context = sized ? Number(body.context) : 0;
+  if (sized && !(Number.isInteger(context) && context >= 4000 && context <= 10_000_000)) return no("context");
   const key = text(body.key);
   if (key && !/^[\x21-\x7e]{1,8192}$/.test(key)) return no("key");
   const os: OsProvider = {
