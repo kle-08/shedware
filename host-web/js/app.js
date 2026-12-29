@@ -86,7 +86,7 @@ import { clearPending, closeFiles, renderFiles, setPending, toggleFiles, uploadT
 import { appIconEl, closeLauncher, installedApps, nameOf, toggleLauncher } from "./launcher.js";
 import { pushRefresh } from "./push-ui.js";
 import { observeRail } from "./rail.js";
-import { IC, askConfirm, iconBtn, lineIcon, openSettings, pill, setRow, smallBtn } from "./settings.js";
+import { IC, askConfirm, iconBtn, lineIcon, openSettings, pill, smallBtn } from "./settings.js";
 import { openApp } from "./share-dnd.js";
 import { getShellState, pushThemeToApps, shellCommit, shellQuery } from "./shell-state.js";
 import { browserRegion } from "./region.js";
@@ -265,7 +265,7 @@ export const renderSkinList = async (grid, onPick) => {
   skinListView = { grid, onPick };
   // A list already on screen keeps its rows until the answer is there: emptied first, the pane lost its
   // scroll position at every deletion.
-  if (!grid.querySelector(".set-row")) grid.replaceChildren(el("div", "set-empty", t("skins.loading")));
+  if (!grid.querySelector(".skin-card")) grid.replaceChildren(el("div", "set-empty", t("skins.loading")));
   let pend = [];
   // The skin the orchestrator holds as applied: undefined = not known (offline), null = none signed for yet.
   let applied;
@@ -273,6 +273,8 @@ export const renderSkinList = async (grid, onPick) => {
   let inUse = null;
   // The skins the orchestrator still stores: anything but a list = not known, and then nothing is hidden.
   let stored;
+  // The skins that have a small picture of themselves (the gate takes one when a skin is built).
+  let previews = [];
   try {
     const r = await api("/skins");
     pend = (r && r.pending) || [];
@@ -280,6 +282,7 @@ export const renderSkinList = async (grid, onPick) => {
       applied = r.applied || null;
       inUse = r.active || null;
       stored = r.stored;
+      previews = Array.isArray(r.previews) ? r.previews : [];
     }
   } catch {
     /* the orchestrator is unreachable or refused: what is on screen stays as it is */
@@ -297,9 +300,27 @@ export const renderSkinList = async (grid, onPick) => {
   for (const s of items) {
     const isActive = s.id === active;
     const rendered = s.id === S._renderedSkinId; // actually showing on screen right now
-    const r = setRow(s.label || s.id, s.id === "baseline" ? t("skins.baseline.desc") : "");
-    r.row.dataset.skin = s.id;
-    if (isActive) r.title.append(pill(t(rendered ? "skins.active" : "skins.unloaded"), rendered ? "ok" : "warn"));
+    // A card: the picture first (people pick a look by its layout and theme, not by its name), then the name.
+    const card = el("div", "skin-card" + (isActive ? " active" : ""));
+    card.dataset.skin = s.id;
+    const thumb = el("div", "skin-thumb");
+    // The built-in look's picture comes with the shell (made the same way: docs/shell.md).
+    if (s.id === "baseline" || previews.includes(s.id)) {
+      const img = /** @type {HTMLImageElement} */ (el("img"));
+      img.alt = "";
+      img.loading = "lazy";
+      img.src =
+        s.id === "baseline"
+          ? new URL("../icons/look-baseline.jpg", import.meta.url).href
+          : `${ORCH_URL}/presentations/${encodeURIComponent(s.id)}/preview.jpg`;
+      thumb.append(img);
+    }
+    const name = el("div", "skin-card-title", s.label || s.id);
+    name.title = s.id === "baseline" ? t("skins.baseline.desc") : s.label || s.id; // the whole name, when it is cut
+    const state = el("div", "skin-card-state");
+    if (isActive) state.append(pill(t(rendered ? "skins.active" : "skins.unloaded"), rendered ? "ok" : "warn"));
+    const side = el("div", "skin-card-side");
+    card.append(thumb, name, state, side);
     // Active AND rendered AND the one every device follows → nothing to do. Active here but not the
     // orchestrator's applied skin (chosen before skins were shared, or after a revert on this device) → offer
     // to make it the one for every device. Active but NOT rendered (a transient load miss) → retry, not a dead
@@ -341,7 +362,7 @@ export const renderSkinList = async (grid, onPick) => {
           else location.reload();
         });
     };
-    r.side.append(use);
+    side.append(use);
     // Delete: never the built-in skin, the skin this device runs or shows, or the one the orchestrator holds
     // as in use (it refuses those too). Not offered while the orchestrator cannot be asked.
     // (`stored` missing: an orchestrator from before skins could be deleted.)
@@ -349,9 +370,9 @@ export const renderSkinList = async (grid, onPick) => {
     if (s.id !== "baseline" && !kept && applied !== undefined && Array.isArray(stored)) {
       const del = iconBtn(IC.trash, t("skins.delete"), "danger skin-del");
       del.onclick = () => deleteSkin(s.id, s.label || s.id, del);
-      r.side.append(del);
+      side.append(del);
     }
-    grid.append(r.row);
+    grid.append(card);
   }
 };
 /**

@@ -144,6 +144,17 @@ Apply calls `OS.confirm` with the message `apply-skin:<id>` and sends the signat
 and reload. Going back to the built-in skin, from the skin list in Settings, shows no confirm: this device goes
 back at once, and signs `apply-skin:baseline` for the others.
 
+**Picking a skin.** Settings → Configuration has one row that opens the skin picker (`openSkinPicker` in
+`settings.js`): a dialog of its own with a row of cards that slides sideways, four in view, each a small picture
+with the skin's name (`renderSkinList` in `app.js`). The picture is taken by the skin gate when a skin is built
+(`host-web/e2e/look-preview.mjs`: the home in dark mode on the gate's own box, 480 px wide), stored beside the
+skin as `preview.jpg` (`build/skin-builder.mjs`) and served at `/presentations/<id>/preview.jpg`; `GET /skins`
+lists the skins that have one as `previews`. A skin built before that, or by the mock builder, has an empty frame.
+The built-in skin's picture is a file of the shell, `icons/look-baseline.jpg`, made the same way: run
+`node host-web/e2e/skin-gate.mjs <a copy of js/skin.js with the registration line>` and copy the
+`_gate_preview.jpg` it leaves beside that copy. It is not checked against the skin, so it has to be made again
+when the built-in look changes.
+
 **One applied skin for every device.** The orchestrator holds the applied skin (`active-skin.json` in the skin
 state folder: `{id, ts, signed: true}`), written only by `applySkin` in `skins/skins.ts` after `verifyDevice`.
 `GET /skins` returns it as `applied`, and a change is sent to every open shell as the event `skin-applied`.

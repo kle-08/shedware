@@ -115,6 +115,7 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   readActiveSkin: ReturnType<typeof createSkins>["readActiveSkin"];
   appliedSkin: ReturnType<typeof createSkins>["appliedSkin"];
   storedSkins: ReturnType<typeof createSkins>["storedSkins"];
+  skinPreviews: ReturnType<typeof createSkins>["skinPreviews"];
   applySkin: ReturnType<typeof createSkins>["applySkin"];
   handleSkinDelete: ReturnType<typeof createSkins>["handleSkinDelete"];
   startRedesign: ReturnType<typeof createSkins>["startRedesign"];
@@ -343,6 +344,7 @@ export const createHttpServer = ({
   readActiveSkin,
   appliedSkin,
   storedSkins,
+  skinPreviews,
   applySkin,
   handleSkinDelete,
   startRedesign,
@@ -543,6 +545,8 @@ export const createHttpServer = ({
         active: readActiveSkin(),
         applied: appliedSkin(),
         stored: storedSkins(),
+        // The skins that have a small picture: the list the owner picks from shows it.
+        previews: skinPreviews(),
       });
     },
     // Pending owner-approvals (apps/services built + awaiting the owner's device-signature). The approval
@@ -1183,7 +1187,12 @@ export const createHttpServer = ({
         try {
           const buf = readFileSync(full);
           res.writeHead(200, {
-            "content-type": rel.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8",
+            "content-type": rel.endsWith(".css")
+              ? "text/css; charset=utf-8"
+              : rel.endsWith(".jpg")
+                ? "image/jpeg" // a skin's small picture (build/skin-builder.mjs SKIN_PREVIEW)
+                : "text/javascript; charset=utf-8",
+            "x-content-type-options": "nosniff",
             "cache-control": "no-cache",
           });
           res.end(buf);

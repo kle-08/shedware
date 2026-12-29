@@ -827,10 +827,16 @@ const renderConfig = (container, close) => {
   api("/settings/pictures")
     .then(showPictures)
     .catch(() => showPictures(null));
-  // Skins: the one place to switch skin or go back to the original (picking one opens the review).
+  // Skins: the way to the picker, the one place to switch skin or go back to the original.
   const sg = setGroup(t("set.skins"));
-  sg.card.classList.add("skins-grid");
-  renderSkinList(sg.card, close);
+  const sr = setRow(t("skins.choose.title"), t("skins.choose.desc"));
+  sr.row.dataset.row = "skins";
+  const openPicker = smallBtn(t("skins.choose"));
+  // Over Settings, which stays open under it: changes chosen here and not applied yet are not lost by a look at the
+  // skins. Picking one closes both (the review opens).
+  openPicker.onclick = () => openSkinPicker(close);
+  sr.side.append(openPicker);
+  sg.card.append(sr.row);
   const apply = el("button", "modal-btn", t("common.apply"));
   apply.type = "button";
   apply.dataset.act = "apply";
@@ -859,6 +865,42 @@ const renderConfig = (container, close) => {
   container.replaceChildren(setHead(t("set.tab.cfg"), t("set.cfg.sub")), body, foot);
 };
 
+/**
+ * The skins there are, to pick one from: a row of small pictures that slides sideways. Owned by the core, like
+ * Settings: a skin can only theme it. Picking one closes it and opens the review (app.js renderSkinList).
+ * @param {() => void} [onPick] also called when a skin is picked (Settings closes itself with it)
+ */
+export const openSkinPicker = (onPick) => {
+  const ov = el("div", "modal-ov");
+  const box = el("div", "modal-box skin-picker");
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-label", t("skins.picker.title"));
+  const onKey = (e) => {
+    if (e.key === "Escape" && !document.querySelector(".confirm-ov")) close();
+  };
+  const close = () => {
+    document.removeEventListener("keydown", onKey);
+    ov.remove();
+  };
+  const head = el("div", "skin-picker-head");
+  const x = iconBtn(IC.close, t("common.close"));
+  x.onclick = close;
+  head.append(el("div", "skin-picker-h", t("skins.picker.title")), x);
+  const strip = el("div", "skins-grid skin-strip");
+  renderSkinList(strip, () => {
+    close();
+    onPick?.();
+  });
+  box.append(head, strip, el("div", "skin-picker-hint", t("skins.picker.hint")));
+  ov.append(box);
+  ov.addEventListener("click", (e) => {
+    if (e.target === ov) close();
+  });
+  document.addEventListener("keydown", onKey);
+  document.body.append(ov);
+};
+
 /** @param {string} [section] the section to open on */
 export const openSettings = (section = "mem") => {
   const ov = el("div", "modal-ov");
@@ -867,7 +909,7 @@ export const openSettings = (section = "mem") => {
   box.setAttribute("aria-modal", "true");
   box.setAttribute("aria-label", t("set.title"));
   const onKey = (e) => {
-    if (e.key === "Escape" && !document.querySelector(".confirm-ov")) close();
+    if (e.key === "Escape" && !document.querySelector(".confirm-ov, .skin-picker")) close();
   };
   const close = () => {
     document.removeEventListener("keydown", onKey);

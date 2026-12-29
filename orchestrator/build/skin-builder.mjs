@@ -28,6 +28,10 @@ const PRES_DIR = paths.registry("presentations");
 const BASELINE_SKIN = join(REPO, "host-web", "js", "skin.js");
 const BASELINE_INDEX = join(REPO, "host-web", "index.html"); // the static chrome the skin styles
 
+/** The small picture of a stored skin, beside its source: what the owner picks it by. Made by the gate. */
+export const SKIN_PREVIEW = "preview.jpg";
+const PREVIEW_MAX = 300_000;
+
 const store = (id, files) => {
   const dir = join(PRES_DIR, id);
   mkdirSync(dir, { recursive: true });
@@ -193,10 +197,23 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
       return "";
     }
   };
-  /** Store a skin that passed the checks and report it, with what the critic said of its look. */
-  const offer = (content, vis) => {
+  /**
+   * The small picture the gate took of the skin it just passed, or null. It is read at once: the next round's gate
+   * writes over it. Only a plain file in the orchestrator's own folder, and of a size a picture of that kind has.
+   */
+  const previewOf = (gate) => {
+    try {
+      if (!gate.preview || dirname(gate.preview) !== own || !isPlainFile(gate.preview)) return null;
+      const bytes = readPlainFile(gate.preview);
+      return bytes.length > 0 && bytes.length <= PREVIEW_MAX ? bytes : null;
+    } catch {
+      return null; // unreadable: the skin is offered without a picture
+    }
+  };
+  /** Store a skin that passed the checks, with its picture, and report it with what the critic said of its look. */
+  const offer = (content, vis, preview) => {
     const id = "skin-" + createHash("sha256").update(content).digest("hex").slice(0, 8);
-    store(id, { "skin.js": content });
+    store(id, { "skin.js": content, ...(preview ? { [SKIN_PREVIEW]: preview } : {}) });
     return { ok: true, id, issues: vis.good ? [] : vis.issues, note: vis.good ? "" : vis.note, unchecked: !!vis.unchecked };
   };
   try {
@@ -251,19 +268,20 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
       // feed any issues back so the agent can actually fix them. On the last round we accept a
       // bootable skin anyway (the owner's preview is the final visual check).
       if (onProgress) onProgress({ phase: t("skin.phase.vision") });
+      const preview = previewOf(gate);
       const vis = await critique(gate.shot, text);
       const lastRound = round === Math.max(1, rounds) - 1;
       if (vis.good || lastRound) {
         said(round, vis.good ? "passed every check" : "passed the checks; the critic's remarks go to the owner with the preview");
-        return offer(content, vis);
+        return offer(content, vis, preview);
       }
-      bootable = { content, vis };
+      bootable = { content, vis, preview };
       lastErr = t("skin.layoutIssues", { issues: vis.issues.join("; ") });
       said(round, "it runs, but the critic faulted the look: " + vis.issues.join("; "));
     }
     if (bootable) {
       log.info("skin", "a later round broke the skin: offering the earlier one that passed the checks");
-      return offer(bootable.content, bootable.vis);
+      return offer(bootable.content, bootable.vis, bootable.preview);
     }
     return { ok: false, error: t("skin.gateFailed", { rounds: Math.max(1, rounds), error: lastErr }) };
   } catch (e) {

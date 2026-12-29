@@ -393,6 +393,17 @@ export const I18N = {
     vi: "Chọn một bộ để xem thử rồi duyệt, hoặc quay về bản gốc.",
     en: "Pick one to preview and approve, or go back to the original.",
   },
+  "skins.choose.title": { vi: "Chọn giao diện", en: "Choose a look" },
+  "skins.choose.desc": {
+    vi: "Xem các giao diện đã dựng, đổi sang cái khác hoặc quay về bản gốc.",
+    en: "See the looks that were built, switch to another, or go back to the original.",
+  },
+  "skins.choose": { vi: "Mở", en: "Open" },
+  "skins.picker.title": { vi: "Giao diện", en: "Looks" },
+  "skins.picker.hint": {
+    vi: "Muốn kiểu khác? Tả cho trợ lý trong khung chat.",
+    en: "Want another one? Describe it to the assistant in the chat.",
+  },
   "skins.loading": { vi: "Đang tải…", en: "Loading…" },
   "skins.active": { vi: "đang dùng", en: "in use" },
   "skins.unloaded": { vi: "đã chọn (chưa tải)", en: "selected (not loaded)" },

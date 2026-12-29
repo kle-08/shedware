@@ -128,6 +128,21 @@
 .set-row[data-row="picture-model"] .set-row-side { flex-wrap: wrap; }
 .set-row[data-row="picture-model"] select.set-input { max-width: 220px; }
 
+/* The skin picker (js/settings.js openSkinPicker): small pictures in a row that slides sideways, four in view. */
+.skin-picker { width: min(920px, calc(100vw - 32px)); padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 12px; }
+.skin-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.skin-picker-h { font-weight: 700; font-size: 1rem; }
+.skin-picker-hint { color: var(--muted); font-size: 0.8rem; }
+.skin-strip { display: flex; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding: 2px 2px 10px; }
+.skin-strip .set-empty { flex: 1; }
+.skin-card { flex: 0 0 calc((100% - 36px) / 4); min-width: 168px; scroll-snap-align: start; display: flex; flex-direction: column; gap: 7px; }
+.skin-thumb { aspect-ratio: 16 / 10; border: 1px solid var(--line-2); border-radius: 10px; overflow: hidden; background: var(--surface-2); }
+.skin-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.skin-card.active .skin-thumb { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.skin-card-title { font-size: 0.86rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.skin-card-state { min-height: 1.1rem; }
+.skin-card-side { display: flex; align-items: center; gap: 6px; }
+
 /* No model is set up (js/model-notice.js): over the windows and the chat, under a dialog. A skin does not hide it. */
 .model-notice { position: fixed !important; top: calc(env(safe-area-inset-top) + 56px); left: 50%; transform: translateX(-50%); z-index: 9550 !important; box-sizing: border-box; width: min(440px, calc(100vw - 24px)); padding: 14px 16px; background: var(--surface); color: var(--fg); border: 1px solid var(--accent); border-radius: 12px; box-shadow: 0 18px 50px rgba(0,0,0,.42); font-size: .9rem; line-height: 1.45; }
 .model-notice-h { margin: 0 32px 4px 0; font-size: 1rem; font-weight: 600; }
