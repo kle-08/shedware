@@ -186,16 +186,26 @@ ok(
   "two addresses on one host do not share a key",
 );
 
-// ── a line that names its provider is the owner's choice (second review) ──
-write(file, { os: { provider: "anthropic" }, work: { build: { provider: "anthropic", model: "strong" }, design: { model: "pretty" } } });
-write(vault, { ANTHROPIC: "K" });
+// ── lines of the provider before, and a line that means OpenAI itself (second review) ──
+write(file, {
+  os: { provider: "anthropic" },
+  work: { build: { provider: "anthropic", model: "strong" }, data: { provider: "openai", model: "o3" } },
+});
+write(vault, { ANTHROPIC: "K", OPENAI: "OPENAI-SECRET" });
 r = save({ ...other, key: "KEY-A" });
+const data = choiceFor("data");
 ok(
-  choiceFor("build").provider === "anthropic" &&
-    choiceFor("build").model === "strong" &&
-    choiceFor("design").model === "vendor/big" &&
-    r.own.join() === "build",
-  "it stays when the default changes; a line with a model alone steps aside",
+  choiceFor("build").model === "vendor/big" &&
+    data.base_url === "https://api.openai.com/v1" &&
+    data.model === "o3" &&
+    data.key_name === "OPENAI",
+  "a line of the provider before steps aside; one that means OpenAI itself is not taken for the new server's",
+  readFileSync(file, "utf8"),
+);
+r = save({ provider: "anthropic" });
+ok(
+  choiceFor("build").model === "strong" && choiceFor("data").model === "o3" && choiceFor("data").base_url === "https://api.openai.com/v1",
+  "back again: the one comes back, the other is still OpenAI's",
   readFileSync(file, "utf8"),
 );
 

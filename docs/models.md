@@ -16,8 +16,8 @@ next call on.
   server (`MODEL_KEY.<host>.<mark of the address>`), and is sent to that server alone.
 - "More options" takes another model for pictures (what the owner attaches, screenshots, the assistant's browser), and
   the size of a model with a small window: long builds and browser tasks are then shortened in time.
-- What was chosen for the provider before is kept in the file and comes back with it, with the lines of `work` that name
-  a model alone.
+- What was chosen for the provider before is kept in the file and comes back with it, with the lines of `work` that ran
+  on its server: those that name a model alone, and those that name the same provider and no other address.
 - Where the provider is set in the environment (`PAI_LLM_PROVIDER`), the picker shows it and cannot change it.
 
 The choice is kept as `os` in `providers.json`, which may also be written by hand.

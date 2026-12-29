@@ -220,18 +220,25 @@ export const createProviderSetting = ({ logActivity, tx }: Deps) => {
       }
     }
     if (moved) {
-      // Lines that name a model alone are about the provider that was the default: the new one does not know the name.
-      // They are kept with it, and come back with it. (So is a line that says "openai" with no address while the default
-      // is a server with OpenAI's interface: it runs there.) A line that names its provider stays: the owner pinned it.
+      // Lines that belong to the provider that was the default (models.ts `belongs`) run on its server, with its key and
+      // often its model: the new one knows none of that. They are kept with it, and come back with it. Leaving one in
+      // place was tried: it ran on the new server, or stood alone without its key.
       const work = Object.entries<any>(all.work || {});
-      const alone = work.filter(
-        ([, l]) => l && belongs(l, before) && (!l.provider || (l.provider === "openai" && !l.base_url && !!before.base_url)),
-      );
+      const alone = work.filter(([, l]) => l && belongs(l, before));
       const kept = { ...all.kept, [placeOf(before)]: { os: before, work: Object.fromEntries(alone) } };
       const back = kept[placeOf(w.os)] || {};
       delete kept[placeOf(w.os)];
       all.kept = kept;
-      all.work = { ...back.work, ...Object.fromEntries(work.filter((e) => !alone.includes(e))) };
+      // A line that says "openai" with no address meant OpenAI itself. Beside a default that is another server with
+      // OpenAI's interface it would be taken for that server's: it is given OpenAI's address and key, and keeps its meaning.
+      const others = work
+        .filter((e) => !alone.includes(e))
+        .map(([kind, l]): [string, any] =>
+          l?.provider === "openai" && !l.base_url && w.os.provider === "openai" && w.os.base_url
+            ? [kind, { ...l, base_url: OPENAI_BASE, key_name: l.key_name || inVault(OPENAI_KEYS) || OPENAI_KEYS[0] }]
+            : [kind, l],
+        );
+      all.work = { ...back.work, ...Object.fromEntries(others) };
       if (w.os.provider === CLI && back.os) w.os = back.os;
     } else if (w.os.provider === CLI) w.os = before;
     all.os = w.os;
