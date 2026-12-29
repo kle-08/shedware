@@ -270,7 +270,7 @@ const wordsOf = (content) =>
  * for silence: a long answer neither meets a limit on its whole time nor is cut without a word.
  * `whole` and `piece` say what a provider's JSON holds: { text, error, cut, end }.
  */
-const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => {
+const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece, noRedirect = false }) => {
   const ctrl = new AbortController();
   const total = timeoutMs > 0 ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   let idle = null;
@@ -288,7 +288,9 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     heard();
     const r = await fetch(url, {
       method: "POST",
-      redirect: "error", // the key and the conversation go to the address that was chosen, nowhere else
+      // "Try it" asks an address that nobody signed: where that address points is not asked as well (the answer is
+      // then the redirect itself, which is no model server's answer).
+      redirect: noRedirect ? "manual" : "follow",
       signal: ctrl.signal,
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(idleMs ? { ...body, stream: true } : body),
@@ -352,10 +354,11 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
 /** What the Messages API may write when the caller sets no limit (it wants a number). */
 const ANTHROPIC_LONGEST = 32000;
 
-const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idleMs, key: given, images = [] }) => {
+const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idleMs, key: given, noRedirect, images = [] }) => {
   const key = given || firstSecret(ANTHROPIC_KEYS);
   if (!key) return { ok: false, error: "anthropic key not configured on the VM" };
   return send({
+    noRedirect,
     url: "https://api.anthropic.com/v1/messages",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
     timeoutMs,
@@ -384,7 +387,11 @@ const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idle
 };
 
 // Any OpenAI-compatible /chat/completions endpoint (OpenAI, Ollama, LM Studio, OpenRouter, Groq, …).
-const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, idleMs, baseUrl, keyName, key: given, images = [] }) => {
+const callOpenAI = async (
+  prompt,
+  model,
+  { system, json, maxTokens, timeoutMs, idleMs, baseUrl, keyName, key: given, noRedirect, images = [] },
+) => {
   const base = (baseUrl || OPENAI_BASE).replace(/\/+$/, "");
   // Local servers (Ollama) need no key. A key that is named is the only one tried: OpenAI's own was sent in its place,
   // to whatever server it was, when the named one was not in the vault. null: no key at all.
@@ -392,6 +399,7 @@ const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, i
   // OpenAI renamed the limit, and its reasoning models refuse the old name; other servers know the old one.
   const limit = base === OPENAI_BASE ? "max_completion_tokens" : "max_tokens";
   return send({
+    noRedirect,
     url: `${base}/chat/completions`,
     headers: key ? { authorization: `Bearer ${key}` } : {},
     timeoutMs,
@@ -419,7 +427,7 @@ const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, i
 /** One completion from the configured provider (or an explicitly passed one). Tool-less. `maxTokens: 0`: as long as
  *  the model may write. `idleMs`: taken as it is written, and stopped when nothing came for that long.
  *  @param {{prompt?: string, work?: import("./models.ts").Work, model?: string, json?: boolean, system?: string, maxTokens?: number,
- *   timeoutMs?: number, idleMs?: number, provider?: string, baseUrl?: string, keyName?: string | null, key?: string, images?: Array<{mime: string, data: string}>}} [o]
+ *   timeoutMs?: number, idleMs?: number, provider?: string, baseUrl?: string, keyName?: string | null, key?: string, noRedirect?: boolean, images?: Array<{mime: string, data: string}>}} [o]
  *  @returns {Promise<{ok: true, text: string} | {ok: false, error: string, status?: number}>} `status`: the server's, when it gave one */
 export const complete = async ({
   prompt,
@@ -434,6 +442,7 @@ export const complete = async ({
   baseUrl,
   keyName,
   key,
+  noRedirect = false,
   images,
 } = {}) => {
   if (typeof prompt !== "string" || !prompt.trim()) return { ok: false, error: "empty prompt" };
@@ -452,6 +461,7 @@ export const complete = async ({
     baseUrl: cfg.base_url || baseUrl,
     keyName: cfg.key_name === null ? null : cfg.key_name || keyName,
     key,
+    noRedirect,
     images: shown,
   };
   if (prov === "claude-cli") return callClaudeCli(prompt, mdl, idleMs || timeoutMs || 90000, system, shown);
@@ -575,7 +585,7 @@ const gatherOpenAI = () => {
  * `refused`: the request itself was not accepted; it may be too long. (429 too: a request larger than the account's whole
  * limit for a minute gets it, and no waiting helps.)
  */
-const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = false }) => {
+const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = false, noRedirect = false }) => {
   const last = once ? 0 : 3;
   for (let attempt = 0; ; attempt++) {
     const ctrl = new AbortController();
@@ -597,7 +607,7 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = fal
       heard();
       const r = await fetch(url, {
         method: "POST",
-        redirect: "error",
+        redirect: noRedirect ? "manual" : "follow",
         signal: ctrl.signal,
         headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify({ ...body, stream: true }),
@@ -793,7 +803,7 @@ const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, key: give
 /**
  * One turn of a conversation in which the model may ask for tools.
  * @param {{choice: ReturnType<typeof choiceFor>, turns: import("./tool-loop.ts").Turn[], tools: Array<{name: string, description: string, inputSchema: any}>,
- *  signal?: AbortSignal, idleMs: number, once?: boolean}} o `once`: a failure is not tried again
+ *  signal?: AbortSignal, idleMs: number, once?: boolean, noRedirect?: boolean}} o `once`: a failure is not tried again
  * @returns {Promise<{ok: true, raw: any, text: string, calls: Array<{id: string, name: string, args: any}>} | {ok: false, error: string, silent?: boolean, tooLong?: boolean, refused?: boolean, status?: number, named?: boolean}>}
  */
 export const converse = async ({ choice, ...o }) => {

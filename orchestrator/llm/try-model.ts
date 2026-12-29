@@ -92,6 +92,7 @@ export const tryModel = async (c: OsProvider): Promise<Tried> => {
       maxTokens: 0,
       timeoutMs: 0,
       idleMs: PATIENCE_MS,
+      noRedirect: true,
     });
   // An address that is no model server answers with a page of its own: of that only the number is passed on. This
   // needs a session and no signature, and must not be a way to read what a machine in the owner's network says.
@@ -107,6 +108,7 @@ export const tryModel = async (c: OsProvider): Promise<Tried> => {
     tools: [NOTE],
     idleMs: PATIENCE_MS,
     once: true,
+    noRedirect: true,
   }).catch((e) => ({ ok: false as const, error: failureOf(e), status: 0 }));
   const tools = can(used, used.ok && used.calls.some((call) => call.name === NOTE.name && call.args?.word));
   // A server that takes no tools refuses the whole question: does it answer a plain one?

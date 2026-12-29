@@ -90,7 +90,7 @@ ok(
   "a missing model, a wrong size, a broken key, an unknown provider",
 );
 
-const NAME = `MODEL_KEY.router.example.${sha("https://router.example/api/v1").slice(0, 32)}`;
+const NAME = `MODEL_KEY.router.example.${sha("https://router.example/api/v1").slice(0, 8)}`;
 
 // ── saving ──
 write(vault, { OPENAI: "OPENAI-SECRET", GMAIL: "MAIL-SECRET" });
@@ -352,6 +352,9 @@ ok(
   "a server that points elsewhere is not followed",
   JSON.stringify([t, asked]),
 );
+// (A call for a provider that is saved follows where its server points, as before.)
+const followed = await complete({ provider: "openai", model: "m", baseUrl: near.baseUrl, keyName: null, prompt: "x" });
+ok(followed.ok && followed.text === "ready", "a saved provider whose address points elsewhere still answers", JSON.stringify(followed));
 kind = "busy";
 t = await set.handleTryProvider(near);
 ok(
