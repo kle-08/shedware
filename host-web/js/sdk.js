@@ -297,6 +297,7 @@ const buildViewNode = (node, fire, inSvg, counters) => {
       evt.stopPropagation && evt.stopPropagation(); // innermost wins, same as actions (a copy button inside a clickable card)
       counters.onCopy(e, copyText, copyFrom);
     };
+    e._viewTied = true; // this listener names the element itself: it cannot be handed to another one (keepField)
     e.addEventListener("click", ch);
     // Probe runs only: lets the interactive probe tell a backed copy button from one that does nothing.
     if (captureMode) e.setAttribute("data-pai-copy", "1");
@@ -349,10 +350,12 @@ const buildViewNode = (node, fire, inSvg, counters) => {
     e.style.webkitUserDrag = "none";
     const dh = (ev) => counters.onDragStart(ev, e, payloadStr);
     const ds = (ev) => ev.preventDefault();
+    e._viewTied = true; // as for a copy control
     e.addEventListener("pointerdown", dh);
     e.addEventListener("dragstart", ds);
     bound.push(["pointerdown", dh], ["dragstart", ds]);
   }
+  e._viewBound = bound; // what a redraw that keeps this element takes off it again (keepField)
   // Reusable media elements persist across renders — record their listeners so the next render can
   // remove them before rebinding (non-media elements are recreated each render, so can't accumulate).
   if (bound.length && mk)
@@ -674,7 +677,146 @@ const keepScrolls = (was) => {
   }
 };
 
+// ── The field that has the keys, across a redraw ──
+// A redraw rebuilds the whole page. An app that listens to each keystroke (a search box, an editor with a
+// preview) redraws at each one, so the field being typed in was replaced by a new one at every letter. An input
+// method that composes a word (Vietnamese Telex, a phone keyboard) had its composition cut off each time: what it
+// held was committed, and its next step put the whole word in again ("ttitietiê…" for "tiếng"); a click put what
+// it still held into the field that got the focus; and one that replays keys was reset at every letter, since the
+// field lost the focus (issue #204). So the field that has the keys STAYS: the same element, with its ancestors,
+// while everything around them is replaced by the new tree, and each of them takes the new node's attributes and
+// listeners. That needs the new tree to have the field at the same place (the same tags from the root down);
+// when it does not, the page is rebuilt as before, but not in the middle of a composition: that redraw waits for
+// its end.
+const TEXT_FIELD_TYPES = new Set(["", "text", "search", "email", "url", "tel", "password", "number"]);
+/** The text field or text area that has the keys and a name, or null. */
+const fieldWithKeys = () => {
+  const a = /** @type {any} */ (document.activeElement);
+  if (!a || !a.getAttribute || !a.getAttribute("name") || !document.body.contains(a)) return null;
+  if (a.tagName === "TEXTAREA") return a;
+  return a.tagName === "INPUT" && TEXT_FIELD_TYPES.has(String(a.getAttribute("type") || "").toLowerCase()) ? a : null;
+};
+/** The tags from the tree's root down to the first field of this tag and name, or null (also when one on the way
+ *  has a listener tied to its own element: a copy control, something to drag). */
+const tagsDownTo = (node, tag, name, path = []) => {
+  if (!node || typeof node !== "object" || typeof node.t !== "string" || path.length > DEPTH_MAX) return null;
+  const here = [...path, node.t.toLowerCase()];
+  const a = node.a && typeof node.a === "object" ? node.a : {};
+  if (typeof a.copy === "string" || typeof a["copy-from"] === "string" || typeof a.drag === "string") return null;
+  if (node.t.toLowerCase() === tag && a.name === name) return here;
+  for (const c of Array.isArray(node.ch) ? node.ch : []) {
+    const found = tagsDownTo(c, tag, name, here);
+    if (found) return found;
+  }
+  return null;
+};
+/** From `root` down to `el`, or null when `el` is not under it. */
+const downTo = (root, el) => {
+  const out = [];
+  for (let n = el; n; n = n.parentElement) {
+    out.unshift(n);
+    if (n === root) return out;
+  }
+  return null;
+};
+/** Is a composition under way (an input method is in the middle of a word)? */
+let composing = false;
+/** The redraw that waits for the composition's end (its arguments), when the field could not be kept. */
+let heldRedraw = null;
+/** What the app was last told each named field holds (fireViewAction): a tree that says the same only echoes it. */
+const valuesSent = new Map();
+if (typeof document !== "undefined") {
+  document.addEventListener("compositionstart", () => (composing = true), true);
+  document.addEventListener(
+    "compositionend",
+    () => {
+      composing = false;
+      // After the field's own last event of the composition, which tells the app the finished word.
+      setTimeout(() => {
+        const held = heldRedraw;
+        heldRedraw = null;
+        if (held && !composing) renderView(...held);
+      }, 0);
+    },
+    true,
+  );
+}
+/** The kept element becomes the new node: its attributes, its listeners, its key. */
+const takeOver = (old, nu) => {
+  for (const a of [...old.attributes]) if (!nu.hasAttribute(a.name)) old.removeAttribute(a.name);
+  for (const a of [...nu.attributes]) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+  for (const [ev, h] of old._viewBound || []) old.removeEventListener(ev, h);
+  for (const [ev, h] of nu._viewBound || []) {
+    nu.removeEventListener(ev, h);
+    old.addEventListener(ev, h);
+  }
+  old._viewBound = nu._viewBound || [];
+  if (typeof nu._vk === "string") old._vk = nu._vk;
+  else delete old._vk;
+};
+/**
+ * Put the new tree on the page while the field that has the keys, and its ancestors, stay where they are.
+ * @param {Element} oldRoot the page's tree
+ * @param {Element} newRoot the tree just built, not on the page
+ * @param {any} field the field that has the keys
+ * @returns {boolean} false when it was not done (the caller rebuilds the page)
+ */
+const keepField = (oldRoot, newRoot, field) => {
+  const name = field.getAttribute("name");
+  const twin = /** @type {any} */ (
+    [newRoot, ...newRoot.querySelectorAll(field.tagName.toLowerCase())].find(
+      (el) => el.tagName === field.tagName && el.getAttribute("name") === name,
+    )
+  );
+  const olds = downTo(oldRoot, field);
+  const news = twin && downTo(newRoot, twin);
+  if (!olds || !news || olds.length !== news.length) return false;
+  for (let i = 0; i < olds.length; i++)
+    if (olds[i].tagName !== news[i].tagName || olds[i].namespaceURI !== news[i].namespaceURI || news[i]._viewTied || olds[i]._viewTied)
+      return false;
+  // What the app's tree says the field holds. Written into the kept field only when the app changed it (a Clear
+  // button): not when it says what it said before, nor when it only says back what it was last told, as a tree
+  // made a moment ago does while the owner has typed on. Never in the middle of a composition.
+  const want = twin.value;
+  const before = field.defaultValue;
+  for (let i = 0; i < olds.length - 1; i++) {
+    const old = olds[i],
+      nu = news[i],
+      oldChild = olds[i + 1],
+      newChild = news[i + 1];
+    takeOver(old, nu);
+    for (const c of [...old.childNodes]) if (c !== oldChild) c.remove();
+    let first = true;
+    for (const c of [...nu.childNodes]) {
+      if (c === newChild) first = false;
+      else if (first) old.insertBefore(c, oldChild);
+      else old.append(c);
+    }
+  }
+  takeOver(field, twin);
+  field.defaultValue = want;
+  if (!composing && want !== field.value && want !== before && want !== valuesSent.get(name)) field.value = want;
+  return true;
+};
+
 const renderView = (doc, fire, mediaMap = {}, mediaEls = null, onPlayerSlot = null, onDragStart = null, onCopy = null, onOpen = null) => {
+  // The field that has the keys, when the new tree has it at the same place: it is kept (keepField). When it has
+  // not, in the middle of a composition, this redraw waits for the composition's end.
+  const field = fieldWithKeys();
+  const oldRoot = document.body.firstElementChild;
+  const keep =
+    field && oldRoot && document.body.childNodes.length === 1
+      ? (() => {
+          const tags = tagsDownTo(doc && doc.root, field.tagName.toLowerCase(), field.getAttribute("name"));
+          const olds = downTo(oldRoot, field);
+          return !!tags && !!olds && tags.length === olds.length && tags.every((t, i) => t === olds[i].tagName.toLowerCase());
+        })()
+      : false;
+  if (field && !keep && composing) {
+    heldRedraw = [doc, fire, mediaMap, mediaEls, onPlayerSlot, onDragStart, onCopy, onOpen];
+    return;
+  }
+  heldRedraw = null;
   const active = document.activeElement;
   const movements = takeMovements();
   const scrolls = takeScrolls();
@@ -710,10 +852,11 @@ const renderView = (doc, fire, mediaMap = {}, mediaEls = null, onPlayerSlot = nu
     onCopy,
     onOpen,
   });
-  document.body.replaceChildren(tree || document.createTextNode(""));
+  const kept = keep && tree && keepField(oldRoot, tree, field);
+  if (!kept) document.body.replaceChildren(tree || document.createTextNode(""));
   keepMovements(movements);
   keepScrolls(scrolls);
-  if (focusName) {
+  if (!kept && focusName) {
     const next = /** @type {any} */ (
       document.body.querySelector(`[name="${window.CSS && CSS.escape ? CSS.escape(focusName) : focusName}"]`)
     );
@@ -837,6 +980,7 @@ export async function start(d, post) {
       const n = inp.getAttribute("name");
       if (!n) continue;
       values[n] = inp.type === "checkbox" || inp.type === "radio" ? inp.checked : inp.value;
+      if (typeof values[n] === "string") valuesSent.set(n, values[n]); // what a tree made from this event will say back (keepField)
     }
     // Reserved action "export:<entityType>[:<format>]" — the platform renders that entity to a document
     // (PDF/md) in the user's files. Apps can't produce documents themselves; this is the bridge. It's

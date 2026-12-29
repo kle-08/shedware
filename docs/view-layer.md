@@ -107,7 +107,16 @@ sends the complete page. Four things are carried across:
   slot are kept in `mediaElCache` and moved into the new page instead of being made again, so they are not
   fetched or decoded again. The second and later uses of one key in the same page each get an element of
   their own (`MEDIA_NTH`). An element whose key is no longer in the page is dropped from the cache.
-- **Focus.** The element that had focus is found again by its `name` attribute, and the caret is put back.
+- **The field that has the keys.** A text field or text area with a `name` that has the focus is not rebuilt: the
+  same element stays on the page, with its ancestors, while everything around them is replaced by the new tree, and
+  each of them takes the new node's attributes and listeners (`keepField`). A rebuilt field cut an input method's
+  composition off at every letter ("tiếng" came out as "ttitietiê…", issue #204). Its text is written only when the
+  app changed it: not when the app's tree says what it said before, nor what the app was last told the field
+  holds, and never in the middle of a composition. This needs the new tree to have the field at the same place
+  (the same tags from the root down, none of them a copy control or something to drag). When it has not, the
+  page is rebuilt and the field with the same `name` gets the focus and the caret back; in the middle of a
+  composition that redraw waits for the composition's end. Any other element that had the focus is found again
+  by its `name`. `e2e/ime-input-test`.
 - **Scroll.** Every scrolled box is recorded before the rebuild (`takeScrolls`) and restored after it
   (`keepScrolls`) on the box at the same place (by key, or by position, tag and class), but only when it
   still holds the same kinds of children. A list that grew a row keeps its place; another screen drawn in the
@@ -209,8 +218,8 @@ string, the SDK adds a listener. When it fires:
   `{"source":"view","action":"<action>","key":"<the node's k, or null>","values":{…}}`;
 - an exception from `onEvent` is posted to the shell as `app-error`, which reports it for repair.
 
-`change` and `input` bubble normally. An `input` action fires on every keystroke; when the app redraws, focus
-and caret return to the field with the same `name`.
+`change` and `input` bubble normally. An `input` action fires on every keystroke, also at each step of an input
+method's composition; when the app redraws, the field being typed in stays as it is (section 2).
 
 An action that starts with `export:` also asks for an export (section 9) before the app gets the event.
 

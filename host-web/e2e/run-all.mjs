@@ -43,6 +43,7 @@ const SET = [
   "trash-test",
   "connector-tools-card-test",
   "flow-run-test",
+  "ime-input-test",
   "shot-look-test",
   "app-icon-test",
   "skin-gate-test",
