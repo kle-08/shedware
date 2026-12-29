@@ -7,6 +7,7 @@
 //   code  written back in capitals at each keystroke.
 //   both  heard at each keystroke AND on `change`, with an Add button beside it.
 //   msg   heard at each keystroke by an action that changes nothing (no new tree), and sent on `change`.
+//   inbox heard at each keystroke, inside a box that hears `change`.
 // The page's box plays a movement once, when it comes (1.5 s).
 // Static, English.
 import { present } from "pai:os/view@0.1.0";
@@ -18,6 +19,8 @@ let code = "";
 let draft = "";
 let adds = 0;
 let sent = "";
+let inbox = "";
+let boxChanges = 0;
 
 const render = () => {
   const field = { t: "input", a: { name: "f", value: text, placeholder: "Type here" }, x: { input: "typed" } };
@@ -42,6 +45,13 @@ const render = () => {
           { t: "div", c: "adds", txt: "Adds: " + adds },
           { t: "input", a: { name: "msg", value: "", placeholder: "A message" }, x: { input: "noop", change: "send" } },
           { t: "div", c: "sent", txt: "Sent: " + sent },
+          {
+            t: "div",
+            c: "inbox",
+            x: { change: "boxChanged" },
+            ch: [{ t: "input", a: { name: "inbox", value: inbox, placeholder: "In a box" }, x: { input: "inboxed" } }],
+          },
+          { t: "div", c: "boxchanges", txt: "Box changes: " + boxChanges },
         ],
       },
     }),
@@ -68,6 +78,8 @@ export function onEvent(eventJson) {
   if (e.action === "draft") draft = String(v.both ?? "");
   if (e.action === "add2") adds++;
   if (e.action === "send") sent = String(v.msg ?? "");
+  if (e.action === "inboxed") inbox = String(v.inbox ?? "");
+  if (e.action === "boxChanged") boxChanges++;
   if (e.action === "noop") return; // nothing changed: no new tree
   render();
 }

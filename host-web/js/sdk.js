@@ -320,12 +320,6 @@ const buildViewNode = (node, fire, inSvg, counters) => {
     for (const [ev, action] of Object.entries(node.x)) {
       if (!VIEW_EVENTS.has(ev) || typeof action !== "string") continue;
       const h = (evt) => {
-        // A field that was redrawn after its last edit used to be a new element, which the browser sends no
-        // `change` for when it loses the keys. Kept across the redraw (keepField) it would get one: not delivered
-        // while the field holds what it held at that redraw (an Add button beside a field heard at each keystroke
-        // would add the item twice). A field edited since, or never kept, gets its `change` as always.
-        const el = evt && evt.currentTarget;
-        if (ev === "change" && el && typeof el._viewKept === "string" && el._viewKept === el.value) return;
         if (ev !== "input" && ev !== "change") {
           evt.preventDefault && evt.preventDefault();
           // Only the INNERMOST clickable's action fires. Without this, a click bubbles to EVERY ancestor
@@ -852,7 +846,6 @@ const keepField = (oldRoot, newRoot, field) => {
     heldValue = null; // an older text that waited is not written over this one
     if (want !== field.value) writeField(field, want);
   }
-  field._viewKept = field.value; // what it holds at this redraw (a `change` for it is not delivered: buildViewNode)
   return olds;
 };
 

@@ -144,10 +144,18 @@ try {
   await page.waitForTimeout(300);
   ok((await codeField.inputValue()) === "ABXYCD", "the caret stays in place when the app rewrites the text", await codeField.inputValue());
 
-  // A field heard at each keystroke and on `change`, with a button beside it: one press, one action.
+  // A field heard at each keystroke AND on `change`: `input` at each letter, `change` once, when the owner is done
+  // with it, as in any page. (Rebuilt at each letter, the field sent `change` at most of them, as the browser
+  // found an edited field taken off the page: 3 for 4 letters, and none on leaving.)
   const both = frame.locator("input[name=both]");
   await both.click();
-  await page.keyboard.type("eggs");
+  await page.keyboard.type("eggs", { delay: 40 });
+  await page.waitForTimeout(300);
+  ok(
+    (await frame.locator(".adds").innerText()) === "Adds: 0",
+    "no `change` comes while the owner types",
+    await frame.locator(".adds").innerText(),
+  );
   await frame.getByText("Add it", { exact: true }).click();
   await page.waitForTimeout(400);
   // The page's box played its movement when it came, and was kept through the redraws since: the rebuild this
@@ -160,8 +168,8 @@ try {
   );
 
   ok(
-    (await frame.locator(".adds").innerText()) === "Adds: 1",
-    "a press on the button beside such a field acts once",
+    (await frame.locator(".adds").innerText()) === "Adds: 2",
+    "leaving the field for its button sends one `change`, and the press its own action",
     await frame.locator(".adds").innerText(),
   );
 
@@ -175,6 +183,20 @@ try {
     (await frame.locator(".sent").innerText()) === "Sent: hello",
     "a field that was not redrawn since its edit still sends `change`",
     await frame.locator(".sent").innerText(),
+  );
+
+  // A box around such a field hears the field's `change` as it bubbles: none while typing, one on leaving.
+  const inbox = frame.locator("input[name=inbox]");
+  await inbox.click();
+  await page.keyboard.type("ab", { delay: 40 });
+  await page.waitForTimeout(300);
+  const whileTyping = await frame.locator(".boxchanges").innerText();
+  await msg.click(); // the field loses the keys
+  await page.waitForTimeout(400);
+  ok(
+    whileTyping === "Box changes: 0" && (await frame.locator(".boxchanges").innerText()) === "Box changes: 1",
+    "a box around such a field hears one `change`, when the owner leaves the field",
+    whileTyping + " / " + (await frame.locator(".boxchanges").innerText()),
   );
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {

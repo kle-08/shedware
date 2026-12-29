@@ -117,9 +117,9 @@ sends the complete page. Four things are carried across:
   same place: the same tags and keys (`k`) from the root down, none of them a copy control or something to drag.
   When it has not, the page is rebuilt and the field with the same `name` gets the focus and the caret back; in
   the middle of a composition that redraw waits for the composition's end, then goes the way every redraw does.
-  Any other element that had the focus is found again by its `name`. A field that was redrawn after its last edit used to be
-  a new element, which the browser sends no `change` for; kept, it would get one, so a `change` is not delivered
-  while the field holds what it held at that redraw. A movement a kept element has played stays remembered, so
+  Any other element that had the focus is found again by its `name`. `change` comes as in any page: once, when the owner is done with the field (Enter, or the field loses the
+  keys), not while they type. (Rebuilt at each letter, an edited field taken off the page made the browser send
+  `change` at most letters, and none on leaving.) A movement a kept element has played stays remembered, so
   the next rebuild does not play it again.  `e2e/ime-input-test`.
 - **Scroll.** Every scrolled box is recorded before the rebuild (`takeScrolls`) and restored after it
   (`keepScrolls`) on the box at the same place (by key, or by position, tag and class), but only when it
