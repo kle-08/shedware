@@ -62,7 +62,8 @@ export const baseProblem = (base: string): "format" | "plain" | null => {
   } catch {
     return "format";
   }
-  if (!/^https?:$/.test(u.protocol) || u.username || u.password || u.search || u.hash || base.length > 300) return "format";
+  // (A bare "?" or "#" leaves `search` and `hash` empty, and what is added to the address would land behind it.)
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password || /[?#]/.test(base) || base.length > 300) return "format";
   return u.protocol === "http:" && !isNear(u.hostname) ? "plain" : null;
 };
 
@@ -74,7 +75,7 @@ const keyNamesOf = ({ provider, base_url }: { provider: string; base_url?: strin
     : provider !== "openai"
       ? []
       : base_url
-        ? [`MODEL_KEY.${new URL(base_url).host.replace(/[^a-z0-9.-]/gi, "_").slice(0, 80)}.${sha256(tidyBase(base_url)).slice(0, 8)}`]
+        ? [`MODEL_KEY.${new URL(base_url).host.replace(/[^a-z0-9.-]/gi, "_").slice(0, 50)}.${sha256(tidyBase(base_url)).slice(0, 32)}`]
         : OPENAI_KEYS;
 const inVault = (names: string[]) => names.find((n) => typeof readVaultSecret(n) === "string" && readVaultSecret(n));
 /** The names a line's key is looked for under. */

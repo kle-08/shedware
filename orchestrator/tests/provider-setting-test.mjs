@@ -71,6 +71,10 @@ ok(
   ["ftp://x/v1", "nonsense", "https://u:p@x.com/v1", "https://x.com/v1?key=1"].every((b) => baseProblem(b) === "format"),
   "what is no plain address is refused",
 );
+ok(
+  ["http://192.168.1.1/admin/config?", "http://192.168.1.1/x#", "https://x.example/v1?"].every((b) => baseProblem(b) === "format"),
+  "an address cannot end what is added to it: no bare ? or #",
+);
 const other = { provider: "openai", baseUrl: "https://router.example/api/v1/chat/completions/", model: "vendor/big" };
 ok(
   wantedProvider(other).os.base_url === "https://router.example/api/v1" &&
@@ -85,7 +89,7 @@ ok(
   "a missing model, a wrong size, a broken key, an unknown provider",
 );
 
-const NAME = `MODEL_KEY.router.example.${sha("https://router.example/api/v1").slice(0, 8)}`;
+const NAME = `MODEL_KEY.router.example.${sha("https://router.example/api/v1").slice(0, 32)}`;
 
 // ── saving ──
 write(vault, { OPENAI: "OPENAI-SECRET", GMAIL: "MAIL-SECRET" });
@@ -264,6 +268,9 @@ const server = createServer(async (req, res) => {
   const j = body ? JSON.parse(body) : {};
   asked.push({ url: req.url, key: req.headers.authorization, model: j.model });
   const send = (code, o) => (res.writeHead(code, { "content-type": "application/json" }), res.end(JSON.stringify(o)));
+  if (req.url.startsWith("/moved")) return send(200, { choices: [{ message: { content: "ready" }, finish_reason: "stop" }] });
+  if (kind === "page") return (res.writeHead(503, { "content-type": "text/html" }), res.end("<h1>ROUTER ADMIN password=hunter2</h1>"));
+  if (kind === "elsewhere") return (res.writeHead(307, { location: "/moved" + req.url }), res.end());
   if (kind === "locked") return send(401, { error: { message: `bad key ${String(req.headers.authorization).slice(7)}` } });
   if (req.url.endsWith("/models")) return send(200, { data: [{ id: "one" }, { id: "two words" }, { id: 3 }, { id: "two" }] });
   const say = (message) => send(200, { choices: [{ message, finish_reason: "stop" }] });
@@ -296,6 +303,21 @@ t = await set.handleTryProvider(near);
 ok(
   t.answers && t.tools.able === false && t.pictures.able === false && asked.every((a) => !a.key),
   "a model without tools or eyes still answers; no key of another provider is sent to it",
+  JSON.stringify([t, asked]),
+);
+kind = "page";
+t = await set.handleTryProvider(near);
+ok(
+  !t.answers && !/ROUTER|hunter2|h1/.test(JSON.stringify(t)) && /503/.test(t.error),
+  "what an address that is no model server answers is not passed on, only its number",
+  JSON.stringify(t),
+);
+kind = "elsewhere";
+asked.length = 0;
+t = await set.handleTryProvider(near);
+ok(
+  !t.answers && !asked.some((a) => a.url.startsWith("/moved")),
+  "a server that points elsewhere is not followed",
   JSON.stringify([t, asked]),
 );
 kind = "busy";

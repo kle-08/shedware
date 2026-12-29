@@ -133,6 +133,9 @@ export const choiceFor = (work: Work, { pictures = false } = {}): Choice => {
   const chosen: OsProvider = elsewhere
     ? { ...own, provider: own.provider || base.provider, ...(own.base_url && !own.key_name ? { key_name: null } : {}) }
     : { ...base, ...own };
+  // A key name that is there and empty says "no key", as it does for a line that stands alone: OpenAI's own must not
+  // be sent in its place.
+  if (!elsewhere && "key_name" in own && !own.key_name) chosen.key_name = null;
   // A line written for the Claude CLI ("opus") says nothing to the API that is the default now.
   if (chosen.provider !== CLI && isCliShorthand(chosen.model)) chosen.model = elsewhere ? undefined : base.model;
   // What was written down about the default's model does not hold for another one.

@@ -106,6 +106,10 @@ check("vision review: undefined spec → NO (safe)", shouldVisionReview(undefine
     "api hosts: a URL gives its host, once",
     eq(apiHostsIn("use https://API.Example.org/v1 and api.example.org again"), ["api.example.org"]),
   );
+  check(
+    "api hosts: a mail address is a person, not a service",
+    eq(apiHostsIn("mail my report to jane.doe@acme-clinic.com every week, through api.mailer.example"), ["api.mailer.example"]),
+  );
   check("api hosts: file names are not hosts", eq(apiHostsIn("put the items from packing.txt and notes.md into app.js"), []));
   check("api hosts: a plain request names none", eq(apiHostsIn("make me a packing list app, grouped by category"), []));
   check("api hosts: at most three", apiHostsIn("a.example.com b.example.com c.example.com d.example.com").length === 3);

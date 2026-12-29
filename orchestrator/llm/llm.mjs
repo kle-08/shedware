@@ -20,6 +20,7 @@
 // doing their own JSON extraction on `text` (the models already return the same shape).
 import { agentEnv } from "../lib/child-env.ts";
 import { log } from "../lib/log.ts";
+import { failureOf } from "../lib/request-failure.ts";
 import { readVault, readVaultSecret } from "../security/vault.ts";
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -247,17 +248,11 @@ export const openAiContent = (prompt, images) =>
     ? [...images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime};base64,${i.data}` } })), { type: "text", text: prompt }]
     : prompt;
 
+export { failureOf };
+
 /** How the error of a call that was stopped for its silence begins. A caller tells it from other failures by its
  *  code, went_silent (lib/fail.ts), not by these words. */
 export const WENT_SILENT = "stopped: it printed nothing";
-
-/** What went wrong with a request, in words that may be shown. `fetch` quotes a header it refuses, key and all: a key
- *  pasted with a line break in it was printed whole. */
-export const failureOf = (e) =>
-  // error-text-ok: fetch's own words for a header it refuses
-  /header/i.test(String(e?.message))
-    ? "a key in the vault holds characters that no key has (a line break, perhaps): enter it again"
-    : String(e);
 
 /** The endings of an answer that is not whole: too long, no room left, or stopped by the provider. */
 const UNFINISHED = new Set(["max_tokens", "length", "model_context_window_exceeded", "refusal", "content_filter"]);
@@ -293,12 +288,20 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     heard();
     const r = await fetch(url, {
       method: "POST",
+      redirect: "error", // the key and the conversation go to the address that was chosen, nowhere else
       signal: ctrl.signal,
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(idleMs ? { ...body, stream: true } : body),
     });
     if (!idleMs || !/text\/event-stream/i.test(r.headers?.get("content-type") || "")) {
-      const { text, error, cut } = whole(await r.json());
+      // What is no JSON is not a model server's answer: its words are not passed on (a parser quotes the start of them).
+      let answer;
+      try {
+        answer = await r.json();
+      } catch {
+        return { ok: false, error: `${where} answered ${r.status} with something that is not JSON`, status: r.status, named: false };
+      }
+      const { text, error, cut } = whole(answer);
       if (idleMs && text && cut) return { ok: false, error: NOT_WHOLE };
       return text ? { ok: true, text } : { ok: false, error: error || `no text from ${where}`, status: r.status };
     }
@@ -589,6 +592,7 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = fal
       heard();
       const r = await fetch(url, {
         method: "POST",
+        redirect: "error",
         signal: ctrl.signal,
         headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify({ ...body, stream: true }),
@@ -617,8 +621,11 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = fal
       }
       const said = (await r.text()).slice(0, 4000);
       let why = said.slice(0, 300);
+      let named = false; // the server gave a reason in the form of an API; else `why` is whatever the address answered
       try {
-        why = JSON.parse(said)?.error?.message || why;
+        const reason = JSON.parse(said)?.error?.message;
+        named = typeof reason === "string" && !!reason;
+        if (named) why = reason;
       } catch {
         /* not JSON: the text says it */
       }
@@ -628,6 +635,7 @@ const askWhole = async ({ url, headers, body, idleMs, signal, gather, once = fal
           error: `${r.status}: ${String(why).slice(0, 300)}`,
           refused: [400, 413, 429].includes(r.status),
           status: r.status,
+          named,
         };
       wait = Math.min(60, Number(r.headers.get("retry-after")) || 0) * 1000;
     } catch (e) {
@@ -776,7 +784,7 @@ const converseOpenAI = async ({ model, turns, tools, baseUrl, keyName, key: give
  * One turn of a conversation in which the model may ask for tools.
  * @param {{choice: ReturnType<typeof choiceFor>, turns: import("./tool-loop.ts").Turn[], tools: Array<{name: string, description: string, inputSchema: any}>,
  *  signal?: AbortSignal, idleMs: number, once?: boolean}} o `once`: a failure is not tried again
- * @returns {Promise<{ok: true, raw: any, text: string, calls: Array<{id: string, name: string, args: any}>} | {ok: false, error: string, silent?: boolean, tooLong?: boolean, refused?: boolean, status?: number}>}
+ * @returns {Promise<{ok: true, raw: any, text: string, calls: Array<{id: string, name: string, args: any}>} | {ok: false, error: string, silent?: boolean, tooLong?: boolean, refused?: boolean, status?: number, named?: boolean}>}
  */
 export const converse = async ({ choice, ...o }) => {
   const { provider, model, base_url: baseUrl, key_name: keyName, key } = choice;

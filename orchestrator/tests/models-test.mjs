@@ -5,7 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { paths } from "../config/paths.ts";
 import { hardBuildModel, BUILD_AGENTS, buildAgentModel } from "../build/build-agents.mjs";
-import { providerName } from "../llm/ai.mjs";
+import { ask as askAi, providerName } from "../llm/ai.mjs";
 import { complete } from "../llm/llm.mjs";
 import { modelStatus } from "../llm/model-status.ts";
 import { choiceFor, cliModelFor } from "../llm/models.ts";
@@ -171,6 +171,44 @@ ok(threw, "a kind of work that does not exist is an error, not a silent default"
   ok(missing.ready === false && missing.reason === "no-key" && there.ready, "a named key that is missing is reported as missing");
   written({ os: { provider: "openai", model: "big" }, work: { light: { model: "opus" } } });
   ok(choiceFor("light").model === "big", "a line written for the Claude CLI falls back to the new default's model");
+}
+{
+  // ── a key name that is empty, and the tiers of the `ai` in apps (second review) ──
+  const router = { provider: "openai", model: "big", base_url: "https://router.example/v1", key_name: "ROUTER" };
+  const vault = paths.keyDir("secrets.json");
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, o) => {
+    sent.push({ url: String(url), key: o.headers.authorization || "none" });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { headers: { "content-type": "application/json" } });
+  };
+  mkdirSync(dirname(vault), { recursive: true });
+  writeFileSync(vault, JSON.stringify({ ROUTER: "router-key", OPENAI: "openai-key" }));
+  written({ os: router, work: { light: { model: "m", key_name: "" }, data: { model: "m", key_name: false } } });
+  await complete({ work: "light", prompt: "x" });
+  await complete({ work: "data", prompt: "x" });
+  ok(
+    sent.every((s) => s.url.startsWith("https://router.example/") && s.key === "none"),
+    "an empty key name is no key, not OpenAI's",
+    JSON.stringify(sent),
+  );
+  sent.length = 0;
+  written({
+    os: router,
+    tiers: {
+      fast: { provider: "openai", model: "x", base_url: "http://other/v1" },
+      smart: { provider: "openai", model: "y", base_url: router.base_url },
+    },
+  });
+  await askAi({ tier: "fast", prompt: "x" });
+  await askAi({ tier: "smart", prompt: "x" });
+  globalThis.fetch = realFetch;
+  rmSync(vault, { force: true });
+  ok(
+    sent[0].key === "none" && sent[1].key === "Bearer router-key",
+    "a tier on another server is not sent OpenAI's key; one on the default's gets the default's",
+    JSON.stringify(sent),
+  );
 }
 written(null);
 
