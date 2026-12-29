@@ -470,16 +470,21 @@ export const restoreSession = async () => {
       if (S.tileMode) relayout();
     };
     // A graphics app reads the size of its frame once, when it starts, and chooses how finely it draws from it.
-    // One that lives in another workspace is therefore put there after it has started, as before: hidden
-    // first, it would start in a frame without a size. (A minimized one has always started hidden.)
+    // One that lives in another workspace is left exactly as it was handled before: it is given its workspace
+    // and its place after the load, and is hidden with the others when the whole session is back
+    // (syncWsWindows below). Hidden earlier, it would start in a frame without a size. So it is still seen
+    // while the session loads. (A minimized one has always started hidden.)
     const late = isGraphicsApp(m) && !w.minimized && !!w.ws && w.ws !== activeWs()?.id;
     const opening = openApp(m);
     const first = appWins.get(w.id);
     if (first && !late) put(first);
     await opening;
-    // A new version that came while it loaded put another window in its place: that one is put back too.
     const now = appWins.get(w.id);
-    if (now && (late || now !== first)) put(now);
+    if (now && late) {
+      if (S.workspaces.some((x) => x.id === w.ws)) now.ws = w.ws;
+      if (w.maximized) now.panel.classList.add("maximized");
+      else if (typeof w.left === "number") now.setGeom?.({ left: w.left, top: w.top, width: w.width, height: w.height });
+    } else if (now && now !== first) put(now); // a new version came while it loaded and replaced the window
   }
   S.restoring = false;
   const f = s.focused && appWins.get(s.focused);
