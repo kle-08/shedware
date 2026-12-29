@@ -21,12 +21,17 @@ import { makeT } from "../i18n/i18n.mjs";
 import { skinCriticPrompt, skinModifyPrompt, skinPrompt, skinRepairPrompt } from "../prompts/skin/prompts.ts";
 import { MESSAGES } from "../i18n/messages/core.mjs";
 import { isPlainFile, readPlainFile } from "../lib/no-links.ts";
+import { SKIN_ID, skinFile } from "../skins/bundled.ts";
 
 const t = makeT(MESSAGES);
 
 const PRES_DIR = paths.registry("presentations");
 const BASELINE_SKIN = join(REPO, "host-web", "js", "skin.js");
 const BASELINE_INDEX = join(REPO, "host-web", "index.html"); // the static chrome the skin styles
+
+/** The small picture of a stored skin, beside its source: what the owner picks it by. Made by the gate. */
+export const SKIN_PREVIEW = "preview.jpg";
+const PREVIEW_MAX = 300_000;
 
 const store = (id, files) => {
   const dir = join(PRES_DIR, id);
@@ -193,10 +198,23 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
       return "";
     }
   };
-  /** Store a skin that passed the checks and report it, with what the critic said of its look. */
-  const offer = (content, vis) => {
+  /**
+   * The small picture the gate took of the skin it just passed, or null. It is read at once: the next round's gate
+   * writes over it. Only a plain file in the orchestrator's own folder, and of a size a picture of that kind has.
+   */
+  const previewOf = (gate) => {
+    try {
+      if (!gate.preview || dirname(gate.preview) !== own || !isPlainFile(gate.preview)) return null;
+      const bytes = readPlainFile(gate.preview);
+      return bytes.length > 0 && bytes.length <= PREVIEW_MAX ? bytes : null;
+    } catch {
+      return null; // unreadable: the skin is offered without a picture
+    }
+  };
+  /** Store a skin that passed the checks, with its picture, and report it with what the critic said of its look. */
+  const offer = (content, vis, preview) => {
     const id = "skin-" + createHash("sha256").update(content).digest("hex").slice(0, 8);
-    store(id, { "skin.js": content });
+    store(id, { "skin.js": content, ...(preview ? { [SKIN_PREVIEW]: preview } : {}) });
     return { ok: true, id, issues: vis.good ? [] : vis.issues, note: vis.good ? "" : vis.note, unchecked: !!vis.unchecked };
   };
   try {
@@ -251,19 +269,20 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
       // feed any issues back so the agent can actually fix them. On the last round we accept a
       // bootable skin anyway (the owner's preview is the final visual check).
       if (onProgress) onProgress({ phase: t("skin.phase.vision") });
+      const preview = previewOf(gate);
       const vis = await critique(gate.shot, text);
       const lastRound = round === Math.max(1, rounds) - 1;
       if (vis.good || lastRound) {
         said(round, vis.good ? "passed every check" : "passed the checks; the critic's remarks go to the owner with the preview");
-        return offer(content, vis);
+        return offer(content, vis, preview);
       }
-      bootable = { content, vis };
+      bootable = { content, vis, preview };
       lastErr = t("skin.layoutIssues", { issues: vis.issues.join("; ") });
       said(round, "it runs, but the critic faulted the look: " + vis.issues.join("; "));
     }
     if (bootable) {
       log.info("skin", "a later round broke the skin: offering the earlier one that passed the checks");
-      return offer(bootable.content, bootable.vis);
+      return offer(bootable.content, bootable.vis, bootable.preview);
     }
     return { ok: false, error: t("skin.gateFailed", { rounds: Math.max(1, rounds), error: lastErr }) };
   } catch (e) {
@@ -280,8 +299,9 @@ export const buildSkinAgent = async ({ text, onProgress, rounds = 2, seed = null
  * @returns {Promise<{ok:boolean, id?:string, error?:string}>}
  */
 export const buildSkinRepair = async ({ id, reason, onProgress }) => {
-  const brokenPath = join(PRES_DIR, id, "skin.js");
-  if (!existsSync(brokenPath)) return { ok: false, error: t("skin.noOldSkin") };
+  // The id comes from a request: anything but a skin's id would be joined into a path as it is.
+  const brokenPath = SKIN_ID.test(String(id)) ? skinFile(id, "skin.js") : "";
+  if (!brokenPath || !existsSync(brokenPath)) return { ok: false, error: t("skin.noOldSkin") };
   const seed = readFileSync(brokenPath, "utf8");
   return buildSkinAgent({
     text: "(keep the idea/aesthetic of the old version, only fix it so it runs)",
@@ -302,8 +322,8 @@ export const buildSkin = async ({ text, useAgent = false, baseId = null, onProgr
     // Build ON the currently-applied skin (if any + on disk) so a redesign is incremental, not
     // a reset to baseline. baseId === "baseline"/absent → write fresh from the baseline contract.
     let base = null;
-    if (baseId && baseId !== "baseline") {
-      const p = join(PRES_DIR, baseId, "skin.js");
+    if (baseId && SKIN_ID.test(String(baseId))) {
+      const p = skinFile(baseId, "skin.js");
       if (existsSync(p)) base = readFileSync(p, "utf8");
     }
     return await buildSkinAgent({ text, base, onProgress });

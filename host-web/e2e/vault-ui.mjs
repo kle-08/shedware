@@ -107,7 +107,7 @@ try {
     await page.waitForTimeout(300);
     await page.screenshot({ path: join(SHOTS, "memory.png") });
     await page.locator(".settings-tab").nth(1).click();
-    await page.locator(".skins-grid .set-row").first().waitFor({ timeout: 8000 });
+    await page.locator('.set-row[data-row="skins"]').waitFor({ timeout: 8000 });
     await page.locator('.seg[data-setting="theme"] .seg-opt[data-value="light"]').click();
     await page.screenshot({ path: join(SHOTS, "config.png") });
     await page.locator(".settings-tab").nth(2).click();

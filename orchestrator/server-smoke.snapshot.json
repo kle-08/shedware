@@ -1,5 +1,5 @@
 {
- "GET /skins": "200 ok=true keys=active,applied,latest,ok,pending,stored",
+ "GET /skins": "200 ok=true keys=active,applied,bundled,latest,ok,pending,previews,stored",
  "GET /push/state": "200 ok=true keys=devices,key,ok,sources,timing",
  "GET /tasks": "200 ok=true keys=ok,runCost,tasks",
  "GET /notifications": "200 ok=true keys=items,ok,unread",

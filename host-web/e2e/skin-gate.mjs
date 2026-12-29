@@ -7,6 +7,7 @@
 // WALLPAPER PICTURE SHOW: with a picture chosen, a look that covers the picture layer fails (look-wallpaper.mjs). Prints
 // a single JSON line {ok, reason}. Used by skin-builder before a skin is ever offered.
 //   usage: node skin-gate.mjs <path-to-skin.js>
+// A skin that passes also gets a small picture of itself, `_gate_preview.jpg` beside it (look-preview.mjs).
 //   PAI_GATE_MODE_SHOTS=<folder> also saves mode-dark.png and mode-light.png there (to look at a verdict).
 import { ISO_ENV } from "./iso.mjs";
 import { launchBrowser } from "./browser.mjs";
@@ -14,6 +15,7 @@ import { installFixtureWidgets } from "./fixture-widgets.mjs";
 import { measureLook, modeProblems } from "./look-modes.mjs";
 import { measureWallpaper, wallpaperProblems } from "./look-wallpaper.mjs";
 import { CHAT_ASKS, chatProblems, measureChat } from "./look-chat.mjs";
+import { savePreview } from "./look-preview.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { cpSync, lstatSync, rmSync, mkdirSync } from "node:fs";
@@ -178,6 +180,7 @@ try {
   // Both modes, as the owner would switch them in Settings: a patch on the shell entity, then a reload.
   let modes = null;
   let wallpaper = null;
+  let preview = "";
   const chat = {};
   if (reasons.length === 0) {
     const post = async (path, body) =>
@@ -200,6 +203,11 @@ try {
     };
     const light = await inMode("light");
     const dark = await inMode("dark");
+    // The picture the owner picks this look by: taken the same way for every skin (dark mode, the background of a
+    // new install), so that they can be compared. Never a reason to refuse a skin.
+    try {
+      preview = await savePreview(page, lab, join(dirname(skinPath), "_gate_preview.jpg"));
+    } catch {}
     modes = { dark, light };
     reasons.push(...modeProblems(dark, light));
     // A wallpaper picture, as the owner would choose one: the same kind of patch. The id names no stored picture;
@@ -226,7 +234,18 @@ try {
       }
     }
   }
-  out({ ok: reasons.length === 0, reason: reasons.join("; ") || "ok", active, stageRendered, cmdBar, shot, modes, wallpaper, chat });
+  out({
+    ok: reasons.length === 0,
+    reason: reasons.join("; ") || "ok",
+    active,
+    stageRendered,
+    cmdBar,
+    shot,
+    preview,
+    modes,
+    wallpaper,
+    chat,
+  });
   cleanup();
   process.exit(reasons.length === 0 ? 0 : 2);
 } catch (e) {

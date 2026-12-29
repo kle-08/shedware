@@ -63,6 +63,7 @@ import { createServiceSockets } from "./services/sockets.ts";
 import { createServices } from "./services/services.ts";
 import { createBuildFlow } from "./build/flow.ts";
 import { createSkins } from "./skins/skins.ts";
+import { skinFile } from "./skins/bundled.ts";
 import { createDispatch } from "./master/dispatch.ts";
 import { createScheduleSweep } from "./runtime/schedule-sweep.ts";
 import { createAppAdmin } from "./apps/admin.ts";
@@ -432,21 +433,32 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   // use is the one the owner signed for — skins.ts).
   const reviewUnderOwnersLook = (id) => {
     const look = readActiveSkin();
-    return reviewApp(db, id, { skinPath: look ? paths.registry("presentations", look, "skin.js") : null });
+    return reviewApp(db, id, { skinPath: look ? skinFile(look, "skin.js") : null });
   };
   // …and a NEW app's preview gets one inside its build, before the owner approves (pipeline.mjs designPass).
   // PAI_REVIEW_FIX_ROUNDS=0 turns it off.
   if (settings.num("PAI_REVIEW_FIX_ROUNDS") > 0) ctx.designReview = reviewUnderOwnersLook;
   // Skins: building a new look for the shell, repairing a broken one, which one is active, and deleting one:
   // skins/skins.ts.
-  const { pendingSkins, readActiveSkin, appliedSkin, storedSkins, applySkin, handleSkinDelete, startRedesign, startRepair, skinJobs } =
-    createSkins({
-      broadcast,
-      logActivity,
-      sayDone,
-      useAgent,
-      tx,
-    });
+  const {
+    pendingSkins,
+    readActiveSkin,
+    appliedSkin,
+    storedSkins,
+    skinPreviews,
+    bundledSkins,
+    applySkin,
+    handleSkinDelete,
+    startRedesign,
+    startRepair,
+    skinJobs,
+  } = createSkins({
+    broadcast,
+    logActivity,
+    sayDone,
+    useAgent,
+    tx,
+  });
 
   // The entity data API for apps, the master's data edits, the owner's data browser and the app key-value store: data/app-data.ts.
   const {
@@ -888,6 +900,8 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     readActiveSkin,
     appliedSkin,
     storedSkins,
+    skinPreviews,
+    bundledSkins,
     applySkin,
     handleSkinDelete,
     startRedesign,

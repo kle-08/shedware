@@ -86,7 +86,7 @@ import { clearPending, closeFiles, renderFiles, setPending, toggleFiles, uploadT
 import { appIconEl, closeLauncher, installedApps, nameOf, toggleLauncher } from "./launcher.js";
 import { pushRefresh } from "./push-ui.js";
 import { observeRail } from "./rail.js";
-import { IC, askConfirm, iconBtn, lineIcon, openSettings, pill, setRow, smallBtn } from "./settings.js";
+import { IC, askConfirm, iconBtn, lineIcon, openSettings, pill, smallBtn } from "./settings.js";
 import { openApp } from "./share-dnd.js";
 import { getShellState, pushThemeToApps, shellCommit, shellQuery } from "./shell-state.js";
 import { browserRegion } from "./region.js";
@@ -260,12 +260,32 @@ const adoptBrowserDefaults = async () => {
 // original, not only when a transient offer card happens to be sitting in the chat. A skin that is not in use
 // can be deleted here, for every device (issue #95).
 /** The skin list on screen, if any: drawn again when a skin is deleted (here or on another device). */
-let skinListView = null;
+// The skin lists on screen (the picker, the one in the chat): drawn again when a skin is deleted or one is refused.
+const skinListViews = new Map();
+// The number of the last draw started on each list: an answer that comes back after a later draw began is dropped.
+const skinListDraws = new WeakMap();
+const redrawSkinLists = () => {
+  for (const [grid, onPick] of [...skinListViews]) {
+    if (grid.isConnected) renderSkinList(grid, onPick);
+    else skinListViews.delete(grid);
+  }
+};
+/**
+ * The skins that come with the code, as rows of the list: `bundled` of GET /skins, each named in this language.
+ * @param {unknown} list
+ * @returns {Array<{id:string, label:string, bundled:true}>}
+ */
+const bundledLooks = (list) =>
+  (Array.isArray(list) ? list : [])
+    .filter((s) => s && typeof s.id === "string" && s.name)
+    .map((s) => ({ id: s.id, label: String(s.name[getLang()] || s.name.en || s.id), bundled: true }));
 export const renderSkinList = async (grid, onPick) => {
-  skinListView = { grid, onPick };
+  skinListViews.set(grid, onPick);
+  const draw = (skinListDraws.get(grid) || 0) + 1;
+  skinListDraws.set(grid, draw);
   // A list already on screen keeps its rows until the answer is there: emptied first, the pane lost its
   // scroll position at every deletion.
-  if (!grid.querySelector(".set-row")) grid.replaceChildren(el("div", "set-empty", t("skins.loading")));
+  if (!grid.querySelector(".skin-card")) grid.replaceChildren(el("div", "set-empty", t("skins.loading")));
   let pend = [];
   // The skin the orchestrator holds as applied: undefined = not known (offline), null = none signed for yet.
   let applied;
@@ -273,6 +293,10 @@ export const renderSkinList = async (grid, onPick) => {
   let inUse = null;
   // The skins the orchestrator still stores: anything but a list = not known, and then nothing is hidden.
   let stored;
+  // The skins that have a small picture of themselves (the gate takes one when a skin is built).
+  let previews = [];
+  // The skins that come with the code: listed after the built-in look, each under its name in the owner's language.
+  let bundled = [];
   try {
     const r = await api("/skins");
     pend = (r && r.pending) || [];
@@ -280,14 +304,22 @@ export const renderSkinList = async (grid, onPick) => {
       applied = r.applied || null;
       inUse = r.active || null;
       stored = r.stored;
+      previews = Array.isArray(r.previews) ? r.previews : [];
+      bundled = bundledLooks(r.bundled);
+      // Known to this device from now on: the review and the boot look a skin up among the ones it knows, and
+      // one it does not know is drawn as the built-in look.
+      for (const s of bundled) registerSkinVersion(s.id, s.label);
     }
   } catch {
     /* the orchestrator is unreachable or refused: what is on screen stays as it is */
   }
+  // A later draw of this list began meanwhile (a skin was deleted): its answer is the newer one, this one
+  // could put a deleted skin back.
+  if (skinListDraws.get(grid) !== draw) return;
   const active = activeSkinId();
   const seen = new Set();
   const items = [SKIN_BASELINE];
-  for (const s of [...pend, ...skinVersions()]) {
+  for (const s of [...bundled, ...pend, ...skinVersions()]) {
     if (!s || !s.id || s.id === "baseline" || seen.has(s.id)) continue;
     seen.add(s.id);
     if (skinIsGone(s.id, stored)) continue; // deleted: only its stale offer is left
@@ -297,9 +329,27 @@ export const renderSkinList = async (grid, onPick) => {
   for (const s of items) {
     const isActive = s.id === active;
     const rendered = s.id === S._renderedSkinId; // actually showing on screen right now
-    const r = setRow(s.label || s.id, s.id === "baseline" ? t("skins.baseline.desc") : "");
-    r.row.dataset.skin = s.id;
-    if (isActive) r.title.append(pill(t(rendered ? "skins.active" : "skins.unloaded"), rendered ? "ok" : "warn"));
+    // A card: the picture first (people pick a look by its layout and theme, not by its name), then the name.
+    const card = el("div", "skin-card" + (isActive ? " active" : ""));
+    card.dataset.skin = s.id;
+    const thumb = el("div", "skin-thumb");
+    // The built-in look's picture comes with the shell (made the same way: docs/shell.md).
+    if (s.id === "baseline" || previews.includes(s.id)) {
+      const img = /** @type {HTMLImageElement} */ (el("img"));
+      img.alt = "";
+      img.loading = "lazy";
+      img.src =
+        s.id === "baseline"
+          ? new URL("../icons/look-baseline.jpg", import.meta.url).href
+          : `${ORCH_URL}/presentations/${encodeURIComponent(s.id)}/preview.jpg`;
+      thumb.append(img);
+    }
+    const name = el("div", "skin-card-title", s.label || s.id);
+    name.title = s.id === "baseline" ? t("skins.baseline.desc") : s.label || s.id; // the whole name, when it is cut
+    const state = el("div", "skin-card-state");
+    if (isActive) state.append(pill(t(rendered ? "skins.active" : "skins.unloaded"), rendered ? "ok" : "warn"));
+    const side = el("div", "skin-card-side");
+    card.append(thumb, name, state, side);
     // Active AND rendered AND the one every device follows → nothing to do. Active here but not the
     // orchestrator's applied skin (chosen before skins were shared, or after a revert on this device) → offer
     // to make it the one for every device. Active but NOT rendered (a transient load miss) → retry, not a dead
@@ -341,17 +391,17 @@ export const renderSkinList = async (grid, onPick) => {
           else location.reload();
         });
     };
-    r.side.append(use);
+    side.append(use);
     // Delete: never the built-in skin, the skin this device runs or shows, or the one the orchestrator holds
     // as in use (it refuses those too). Not offered while the orchestrator cannot be asked.
     // (`stored` missing: an orchestrator from before skins could be deleted.)
     const kept = isActive || rendered || s.id === inUse || (applied && applied.id === s.id);
-    if (s.id !== "baseline" && !kept && applied !== undefined && Array.isArray(stored)) {
+    if (s.id !== "baseline" && !s.bundled && !kept && applied !== undefined && Array.isArray(stored)) {
       const del = iconBtn(IC.trash, t("skins.delete"), "danger skin-del");
       del.onclick = () => deleteSkin(s.id, s.label || s.id, del);
-      r.side.append(del);
+      side.append(del);
     }
-    grid.append(r.row);
+    grid.append(card);
   }
 };
 /**
@@ -383,7 +433,7 @@ const deleteSkin = async (id, name, btn) => {
     btn.disabled = false;
     toast(t("skins.del.fail"), String((r && r.error) || "").slice(0, 160));
     // What was refused may be news (the skin was applied on another device meanwhile): draw the list again.
-    if (skinListView && skinListView.grid.isConnected) renderSkinList(skinListView.grid, skinListView.onPick);
+    redrawSkinLists();
   }
 };
 // ---------- SSE ----------
@@ -843,7 +893,7 @@ const skinDeleted = (id) => {
     location.reload();
     return;
   }
-  if (skinListView && skinListView.grid.isConnected) renderSkinList(skinListView.grid, skinListView.onPick);
+  redrawSkinLists();
 };
 // Persisted decision log (localStorage) so a skin offer stays actionable ACROSS reloads until the
 // user decides, then leaves a read-only record. "Decided" = applied (it's the active skin) or
@@ -929,6 +979,21 @@ const offerWaitingSkin = async (answer) => {
   const shown = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("#may-thread .turn.skin-offer"))];
   if (shown.some((turn) => turn.dataset.skin === newest.id)) return; // its card is already in the chat
   skinOfferCard(newest.id, newest.label);
+};
+/**
+ * The skins there are, in the chat: a card with the same row of small pictures as the picker, which slides sideways.
+ * The assistant asks for it (its `show_skins`); picking one opens the review, as from the picker. One at a time.
+ */
+export const showSkinChoices = () => {
+  for (const turn of document.querySelectorAll("#may-thread .turn.skin-choices")) turn.remove();
+  const card = actionCard(t("skins.picker.title"), t("skins.chat.body"));
+  card.closest(".turn")?.classList.add("skin-choices");
+  const strip = el("div", "skins-grid skin-strip in-chat");
+  card.append(strip);
+  // The card was scrolled to while it held its words only: the row of pictures comes after, so the end is
+  // found again, twice (the empty row, then the pictures).
+  chatToEnd();
+  renderSkinList(strip, null).then(chatToEnd);
 };
 const skinOfferCard = (id, label) => {
   for (const t of document.querySelectorAll("#may-thread .turn.skin-offer")) t.remove(); // only ONE offer at a time — a newer build supersedes the previous card (no pile-up)
