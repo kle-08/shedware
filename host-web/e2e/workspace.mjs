@@ -84,7 +84,7 @@ await ctx.addInitScript(() => {
   const shown = (window.__shown = {});
   const look = () => {
     for (const p of document.querySelectorAll("#windows .app-pane")) {
-      if (!p.getClientRects().length || getComputedStyle(p).opacity === "0") continue; // hidden, or kept unseen
+      if (!p.getClientRects().length) continue;
       const id = (p.querySelector(".tag")?.textContent || "").replace("app · ", "");
       const r = p.getBoundingClientRect();
       (shown[id] ||= []).push(`${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`);
@@ -280,11 +280,6 @@ try {
     const box = await pane(A).boundingBox();
     const want = [box.x, box.y, box.width, box.height].map(Math.round).join(",");
     check("a window that was minimized is never drawn open while the shell loads", !seen[B], JSON.stringify(seen[B] || []));
-    check(
-      "…and once its app has started it is hidden like any minimized window",
-      (await page.locator("#windows .app-pane.unseen").count()) === 0 &&
-        (await pane(B).evaluate((p) => getComputedStyle(p).display)) === "none",
-    );
     check(
       "a window that was open comes back at its place at once, not at the default place first",
       (seen[A] || []).join(" | ") === want,
