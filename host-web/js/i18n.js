@@ -504,6 +504,14 @@ export const I18N = {
     vi: "Chưa kiểm được công cụ, bạn thử lại sau: {why}",
     en: "Whether it can use tools could not be checked, try again later: {why}",
   },
+  "model.try.seestools": {
+    vi: "Model xem ảnh cũng dùng được công cụ (cần cho trình duyệt của trợ lý)",
+    en: "The model for pictures can use tools too (the assistant's browser needs that)",
+  },
+  "model.try.seestools.no": {
+    vi: "Model xem ảnh không dùng được công cụ: trình duyệt của trợ lý sẽ không chạy",
+    en: "The model for pictures cannot use tools: the assistant's browser will not work",
+  },
   "model.try.pictures.unknown": {
     vi: "Chưa kiểm được việc xem ảnh, bạn thử lại sau: {why}",
     en: "Whether it can see pictures could not be checked, try again later: {why}",

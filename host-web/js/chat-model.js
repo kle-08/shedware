@@ -50,6 +50,13 @@ export const chatModelTab = async (api) => {
       o.value = v;
       sel.append(o);
     }
+    // A value that is none of these (a model named in the environment) is shown as it is: an empty select would be
+    // saved as an empty name.
+    if (value && !options.some(([v]) => v === value)) {
+      const o = el("option", "", value);
+      o.value = value;
+      sel.append(o);
+    }
     sel.value = value;
     return sel;
   };
@@ -199,6 +206,13 @@ export const chatModelTab = async (api) => {
         r1.able === null
           ? t(`model.try.${what}.unknown`, { why: r1.why || "?" })
           : t(r1.able ? `model.try.${what}` : `model.try.${what}.no`),
+      );
+    if (r.seesTools)
+      line(
+        r.seesTools.able,
+        r.seesTools.able === null
+          ? t("model.try.tools.unknown", { why: r.seesTools.why || "?" })
+          : t(r.seesTools.able ? "model.try.seestools" : "model.try.seestools.no"),
       );
     line(r.builder.there, t(r.builder.there ? "model.try.builder" : "model.try.builder.no", { name: r.builder.name }));
   };

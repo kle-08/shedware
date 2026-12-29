@@ -139,8 +139,10 @@ export const wantedProvider = (body: any): ({ ok: true } & Wanted) | { ok: false
   const sees = text(body.sees);
   if (base && !model) return no("model");
   if ([model, sees].some((m) => m && !/^[\x21-\x7e]{1,200}$/.test(m))) return no("model");
-  const context = body.context ? Number(body.context) : 0;
-  if (context && !(Number.isInteger(context) && context >= 4000 && context <= 10_000_000)) return no("context");
+  // (What is no number is refused, not dropped: "32k" was saved as no size at all, and reported as saved.)
+  const sized = body.context !== undefined && body.context !== null && String(body.context).trim() !== "" && Number(body.context) !== 0;
+  const context = sized ? Number(body.context) : 0;
+  if (sized && !(Number.isInteger(context) && context >= 4000 && context <= 10_000_000)) return no("context");
   const key = text(body.key);
   if (key && !/^[\x21-\x7e]{1,8192}$/.test(key)) return no("key");
   const os: OsProvider = {
@@ -218,10 +220,13 @@ export const createProviderSetting = ({ logActivity, tx }: Deps) => {
       }
     }
     if (moved) {
-      // Lines that belong to the provider that was the default name a model of its: the new one does not know it. They
-      // are kept with it, and come back with it.
+      // Lines that name a model alone are about the provider that was the default: the new one does not know the name.
+      // They are kept with it, and come back with it. (So is a line that says "openai" with no address while the default
+      // is a server with OpenAI's interface: it runs there.) A line that names its provider stays: the owner pinned it.
       const work = Object.entries<any>(all.work || {});
-      const alone = work.filter(([, l]) => l && belongs(l, before));
+      const alone = work.filter(
+        ([, l]) => l && belongs(l, before) && (!l.provider || (l.provider === "openai" && !l.base_url && !!before.base_url)),
+      );
       const kept = { ...all.kept, [placeOf(before)]: { os: before, work: Object.fromEntries(alone) } };
       const back = kept[placeOf(w.os)] || {};
       delete kept[placeOf(w.os)];
