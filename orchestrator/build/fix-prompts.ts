@@ -58,15 +58,16 @@ export const apiHostsIn = (text: unknown): string[] => {
   return out;
 };
 
-/** What a lookup found, without the lines that say nothing was found: an answer may hold the documentation of one
- *  service and that sentence about another. "" when that sentence is all there is. */
+/** What a lookup found. An answer may hold the documentation of one service and, in a line about another ("nas.lan: NO
+ *  DOCS FOUND"), that nothing was found for it: such lines are left out. "" when nothing was found at all. */
 export const foundDocs = (answer: string): string => {
-  const kept = answer
-    .split("\n")
+  const lines = answer.split("\n");
+  // On a line of its own it is the answer to the whole question, whatever is said around it.
+  if (lines.some((line) => /^\W*NO DOCS FOUND\W*$/i.test(line))) return "";
+  return lines
     .filter((line) => !/NO DOCS FOUND/i.test(line))
     .join("\n")
     .trim();
-  return kept;
 };
 
 /**

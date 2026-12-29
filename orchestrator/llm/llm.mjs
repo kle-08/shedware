@@ -260,6 +260,8 @@ export const failureOf = (e) =>
     : String(e);
 
 /** The endings of an answer that is not whole: too long, no room left, or stopped by the provider. */
+/** …those of them that say it was its length. */
+const TOO_LONG = new Set(["max_tokens", "length", "model_context_window_exceeded"]);
 const UNFINISHED = new Set(["max_tokens", "length", "model_context_window_exceeded", "refusal", "content_filter"]);
 const NOT_WHOLE = "the model's answer was cut off: it reached the longest it may write, or its provider stopped it";
 /** Some servers give the text as a list of parts. */
@@ -298,11 +300,11 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
       body: JSON.stringify(idleMs ? { ...body, stream: true } : body),
     });
     if (!idleMs || !/text\/event-stream/i.test(r.headers?.get("content-type") || "")) {
-      const { text, error, cut } = whole(await r.json());
-      if (idleMs && text && cut) return { ok: false, code: "cut_off", error: NOT_WHOLE };
+      const { text, error, cut, long } = whole(await r.json());
+      if (idleMs && text && cut) return { ok: false, ...(long ? { code: "cut_off" } : {}), error: NOT_WHOLE };
       return text ? { ok: true, text } : { ok: false, error: error || `no text from ${where}`, status: r.status };
     }
-    const got = { text: "", error: "", cut: false, end: false };
+    const got = { text: "", error: "", cut: false, long: false, end: false };
     const take = (line) => {
       const data = line.startsWith("data:") ? line.slice(5).trim() : "";
       if (data === "[DONE]") got.end = true;
@@ -316,6 +318,7 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
       got.text += p.text || "";
       got.error ||= p.error || "";
       got.cut ||= !!p.cut;
+      got.long ||= !!p.long;
       got.end ||= !!p.end;
     };
     const decoder = new TextDecoder();
@@ -329,7 +332,7 @@ const send = async ({ url, headers, body, timeoutMs, idleMs, whole, piece }) => 
     }
     if (!got.end) take(rest.trim());
     if (got.error) return { ok: false, error: got.error };
-    if (got.cut) return { ok: false, code: "cut_off", error: NOT_WHOLE };
+    if (got.cut) return { ok: false, ...(got.long ? { code: "cut_off" } : {}), error: NOT_WHOLE };
     if (!got.end) return { ok: false, error: `the answer from ${where} broke off` };
     return got.text ? { ok: true, text: got.text } : { ok: false, error: `no text from ${where}` };
   } catch (e) {
@@ -366,11 +369,13 @@ const callAnthropic = async (prompt, model, { system, maxTokens, timeoutMs, idle
         .join(""),
       error: j?.error?.message,
       cut: UNFINISHED.has(j?.stop_reason),
+      long: TOO_LONG.has(j?.stop_reason),
     }),
     piece: (j) => ({
       text: j.type === "content_block_delta" && j.delta?.type === "text_delta" ? j.delta.text : "",
       error: j.type === "error" ? j.error?.message || "the provider reported an error" : "",
       cut: UNFINISHED.has(j.delta?.stop_reason),
+      long: TOO_LONG.has(j.delta?.stop_reason),
       end: j.type === "message_stop",
     }),
   });
@@ -399,11 +404,13 @@ const callOpenAI = async (prompt, model, { system, json, maxTokens, timeoutMs, i
       text: wordsOf(j?.choices?.[0]?.message?.content),
       error: j?.error?.message,
       cut: UNFINISHED.has(j?.choices?.[0]?.finish_reason),
+      long: TOO_LONG.has(j?.choices?.[0]?.finish_reason),
     }),
     piece: (j) => ({
       text: wordsOf(j.choices?.[0]?.delta?.content),
       error: j.error ? j.error.message || "the provider reported an error" : "",
       cut: UNFINISHED.has(j.choices?.[0]?.finish_reason),
+      long: TOO_LONG.has(j.choices?.[0]?.finish_reason),
       end: !!j.choices?.[0]?.finish_reason,
     }),
   });

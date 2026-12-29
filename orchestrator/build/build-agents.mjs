@@ -265,8 +265,8 @@ export const BUILD_AGENTS = {
       } catch {
         return null;
       }
-      // It waits for a command the agent left running (a server it started to try). The agent's work is done.
-      if (ev?.type === "background_wait") return { done: true };
+      // The turn is over, and it waits for a command the agent left running (agent-runner.ts decides how long).
+      if (ev?.type === "background_wait") return { waits: true };
       if (ev?.type === "error") {
         const reason = String(ev.error?.message || ev.error?.type || "")
           .replace(/\s+/g, " ")

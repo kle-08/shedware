@@ -263,17 +263,24 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
       text += `\n\nAlso (added by the owner while this was being built): ${t}`;
     });
     const asGiven = markOf(dir);
+    // The last agent run, when it failed. A run that failed and left the folder as it was given (a wrong key, a model
+    // that cannot call tools) built nothing: the starter, or the service as it was, would pass the checks below.
     let failed = null;
-    await runAgentPrompt(dir, serviceBuildPrompt(text, "", modify), onProgress, undefined, TOOLS, true)
-      .catch((e) => {
-        unlessNotStarted(e);
-        failed = e;
-      })
-      .finally(closeAmend);
+    const agentRun = (fix) =>
+      runAgentPrompt(dir, serviceBuildPrompt(text, fix, modify), onProgress, undefined, TOOLS, true).then(
+        () => (failed = null),
+        (e) => {
+          unlessNotStarted(e);
+          failed = e;
+        },
+      );
+    const untouched = () =>
+      failed && markOf(dir) === asGiven ? { ok: false, error: String(failed.message || failed).slice(0, 300) } : null;
+    await agentRun("").finally(closeAmend);
     throwIfCancelled();
-    // The run failed and left the folder as it was given (a wrong key, a model that cannot call tools): what the checks
-    // below would look at is the starter, or the service as it was, and both pass. The reason is the agent's.
-    if (failed && markOf(dir) === asGiven) return { ok: false, error: String(failed.message || failed).slice(0, 300) };
+    // A new service: there is only the starter to look at. (A change goes on: a stored service that fails a check gets
+    // its fix rounds, and the agent another try.)
+    if (!modify && untouched()) return untouched();
     for (let round = 0; round < ROUNDS; round++) {
       throwIfCancelled(); // the agent rounds swallow their errors — a cancel stops here, before another build
       const tag = `localhost/pai-${id}:${version}`;
@@ -305,6 +312,7 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
             const logs = await serviceLogs(probeId, 50);
             await removeProbe(probeId);
             if (st.running && health >= 200 && health < 500 && ready.known) {
+              if (untouched()) return untouched(); // it passes as it was: nothing was built
               const envelope = parseEnvelope(dir);
               // What was installed is part of what the owner sees and signs (service-packages.ts).
               const p = b.packages;
@@ -332,7 +340,7 @@ export const buildServiceApp = async ({ id, text, version = "1", seedDir = null,
       }
       if (round >= ROUNDS - 1) break;
       onProgress({ phase: t("svc.phase.fix", { round: round + 2, total: ROUNDS }) });
-      await runAgentPrompt(dir, serviceBuildPrompt(text, fix, modify), onProgress, undefined, TOOLS, true).catch(unlessNotStarted);
+      await agentRun(fix);
     }
     await removeProbe(probeId).catch(() => {});
     return { ok: false, error: lastErr };

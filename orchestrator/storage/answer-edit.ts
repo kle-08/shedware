@@ -35,20 +35,22 @@ export const applyEdits = (text: string, answer: any, eol = "\n"): { ok: true; t
     let at = out.indexOf(e.find);
     let length = e.find.length;
     let replace = e.replace;
-    // In a file with both kinds of line end, a line end in "find" stands for either, and one in "replace" is written
-    // as most of the file's are.
-    if (at < 0 && e.find.includes("\n") && out.includes("\r\n")) {
-      const either = new RegExp(e.find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\r?\n/g, "\\r?\\n"), "g");
-      const hits = [...out.matchAll(either)];
-      if (hits.length > 1) return { ok: false, error: `the "find" of edit ${i + 1} is in the file more than once` };
-      if (hits.length === 1) {
-        at = hits[0].index;
-        length = hits[0][0].length;
-        replace = replace.replace(/\r?\n/g, eol);
+    const twice = { ok: false as const, error: `the "find" of edit ${i + 1} is in the file more than once` };
+    // In a file with both kinds of line end (only such a file comes here with "\r\n" in it), a line end in "find" stands
+    // for either kind, and one in "replace" is written as most of the file's are.
+    if (out.includes("\r\n")) {
+      if (e.find.includes("\n")) {
+        const either = e.find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\r?\n/g, "\\r?\\n");
+        // (Every place it begins at, also where two overlap.)
+        const starts = [...out.matchAll(new RegExp(`(?=${either})`, "g"))].map((m) => m.index);
+        if (starts.length > 1) return twice;
+        at = starts.length ? starts[0] : -1;
+        if (at >= 0) length = new RegExp(either, "y").exec(out.slice(at))![0].length;
       }
+      replace = replace.replace(/\r?\n/g, eol);
     }
     if (at < 0) return { ok: false, error: `the "find" of edit ${i + 1} is not in the file` };
-    if (out.indexOf(e.find, at + 1) >= 0) return { ok: false, error: `the "find" of edit ${i + 1} is in the file more than once` };
+    if (out.indexOf(e.find, at + 1) >= 0) return twice;
     out = out.slice(0, at) + replace + out.slice(at + length);
   }
   return { ok: true, text: out };

@@ -47,7 +47,8 @@ const server = createServer((req, res) => {
     const line = (j) => `data: ${JSON.stringify(j)}\n\n`;
     let all = "";
     for (let i = 0; i < next.text.length; i += 7) all += line({ choices: [{ delta: { content: next.text.slice(i, i + 7) } }] });
-    if (!next.broken) all += line({ choices: [{ delta: {}, finish_reason: next.cut ? "length" : "stop" }] }) + "data: [DONE]\n\n";
+    if (!next.broken)
+      all += line({ choices: [{ delta: {}, finish_reason: next.finish || (next.cut ? "length" : "stop") }] }) + "data: [DONE]\n\n";
     const bytes = Buffer.from(all); // cut anywhere, also inside a letter
     for (let i = 0; i < bytes.length; i += 501) res.write(bytes.subarray(i, i + 501));
     if (next.silent) return; // says nothing more, and does not end
@@ -320,6 +321,22 @@ try {
   e = await edit("one\n");
   ok(!e.ok && /cut off/.test(e.error), "an answer that was cut off is not a file", JSON.stringify(e));
   ok(e.code === "cut_off", "…and says so by a code, for whoever decides on it");
+  answer({ content: "x" }, { finish: "content_filter" });
+  e = await edit("one\n");
+  ok(!e.ok && e.code === undefined, "an answer its provider stopped is not one that was too long", JSON.stringify(e));
+  // (second review) the same place twice, overlapping or under the other kind of line end; a line end in "replace"
+  ok(!applyEdits("a\n}\r\n}\r\n}\r\n", { edits: [{ find: "}\n}", replace: "x" }] }).ok, "two places that overlap are two places");
+  ok(
+    !applyEdits("x\r\ny\r\nq\r\nx\ny\n", { edits: [{ find: "x\ny", replace: "z" }] }).ok,
+    "…and so are two that differ in their line ends only",
+  );
+  const lined = applyEdits("one\r\ntwo\nthree\r\n", { edits: [{ find: "two", replace: "2\n2b" }] }, "\r\n");
+  ok(
+    lined.ok && lined.text === "one\r\n2\r\n2b\nthree\r\n",
+    "a line end written into such a file is of the kind most of its lines have",
+    JSON.stringify(lined),
+  );
+  ok(applyEdits("a\nb\n", { edits: [{ find: "a\nb", replace: "c\nd" }] }).text === "c\nd\n", "a file with one kind is edited as before");
   answer({ content: "x" }, { broken: true });
   e = await edit("one\n");
   ok(!e.ok && /broke off/.test(e.error), "nor is one whose connection ended early", JSON.stringify(e));

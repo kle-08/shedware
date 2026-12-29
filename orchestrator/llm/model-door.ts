@@ -42,7 +42,7 @@ const ownTools = (tools: any[], provider: string, names: string[]) =>
         }));
 
 /** What is sent to the provider in place of the program's request. */
-const passedOn = (body: any, { model, provider, context }: { model: string; provider: string; context?: number }, names: string[]) => {
+const passedOn = (body: any, { model, provider }: { model: string; provider: string }, names: string[]) => {
   const out: any = Object.fromEntries(Object.entries(body).filter(([k]) => FIELDS.has(k)));
   if (Array.isArray(body.tools)) out.tools = ownTools(body.tools, provider, names);
   if (!out.tools?.length) {
@@ -52,10 +52,6 @@ const passedOn = (body: any, { model, provider, context }: { model: string; prov
   // The length of an answer: the program guesses it, and a model that cannot write so much refuses the request. One
   // API must be told; the other uses the model's own.
   if (provider === "anthropic") out.max_tokens = Math.min(Number(body.max_tokens) || 32000, 32000);
-  // With the model's size written down, the program's number comes from it (build-agents.mjs `limit`) and is passed on:
-  // a server whose own default is short would cut a whole file in its middle.
-  else if (context)
-    for (const k of ["max_tokens", "max_completion_tokens"]) if (Number(body[k]) > 0) out[k] = Math.min(Number(body[k]), 32000);
   return { ...out, model };
 };
 
@@ -121,7 +117,7 @@ export const openModelDoor = async (
         redirect: "error", // the key goes to the address the owner chose, nowhere else
         signal: AbortSignal.any([gone.signal, ended.signal]),
         headers: { "content-type": "application/json", ...(beta ? { "anthropic-beta": String(beta) } : {}), ...call.headers },
-        body: JSON.stringify(passedOn(body, { model: call.model, provider: choice.provider, context: choice.context }, tools)),
+        body: JSON.stringify(passedOn(body, { model: call.model, provider: choice.provider }, tools)),
       });
       onActivity();
       const wait = r.headers.get("retry-after");

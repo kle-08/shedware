@@ -177,6 +177,8 @@ try {
   plan(calls(["look", {}]), says(""));
   r = await go();
   ok(r.ok && r.text === "", "a task that used its tools and ends without words is done");
+  plan(says("half", "length"), says(""));
+  ok(!(await go()).ok, "…one that used none and ends without words is not");
   plan(says(""));
   ok(!(await go()).ok, "no words and no call is no answer");
   plan(says("half", "length"));

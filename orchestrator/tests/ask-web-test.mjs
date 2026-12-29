@@ -100,6 +100,10 @@ try {
       foundDocs("  No docs found.  ") === "",
     "what was found for one service is kept when nothing was found for another",
   );
+  ok(
+    foundDocs("I searched for api.foo.example but could not find any documentation for it.\n\nNO DOCS FOUND") === "",
+    "…and nothing found, said with a sentence around it, is nothing found",
+  );
   searched.length = 0;
   await lookupApiDocs("x", [
     "api.one.example.com",

@@ -203,6 +203,7 @@ export const workWithTools = async ({
     return toolset.call(name, args).catch((e: any) => failed(String(e?.message || e).slice(0, 300)));
   };
   let cut = 0;
+  let usedTools = false;
   try {
     for (let i = 0; i < TURNS_MAX; i++) {
       if (ctrl.signal.aborted) return over();
@@ -224,7 +225,9 @@ export const workWithTools = async ({
       cut = 0;
       // Without words after it used its tools, the work is done (the Claude CLI ends so too); without any, there is none.
       if (!r.calls.length)
-        return r.text.trim() || i > 0 ? { ok: true, text: r.text.trim() ? r.text : "" } : { ok: false, error: "the model gave no answer" };
+        return r.text.trim() || usedTools
+          ? { ok: true, text: r.text.trim() ? r.text : "" }
+          : { ok: false, error: "the model gave no answer" };
       turns.push({ role: "assistant", raw: r.raw });
       const answers: ToolAnswer[] = [];
       // One after the other: they act on one page.
@@ -236,6 +239,7 @@ export const workWithTools = async ({
         answers.push({ id: c.id, name: c.name, content, ...(said.isError ? { isError: true } : {}) });
       }
       turns.push({ role: "tools", answers });
+      usedTools = true;
       makeRoom(turns, { pictures: PICTURES, letters: lettersFor(choice.context) });
     }
     return { ok: false, error: `the model asked for tools ${TURNS_MAX} times without coming to an end` };
