@@ -16,6 +16,7 @@ import { paths } from "../config/paths.ts";
 import { settings } from "../config/settings.ts";
 import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
 import { log } from "../lib/log.ts";
+import { messageOf } from "../lib/request-failure.ts";
 import { readVaultSecret } from "../security/vault.ts";
 
 /** The names the key may have in the vault (vault-catalog.mjs lists the same ones). */
@@ -213,7 +214,7 @@ export const createPictureMaker = ({ tx, logActivity, fetchImpl = fetch, now = (
       logActivity("picture", tx("picture.made.log", { app: ask.app || "-", model }));
       return { ok: true, png, provider: who, model };
     } catch (e: any) {
-      const why = e?.name === "TimeoutError" || e?.name === "AbortError" ? "timed out" : String(e?.message || e).slice(0, 200);
+      const why = e?.name === "TimeoutError" || e?.name === "AbortError" ? "timed out" : messageOf(e).slice(0, 200); // (a refused header is quoted by fetch with the key in it)
       log.warn("picture", `the request to the image model failed: ${why}`);
       return { ok: false, reason: "failed", error: tx("picture.failed", { error: why }) };
     }

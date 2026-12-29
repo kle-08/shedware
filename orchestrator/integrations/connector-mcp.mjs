@@ -8,6 +8,7 @@ import addFormats from "ajv-formats";
 import { createMcpClient } from "./mcp-client.mjs";
 import { createMcpHttpClient } from "./mcp-http-client.mjs";
 import { resolveMcpCfg, toolAllowed } from "./mcps.mjs";
+import { messageOf } from "../lib/request-failure.ts";
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats(ajv);
@@ -81,7 +82,11 @@ export const handleMcpConnectorOp = async ({ rec, appAllow = null, op, open = op
         (op.method || op.path ? `, not an HTTP request ({"method","path"})` : ""),
     };
   } catch (e) {
-    return { ok: false, error: "mcp call failed: " + String((e && e.message) || e).slice(0, 160), stage: e?.fromServer ? stage : "open" };
+    return {
+      ok: false,
+      error: "mcp call failed: " + (e?.fromServer ? String(e.message || e) : messageOf(e)).slice(0, 160),
+      stage: e?.fromServer ? stage : "open",
+    };
   } finally {
     client.close();
   }

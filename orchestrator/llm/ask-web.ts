@@ -57,7 +57,8 @@ const PAGE_MAX = 40_000;
 const PAGES_MAX = 120_000;
 
 /** Names of machines at home or in an office: no search service knows them, nor should it hear of them. */
-const PRIVATE = /(^|\.)(local|lan|internal|intranet|home|corp|localdomain|arpa|test|invalid|ts\.net)$/i;
+const PRIVATE =
+  /(^|\.)(local|localhost|lan|internal|intranet|intra|home|office|private|box|corp|localdomain|arpa|test|invalid|onion|ts\.net)$/i;
 /** The names among these that the public web knows, plain: no port, no address in numbers. */
 export const publicHosts = (hosts: string[]): string[] =>
   hosts
