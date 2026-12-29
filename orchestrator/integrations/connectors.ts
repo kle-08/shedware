@@ -36,6 +36,7 @@ import {
   toolAllowed,
 } from "./mcps.mjs";
 import { listServices } from "../runtime/services.mjs";
+import { badSignature } from "../lib/fail.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx"> & {
@@ -258,7 +259,7 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
     if (norm.rec.transport !== "http") return { ok: false, error: tx("err.connector.httpOnly") };
     if (listConnectors().some((c) => c.id === norm.rec.id && c.kind !== "mcp-http"))
       return { ok: false, error: tx("err.connector.nameUsed") };
-    if (!verifyDevice(`register-mcp:${mcpRegHash(norm.rec)}`, body.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`register-mcp:${mcpRegHash(norm.rec)}`, body.signature)) return badSignature();
     saveMcpReg(MCP_REGISTRY, norm.rec);
     logActivity("connector", tx("connector.registered", { id: norm.rec.id, host: mcpHost(norm.rec) }));
     const missing = mcpMissingSecrets(norm.rec);
@@ -307,7 +308,7 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
     const norm: any = normalizeToolList(body.tools);
     if (!norm.ok) return { ok: false, error: norm.error };
     const next = withTools(rec, norm.tools);
-    if (!verifyDevice(`connector-tools:${mcpRegHash(next)}`, body.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`connector-tools:${mcpRegHash(next)}`, body.signature)) return badSignature();
     saveMcpReg(MCP_REGISTRY, next);
     logActivity("connector", tx("connector.tools.changed", { id, list: norm.tools.join(", ") || tx("connector.tools.all") }));
     return { ok: true, id, tools: norm.tools };
@@ -317,7 +318,7 @@ export const createConnectors = ({ db, entities, ctx, broadcast, logActivity, tx
     const id = String(body.id || "");
     const rec = getMcpReg(MCP_REGISTRY, id);
     if (!rec) return { ok: false, error: tx("err.connector.unregistered") };
-    if (!verifyDevice(`remove-connector:${id}`, body.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`remove-connector:${id}`, body.signature)) return badSignature();
     removeMcpReg(MCP_REGISTRY, id);
     const all = loadToolsCache();
     delete all[id];

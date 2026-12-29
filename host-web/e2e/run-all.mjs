@@ -40,6 +40,7 @@ const SET = [
   "picture-model-test",
   "chat-model-test",
   "reminders-list-test",
+  "trash-test",
   "connector-tools-card-test",
   "flow-run-test",
   "shot-look-test",

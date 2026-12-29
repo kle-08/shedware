@@ -73,8 +73,19 @@ import { removeLeftovers } from "../apps/lifecycle.ts";
 import { whileBuilding } from "./running.ts";
 import { importBuilder, isImport, markImported } from "./import.ts";
 import { readPictureList } from "./pictures.ts";
+import { badSignature } from "../lib/fail.ts";
 export { noChangeReason, exploreFindings, exploreTranscript, probeFunctional, probeFlows, probePlaytest } from "./probes.ts";
-export { renameApp, deleteApp, listTrash, pruneTrash, capsObject, restoreApp, revertApp } from "../apps/lifecycle.ts";
+export {
+  renameApp,
+  deleteApp,
+  listTrash,
+  isTrashEntry,
+  pruneTrash,
+  purgeTrashed,
+  capsObject,
+  restoreApp,
+  revertApp,
+} from "../apps/lifecycle.ts";
 export { publishBundle, regenWebRegistry, rollbackOrphanPreviews, syncInstallCodes } from "./publish.ts";
 export { buildWorktree, cargoErrorSummary, verifyImports, transpile, fuzz } from "./toolchain.ts";
 export { createWorktree, latestSource } from "./worktree.ts";
@@ -1204,7 +1215,7 @@ export const finalizeApproval = (ctx, requestId, approval, devicePubPem) => {
     ctx.pending.delete(requestId);
   };
   if (!signedBy(devicePubPem, message, approval.signature)) {
-    return { ok: false, error: "bad device signature" };
+    return badSignature();
   }
   if (approval.decision !== "approve") {
     settlePreview(pending.snap);

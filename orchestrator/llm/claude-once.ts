@@ -64,7 +64,8 @@ export type OnceOptions = {
   env?: Record<string, string>;
 };
 
-export type OnceResult = { ok: true; text: string } | { ok: false; error: string };
+/** `code` tells a caller what happened without reading the words: timed_out, went_silent (lib/fail.ts). */
+export type OnceResult = { ok: true; text: string } | { ok: false; error: string; code?: "timed_out" | "went_silent" };
 
 /** The CLI arguments for one tool-restricted, context-free call. */
 export const onceArgs = (
@@ -226,9 +227,16 @@ export const runClaudeOnce = ({
       stopClocks();
       dropClaudeHome(home);
       if (aborted) return resolve({ ok: false, error: "stopped" });
-      if (timedOut) return resolve({ ok: false, error: `timed out after ${Math.round((limits.total as number) / 1000)}s` });
-      if (silent) return resolve({ ok: false, error: `${WENT_SILENT} for ${Math.round((limits.idle as number) / 1000)}s` });
-      if (code !== 0) return resolve({ ok: false, error: (err || out).slice(-300) || `exited ${code}` });
+      if (timedOut)
+        return resolve({ ok: false, code: "timed_out", error: `timed out after ${Math.round((limits.total as number) / 1000)}s` });
+      if (silent)
+        return resolve({ ok: false, code: "went_silent", error: `${WENT_SILENT} for ${Math.round((limits.idle as number) / 1000)}s` });
+      if (code !== 0) {
+        const said = (err || out).slice(-300) || `exited ${code}`;
+        // The CLI's own words when the provider timed out ("Request timed out"): read here only, as its code.
+        const late = /timed out|timeout/i.test(said); // error-text-ok: the model CLI's words
+        return resolve({ ok: false, error: said, ...(late ? { code: "timed_out" as const } : {}) });
+      }
       try {
         // Printed as it worked: the result is the last line that says it is one.
         const j = stream ? resultLine(out) : JSON.parse(out);

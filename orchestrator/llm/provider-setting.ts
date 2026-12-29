@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { isIPv4 } from "node:net";
 import { paths } from "../config/paths.ts";
+import { badSignature } from "../lib/fail.ts";
 import { writeJsonAtomic } from "../lib/json-file.ts";
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { readVaultSecret, updateVault } from "../security/vault.ts";
@@ -204,7 +205,7 @@ export const createProviderSetting = ({ logActivity, tx }: Deps) => {
     const moved = placeOf(before) !== placeOf(w.os);
     if (moved || w.key) {
       if (!isPaired()) return { ok: false, error: "no paired device" };
-      if (!verifyDevice(messageOf(w), body.signature)) return { ok: false, error: "bad device signature" };
+      if (!verifyDevice(messageOf(w), body.signature)) return badSignature();
     }
     if (w.key) {
       const names = keyNamesOf(w.os);

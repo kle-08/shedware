@@ -91,7 +91,7 @@ const POST = [
   "/net/request",
   "/schedule/run",
   "/settings/models",
-  "/settings/provider",
+  "/settings/provider/set",
   "/settings/provider/check",
   "/settings/provider/try",
   "/memory",

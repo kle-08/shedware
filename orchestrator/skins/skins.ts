@@ -11,6 +11,7 @@ import { readJsonOr } from "../lib/json-file.ts";
 import { buildSkin, buildSkinMock, buildSkinRepair } from "../build/skin-builder.mjs";
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { isPlainFile } from "../lib/no-links.ts";
+import { badSignature } from "../lib/fail.ts";
 
 /** The id of a built skin: "skin-" and eight hex digits of its source's hash (build/skin-builder.mjs). */
 const SKIN_ID = /^skin-[0-9a-f]{8}$/;
@@ -115,7 +116,7 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     const id = String((body && body.id) || "");
     if (!isPaired()) return { ok: false, error: "no paired device" };
     if (id !== "baseline" && !skinExists(id)) return { ok: false, error: "no such skin" };
-    if (!verifyDevice(`apply-skin:${id}`, body.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`apply-skin:${id}`, body.signature)) return badSignature();
     const ts = new Date().toISOString();
     try {
       writeJsonAtomic(ACTIVE_SKIN, { id, ts, signed: true });
@@ -140,7 +141,7 @@ export const createSkins = ({ broadcast, logActivity, sayDone, useAgent, tx }: D
     if (!isPaired()) return { ok: false, error: "no paired device" };
     if (!SKIN_ID.test(id)) return { ok: false, error: "no such skin" };
     if (mayBeInUse(id)) return { ok: false, error: tx("skin.delete.inuse") };
-    if (!verifyDevice(`delete-skin:${id}`, body?.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`delete-skin:${id}`, body?.signature)) return badSignature();
     const label = pendingSkins.findLast((p: any) => p && p.id === id)?.label;
     try {
       // The folder itself, never what a link in its place points at: rmSync removes a link, it does not follow it.

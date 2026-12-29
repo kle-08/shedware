@@ -304,7 +304,14 @@ try {
       text: after.text.slice(0, 260),
       net: fresh
         .filter((c) => c.kind === "net")
-        .map((c) => ({ url: c.url, ok: !!c.ok, status: c.status, error: c.error || null, body: String(c.body || "").slice(0, 160) })),
+        .map((c) => ({
+          url: c.url,
+          ok: !!c.ok,
+          status: c.status,
+          error: c.error || null,
+          ...(c.code ? { code: c.code } : {}),
+          body: String(c.body || "").slice(0, 160),
+        })),
       ai: fresh.filter((c) => c.kind === "ai").length,
       connector: takeConnectorCalls(),
       showsAnswer: showsAnswer(after.text),

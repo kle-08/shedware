@@ -62,6 +62,7 @@ import { loadR2, del as r2del, getBytes as r2getBytes } from "../storage/r2.mjs"
 import { THUMB_MAX, dropThumbs, getThumb, handleThumbPut } from "../files/thumbs.ts";
 import { SPEECH_MAX_BYTES } from "../integrations/speech.ts";
 import { getService, listServices, statusService, stopService } from "../runtime/services.mjs";
+import { BAD_SIGNATURE_TEXT, badSignature } from "../lib/fail.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx"> & {
@@ -170,6 +171,9 @@ type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx
   restartService: ReturnType<typeof createServices>["restartService"];
   handleDelete: ReturnType<typeof createAppAdmin>["handleDelete"];
   handlePurge: ReturnType<typeof createAppAdmin>["handlePurge"];
+  handleTrashList: ReturnType<typeof createAppAdmin>["handleTrashList"];
+  handleRestore: ReturnType<typeof createAppAdmin>["handleRestore"];
+  handlePurgeApp: ReturnType<typeof createAppAdmin>["handlePurgeApp"];
   handleSay: ReturnType<typeof createMasterTurn>["handleSay"];
   handleApproval: ReturnType<typeof createApprovals>["handleApproval"];
   browser: ReturnType<typeof createBrowser>;
@@ -395,6 +399,9 @@ export const createHttpServer = ({
   restartService,
   handleDelete,
   handlePurge,
+  handleTrashList,
+  handleRestore,
+  handlePurgeApp,
   handleSay,
   handleApproval,
   browser,
@@ -481,7 +488,7 @@ export const createHttpServer = ({
       const id = String(b.id || "");
       const ent = entities.get({ id, grants: ALL_GRANTS }).entity;
       if (!ent || ent.type !== "file") return send(404, { ok: false, error: "not found" });
-      if (!isPaired() || !verifyDevice(`delete:${id}`, b.sig || "")) return send(403, { ok: false, error: "bad device signature" });
+      if (!isPaired() || !verifyDevice(`delete:${id}`, b.sig || "")) return send(403, badSignature());
       try {
         const cfg = loadR2();
         if (cfg && ent.data.r2key) await r2del(cfg, ent.data.r2key);
@@ -629,6 +636,9 @@ export const createHttpServer = ({
     "POST /export/entity": async ({ body, send }) => send(200, await handleExportEntity(await body())),
     "POST /delete": async ({ body, send }) => send(200, await handleDelete(await body())),
     "POST /purge": async ({ body, send }) => send(200, await handlePurge(await body())),
+    "POST /trash": async ({ send }) => send(200, handleTrashList()),
+    "POST /trash/restore": async ({ body, send }) => send(200, handleRestore(await body())),
+    "POST /trash/purge": async ({ body, send }) => send(200, await handlePurgeApp(await body())),
     "POST /data/query": async ({ body, send }) => send(200, handleData("query", await body())),
     "POST /data/get": async ({ body, need, send }) => {
       const b = await body();
@@ -683,7 +693,7 @@ export const createHttpServer = ({
     // The owner's choice of image model, and which providers have a key (docs/graphics.md). Never the key.
     // Which provider does the work (llm/provider-setting.ts). A change of place is signed by the device.
     "GET /settings/provider": async ({ send }) => send(200, handleGetProvider()),
-    "POST /settings/provider": async ({ body, send }) => send(200, handleSetProvider(await body())),
+    "POST /settings/provider/set": async ({ body, send }) => send(200, handleSetProvider(await body())),
     "POST /settings/provider/check": async ({ body, send }) => send(200, handleCheckProvider(await body())),
     "POST /settings/provider/try": async ({ body, send }) => send(200, await handleTryProvider(await body())),
     "GET /settings/pictures": async ({ send }) => send(200, handleGetPictures()),
@@ -837,14 +847,16 @@ export const createHttpServer = ({
     // a session was enough to become a signing device (AUDIT.md S29).
     "POST /devices/code": async ({ body, send }) => {
       const b = await body();
-      if (!verifyDevice("pair-code", b.signature)) return send(200, { ok: false, error: "bad device signature" });
+      // On this route `code` is the pairing code: its refusal says so in words only (an answer with no code is read
+      // by its words: isBadSignature in host-web/js/api.js), so a refusal can never be taken for a code to show.
+      if (!verifyDevice("pair-code", b.signature)) return send(200, { ok: false, error: BAD_SIGNATURE_TEXT });
       return send(200, { ok: true, code: pairingCode() });
     },
     // Removing a device is signed by a paired device (it may be the one being removed); its sessions end at once.
     "POST /devices/remove": async ({ body, send }) => {
       const b = await body();
       const id = String(b.id || "");
-      if (!verifyDevice(`device-remove:${id}`, b.signature)) return send(200, { ok: false, error: "bad device signature" });
+      if (!verifyDevice(`device-remove:${id}`, b.signature)) return send(200, badSignature());
       const r = removeDevice(id);
       if (r.ok && r.pub) {
         dropSessionsOf(r.pub);

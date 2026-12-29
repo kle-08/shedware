@@ -46,15 +46,21 @@ export const noChangeReason = (before: any, after: any) => {
  * @param {{steps?:Array, dom?:Object}} ex
  * @returns {{hard:string[], soft:string[]}}
  */
+/**
+ * Was a call refused for a quota, not for a fault of the app's? The OS's own daily limit says so by its code
+ * (over_quota, runtime/cap-handlers.ts), never by its words. A remote service's rate limit is an outside error: its
+ * 429 first, and only then its words, as nothing structured comes from it (issue #140).
+ */
+export const isQuotaRefusal = (code: unknown, status: unknown, text: string) =>
+  code === "over_quota" ||
+  Number(status) === 429 ||
+  // error-text-ok: a remote service's words ("Daily Limit Exceeded" with a 403, a 429 in the body)
+  /rate.?limit|too many requests|quota exceeded|daily (?:cap|limit)|over the limit|cap exceeded|\b429\b/i.test(text);
+
 export const exploreFindings = (ex: any) => {
   const hard = [],
     soft = [];
-  const quota = (n: any) =>
-    // i18n-ok-begin: matches the server's quota error in either language (messages/server.mjs err.cap.daily)
-    /quá trần|vượt trần|over the limit|cap exceeded|daily (?:cap|limit)|rate.?limit|\b429\b/i.test(
-      // i18n-ok-end
-      `${n.status} ${n.error || ""} ${n.body || ""}`,
-    );
+  const quota = (n: any) => isQuotaRefusal(n.code, n.status, `${n.error || ""} ${n.body || ""}`);
   for (const st of (ex && ex.steps) || []) {
     if (st.skipped) continue;
     const name = t("explore.press", { control: st.click });
@@ -210,6 +216,8 @@ const judged = (ex: any): any => {
     net2xx: !!ok2xx,
     netBody: ok2xx ? String(ok2xx.body || "") : String(nets[0]?.body || ""),
     netError: nets.find((n: any) => !n.ok)?.error || "",
+    netCode: nets.find((n: any) => !n.ok)?.code || "",
+    netStatus: (nets.find((n: any) => !n.ok) || nets[0])?.status,
     viewText,
     errorState: ERR_UI.test(viewText),
     blank: viewText.replace(/\s/g, "").length < 3,
@@ -252,8 +260,7 @@ export const parseLooksBroken = (v: any) => {
 // rejects the call with "quá trần N lần/ngày" and hands back an empty body, so the heal loop chases a
 // phantom parse bug on nothing and never converges (that was the stuck "Sửa thoi-tiet" loop). A quota
 // can't be fixed by editing code — skip self-heal entirely and let the cap reset / be raised instead.
-export const capExceeded = (v: any) =>
-  /quá trần|vượt trần|over the limit|cap exceeded|daily (?:cap|limit)|rate.?limit|\b429\b/i.test(`${v.netError} ${v.netBody}`); // i18n-ok: matches the server's quota error in either language
+export const capExceeded = (v: any) => isQuotaRefusal(v.netCode, v.netStatus, `${v.netError} ${v.netBody}`);
 
 /**
  * What is wrong with an app's use of its connectors, or null. A call the OS itself refuses is always wrong. One the

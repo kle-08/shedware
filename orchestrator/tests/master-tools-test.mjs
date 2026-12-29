@@ -298,7 +298,7 @@ ok(
 // A design that fails: the owner is told in words that fit how it failed, and the chat's "designing…" card
 // is told to go (it used to stay until it gave up by itself).
 {
-  const run = async (error) => {
+  const run = async (error, code) => {
     const said = [];
     const { dispatchAction } = createDispatch({
       db: { latestVersion: () => null },
@@ -306,13 +306,14 @@ ok(
       tx: (k) => k,
       logActivity: () => {},
       designInflight: new Set(),
-      handleDesignGenerate: async () => ({ ok: false, error }),
+      handleDesignGenerate: async () => ({ ok: false, error, ...(code ? { code } : {}) }),
     });
     await dispatchAction({ tool: "design_app", text: "a tracker", name: "Tracker" });
     await new Promise((res) => setTimeout(res, 20));
     return said;
   };
-  const silent = await run("stopped: it printed nothing for 300s");
+  // Told by the call's code (issue #140), not by its words.
+  const silent = await run("stopped: it printed nothing for 300s", "went_silent");
   ok(
     silent.some((m) => m.type === "reply" && m.text === "design.silent") &&
       !silent.some((m) => /design\.(failed|tooBig)$/.test(m.text || "")),
@@ -324,11 +325,13 @@ ok(
     "…and the chat is told the design failed, so its card goes",
     JSON.stringify(silent),
   );
-  const timed = await run("timed out after 120s");
+  const timed = await run("timed out after 120s", "timed_out");
   ok(
     timed.some((m) => m.text === "design.tooBig") && timed.some((m) => m.type === "design-failed"),
     "a design that ran out of time is still said as too big",
   );
+  const words = await run("timed out after 120s");
+  ok(!words.some((m) => m.text === "design.tooBig"), "…by its code: the words alone are not taken for it");
   const other = await run("bad provider output");
   ok(
     other.some((m) => m.text === "design.failed") && other.some((m) => m.type === "design-failed"),
@@ -785,6 +788,28 @@ ok(
     validateActions([{ tool: "browse", task: "y".repeat(5000) }], ctx)[0].task.length === 2000,
     "browse: the task is cut at 2000 characters",
   );
+}
+
+// restore_app only proposes: the app comes back with its files and permissions, so the owner confirms it on a card
+// and the device signs (issue #160). Nothing is restored by the dispatcher itself.
+{
+  const { paths } = await import("../config/paths.ts");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const entry = `old-notes@${Date.now()}`;
+  mkdirSync(paths.trash(entry), { recursive: true });
+  writeFileSync(
+    paths.trash(entry, "meta.json"),
+    JSON.stringify({ id: "old-notes", name: "Old notes", deletedAt: new Date().toISOString() }),
+  );
+  const { dispatchAction } = createDispatch({ tx: (k) => k });
+  const r = await dispatchAction({ tool: "restore_app", app_id: "old-notes" });
+  ok(
+    r.status === "confirm_restore" && r.name === "Old notes" && r.entry === entry,
+    "restore_app puts a card in the chat; it restores nothing",
+    JSON.stringify(r),
+  );
+  const none = await dispatchAction({ tool: "restore_app", app_id: "no-such-app" });
+  ok(none.status === "answer" && !!none.error, "…and says so when the app is not in the trash", JSON.stringify(none));
 }
 
 console.log(`\n${pass}/${pass + fail} checks passed`);

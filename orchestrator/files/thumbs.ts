@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { isPaired, verifyDevice } from "../security/devices.ts";
 import { ALL_GRANTS } from "../storage/entities.mjs";
 import { del as r2del, getBytes as r2getBytes, loadR2, put as r2put } from "../storage/r2.mjs";
+import { badSignature } from "../lib/fail.ts";
 
 /** A preview is about 320 px wide: anything near this size is not a preview. */
 export const THUMB_MAX = 200 * 1024;
@@ -35,7 +36,7 @@ export const handleThumbPut = async (entities: any, bytes: Buffer, q: URLSearchP
   if (!isPaired()) return { ok: false, error: "no paired device" };
   const id = String(q.get("id") || "");
   const hash = createHash("sha256").update(bytes).digest("hex");
-  if (!verifyDevice(`thumb:${id}:${hash}`, q.get("sig") || "")) return { ok: false, error: "bad device signature" };
+  if (!verifyDevice(`thumb:${id}:${hash}`, q.get("sig") || "")) return badSignature();
   if (!bytes.length || bytes.length > THUMB_MAX) return { ok: false, error: "a preview is at most 200 KB" };
   const type = thumbType(bytes);
   if (!type) return { ok: false, error: "a preview is a JPEG, PNG or WebP image" };

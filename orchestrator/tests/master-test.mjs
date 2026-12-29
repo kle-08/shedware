@@ -180,6 +180,11 @@ check(
     ),
   );
   check(
+    "a call that timed out or went silent is 'busy' by its code, whatever its words (issue #140)",
+    /busy|try again/i.test(failureReply("anything", "en", "timed_out")) && /busy|try again/i.test(failureReply("", "en", "went_silent")),
+    failureReply("anything", "en", "timed_out"),
+  );
+  check(
     "any other failure says nothing was done",
     /nothing was done/.test(failureReply("master failed: provider exited 1: (no output)", "en")),
   );
@@ -200,7 +205,10 @@ check(
   );
   check("…and it does not ask for more detail", !/more detail/.test(tooBig.en || "") && !/rõ hơn/.test(tooBig.vi || ""));
   const dispatch = readFileSync(new URL("../master/dispatch.ts", import.meta.url), "utf8");
-  check("the dispatcher uses it when the designer timed out", /timed out\|timeout[^\n]*\n[\s\S]{0,900}design\.tooBig/.test(dispatch));
+  check(
+    "the dispatcher uses it when the designer timed out, told by the call's code (issue #140)",
+    /code === "timed_out"[^\n]*\n[\s\S]{0,900}design\.tooBig/.test(dispatch),
+  );
 }
 
 // The same long message twice in a row is one request (AUDIT.md B70): it became two paid builds of one app.

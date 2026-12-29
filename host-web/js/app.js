@@ -44,7 +44,7 @@ import {
   toggleActivity,
   toggleNotifs,
 } from "./activity.js";
-import { ORCH_URL, api, openChatSettings, rePairDevice, showModelName } from "./api.js";
+import { api, isBadSignature, openChatSettings, ORCH_URL, rePairDevice, showModelName } from "./api.js";
 import { findInstalled } from "./app-sheet.js";
 import { actionCard, browseCard, surfacePending } from "./cards.js";
 import {
@@ -100,13 +100,14 @@ import { checkModel, showModelStatus } from "./model-notice.js";
 import { setupVoice, stopVoice, voiceWay } from "./voice.js";
 import { setupChatButton } from "./chat-button.js";
 import { setupKeyboard } from "./keyboard.js";
+import { clearAppStorage } from "./store.js";
 // ---------- purge (dev reset, triggered from the rail) ----------
 const doPurge = async () => {
   if (!(await askConfirm({ title: t("purge.title"), body: t("purge.body"), ok: t("purge.ok"), danger: true }))) return;
   const run = () => OS.sign("purge:all").then((signature) => api("/purge", { signature }));
   try {
     let r = await run();
-    if (!r.ok && /device signature/i.test(r.error || "")) {
+    if (isBadSignature(r)) {
       await rePairDevice(ORCH_URL);
       r = await run();
     }
@@ -368,7 +369,7 @@ const deleteSkin = async (id, name, btn) => {
   let r;
   try {
     r = await send(sig);
-    if (r && !r.ok && /device signature/i.test(r.error || "")) {
+    if (isBadSignature(r)) {
       await rePairDevice(ORCH_URL);
       r = await send(await OS.sign(`delete-skin:${id}`));
     }
@@ -543,6 +544,9 @@ export const subscribe = () => {
       if (!$("#files").hidden) renderFiles(); // an edit/revert bumped a file version
     } else if (d.type === "registry") {
       /* app list changes handled on demand */
+    } else if (d.type === "storage-gone") {
+      // An app deleted for good: this device's copy of its storage goes too (store.js). A name is [a-z0-9@-].
+      if (typeof d.name === "string" && /^[a-z0-9-]{1,64}(@[a-z0-9]{1,32})?$/.test(d.name)) clearAppStorage(d.name).catch(() => {});
     } else if (d.type === "notification") {
       if (d.item) {
         S.notifs = [d.item, ...S.notifs.filter((n) => n.id !== d.item.id)].slice(0, 200);
@@ -868,7 +872,7 @@ const appliedStamp = (a) => `${a.id}@${a.ts}`;
 const applySkinOnServer = async (id, signature, quiet = false) => {
   const send = async (sig) => api("/skin/apply", { id, signature: sig });
   let r = await send(signature || (await OS.sign(`apply-skin:${id}`)));
-  if (!quiet && !r.ok && /device signature/i.test(r.error || "")) {
+  if (!quiet && isBadSignature(r)) {
     await rePairDevice(ORCH_URL);
     r = await send(await OS.sign(`apply-skin:${id}`));
   }

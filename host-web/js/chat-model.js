@@ -5,6 +5,7 @@ import { t } from "./i18n.js";
 import { el } from "./dom.js";
 import { IC, lineIcon } from "./icons.js";
 import { OS } from "./kernel.js";
+import { ORCH_URL, isBadSignature, rePairDevice } from "./api.js";
 
 const CLI = "claude-cli";
 /** What the picker calls a server that is not one of the known ones. */
@@ -219,13 +220,18 @@ export const chatModelTab = async (api) => {
     const check = await api("/settings/provider/check", want);
     if (!check?.ok) return { ok: false, changed: false, error: check?.error || "?" };
     let signature;
+    const message = `model-provider:${check.place}:${want.key ? await hashOf(want.key) : ""}`;
     if (check.moved || want.key) {
-      const message = `model-provider:${check.place}:${want.key ? await hashOf(want.key) : ""}`;
       const name = check.baseUrl ? new URL(check.baseUrl).host : provider.selectedOptions[0]?.textContent || "";
       signature = await OS.confirm(t("model.sign.title", { place: name }), t("model.sign.body"), message);
       if (!signature) return { ok: false, changed: false };
     }
-    const r = await api("/settings/provider", { ...want, signature });
+    let r = await api("/settings/provider/set", { ...want, signature });
+    // The orchestrator no longer knows this device (its data was reset): paired again, the same change is signed again.
+    if (signature && isBadSignature(r)) {
+      await rePairDevice(ORCH_URL);
+      r = await api("/settings/provider/set", { ...want, signature: await OS.sign(message) }); // (confirmed just now)
+    }
     return r?.ok ? { ok: true, changed: true } : { ok: false, changed: false, error: r?.error || "?" };
   };
 

@@ -155,7 +155,7 @@ const runBoardCheck = (skinFile) =>
         const r = JSON.parse(out.trim().split("\n").filter(Boolean).pop());
         const why = [...(r.failures || []).map((f) => `${f.name}${f.detail ? " (" + f.detail + ")" : ""}`), r.error || ""].filter(Boolean);
         // An infrastructure error (throwaway orchestrator/web server did not start) says nothing about the skin.
-        if (!r.ok && !(r.failures || []).length && !/no widget board/.test(r.error || "")) return resolve({ ok: true, checked: false });
+        if (!r.ok && !(r.failures || []).length && r.code !== "no_board") return resolve({ ok: true, checked: false });
         resolve({ ok: !!r.ok, checked: true, reason: why.slice(0, 4).join("; ") });
       } catch {
         resolve({ ok: true, checked: false });

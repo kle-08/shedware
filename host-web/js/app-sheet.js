@@ -2,7 +2,7 @@
 // Part of the shell presentation; split out of app.js verbatim (AUDIT.md Phase 6).
 import { t } from "./i18n.js";
 import { OS } from "./kernel.js";
-import { ORCH_URL, api, rePairDevice } from "./api.js";
+import { api, isBadSignature, ORCH_URL, rePairDevice } from "./api.js";
 import { fmtTs, sysLine } from "./chat.js";
 import { $, el, toast } from "./dom.js";
 import { nameOf, renderLauncher } from "./launcher.js";
@@ -99,7 +99,7 @@ export const openAppSheet = async (app) => {
 // Delete an app straight from the launcher: owner-confirm (kernel modal → device signature) then /delete.
 const deleteAppFromUi = async (app) => {
   const name = nameOf(app);
-  const sig = await OS.confirm(t("sheet.delete"), t("del.body", { name }), `delete:${app.id}`);
+  const sig = await OS.confirm(t("sheet.delete"), t("del.app.body", { name }), `delete:${app.id}`);
   if (!sig) return; // cancelled
   try {
     const r = await api("/delete", { app_id: app.id, signature: sig });
@@ -116,10 +116,41 @@ const deleteAppFromUi = async (app) => {
 
 const postDelete = async (appId) => api("/delete", { app_id: appId, signature: await OS.sign(`delete:${appId}`) });
 
+/**
+ * A request on one deleted app in the trash (its entry, `<id>@<time>`), signed by this device over `message`
+ * (restore:<entry>, delete-for-good:<entry>). `signature` is the one the owner's confirmation in the kernel's dialog
+ * made; only when the device must pair again does it sign anew.
+ */
+export const trashRequest = async (path, entry, message, signature) => {
+  let r = await api(path, { entry, signature });
+  if (isBadSignature(r)) {
+    await rePairDevice(ORCH_URL);
+    r = await api(path, { entry, signature: await OS.sign(message) });
+  }
+  return r;
+};
+
+/**
+ * Bring a deleted app back from the trash, from the assistant's card: the owner confirms in the kernel's dialog,
+ * which signs restore:<entry> (a press the page's own code cannot make).
+ */
+export const doRestore = async (entry, name) => {
+  const message = `restore:${entry}`;
+  const sig = await OS.confirm(t("trash.restore.title", { name }), t("trash.restore.body"), message);
+  if (!sig) return; // cancelled
+  try {
+    const r = await trashRequest("/trash/restore", entry, message, sig);
+    if (r.ok) sysLine(t("trash.restored", { name: r.name || name }), "good");
+    else sysLine(t("trash.fail", { err: r.error || "" }), "error");
+  } catch (e) {
+    sysLine(t("trash.fail", { err: e }), "error");
+  }
+};
+
 export const doDelete = async (appId) => {
   try {
     let r = await postDelete(appId);
-    if (!r.ok && /device signature/i.test(r.error || "")) {
+    if (isBadSignature(r)) {
       await rePairDevice(ORCH_URL);
       r = await postDelete(appId);
     }

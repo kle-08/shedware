@@ -361,6 +361,20 @@ the app's manifest; at start every manifest is made to name the install its regi
 the app to the trash (`deleteApp` in `apps/lifecycle.ts`) and leaves its files where they are. A restore
 (`restoreApp`) brings back the same install, which finds them; it is refused while another app of the id is
 installed, being built or waiting for approval. A media address made before the delete opens nothing until then.
+A restore names one trash entry (`<id>@<time>`: of two deleted apps of one id, the one chosen) and is signed by a
+paired device over `restore:<entry>` (`POST /trash/restore`, `handleRestore`): the owner
+presses Restore in Settings → Trash, or on the card the assistant's `restore_app` puts in the chat. The assistant
+cannot restore by itself.
+
+**Delete for good.** Settings → Trash lists the apps in the trash (`POST /trash`) and deletes one for good now
+(`POST /trash/purge`, `handlePurgeApp`, signed over `delete-for-good:<entry>`, a message of its own): that entry
+with its files, its storage and its context pack, as the daily job removes them; another deleted app of the same id
+is not touched. An entry with no registry row (an app the shell served without one) is found by the install its
+moved manifest names. It goes through `purgeTrashed` (the same `emptyEntry` as `pruneTrash`) but never gives up:
+when the store refuses, the entry stays for another try and the owner is told. Records of data types are not touched; Settings → Data shows those. A restore of an entry whose things are being removed is refused meanwhile, and what an installed app uses
+(with or without a registry row) is never removed. The devices connected then are told to drop their copy of the
+app's storage (`storage-gone`, `clearAppStorage` in `host-web/js/store.js`), also when the daily job removes an app;
+a device not connected keeps its copy. The nightly backups made before keep the app's storage (`app_kv`).
 
 After 30 days the app can no longer be restored, and the daily `trash` job (`pruneTrash`) removes it: first its
 files, listing and deleting until nothing is listed (`nukeApp` in `storage/file.mjs`), then its storage and

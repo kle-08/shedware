@@ -37,6 +37,7 @@ import {
   updateService,
 } from "../runtime/services.mjs";
 import { R2_FIELDS, newNameProblem, vaultCatalog } from "../security/vault-catalog.mjs";
+import { badSignature } from "../lib/fail.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "tx"> & {
@@ -324,8 +325,7 @@ export const createServices = ({
       .filter((rec) => mcpSecretNames(rec).includes(name))
       .map((rec) => rec.id);
     const hash = createHash("sha256").update(value).digest("hex");
-    if (!verifyDevice(`${fresh ? "secret-new" : "secret-set"}:${name}:${hash}`, body.signature))
-      return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`${fresh ? "secret-new" : "secret-set"}:${name}:${hash}`, body.signature)) return badSignature();
     try {
       writeVaultSecret(name, value);
     } catch {
@@ -345,7 +345,7 @@ export const createServices = ({
     // may be rotated but not removed.
     if (item.locked && item.locked !== "unused") return { ok: false, error: lockWhy(item.locked) };
     if (name.startsWith("r2.")) return { ok: false, error: tx("err.secret.r2") };
-    if (!verifyDevice(`secret-delete:${name}`, body.signature)) return { ok: false, error: "bad device signature" };
+    if (!verifyDevice(`secret-delete:${name}`, body.signature)) return badSignature();
     try {
       updateVault((cur) => {
         delete cur[name];

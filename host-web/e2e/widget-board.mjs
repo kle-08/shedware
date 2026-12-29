@@ -148,7 +148,12 @@ try {
     try {
       await page.locator(".w-board .w-tile").first().waitFor({ timeout: 15000 });
     } catch {
-      throw new Error('no widget board: the home tiles are not direct children of one ".soft-row" element carrying data-pid');
+      throw Object.assign(
+        new Error('no widget board: the home tiles are not direct children of one ".soft-row" element carrying data-pid'),
+        {
+          code: "no_board",
+        },
+      );
     }
     await page.waitForTimeout(2500); // app tiles mount + the board settles
     if (skinPath) {
@@ -510,7 +515,15 @@ try {
   cleanup();
   process.exit(failures.length === 0 ? 0 : 2);
 } catch (e) {
-  console.log(JSON.stringify({ ok: false, error: String(e).split("\n")[0], failures: checks.filter((c) => !c.ok), checks: checks.length }));
+  console.log(
+    JSON.stringify({
+      ok: false,
+      error: String(e).split("\n")[0],
+      ...(e && e.code ? { code: e.code } : {}), // no_board: the skin's page has no board (skin-builder.mjs decides on it)
+      failures: checks.filter((c) => !c.ok),
+      checks: checks.length,
+    }),
+  );
   cleanup();
   process.exit(1);
 }

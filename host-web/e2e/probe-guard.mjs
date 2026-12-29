@@ -27,7 +27,6 @@ export const READ_PATHS = [
   "/shell/history",
   "/skins",
   "/settings/models",
-  "/settings/provider",
   "/pending",
   "/building",
   "/approvals",

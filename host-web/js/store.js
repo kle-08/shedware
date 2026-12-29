@@ -68,6 +68,28 @@ export const loadAppStorage = async (name) => {
 };
 
 /**
+ * Delete every key kept under one storage name: the app it was is gone for good (the orchestrator says so).
+ * @param {string} name storageName of the app
+ * @returns {Promise<void>}
+ */
+export const clearAppStorage = async (name) => {
+  const db = await open();
+  const prefix = `${name}${SEP}`;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(KV, "readwrite");
+    const req = tx.objectStore(KV).openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return;
+      if (typeof cursor.key === "string" && cursor.key.startsWith(prefix)) cursor.delete();
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+};
+
+/**
  * Persist or delete one key.
  * @param {string} name storageName of the app
  * @param {string} key

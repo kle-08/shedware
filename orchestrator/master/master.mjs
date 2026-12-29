@@ -20,6 +20,7 @@ const runMaster = async ({ system, user }, images = []) => {
   // output, or a one-off timeout). A single retry turns most of those into a normal reply instead of the
   // owner-facing "chưa hiểu" fallback. The first failure's reason is logged so a persistent cause stays visible.
   let last = "";
+  let code = "";
   for (let attempt = 1; attempt <= 2; attempt++) {
     const r = await complete({
       prompt: user,
@@ -32,24 +33,31 @@ const runMaster = async ({ system, user }, images = []) => {
     });
     if (r.ok) return r.text;
     last = r.error;
+    code = r.code || "";
     if (attempt === 1) log.warn("master", `provider failed (attempt 1/2): ${r.error} — retrying`);
   }
-  throw new Error(`master failed: ${last}`);
+  // Its code (timed_out, went_silent: lib/fail.ts) goes with it: failureReply decides on that first.
+  throw Object.assign(new Error(`master failed: ${last}`), code ? { code } : {});
 };
 
 /**
  * What to tell the owner when the model could not be called at all. "I didn't understand" sends them to
  * rephrase a message that was never read: on the first VM install an expired sign-in answered every message
- * that way (AUDIT.md B66). The reason is told apart from the provider's error text.
+ * that way (AUDIT.md B66). The OS's own codes decide first (timed_out, went_silent: lib/fail.ts); the rest is an
+ * outside error, the model CLI's or the provider's words, read in this one place (issue #140).
  * @param {string} error what the model call failed with
  * @param {string} lang
+ * @param {string} [code] the call's code, when the OS gave one
  * @returns {string}
  */
-export const failureReply = (error, lang) => {
+export const failureReply = (error, lang, code = "") => {
+  if (code === "timed_out" || code === "went_silent") return t("master.modelBusy", undefined, lang);
   const e = String(error || "");
+  // error-text-ok-begin: the model CLI's and the providers' own words
   if (/authenticat|oauth|not logged in|log ?in|sign ?in|unauthori[sz]ed|invalid.{0,12}api.?key|\b401\b|\b403\b/i.test(e))
     return t("master.modelSignIn", undefined, lang);
   if (/timeout|timed out|overloaded|rate.?limit|\b429\b|\b529\b/i.test(e)) return t("master.modelBusy", undefined, lang);
+  // error-text-ok-end
   return t("master.modelFailed", undefined, lang);
 };
 
@@ -169,6 +177,7 @@ export const planActions = async ({
   const attachedId = (Array.isArray(attached) ? attached[0]?.id : attached?.id) || null;
   // Why the last call gave no plan, when the model itself could not be reached (not when its text was unusable).
   let callError = "";
+  let callCode = "";
   const ask = async (extra) => {
     callError = "";
     try {
@@ -212,6 +221,7 @@ export const planActions = async ({
       // "chưa hiểu" fallback — this is the only place that error was visible.
       log.error("master", "call failed", e);
       callError = String((e && e.message) || e) || "failed";
+      callCode = (e && e.code) || "";
       return null;
     }
   };
@@ -224,7 +234,7 @@ export const planActions = async ({
     // No model set up at all is told apart by asking, not by the error's text; the shell then shows what to do.
     const model = await modelStatus();
     if (!model.ready) return { reply: t("master.noModel." + model.reason, undefined, lang), actions: [], model };
-    return { reply: failureReply(callError, lang), actions: [] };
+    return { reply: failureReply(callError, lang, callCode), actions: [] };
   }
   let v = validatePlan(plan, { apps, openApp, attachedId, trash, services, designOpen, designs, notifications, tasks });
 

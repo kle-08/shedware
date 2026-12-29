@@ -245,6 +245,13 @@ ok(
   "its frame rate is a number",
 );
 ok(graphicsRefusal(gfx, { type: "storage-write", key: "k", value: new Uint8Array(4) }) === null, "…and a write to its own storage");
+// Why the frame's page stopped an app (code app_hung) is the page's to say, never the app's (issue #140).
+ok(
+  graphicsRefusal(gfx, { type: "launch-error", message: "x", code: "app_hung" }) === null &&
+    graphicsRefusal(gfx, { type: "launch-error", message: "x", code: "something_else" }) !== null &&
+    graphicsRefusal(gfx, { type: "app-error", message: "x", code: "app_hung" }) !== null,
+  "a code on a frame's error is only the page's app_hung, on a launch error",
+);
 ok(graphicsRefusal({ capabilities: {} }, { type: "storage-write", key: "k", value: null }) !== null, "…only when storage was granted");
 ok(graphicsRefusal(gfx, { type: "storage-write", key: "k", value: new Uint8Array(70000) }) !== null, "…and within the size limit");
 // Messages another app may send without any capability: a graphics frame may not send them at all.

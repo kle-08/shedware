@@ -30,6 +30,7 @@ const modules = [
   "files/uploads.ts",
   "files/thumbs.ts",
   "services/services.ts",
+  "llm/provider-setting.ts",
   "approvals/approvals.ts",
   "apps/admin.ts",
   "skins/skins.ts",
