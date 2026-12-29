@@ -220,32 +220,15 @@ export const createProviderSetting = ({ logActivity, tx }: Deps) => {
       }
     }
     if (moved) {
-      // Lines that belong to the provider that was the default (models.ts `belongs`) run on its server, with its key and
-      // often its model: the new one knows none of that. They are kept with it, and come back with it.
-      // A line that says everything itself is the owner's choice whatever the default is, and stays: its provider, its
-      // model and, for a server, its address and key. (One that left any of these to the default would run on the new
-      // server, or stand alone without its key.)
+      // Lines that belong to the provider that was the default name a model of its: the new one does not know it. They
+      // are kept with it, and come back with it.
       const work = Object.entries<any>(all.work || {});
-      const complete = (l: any) =>
-        !!l.provider && !!l.model && (l.provider !== "openai" || (l.base_url ? l.key_name !== undefined : !before.base_url));
-      const alone = work.filter(([, l]) => l && belongs(l, before) && !complete(l));
+      const alone = work.filter(([, l]) => l && belongs(l, before));
       const kept = { ...all.kept, [placeOf(before)]: { os: before, work: Object.fromEntries(alone) } };
       const back = kept[placeOf(w.os)] || {};
       delete kept[placeOf(w.os)];
       all.kept = kept;
-      // A line that says "openai" with no address meant OpenAI itself. Beside a default that is another server with
-      // OpenAI's interface it would be taken for that server's: it is given OpenAI's address and key, and keeps its meaning.
-      const others = work
-        .filter((e) => !alone.includes(e))
-        .map(([kind, l]): [string, any] => {
-          if (l?.provider !== "openai" || l.base_url) return [kind, l];
-          // (While OpenAI was the default, the line had the default's key.)
-          const key = l.key_name || (before.provider === "openai" && !before.base_url ? before.key_name : undefined);
-          if (w.os.provider === "openai" && w.os.base_url)
-            return [kind, { ...l, base_url: OPENAI_BASE, key_name: key || inVault(OPENAI_KEYS) || OPENAI_KEYS[0] }];
-          return [kind, key ? { ...l, key_name: key } : l];
-        });
-      all.work = { ...back.work, ...Object.fromEntries(others) };
+      all.work = { ...back.work, ...Object.fromEntries(work.filter((e) => !alone.includes(e))) };
       if (w.os.provider === CLI && back.os) w.os = back.os;
     } else if (w.os.provider === CLI) w.os = before;
     all.os = w.os;
