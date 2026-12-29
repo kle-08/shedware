@@ -122,6 +122,12 @@ check("vision review: undefined spec → NO (safe)", shouldVisionReview(undefine
       ["discord.com", "cdn.jsdelivr.net"],
     ) && eq(apiHostsIn("ask https://api.x.example/v1?mail=a@b.example"), ["api.x.example"]),
   );
+  check(
+    "api hosts: a mail address after a colon is one; a password in an address is not",
+    eq(apiHostsIn("write to mailto:jane.doe@acme.com or email:bob@acme.org, data from https://user:secret@api.keep.example/v1"), [
+      "api.keep.example",
+    ]),
+  );
   {
     const t0 = Date.now();
     apiHostsIn("x".repeat(200_000) + "@" + "y".repeat(200_000));
