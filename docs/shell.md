@@ -144,6 +144,18 @@ Apply calls `OS.confirm` with the message `apply-skin:<id>` and sends the signat
 and reload. Going back to the built-in skin, from the skin list in Settings, shows no confirm: this device goes
 back at once, and signs `apply-skin:baseline` for the others.
 
+**Picking a skin.** Settings → Configuration has one row that opens the skin picker (`openSkinPicker` in
+`settings.js`): a dialog of its own with a row of cards that slides sideways, four in view, each a small picture
+with the skin's name (`renderSkinList` in `app.js`). The picture is taken by the skin gate when a skin is built
+(`host-web/e2e/look-preview.mjs`: the home in dark mode on the gate's own box, 480 px wide), stored beside the
+skin as `preview.jpg` (`build/skin-builder.mjs`) and served at `/presentations/<id>/preview.jpg`; `GET /skins`
+lists the skins that have one as `previews`. A skin built before that, or by the mock builder, has an empty frame.
+The built-in skin's picture is a file of the shell, `icons/look-baseline.jpg`, made the same way: run
+`node host-web/e2e/skin-gate.mjs <a copy of js/skin.js with the registration line>` and copy the
+`_gate_preview.jpg` it leaves beside that copy. It is not checked against the skin, so it has to be made again
+when the built-in look changes. The same row of cards is shown in the chat when the assistant
+asks for it (`show_skins`; `showSkinChoices` in `app.js`): the tool changes nothing, and picking one opens the review (the built-in look is applied at once, as in the dialog).
+
 **One applied skin for every device.** The orchestrator holds the applied skin (`active-skin.json` in the skin
 state folder: `{id, ts, signed: true}`), written only by `applySkin` in `skins/skins.ts` after `verifyDevice`.
 `GET /skins` returns it as `applied`, and a change is sent to every open shell as the event `skin-applied`.
@@ -156,6 +168,19 @@ choice, signs for it with no dialog and it becomes the applied skin (the owner a
 before). In the skin list, a skin in use on this device only shows "Use on every device", which goes through
 the preview and signature. A redesign builds on the applied skin (`redesignBase`), whichever
 device asked for it.
+
+**Skins that come with the code.** A few skins are files of the repository: `host-web/skins/<id>/skin.js` with
+its picture `preview.jpg`, listed by hand with their names in `orchestrator/skins/bundled.ts`. They show what a
+skin can change before the owner has had one built. The orchestrator treats one like a stored skin: it is in
+`stored` and `previews` of `GET /skins` (and, with its names, in `bundled`), `/presentations/<id>/…` serves its
+files from the repository, a redesign builds on it when it is the applied one, and applying it takes the same
+signature. It has no delete button and the orchestrator refuses to delete it. The id is the hash of the source,
+as for a built skin, so a file that is changed has to be listed under its new id (`tests/bundled-skins-test`).
+When the owner applies one, the orchestrator copies it to the registry (`keepBundledCopy`): a later version of
+the code that changes or drops it has no skin under that id, and the copy is what the applied skin is then
+served from; from then on it is a stored skin like any other.
+`e2e/bundled-skins-test` runs the skin gate on each one; to add one, build it, check it with the gate on an
+empty install, and copy its `skin.js` and the gate's `_gate_preview.jpg` there.
 
 **Deleting a skin.** Every redesign leaves a skin behind. In the skin list, each skin that is not in use has a
 delete button: not the built-in skin, the skin this device runs, or the one the orchestrator holds as in use.
@@ -448,7 +473,8 @@ always or never hold, and for `reduced` it also cuts animation and transition ti
 
 **Theme.** `theme` is `dark` or `light`. An optional `palette` sets the roles `bg`, `surface`, `fg`, `accent`,
 `line` and `muted` as CSS variables. `themeVars` hands those six values to every running app and tile, and
-`pushThemeToApps` sends them again after a change. **Wallpaper.** The setting `background` can be a hex
+`pushThemeToApps` sends them again after a change. A palette holds in both modes, so a switch of mode clears it,
+in Settings as in the assistant's `set_theme` without colours. **Wallpaper.** The setting `background` can be a hex
 colour, a CSS gradient, a preset (`aurora`, `calm`, `none`) or `theme` (a gradient from the palette); the skin
 writes it to `--wallpaper`. The core handles two more forms under any skin (`applyBgImage`):
 `image:<file id>` shows one stored picture, and `random:<id>,<id>,…` picks one of them on each load.

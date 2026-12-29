@@ -107,7 +107,7 @@ try {
     await page.waitForTimeout(300);
     await page.screenshot({ path: join(SHOTS, "memory.png") });
     await page.locator(".settings-tab").nth(1).click();
-    await page.locator(".skins-grid .set-row").first().waitFor({ timeout: 8000 });
+    await page.locator('.set-row[data-row="skins"]').waitFor({ timeout: 8000 });
     await page.locator('.seg[data-setting="theme"] .seg-opt[data-value="light"]').click();
     await page.screenshot({ path: join(SHOTS, "config.png") });
     await page.locator(".settings-tab").nth(2).click();
@@ -259,6 +259,39 @@ try {
       'the owner sets motion to "reduced": it is saved and the page stops moving',
       before === "on" && (await mark()) === "off" && saved === "reduced",
       JSON.stringify({ before, now: await mark(), saved }),
+    );
+  }
+  // The light/dark switch with a custom palette set: the palette would hold in both modes, so it goes with the
+  // switch, as it does when the assistant switches (issue #209).
+  {
+    const DARK = "#151922";
+    await page.evaluate(async (surface) => {
+      const { S } = await import("/js/state.js");
+      const { shellCommit } = await import("/js/shell-state.js");
+      await shellCommit([{ kind: "patch", id: S._shellId, patch: { theme: "dark", palette: { bg: "#0b0d12", surface, fg: "#e8ecf2" } } }]);
+    }, DARK);
+    await page.reload({ waitUntil: "load" });
+    await page.locator(".rail-settings").waitFor({ timeout: 10000 });
+    const surface = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--surface").trim());
+    await page
+      .waitForFunction((c) => getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() === c, DARK, {
+        timeout: 10000,
+      })
+      .catch(() => {});
+    const before = await surface();
+    await page.locator(".rail-settings").click();
+    await page.locator(".settings-tab").nth(1).click();
+    await page.locator('.seg[data-setting="theme"] .seg-opt[data-value="light"]').click();
+    await page.locator('[data-act="apply"]').click();
+    await page.waitForFunction(() => document.querySelector("#os")?.classList.contains("light"), null, { timeout: 10000 }).catch(() => {});
+    const saved = await page.evaluate(async () => {
+      const { S } = await import("/js/state.js");
+      return { theme: S.shell.theme, palette: S.shell.palette ?? null };
+    });
+    check(
+      "the light/dark switch clears a custom palette, so the panels change with the mode",
+      before === DARK && saved.theme === "light" && saved.palette === null && (await surface()) !== DARK,
+      JSON.stringify({ before, saved, now: await surface() }),
     );
   }
   check("no page errors", errors.length === 0, errors.join(" | "));

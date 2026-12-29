@@ -270,7 +270,7 @@ export const createDispatch = ({
           if (!r || !r.ok) {
             logActivity("build", tx("design.failed.log", { name: name || "", error: (r && r.error) || "?" }).slice(0, 120));
             // A design that ran out of time is too much for one drawing: "describe it in more detail" makes it bigger.
-            const tooBig = r?.code === "timed_out";
+            const tooBig = r?.code === "timed_out" || r?.code === "cut_off"; // (or too long for the model to write)
             // Stopped for its silence (llm/claude-once.ts): the model stalled. Neither "too big" nor an error
             // to show as it is: the owner is told what happened and that asking again is the thing to do.
             const silent = r?.code === "went_silent";
@@ -421,6 +421,8 @@ export const createDispatch = ({
       ...(action.workspace ? { workspace: action.workspace } : {}),
     }),
     open_files: async (action) => ({ tool: action.tool, status: "open_files" }),
+    // The looks there are, shown in the chat for the owner to pick from (the shell draws them: app.js showSkinChoices).
+    show_skins: async (action) => ({ tool: action.tool, status: "show_skins" }),
     // The image model draws a picture; it is kept as a file of the owner's and shown like any file. The turn
     // waits for it (some twenty seconds): the picture is what the turn answers with.
     make_picture: async (action) => {

@@ -2,7 +2,8 @@
 // event with its id, and GET /presentations/{id}/skin.js serves a valid self-contained skin.
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
 import { createOrchestrator } from "../server.mjs";
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { paths } from "../config/paths.ts";
 
 const DB = "/tmp/pai-skin-build.db";
 rmSync(DB, { force: true });
@@ -75,6 +76,17 @@ try {
           return false;
         }
       })(),
+    );
+    // A skin's small picture (the gate takes one when a real skin is built; the mock build has none).
+    const listed = async () => (await (await fetch(`${base}/skins`)).json()).previews;
+    check("a skin with no picture is not listed as having one", Array.isArray(await listed()) && !(await listed()).includes(ev.id));
+    writeFileSync(paths.registry("presentations", ev.id, "preview.jpg"), "JPEG BYTES");
+    check("one that has a picture is", (await listed()).includes(ev.id), JSON.stringify(await listed()));
+    const pic = await fetch(`${base}/presentations/${ev.id}/preview.jpg`);
+    check(
+      "…and the picture is served as a picture, not as script",
+      pic.status === 200 && pic.headers.get("content-type") === "image/jpeg" && pic.headers.get("x-content-type-options") === "nosniff",
+      `${pic.status} ${pic.headers.get("content-type")}`,
     );
     // path traversal is rejected
     const bad = await fetch(`${base}/presentations/${ev.id}/..%2f..%2fsecrets`);

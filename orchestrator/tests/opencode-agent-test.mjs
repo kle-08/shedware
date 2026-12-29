@@ -132,6 +132,13 @@ ok(
     opencode.parseLine("null") === null,
   "a refused step and a line that is not one are not",
 );
+ok(
+  opencode.files({ door: { url: "u", token: "t" }, provider: "openai", model: "m", tools: "Read", reference: "THE REFERENCE" })[
+    ".config/opencode/AGENTS.md"
+  ] === "THE REFERENCE" &&
+    !(".config/opencode/AGENTS.md" in opencode.files({ door: { url: "u", token: "t" }, provider: "openai", model: "m", tools: "Read" })),
+  "the app's API reference is given as its own instructions",
+);
 ok(line({ type: "error", error: { type: "provider.auth", message: "bad key" } })?.result === "bad key", "an error is given as the reason");
 
 // ── a program that is not there ──

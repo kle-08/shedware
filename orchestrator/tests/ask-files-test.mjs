@@ -2,7 +2,7 @@
 // editing one, writing a script. A stand-in server with OpenAI's interface answers; a stand-in `claude` on the PATH
 // notes when it is started, which must not happen.   node orchestrator/tests/ask-files-test.mjs
 import "./test-env.mjs";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -47,7 +47,8 @@ const server = createServer((req, res) => {
     const line = (j) => `data: ${JSON.stringify(j)}\n\n`;
     let all = "";
     for (let i = 0; i < next.text.length; i += 7) all += line({ choices: [{ delta: { content: next.text.slice(i, i + 7) } }] });
-    if (!next.broken) all += line({ choices: [{ delta: {}, finish_reason: next.cut ? "length" : "stop" }] }) + "data: [DONE]\n\n";
+    if (!next.broken)
+      all += line({ choices: [{ delta: {}, finish_reason: next.finish || (next.cut ? "length" : "stop") }] }) + "data: [DONE]\n\n";
     const bytes = Buffer.from(all); // cut anywhere, also inside a letter
     for (let i = 0; i < bytes.length; i += 501) res.write(bytes.subarray(i, i + 501));
     if (next.silent) return; // says nothing more, and does not end
@@ -183,6 +184,19 @@ try {
       else made.forEach((bytes, i) => writeFileSync(join(dir, `page-${i + 1}.jpg`), bytes));
       return { ok: true, code: 0, err: "" };
     };
+  // A reader that was taken over leaves links where its output should be (second review).
+  const secret = join(tmpdir(), `pai-not-for-the-model-${process.pid}.txt`);
+  writeFileSync(secret, "THE VAULT");
+  const linked = await fileParts("l.pdf", pdf("x"), async (cmd, _args, { dir }) => {
+    symlinkSync(secret, join(dir, cmd === "pdftotext" ? "out.txt" : "page-1.jpg"));
+    return { ok: true, code: 0, err: "" };
+  }).catch((e) => String(e.message));
+  rmSync(secret, { force: true });
+  ok(
+    !JSON.stringify(linked).includes("THE VAULT") && !JSON.stringify(linked).includes("VEhFIFZBVUxU"),
+    "a link left by a PDF reader is not followed",
+    JSON.stringify(linked).slice(0, 200),
+  );
   const stamped = await fileParts(
     "s.pdf",
     pdf("x"),
@@ -294,6 +308,10 @@ try {
   answer({ content: "half of the fi" }, { cut: true });
   e = await edit("one\n");
   ok(!e.ok && /cut off/.test(e.error), "an answer that was cut off is not a file", JSON.stringify(e));
+  ok(e.code === "cut_off", "…and says so by a code, for whoever decides on it");
+  answer({ content: "x" }, { finish: "content_filter" });
+  e = await edit("one\n");
+  ok(!e.ok && e.code === undefined, "an answer its provider stopped is not one that was too long", JSON.stringify(e));
   answer({ content: "x" }, { broken: true });
   e = await edit("one\n");
   ok(!e.ok && /broke off/.test(e.error), "nor is one whose connection ended early", JSON.stringify(e));

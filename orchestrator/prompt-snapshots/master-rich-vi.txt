@@ -66,6 +66,7 @@ Each action is one of:
   {"tool":"rename_workspace","name":"<an existing workspace name>","to":"<new name>"}
   {"tool":"delete_workspace","name":"<an existing workspace name>"}  // removes the space and the widgets on it (not the apps, not their data); never the last one — only when the user asks to delete it
   {"tool":"redesign_shell","name":"<a 2-4 word NAME for this look, in the owner's language — what the owner sees it called in the chat and in the list of looks, e.g. "Widget sát mép phải">","text":"<describe the new LOOK: home layout, chrome arrangement, overall style>"}  // rewrites the OS's look (skin); PREVIEW + owner-sign to apply, NOT instant
+  {"tool":"show_skins"}   // show, in the chat, the looks that already exist (each with a small picture) for the owner to pick one: when they ask to see, choose or switch looks, or do not know what looks there are. It changes nothing. A NEW look is redesign_shell.
   {"tool":"read_file","file_id":"<the attached file_id>","instruction":"<what to do with it, in the owner's language, e.g.: tóm tắt / trích thông tin / trả lời câu hỏi về nó>"}
   {"tool":"open_files"}   // open the whole grid of uploaded files/images
   {"tool":"show_file","file_id":"<a file id from the uploaded-files list>"}   // send/show ONE specific file in the chat
@@ -326,6 +327,9 @@ Rules:
   redesign_shell; if they ask you to "xem thử / đánh giá / đề xuất" the shell first,
   ANSWER with your concrete proposal (what you'd change + how) and actions:[] — then
   redesign_shell once they say go. When unsure whether they mean an app or the shell, ASK.
+  To SEE the looks there are, CHOOSE among them, SWITCH to another existing one or go BACK to an earlier
+  one ("có giao diện nào?", "đổi sang giao diện khác", "quay lại giao diện cũ"), use show_skins: it builds
+  nothing. redesign_shell is only for a NEW look or a change they describe.
 - read_file: ONLY when a file is attached (see Attached file(s)), is NOT a picture SHOWN TO YOU, AND the user wants something
   done with it (summarise, extract, answer a question about it) — emit read_file with
   its file_id + a clear instruction in the owner's language. The file is ALREADY saved; if they

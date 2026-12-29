@@ -195,5 +195,29 @@ ok(
   JSON.stringify(plan.actions),
 );
 
+// ── what a failed call says (second review of #185) ──
+{
+  const failing = (error) => ({
+    ok: true,
+    client: {
+      listTools: async () => TOOLS,
+      callTool: async () => {
+        throw error;
+      },
+      close: () => {},
+    },
+  });
+  const op = { action: "call", tool: TOOLS[0].name, args: {} };
+  const own = await handleMcpConnectorOp({
+    rec: stored(),
+    op,
+    open: () => failing(Object.assign(new Error("Sheet1 has no header row"), { fromServer: true })),
+  });
+  ok(/Sheet1 has no header row/.test(own.error), "the server's own words reach the app as they are", own.error);
+  const refused = new TypeError('Headers.append: "Bearer TOKEN-WITH-A-BREAK\n" is an invalid header value.');
+  const broken = await handleMcpConnectorOp({ rec: stored(), op, open: () => failing(refused) });
+  ok(!broken.ok && !broken.error.includes("TOKEN-WITH"), "a refused header is not quoted with the token in it", broken.error);
+}
+
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

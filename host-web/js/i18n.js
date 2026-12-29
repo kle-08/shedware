@@ -393,6 +393,21 @@ export const I18N = {
     vi: "Chọn một bộ để xem thử rồi duyệt, hoặc quay về bản gốc.",
     en: "Pick one to preview and approve, or go back to the original.",
   },
+  "skins.choose.title": { vi: "Chọn giao diện", en: "Choose a look" },
+  "skins.choose.desc": {
+    vi: "Xem các giao diện đã dựng, đổi sang cái khác hoặc quay về bản gốc.",
+    en: "See the looks that were built, switch to another, or go back to the original.",
+  },
+  "skins.choose": { vi: "Mở", en: "Open" },
+  "skins.picker.title": { vi: "Giao diện", en: "Looks" },
+  "skins.chat.body": {
+    vi: "Trượt ngang để xem. Chọn một cái để xem thử trước khi áp dụng; giao diện gốc thì áp dụng ngay.",
+    en: "Slide sideways to see them. Pick one to try it before you apply it; the original look applies at once.",
+  },
+  "skins.picker.hint": {
+    vi: "Muốn kiểu khác? Tả cho trợ lý trong khung chat.",
+    en: "Want another one? Describe it to the assistant in the chat.",
+  },
   "skins.loading": { vi: "Đang tải…", en: "Loading…" },
   "skins.active": { vi: "đang dùng", en: "in use" },
   "skins.unloaded": { vi: "đã chọn (chưa tải)", en: "selected (not loaded)" },
@@ -503,6 +518,14 @@ export const I18N = {
   "model.try.tools.unknown": {
     vi: "Chưa kiểm được công cụ, bạn thử lại sau: {why}",
     en: "Whether it can use tools could not be checked, try again later: {why}",
+  },
+  "model.try.seestools": {
+    vi: "Model xem ảnh cũng dùng được công cụ (cần cho trình duyệt của trợ lý)",
+    en: "The model for pictures can use tools too (the assistant's browser needs that)",
+  },
+  "model.try.seestools.no": {
+    vi: "Model xem ảnh không dùng được công cụ: trình duyệt của trợ lý sẽ không chạy",
+    en: "The model for pictures cannot use tools: the assistant's browser will not work",
   },
   "model.try.pictures.unknown": {
     vi: "Chưa kiểm được việc xem ảnh, bạn thử lại sau: {why}",

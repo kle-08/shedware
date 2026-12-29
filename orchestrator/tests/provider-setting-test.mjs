@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { dirname } from "node:path";
 import { createModelSettings } from "../config/model-settings.ts";
 import { paths } from "../config/paths.ts";
+import { complete } from "../llm/llm.mjs";
 import { workWithTools } from "../llm/tool-loop.ts";
 import { BUILD_AGENTS } from "../build/build-agents.mjs";
 import { choiceFor } from "../llm/models.ts";
@@ -71,6 +72,10 @@ ok(
   ["ftp://x/v1", "nonsense", "https://u:p@x.com/v1", "https://x.com/v1?key=1"].every((b) => baseProblem(b) === "format"),
   "what is no plain address is refused",
 );
+ok(
+  ["http://192.168.1.1/admin/config?", "http://192.168.1.1/x#", "https://x.example/v1?"].every((b) => baseProblem(b) === "format"),
+  "an address cannot end what is added to it: no bare ? or #",
+);
 const other = { provider: "openai", baseUrl: "https://router.example/api/v1/chat/completions/", model: "vendor/big" };
 ok(
   wantedProvider(other).os.base_url === "https://router.example/api/v1" &&
@@ -80,6 +85,9 @@ ok(
 ok(
   !wantedProvider({ ...other, model: "" }).ok &&
     !wantedProvider({ ...other, context: "12" }).ok &&
+    wantedProvider({ ...other, context: "32k" }).error === "err.provider.context" &&
+    wantedProvider({ ...other, context: "" }).ok &&
+    wantedProvider({ ...other, context: 32000 }).os.context === 32000 &&
     !wantedProvider({ ...other, key: "a b" }).ok &&
     !wantedProvider({ provider: "x" }).ok,
   "a missing model, a wrong size, a broken key, an unknown provider",
@@ -255,6 +263,24 @@ const small = await workWithTools({
 ok(small.ok && sizes.length === 2, "a page too long for a small model is cut to what it holds", JSON.stringify([small, sizes]));
 write(file, {});
 
+// ── Claude's two models, one of them named in the environment ──
+{
+  const { settings } = await import("../config/settings.ts");
+  const models = createModelSettings({ logActivity: () => {}, tx: (k) => k });
+  settings.set("PAI_MASTER_MODEL", "fable");
+  const kept = models.handleSetModels({ master: "fable", builder: "opus" });
+  ok(
+    kept.ok && settings.str("PAI_MASTER_MODEL") === "fable" && settings.str("PAI_AGENT_MODEL") === "opus",
+    "a name that is none of the three stays when the other is changed",
+    JSON.stringify(kept),
+  );
+  ok(
+    !models.handleSetModels({ master: "nonsense", builder: "opus" }).ok && !models.handleSetModels({ master: "", builder: "opus" }).ok,
+    "…and no other name is taken",
+  );
+  settings.set("PAI_MASTER_MODEL", "sonnet");
+}
+
 // ── trying it ──
 let kind = "able";
 const asked = [];
@@ -264,11 +290,20 @@ const server = createServer(async (req, res) => {
   const j = body ? JSON.parse(body) : {};
   asked.push({ url: req.url, key: req.headers.authorization, model: j.model });
   const send = (code, o) => (res.writeHead(code, { "content-type": "application/json" }), res.end(JSON.stringify(o)));
+  if (req.url.startsWith("/moved")) return send(200, { choices: [{ message: { content: "ready" }, finish_reason: "stop" }] });
+  if (kind === "page") return (res.writeHead(503, { "content-type": "text/html" }), res.end("<h1>ROUTER ADMIN password=hunter2</h1>"));
+  if (kind === "fine-page") return (res.writeHead(200, { "content-type": "text/html" }), res.end("pw=hunter2 ROUTER admin"));
+  if (kind === "stream-page") return (res.writeHead(200, { "content-type": "text/event-stream" }), res.end("data: pw=hunter2 ROUTER\n\n"));
+  if (kind === "stalls") return (res.writeHead(200, { "content-type": "application/json" }), res.write('{"choices":'));
+  if (kind === "odd-error") return send(500, { error: { message: { a: 1 } } });
+  if (kind === "odd-fine") return send(200, { error: { message: { a: 1 } } });
+  if (kind === "elsewhere") return (res.writeHead(307, { location: "/moved" + req.url }), res.end());
   if (kind === "locked") return send(401, { error: { message: `bad key ${String(req.headers.authorization).slice(7)}` } });
   if (req.url.endsWith("/models")) return send(200, { data: [{ id: "one" }, { id: "two words" }, { id: 3 }, { id: "two" }] });
   const say = (message) => send(200, { choices: [{ message, finish_reason: "stop" }] });
   if (j.tools) {
     if (kind === "busy") return send(429, { error: { message: "slow down" } });
+    if (j.model === "eyes-without-hands") return send(400, { error: { message: "tools are not supported" } });
     if (kind === "plain") return send(400, { error: { message: "tools are not supported" } });
     return say({ content: null, tool_calls: [{ id: "1", type: "function", function: { name: "note", arguments: '{"word":"blue"}' } }] });
   }
@@ -298,6 +333,61 @@ ok(
   "a model without tools or eyes still answers; no key of another provider is sent to it",
   JSON.stringify([t, asked]),
 );
+kind = "able";
+asked.length = 0;
+t = await set.handleTryProvider({ ...near, sees: "eyes-without-hands" });
+ok(
+  t.tools.able &&
+    t.seesTools?.able === false &&
+    (await set.handleTryProvider({ ...near, sees: "eyes" })).seesTools.able &&
+    !("seesTools" in (await set.handleTryProvider({ ...near, sees: "" }))),
+  "the model for pictures is asked whether it can call tools: it does the assistant's browser",
+  JSON.stringify(t),
+);
+kind = "page";
+t = await set.handleTryProvider(near);
+ok(
+  !t.answers && !/ROUTER|hunter2|h1/.test(JSON.stringify(t)) && /503/.test(t.error),
+  "what an address that is no model server answers is not passed on, only its number",
+  JSON.stringify(t),
+);
+for (const page of ["fine-page", "stream-page"]) {
+  kind = page;
+  t = await set.handleTryProvider(near);
+  ok(!t.answers && !/hunter2|ROUTER|pw=/.test(JSON.stringify(t)), `…nor when it answers 200 (${page})`, JSON.stringify(t));
+}
+kind = "stalls";
+const slow = await complete({ provider: "openai", model: "m", baseUrl: near.baseUrl, keyName: null, prompt: "x", timeoutMs: 400 });
+ok(!slow.ok && slow.code === "timed_out", 'an answer that stops in its middle is a timeout, not "no JSON"', JSON.stringify(slow));
+kind = "odd-error";
+t = await set.handleTryProvider(near);
+ok(!t.answers && typeof t.error === "string", "an error in a form of its own is still a result", JSON.stringify(t));
+kind = "odd-fine";
+t = await set.handleTryProvider({ ...near, key: "TYPED-KEY" });
+ok(t.ok && !t.answers && typeof t.error === "string", "…also when it comes with a 200", JSON.stringify(t));
+write(file, { os: { provider: "openai", model: "m", base_url: near.baseUrl, key_name: "" } });
+write(vault, { OPENAI: "OPENAI-SECRET" });
+kind = "able";
+asked.length = 0;
+await set.handleTryProvider(near);
+ok(
+  asked.length > 0 && asked.every((a) => !a.key),
+  "a default whose key name is empty is tried with no key, not OpenAI's",
+  JSON.stringify(asked),
+);
+ok(set.handleGetProvider().now.keySet === false, "…and the picker does not say that its key is stored");
+write(file, {});
+kind = "elsewhere";
+asked.length = 0;
+t = await set.handleTryProvider(near);
+ok(
+  !t.answers && !asked.some((a) => a.url.startsWith("/moved")),
+  "a server that points elsewhere is not followed",
+  JSON.stringify([t, asked]),
+);
+// (A call for a provider that is saved follows where its server points, as before.)
+const followed = await complete({ provider: "openai", model: "m", baseUrl: near.baseUrl, keyName: null, prompt: "x" });
+ok(followed.ok && followed.text === "ready", "a saved provider whose address points elsewhere still answers", JSON.stringify(followed));
 kind = "busy";
 t = await set.handleTryProvider(near);
 ok(

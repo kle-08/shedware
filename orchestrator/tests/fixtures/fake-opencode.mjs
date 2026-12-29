@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for `opencode` in the cage: reads the prompt from stdin and its configuration from its home, asks the
 // model once through the address it is given, writes what it saw, and prints lines like the real one.
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 let prompt = "";
 for await (const c of process.stdin) prompt += c;
 const config = readFileSync(`${process.env.XDG_CONFIG_HOME}/opencode/opencode.json`, "utf8");
@@ -13,9 +13,11 @@ const r = await fetch(`${settings.baseURL}/chat/completions`, {
   body: JSON.stringify({ model: "model", messages: [{ role: "user", content: prompt }] }),
 });
 const text = await r.text();
+const own = `${process.env.XDG_CONFIG_HOME}/opencode/AGENTS.md`;
+const reference = existsSync(own) ? readFileSync(own, "utf8") : "";
 writeFileSync(
   "saw.json",
-  JSON.stringify({ argv: process.argv.slice(2), prompt, config, env: process.env, home: readdirSync(process.env.HOME), text }),
+  JSON.stringify({ argv: process.argv.slice(2), prompt, config, env: process.env, home: readdirSync(process.env.HOME), text, reference }),
 );
 if (!r.ok) {
   print({ type: "error", error: { type: "provider.auth", message: JSON.parse(text).error.message } });

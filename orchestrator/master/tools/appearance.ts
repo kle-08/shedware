@@ -197,6 +197,8 @@ export const chatPlaceLine = (settings: any): string => {
   return now === "hidden" ? `hidden; shown again it is ${what}` : what;
 };
 
+const showSkins: Validate = () => [{ tool: "show_skins" }];
+
 const redesignShell: Validate = (a, _ctx) => {
   const actions: Action[] = [];
   if (typeof a.text === "string" && a.text.trim())
@@ -251,6 +253,14 @@ export const appearanceTools: ToolDef[] = [
       `  {"tool":"redesign_shell","name":"<a 2-4 word NAME for this look, in the owner's language — what the owner sees it called in the chat and in the list of looks, e.g. \"Widget sát mép phải\">","text":"<describe the new LOOK: home layout, chrome arrangement, overall style>"}  // rewrites the OS's look (skin); PREVIEW + owner-sign to apply, NOT instant`, // i18n-ok: example of a look's name
     ],
     validate: redesignShell,
+  },
+  {
+    name: "show_skins",
+    group: "appearance",
+    doc: () => [
+      `  {"tool":"show_skins"}   // show, in the chat, the looks that already exist (each with a small picture) for the owner to pick one: when they ask to see, choose or switch looks, or do not know what looks there are. It changes nothing. A NEW look is redesign_shell.`,
+    ],
+    validate: showSkins,
   },
 ];
 // i18n-ok-end

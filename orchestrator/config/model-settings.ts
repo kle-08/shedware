@@ -44,13 +44,23 @@ export const createModelSettings = ({ logActivity, tx }: Deps) => {
   const handleSetModels = (body: { master?: unknown; builder?: unknown }) => {
     const master = String(body.master || "").toLowerCase();
     const builder = String(body.builder || "").toLowerCase();
-    if (!VALID_MODELS.has(master) || !VALID_MODELS.has(builder)) return { ok: false, error: tx("err.model.invalid") };
+    // A name set in the environment that is not one of the three stays as it is when the other one is changed.
+    const stays = (name: string, setting: "PAI_MASTER_MODEL" | "PAI_AGENT_MODEL") => name === settings.str(setting).toLowerCase();
+    if (
+      !(VALID_MODELS.has(master) || stays(master, "PAI_MASTER_MODEL")) ||
+      !(VALID_MODELS.has(builder) || stays(builder, "PAI_AGENT_MODEL"))
+    )
+      return { ok: false, error: tx("err.model.invalid") };
     const s = loadSettings();
-    s.masterModel = master;
-    s.builderModel = builder;
+    if (VALID_MODELS.has(master)) {
+      s.masterModel = master;
+      settings.set("PAI_MASTER_MODEL", master);
+    }
+    if (VALID_MODELS.has(builder)) {
+      s.builderModel = builder;
+      settings.set("PAI_AGENT_MODEL", builder);
+    }
     saveSettings(s);
-    settings.set("PAI_MASTER_MODEL", master);
-    settings.set("PAI_AGENT_MODEL", builder);
     logActivity("settings", `Model: master=${master}, builder=${builder}`);
     return { ok: true, master, builder };
   };

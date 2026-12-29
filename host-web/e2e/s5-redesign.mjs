@@ -8,8 +8,9 @@ import { ISO_ENV } from "./iso.mjs";
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { rmSync, mkdirSync } from "node:fs";
+import { rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { join } from "node:path";
 
 const HOST_WEB = fileURLToPath(new URL("..", import.meta.url));
 const ORCH = fileURLToPath(new URL("../../orchestrator", import.meta.url));
@@ -246,24 +247,34 @@ try {
     (await page.locator(`#may-thread .turn.skin-offer[data-skin="${skinB}"]`).count()) === 0,
   );
   // From the top shell: viewing a second skin while one is open replaces it.
-  // The skin list lives in Settings → Configurations (no top-bar button).
+  // The skin picker is opened from Settings → Configurations (no top-bar button).
   check("no skin or dock button on the top bar", (await page.locator("#skins-btn, #dock-cycle").count()) === 0);
   await page.locator(".rail-settings").click();
   await page.locator(".settings-tab").nth(1).click();
-  await page.locator(".settings-box .skins-grid .set-btn").nth(1).waitFor({ timeout: 8000 });
   const dockOpts = await page.locator('.seg[data-setting="dock"] .seg-opt').count();
   check("Settings offers the chat panel's four places", dockOpts === 4, `options=${dockOpts}`);
-  await page.locator(".settings-box .skins-grid .set-btn:not([disabled])").last().click();
+  await page.locator('.set-row[data-row="skins"] .set-btn').click();
+  await page.locator(".skin-picker .skins-grid .set-btn").nth(1).waitFor({ timeout: 8000 });
+  // Settings stays open under the picker: what was chosen there and not applied yet is not lost by a look at the skins.
+  await page.keyboard.press("Escape");
+  check(
+    "the skins are picked in a dialog of their own; closing it leaves Settings as it was",
+    (await page.locator(".skin-picker").count()) === 0 && (await page.locator(".settings-box").count()) === 1,
+  );
+  await page.locator('.set-row[data-row="skins"] .set-btn').click();
+  await page.locator(".skin-picker .skins-grid .set-btn").nth(1).waitFor({ timeout: 8000 });
+  await page.locator(".skin-picker .skins-grid .set-btn:not([disabled])").last().click();
   await page.locator(".skin-preview iframe").waitFor({ timeout: 8000 });
   check(
-    "picking a skin in Settings opens one review and closes Settings",
-    (await reviews()) === 1 && (await page.locator(".settings-box").count()) === 0,
+    "picking a skin opens one review and closes the picker and Settings",
+    (await reviews()) === 1 && (await page.locator(".settings-box, .skin-picker").count()) === 0,
   );
   // "Use original" pressed inside the review hands the reload to the shell that owns the review.
   await inner.locator(".rail-settings").click();
   await inner.locator(".settings-tab").nth(1).click();
-  await inner.locator(".settings-box .skins-grid .set-btn").first().waitFor({ timeout: 8000 });
-  await inner.locator(".settings-box .skins-grid .set-btn").first().click();
+  await inner.locator('.set-row[data-row="skins"] .set-btn').click();
+  await inner.locator(".skin-picker .skins-grid .set-btn").first().waitFor({ timeout: 8000 });
+  await inner.locator(".skin-picker .skins-grid .set-btn").first().click();
   await page
     .waitForFunction(
       () => !document.querySelector(".skin-preview") && JSON.parse(localStorage.getItem("skin.active") || '""') === "baseline",
@@ -366,7 +377,8 @@ try {
     await page.getByRole("button", { name: "Cancel" }).click();
   await page.locator(".rail-settings").click();
   await page.locator(".settings-tab").nth(1).click();
-  const row = (id) => page.locator(`.settings-box .skins-grid .set-row[data-skin="${id}"]`);
+  await page.locator('.set-row[data-row="skins"] .set-btn').click();
+  const row = (id) => page.locator(`.skin-picker .skins-grid .skin-card[data-skin="${id}"]`);
   await row(GONE).waitFor({ timeout: 8000 });
   const delButtons = async (id) => row(id).locator(".skin-del").count();
   check(
@@ -455,15 +467,139 @@ try {
       .getAttribute("data-skin", { timeout: 500 })
       .catch(() => "-")}`,
   );
+  // A skin's small picture (the gate takes one when a real skin is built): shown on its card, when it has one.
+  {
+    const jpeg = await page2.evaluate(() => {
+      const c = document.createElement("canvas");
+      c.width = 48;
+      c.height = 30;
+      return c.toDataURL("image/jpeg").split(",")[1];
+    });
+    writeFileSync(join(ISO_ENV.PAI_DATA_DIR, "registry", "presentations", KEPT, "preview.jpg"), Buffer.from(jpeg, "base64"));
+  }
   await page2.locator("#settings-btn").click();
   await page2.locator(".settings-tab").nth(1).click();
-  const row2 = (id) => page2.locator(`.settings-box .skins-grid .set-row[data-skin="${id}"]`);
+  await page2.locator('.set-row[data-row="skins"] .set-btn').click();
+  const row2 = (id) => page2.locator(`.skin-picker .skins-grid .skin-card[data-skin="${id}"]`);
   await row2(KEPT).waitFor({ timeout: 8000 });
+  const drawn = (id) =>
+    row2(id)
+      .locator(".skin-thumb img")
+      .evaluateAll((imgs) => imgs.map((i) => i.complete && i.naturalWidth));
+  await page2
+    .waitForFunction(
+      (id) => ["baseline", id].every((x) => document.querySelector(`.skin-card[data-skin="${x}"] .skin-thumb img`)?.naturalWidth > 0),
+      KEPT,
+      { timeout: 6000 },
+    )
+    .catch(() => {});
+  {
+    // The skins that come with the code: listed with nothing built, each with its picture and its name, none
+    // with a delete button; the orchestrator serves their source.
+    const bundled = (await (await fetch(`http://localhost:${ORCH_PORT}/skins`)).json()).bundled || [];
+    const first = bundled[0]?.id;
+    const cards = await page2.evaluate(
+      (list) =>
+        list.map(({ id }) => {
+          const card = document.querySelector(`.skin-picker .skin-card[data-skin="${id}"]`);
+          return {
+            title: card?.querySelector(".skin-card-title")?.textContent || "",
+            del: card ? card.querySelectorAll(".skin-del").length : -1,
+          };
+        }),
+      bundled,
+    );
+    await page2
+      .waitForFunction((id) => document.querySelector(`.skin-card[data-skin="${id}"] .skin-thumb img`)?.naturalWidth > 0, first, {
+        timeout: 6000,
+      })
+      .catch(() => {});
+    check(
+      "the skins that come with the code are listed under their names, with a picture, and cannot be deleted",
+      bundled.length > 0 &&
+        cards.every((c, i) => c.del === 0 && [bundled[i].name.en, bundled[i].name.vi].includes(c.title)) &&
+        (await drawn(first)).join() === "480" &&
+        (await sourceStatus(first)) === 200,
+      JSON.stringify(cards),
+    );
+  }
+  check(
+    "a skin's card shows its picture when it has one (the built-in look has one too), and an empty frame when it has none",
+    (await drawn(KEPT)).join() === "48" && (await drawn(active)).length === 0 && (await drawn("baseline")).join() === "480",
+    `${await drawn(KEPT)} | ${await drawn(active)}`,
+  );
+  const fits = await page2.evaluate(() => {
+    const strip = document.querySelector(".skin-picker .skin-strip");
+    const cards = [...strip.querySelectorAll(".skin-card")].map((c) => c.getBoundingClientRect());
+    const box = strip.getBoundingClientRect();
+    return {
+      inView: cards.filter((r) => r.left >= box.left - 1 && r.right <= box.right + 1).length,
+      all: cards.length,
+      slides: strip.scrollWidth > strip.clientWidth,
+    };
+  });
+  check(
+    "the cards are in one row, four in view at most, and the row slides when there are more",
+    fits.inView >= 1 && fits.inView <= 4 && fits.slides === fits.all > fits.inView,
+    JSON.stringify(fits),
+  );
   check(
     "…and does not list the deleted skin, though its own storage still names it; the others are listed",
     (await known(page2)).includes(GONE) && (await row2(GONE).count()) === 0 && (await row2(active).count()) === 1,
     `kept in its own storage=${(await known(page2)).includes(GONE)} rows=${await row2(GONE).count()}`,
   );
+  // The same row in the chat, when the assistant asks for it (its show_skins): it slides sideways, and changes nothing.
+  await page2.keyboard.press("Escape"); // the picker
+  await page2.keyboard.press("Escape"); // Settings under it
+  const inChat = await page2.evaluate(async (kept) => {
+    const { handleResult } = await import("/js/chat.js");
+    await handleResult({ tool: "show_skins", status: "show_skins" });
+    await handleResult({ tool: "show_skins", status: "show_skins" }); // asked twice: still one card
+    const strip = document.querySelector("#may-thread .turn.skin-choices .skin-strip");
+    for (let i = 0; i < 60 && !strip?.querySelector(".skin-card"); i++) await new Promise((r) => setTimeout(r, 100));
+    const style = getComputedStyle(strip);
+    const cards = [...strip.querySelectorAll(".skin-card")];
+    const wide = cards.reduce((w, c) => w + c.getBoundingClientRect().width, 0);
+    const chat = document.querySelector("#may").getBoundingClientRect();
+    const got = {
+      cards: document.querySelectorAll("#may-thread .turn.skin-choices").length,
+      listed: !!strip.querySelector(`.skin-card[data-skin="${kept}"]`) && !!strip.querySelector('.skin-card[data-skin="baseline"]'),
+      oneRow: style.display === "flex" && style.flexWrap === "nowrap" && /auto|scroll/.test(style.overflowX),
+      top: new Set(cards.map((c) => Math.round(c.getBoundingClientRect().top))).size,
+      slides: strip.scrollWidth > strip.clientWidth,
+      wider: wide > strip.clientWidth,
+      inside: chat.width === 0 || strip.getBoundingClientRect().right <= chat.right + 1,
+    };
+    strip.querySelector(`.skin-card[data-skin="${kept}"] .set-btn`).click();
+    return got;
+  }, KEPT);
+  check(
+    "asked by the assistant, the skins are shown in the chat: one card, one row that slides sideways when it is too wide, inside the chat",
+    inChat.cards === 1 && inChat.listed && inChat.oneRow && inChat.top === 1 && inChat.slides === inChat.wider && inChat.inside,
+    JSON.stringify(inChat),
+  );
+  await page2
+    .locator(".skin-preview iframe")
+    .waitFor({ timeout: 8000 })
+    .catch(() => {});
+  check("picking one there opens its review", (await page2.locator(".skin-preview").count()) === 1);
+  {
+    // A bundled skin on a device that never saw it: the review runs that skin, not the built-in look under its name.
+    const first = (await (await fetch(`http://localhost:${ORCH_PORT}/skins`)).json()).bundled[0].id;
+    await page2.evaluate((id) => document.querySelector(`#may-thread .skin-strip .skin-card[data-skin="${id}"] .set-btn`).click(), first);
+    await page2
+      .waitForFunction((id) => (document.querySelector(".skin-preview iframe")?.getAttribute("src") || "").includes(id), first, {
+        timeout: 8000,
+      })
+      .catch(() => {});
+    let ran = null;
+    for (let i = 0; i < 80 && ran !== first; i++) {
+      const frame = page2.frames().find((f) => f.url().includes(`skin=${first}`));
+      ran = frame ? await frame.evaluate(async () => (await import("/js/state.js")).S._renderedSkinId).catch(() => null) : null;
+      if (ran !== first) await page2.waitForTimeout(150);
+    }
+    check("the review of a bundled skin runs that skin", ran === first, String(ran));
+  }
   clearInterval(watchConfirm);
   await ctx2.close();
   // ---- the card of a skin build (issue #101) ----

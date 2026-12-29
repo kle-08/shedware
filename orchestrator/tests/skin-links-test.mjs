@@ -132,5 +132,57 @@ rmSync(box, { recursive: true, force: true });
   );
 }
 
+// 5. The small picture of a skin (the owner picks a look by it): the gate leaves one beside the copy it checked.
+{
+  const { paths } = await import("../config/paths.ts");
+  const pictureOf = (id) => paths.registry("presentations", id, "preview.jpg");
+  let n = 0;
+  /** Build a skin whose gate leaves `leave(folder)` and names it; the critic may fault the first round's look. */
+  const build = (leave, { faultFirst = false, rounds = 1 } = {}) =>
+    buildSkinAgent(
+      { text: "a look", rounds },
+      {
+        runAgent: async (dir) => writeFileSync(join(dir, "skin.js"), `export const initSkin = () => ({ n: ${++n} });\n`),
+        gate: async (f) => ({ ok: !(faultFirst && /n: \d*[02468] /.test(readFileSync(f, "utf8"))), shot: "", preview: leave(dirname(f)) }),
+        board: async () => ({ ok: true, checked: true }),
+        critique: async () => (faultFirst ? { good: false, issues: ["x"], note: "x" } : { good: true, issues: [], note: "" }),
+      },
+    );
+  const picture = (folder, bytes = "a picture") => {
+    writeFileSync(join(folder, "_gate_preview.jpg"), bytes);
+    return join(folder, "_gate_preview.jpg");
+  };
+  const kept = await build((d) => picture(d));
+  ok(
+    kept.ok && readFileSync(pictureOf(kept.id), "utf8") === "a picture",
+    "a skin is stored with the picture the gate took of it",
+    JSON.stringify(kept),
+  );
+  const none = await build(() => "");
+  ok(none.ok && !existsSync(pictureOf(none.id)), "one whose gate took none is stored without");
+  // A file of this test's own, outside the folder the skin is checked in (the one above may be gone by now).
+  const outside = join(mkdtempSync(join(tmpdir(), "pai-skin-outside-")), "other.jpg");
+  writeFileSync(outside, "not the gate's");
+  const linked = await build((d) => {
+    symlinkSync(outside, join(d, "_gate_preview.jpg"));
+    return join(d, "_gate_preview.jpg");
+  });
+  ok(linked.ok && !existsSync(pictureOf(linked.id)), "a link in the picture's place is not read");
+  const elsewhere = await build(() => outside);
+  ok(elsewhere.ok && !existsSync(pictureOf(elsewhere.id)), "nor a file somewhere else that the gate's answer names");
+  const huge = await build((d) => picture(d, Buffer.alloc(400_000)));
+  ok(huge.ok && !existsSync(pictureOf(huge.id)), "nor one too large to be such a picture");
+  // The first round runs but the critic faults it; the second is refused by the gate, which still wrote a picture.
+  // The first round's skin is the one offered: with ITS picture.
+  n = 0;
+  let round = 0;
+  const earlier = await build((d) => picture(d, `round ${++round}`), { faultFirst: true, rounds: 2 });
+  ok(
+    earlier.ok && readFileSync(pictureOf(earlier.id), "utf8") === "round 1",
+    "a skin offered from an earlier round keeps the picture of that round",
+    earlier.ok ? readFileSync(pictureOf(earlier.id), "utf8") : earlier.error,
+  );
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);

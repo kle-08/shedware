@@ -8,7 +8,7 @@ import { S } from "./state.js";
 import { actLine, timeAgo } from "./activity.js";
 import { api } from "./api.js";
 import { findInstalled } from "./app-sheet.js";
-import { activeSkinId } from "./app.js";
+import { activeSkinId, showSkinChoices } from "./app.js";
 import {
   approvalCard,
   connectorCard,
@@ -619,6 +619,8 @@ export const handleResult = async (r) => {
     // The assistant asked for the app windows on this screen. Nothing to do (the app is not open here, no such
     // workspace, an action a phone has not) is said, so a "done" in the reply is not the last word.
     if (!windowAction(r.op, r.app_id, r.workspace)) sysLine(t("win.nothing"), "muted");
+  } else if (r.status === "show_skins") {
+    showSkinChoices();
   } else if (r.status === "open_files") {
     openFiles();
   } else if (r.status === "show_file") {

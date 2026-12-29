@@ -159,6 +159,15 @@ for (const [why, audio, type] of [
   check("an answer with no words is an empty text", r.ok && r.text === "", JSON.stringify(r));
 }
 
+// A key stored with a line break: fetch quotes the header it refuses, key and all (second review).
+{
+  const { s } = speech(() => {
+    throw new TypeError('Headers.append: "Bearer KEY-WITH-A-BREAK\\n" is an invalid header value.');
+  });
+  const r = await s.handleTranscribe(AUDIO, "audio/webm");
+  check("a refused header is not quoted with the key in it", r.ok === false && !JSON.stringify(r).includes("KEY-WITH"), JSON.stringify(r));
+}
+
 const failed = results.filter((r) => !r).length;
 console.log(`\n${results.length - failed}/${results.length} checks passed`);
 process.exit(failed ? 1 : 0);

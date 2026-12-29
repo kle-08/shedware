@@ -183,6 +183,28 @@ try {
   ok(models.master === "haiku", "with the provider fixed by the environment, Claude's models can still be changed", JSON.stringify(models));
   await page.evaluate(() => (window.fetch = window.realFetch));
 
+  // A master model named in the environment that is none of the three: it is shown, and Save still works.
+  await page.evaluate(() => {
+    window.fetch = async (url, o) => {
+      const r = await window.realFetch(url, o);
+      if (o?.method === "POST" || !/\/settings\/(provider|models)$/.test(String(url))) return r;
+      const j = await r.json();
+      return Response.json(
+        String(url).endsWith("/models") ? { ...j, master: "fable" } : { ...j, now: { provider: "claude-cli", baseUrl: "" } },
+      );
+    };
+  });
+  await open();
+  ok(
+    (await pick("master").inputValue()) === "fable",
+    "a Claude model that is none of the three is shown as it is",
+    await pick("master").inputValue(),
+  );
+  await save.click();
+  await gone();
+  ok(!(await page.locator(".modal-ov").count()), "…and saving with it does not fail");
+  await page.evaluate(() => (window.fetch = window.realFetch));
+
   await open();
   await page.setViewportSize({ width: 390, height: 640 });
   await pane.locator("summary").click();

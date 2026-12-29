@@ -65,6 +65,21 @@ try {
   // built one is.
   const good = gate("good", readFileSync(join(HERE, "..", "js", "skin.js"), "utf8") + "\nglobalThis.__PAI_SKIN = initSkin;\n");
   ok(good.ok === true, "a working skin passes, and was fetched", good.reason);
+  // …and gets a small picture of itself, which the owner picks a look by (look-preview.mjs).
+  {
+    const pic = good.preview && existsSync(good.preview) ? readFileSync(good.preview) : Buffer.alloc(0);
+    /** The width a JPEG says it has (its start-of-frame segment), or 0. */
+    const jpegWidth = (b) => {
+      for (let i = 2; i + 9 < b.length && b[i] === 0xff; i += 2 + b.readUInt16BE(i + 2))
+        if (b[i + 1] === 0xc0 || b[i + 1] === 0xc2) return b.readUInt16BE(i + 7);
+      return 0;
+    };
+    ok(
+      pic[0] === 0xff && pic[1] === 0xd8 && jpegWidth(pic) === 480 && pic.length < 120000,
+      "a skin that passes gets a small picture of itself",
+      `${pic.length} bytes, ${jpegWidth(pic)} wide`,
+    );
+  }
   // A look with ONE mode (a "paper ledger" the OS built in a playthrough: light paper whatever the setting, as
   // the first look built on a real install was). It boots and draws; the owner's dark/light setting does nothing.
   const oneMode = gate("one-mode", readFileSync(join(HERE, "fixtures", "skin-ledger.js"), "utf8"));

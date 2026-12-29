@@ -81,6 +81,7 @@ const PROMPT_ORDER = [
   "rename_workspace",
   "delete_workspace",
   "redesign_shell",
+  "show_skins",
   "read_file",
   "open_files",
   "show_file",
