@@ -115,6 +115,7 @@ const FAST = [
   "skin-apply-test",
   "skin-delete-test",
   "bundled-skins-test",
+  "starter-apps-test",
   "notif-settle-test",
   "widget-size-test",
 ];

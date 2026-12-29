@@ -21,6 +21,9 @@ export const ISO_ENV = {
   PAI_NO_SERVICES: "1",
   // A test box is always in English (the owner's rule): its screenshots and checks read English.
   PAI_FIRST_LANG: "en",
+  // …and has no app nobody asked for: the apps that come with the code (apps/starter.ts) would be installed into
+  // the apps folder, which these scripts share with the real shell. The script that tests them turns them on.
+  PAI_STARTER_APPS: "off",
   // These scripts also call the API straight from Node, which is not a paired device. The script that tests
   // access itself (pairing.mjs) turns the check back on.
   PAI_AUTH: "off",

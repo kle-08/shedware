@@ -173,6 +173,8 @@ export const MESSAGES = {
     vi: "⚠️ {name}: mình sửa {max} lần mà widget vẫn chưa vừa ô {size} ({w}×{h}px). Bảo mình đổi sang cỡ lớn hơn hoặc bớt nội dung nhé.",
     en: "⚠️ {name}: after {max} tries the widget still doesn't fit its {size} tile ({w}×{h}px). Ask me for a bigger size or less content.",
   },
+  "starter.installed": { vi: "{name}: có sẵn cùng máy, đã cài", en: "{name}: came with the OS, installed" },
+  "starter.failed": { vi: "{name} (app có sẵn) không cài được: {error}", en: "{name} (a starter app) could not be installed: {error}" },
   "import.fit": {
     vi: "⚠️ {name}: đã nhập nguyên trạng, nhưng widget chưa vừa ô {size} ({w}×{h}px). Bảo mình sửa nếu bạn muốn.",
     en: "⚠️ {name}: imported as it is, but the widget does not fit its {size} tile ({w}×{h}px). Ask me to fix it if you want.",

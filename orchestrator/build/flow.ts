@@ -21,6 +21,7 @@ import { reviewMessage } from "../master/review-store.mjs";
 import { fixOutcomeText, untriedLines } from "./decisions.ts";
 import { connectorFailure, connectorLines } from "./probes.ts";
 import { readImport } from "./import.ts";
+import { STARTER_APPS, readStarter, type StarterApp } from "../apps/starter.ts";
 
 // What this module is given. The core dependencies are typed (types/os.ts); the rest are still `any`.
 type Deps = Pick<CoreDeps, "db" | "entities" | "broadcast" | "logActivity" | "sayDone" | "tx"> & {
@@ -611,6 +612,67 @@ export const createBuildFlow = ({
     return { ok: true, ...r, version: info.version };
   };
 
+  // The apps that come with the code (apps/starter.ts), on a new install: each one is packaged and installed, one
+  // after the other, with nobody asked and nothing said in the chat: the owner finds them there. An id that is
+  // installed, being built or waiting for approval is left alone. What could not be installed is in the activity
+  // list and the log; the caller writes down that the attempt was made, so it is made once.
+  const installStarterApps = async (apps: StarterApp[] = STARTER_APPS, root?: string) => {
+    const out: Array<{ id: string; status: string; error?: string }> = [];
+    for (const app of apps) {
+      const info = readStarter(app, root);
+      let result: any;
+      if (!info.ok) result = { status: "failed", error: info.error };
+      else if (
+        db.latestVersion(app.id) ||
+        appsForContext().some((a: any) => a.id === app.id) ||
+        inflight.has(app.id) ||
+        [...ctx.pending.values()].some((w: any) => w.spec?.id === app.id)
+      )
+        result = { status: "exists" };
+      else {
+        const { ok: _ok, ...starter } = info;
+        const lang = langOf(entities);
+        inflight.add(app.id);
+        try {
+          result = await oneAtATime(app.id, () =>
+            process_(
+              ctx,
+              {
+                kind: "create_app",
+                app_id: app.id,
+                text: "",
+                name: info.names[lang] || Object.values(info.names).find(Boolean) || app.id,
+                lang,
+                region: regionOf(entities),
+                surface: app.surface,
+                size: info.size || undefined,
+                starter,
+                dataTypes: "",
+              },
+              builder,
+              {},
+            ),
+          );
+        } catch (e: any) {
+          result = { status: "failed", error: String(e?.message || e) };
+        } finally {
+          inflight.delete(app.id);
+        }
+      }
+      const name = result.spec?.title || app.id;
+      if (result.status === "published") {
+        pinAppWidget(result.spec); // a widget goes on the home board
+        broadcast({ type: "version", app: app.id, version: result.spec.version });
+        logActivity("build", tx("starter.installed", { name }));
+      } else if (result.status !== "exists") {
+        log.warn("build", `starter app ${app.id} was not installed: ${String(result.error || result.status).slice(0, 300)}`);
+        logActivity("build", tx("starter.failed", { name, error: clipMsg(result.error || result.status, 160) }));
+      }
+      out.push({ id: app.id, status: result.status, ...(result.error ? { error: String(result.error) } : {}) });
+    }
+    return out;
+  };
+
   // A build started straight through POST /requests (synchronous, no chat) is in the ledger too, so it
   // can be cancelled / amended like one the master started.
   const trackedRequest = async (body: any) => {
@@ -758,6 +820,7 @@ export const createBuildFlow = ({
     startBuild,
     trackedRequest,
     importApp,
+    installStarterApps,
     healApp,
     cancelBuild,
     amendBuild,

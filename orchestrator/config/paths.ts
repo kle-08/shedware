@@ -90,6 +90,8 @@ export const paths = {
   ],
   /** The skins that come with the code (skins/bundled.ts): always the repository's own, whatever is overridden. */
   bundledSkins: (...segs: string[]): string => join(REPO, "host-web", "skins", ...segs),
+  /** The apps that come with the code (apps/starter.ts): always the repository's own, whatever is overridden. */
+  starterApps: (...segs: string[]): string => join(REPO, "starter-apps", ...segs),
   /** What the shell serves as installed apps. `PAI_WEB_APPS_DIR`. */
   webApps: (...segs: string[]): string => join(env.PAI_WEB_APPS_DIR || join(REPO, "host-web", "apps"), ...segs),
   /** The folder the shell is served from: the public keys it trusts (`keys/`) and its signed config

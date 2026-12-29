@@ -96,6 +96,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   entities.seedDefaultShell(
     settings.raw("PAI_FIRST_LANG") ? normLang(settings.raw("PAI_FIRST_LANG")) : undefined,
     settings.raw("PAI_FIRST_LANG") ? "setting" : "default",
+    settings.raw("PAI_STARTER_APPS") !== "off", // a fresh install gets the apps that come with the code (apps/starter.ts)
   );
   // The OS language lives in the shell settings entity. Every module asks i18n.mjs for it, so the server
   // mirrors it there at boot and after every write that can change it (syncLang).
@@ -404,6 +405,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     startBuild,
     trackedRequest,
     importApp,
+    installStarterApps,
     healApp,
     cancelBuild,
     amendBuild,
@@ -969,5 +971,20 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     tx,
   });
 
-  return { server, db, ctx, broadcast, entities, runner, sweepScheduled, tasks, flushHeld, runNightly, healApp };
+  // A new install gets the apps that come with the code, once (apps/starter.ts): the shell made at this start
+  // says they are still to come. It is written down as done when the attempt ends, however it ended, so that an
+  // app the owner deletes later never comes back at a start; a start that was cut short tries again.
+  const starterApps = async () => {
+    if (entities.shellSettings()?.data?.starter !== "pending") return [];
+    try {
+      return await installStarterApps();
+    } finally {
+      patchShell({ starter: "done" });
+    }
+  };
+  server.once("listening", () => {
+    starterApps().catch((e) => log.warn("server", "the starter apps were not installed", e));
+  });
+
+  return { server, db, ctx, broadcast, entities, runner, sweepScheduled, tasks, flushHeld, runNightly, healApp, starterApps };
 };

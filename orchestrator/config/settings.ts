@@ -79,6 +79,10 @@ export const SETTINGS: Record<string, Setting> = {
     default: "",
     doc: "The language a FRESH install starts in, as a language code (e.g. `en`); empty = the built-in default. Test boxes and throwaway orchestrators set `en`. Ignored once the OS has a language.",
   },
+  PAI_STARTER_APPS: {
+    default: "",
+    doc: "`off`: a FRESH install does not get the apps that come with the code (`starter-apps/`). Test boxes and throwaway orchestrators set it. Ignored once the OS has been started.",
+  },
   PAI_SVC_NETWORK: { default: "pai-internal", doc: "Container network the services join." },
   PAI_SVC_BUILD_MS: { default: 600000, doc: "Longest a service image build may take." },
   PAI_SVC_ROUNDS: { default: 3, doc: "Build-and-verify rounds for a service." },
