@@ -909,9 +909,12 @@ export async function start(d, post) {
   let playerKey = null; // the media key currently loaded into the active element
   let playerRate = 1; // the speed the app asked for (player::set-rate): kept for every later element and play
   // Both rates are set: load() (every play(key)) puts playbackRate back to defaultPlaybackRate.
+  // Written once per element and speed: a speed the owner picks in the browser's own menu is left alone.
   const applyRate = (el) => {
-    if (el.defaultPlaybackRate !== playerRate) el.defaultPlaybackRate = playerRate;
-    if (el.playbackRate !== playerRate) el.playbackRate = playerRate;
+    if (el._rate === playerRate) return;
+    el._rate = playerRate;
+    el.defaultPlaybackRate = playerRate;
+    el.playbackRate = playerRate;
     el.preservesPitch = true;
   };
   // Attach playback listeners ONCE per element; forward to the app. Coalesce timeupdate to ~4/sec so the

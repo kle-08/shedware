@@ -648,6 +648,11 @@ try {
     await pl.locator(".twin").click();
     await pl.waitForFunction(() => document.querySelectorAll("audio").length === 1);
     ok((await allRates()) === "0.75", "…and the one that stays has it", await allRates());
+    // A speed chosen in the browser's own menu is not put back by a redraw.
+    await pl.evaluate(() => (document.querySelector("audio").playbackRate = 1.25));
+    await pl.locator(".twin").click();
+    await pl.waitForFunction(() => document.querySelectorAll("audio").length === 2);
+    ok((await allRates()).split(",").includes("1.25"), "a redraw leaves a speed the browser's own menu set", await allRates());
   }
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
