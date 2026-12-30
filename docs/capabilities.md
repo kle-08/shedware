@@ -302,16 +302,18 @@ request. Not there: no delete, no second bucket, no daily count.
 Manifest: an empty `[capabilities.player]` table. The app puts a slot in its view,
 `{"t":"audio","a":{"player":"main"}}` (or `"t":"video"`), and then calls, synchronously: `play(key)`,
 `pause()`, `resume()`, `seek(seconds)`, `stop()`. Each fails with `no player slot mounted` when no slot is on
-screen.
+screen. `set-rate(rate)` (`set_rate` in Rust, `setRate` in JavaScript) sets the playback speed, 0.5 to 3.0 with
+the pitch kept, and fails outside that range. It needs no slot, and the speed stays for every later `play`
+until it is set again.
 
 `play` turns the key into an address the same way a media node does. In `sdk.js`, a key that contains `/` is
 asked for as a bucket key, any other as a private files key. So the bytes need the `bucket` or the `files`
 grant; `player` alone plays nothing.
 
-**Event.** `{"source":"player", event, key, position, duration, paused, error}`, `event` being
+**Event.** `{"source":"player", event, key, position, duration, paused, rate, error}`, `event` being
 `loadedmetadata`, `timeupdate` (at most one every 240 ms), `playing`, `paused`, `ended` or `error`. A `play`
 the browser refuses arrives as `paused` with an `error`. Enforced in the frame only: the import exists only
-with the grant. Not there: no access to the bytes, no volume or speed call.
+with the grant. Not there: no access to the bytes, no volume call.
 
 ## connector
 

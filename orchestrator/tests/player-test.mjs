@@ -64,6 +64,38 @@ const PLAYER = `export function instantiate(g, imports){
   } };
 }`;
 
+// A fixture with a speed control: it sets a saved speed as it starts (before any slot is drawn), shows the
+// speed each player event reports, and plays two tracks one after the other.
+const RATE = `export function instantiate(g, imports){
+  const P = imports["pai:os/player"];
+  const tracks = ["audio/a.m4a","audio/b.m4a"];
+  let idx=0, seen=[], set="";
+  const render=()=>imports["pai:os/view"].present(JSON.stringify({style:"",root:{t:"div",ch:[
+    {t:"audio",a:{player:"main"}},
+    {t:"div",c:"set",txt:"set "+set},
+    {t:"div",c:"seen",txt:"seen "+seen.join(",")},
+    {t:"button",c:"play-btn",x:{click:"play"},txt:"Play"},
+    {t:"button",c:"fast-btn",x:{click:"fast"},txt:"2x"},
+    {t:"button",c:"bad-btn",x:{click:"bad"},txt:"9x"},
+    {t:"button",c:"late-btn",x:{click:"late"},txt:"Late"},
+    {t:"button",c:"edge-btn",x:{click:"edge"},txt:"Edge"}
+  ]}}));
+  const res=(r)=>(r&&r.tag==="err")?("err:"+r.val):"ok";
+  return { init(){ set="init:"+res(P.setRate(1.5)); render(); }, onEvent(j){ const e=JSON.parse(j);
+    if (e.source==="view"){
+      if (e.action==="play"){ idx=0; seen=[]; P.play(tracks[0]); }
+      else if (e.action==="fast"){ set="fast:"+res(P.setRate(2)); }
+      else if (e.action==="late"){ idx=0; seen=[]; P.play(tracks[0]); P.setRate(2); }
+      else if (e.action==="edge"){ let up=1; for(let i=0;i<20;i++) up+=0.1; let down=1; for(let i=0;i<10;i++) down-=0.05; set="edge:"+res(P.setRate(up))+"|"+res(P.setRate(down))+"|"+res(P.setRate(3.01)); }
+      else if (e.action==="bad"){ set="bad:"+res(P.setRate(9))+"|"+res(P.setRate(0))+"|"+res(P.setRate(NaN)); }
+      render();
+    } else if (e.source==="player"){
+      if (e.event==="playing"){ seen.push(tracks[idx].slice(6,7)+"@"+e.rate); render(); }
+      else if (e.event==="ended" && idx===0){ idx=1; P.play(tracks[1]); }
+    }
+  } };
+}`;
+
 // A fixture that calls player::play WITHOUT ever emitting a slot node → play() must Err ("no slot").
 const NOSLOT = `export function instantiate(g, imports){
   const P = imports["pai:os/player"]; let msg="idle";
@@ -158,6 +190,72 @@ try {
   });
   check(
     "F: mocked player error → app sees on_event {event:error}",
+    r.ok,
+    r.steps
+      .filter((s) => !s.pass)
+      .map((s) => s.detail || "")
+      .join(" "),
+  );
+
+  // ── I: the playback speed — set before a slot is drawn, kept across tracks, refused outside the range ──
+  const rate = web("rate", RATE);
+  r = await runPlaytest({
+    webDir: rate,
+    caps: { player: true },
+    script: [{ expectText: "set init:ok" }, { act: "play" }, { expectText: "seen a@1.5,b@1.5" }],
+  });
+  check(
+    "I: set-rate needs no slot, and both tracks report the speed",
+    r.ok,
+    r.steps
+      .filter((s) => !s.pass)
+      .map((s) => s.detail || "")
+      .join(" "),
+  );
+  r = await runPlaytest({
+    webDir: rate,
+    caps: { player: true },
+    script: [{ act: "fast" }, { expectText: "set fast:ok" }, { act: "play" }, { expectText: "seen a@2,b@2" }],
+  });
+  check(
+    "I: a speed set later replaces the first one",
+    r.ok,
+    r.steps
+      .filter((s) => !s.pass)
+      .map((s) => s.detail || "")
+      .join(" "),
+  );
+  const refused = "err:rate must be between 0.5 and 3";
+  r = await runPlaytest({
+    webDir: rate,
+    caps: { player: true },
+    script: [
+      { act: "bad" },
+      { expectText: `set bad:${refused}|${refused}|${refused}` },
+      { act: "play" },
+      { expectText: "seen a@1.5,b@1.5" },
+    ],
+  });
+  check(
+    "I: a speed outside 0.5 to 3 is refused and changes nothing",
+    r.ok,
+    r.steps
+      .filter((s) => !s.pass)
+      .map((s) => s.detail || "")
+      .join(" "),
+  );
+  r = await runPlaytest({ webDir: rate, caps: { player: true }, script: [{ act: "late" }, { expectText: "seen a@2,b@2" }] });
+  check(
+    "I: a speed set right after play() is the one the events of that play report",
+    r.ok,
+    r.steps
+      .filter((s) => !s.pass)
+      .map((s) => s.detail || "")
+      .join(" "),
+  );
+  r = await runPlaytest({ webDir: rate, caps: { player: true }, script: [{ act: "edge" }, { expectText: `set edge:ok|ok|${refused}` }] });
+  check(
+    "I: a speed stepped to the ends of the range by 0.1 and 0.05 is accepted",
     r.ok,
     r.steps
       .filter((s) => !s.pass)

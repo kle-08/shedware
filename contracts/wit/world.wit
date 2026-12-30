@@ -214,7 +214,7 @@ interface bucket {
 /// "a":{"player":"<slot>"}}` where the managed element mounts; it then controls playback via this
 /// interface and re-renders from playback events delivered through on-event as
 /// {"source":"player","event":"timeupdate"|"ended"|"playing"|"paused"|"loadedmetadata"|"error",
-///  "position"?:f64,"duration"?:f64,"paused"?:bool,"key"?:string,"error"?:string}.
+///  "position"?:f64,"duration"?:f64,"paused"?:bool,"rate":f64,"key"?:string,"error"?:string}.
 /// The media BYTES still flow through the existing media-key/bucket-key -> minted OS media URL path
 /// (gated by the app's files/bucket cap) — `player` only CONTROLS the element, so it is NOT sensitive.
 interface player {
@@ -230,6 +230,10 @@ interface player {
   seek: func(seconds: f64) -> result<_, string>;
   /// Pause and clear the src (stops the stream). Err if no slot is mounted.
   stop: func() -> result<_, string>;
+  /// Set the playback speed (1.0 = normal; 0.5 to 3.0), pitch kept. It needs no mounted slot and stays for
+  /// every later `play` until it is set again; each player event carries the speed as `rate`. Err outside
+  /// the range (the rate is read to two decimals).
+  set-rate: func(rate: f64) -> result<_, string>;
 }
 
 /// OS-mediated access to an owner-registered external service (capability `connector`; docs/design/connector.md).

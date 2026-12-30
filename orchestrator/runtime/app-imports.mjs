@@ -395,6 +395,12 @@ export const buildImports = ({
         curKey = null;
         op("stop");
       },
+      // jco camelCases set-rate. No slot needed, as in the browser.
+      setRate(rate) {
+        const r = Math.round(Number(rate) * 100) / 100; // a stepped 0.1 arrives as 3.0000000000000004
+        if (!(r >= 0.5 && r <= 3)) return { tag: "err", val: "rate must be between 0.5 and 3" };
+        op("rate", { rate: r });
+      },
     };
   }
 

@@ -76,12 +76,14 @@ HOW A pai:os JS APP WORKS (follow EXACTLY):
       text (≤256KB: indexes, state) — never fetch media bytes. Declare [capabilities.bucket] name="<registered bucket id>" WITH the narrowest prefixes you
       need: read=["some/prefix/"], plus write=["exact/key.json", ...] ONLY for keys you really write. No write list = the app cannot write at all
       (correct for an app that only lists/plays).
-    • MEDIA PLAYBACK (audio/video you control): import { play, pause, resume, seek, stop } from 'pai:os/player@0.1.0' — SYNCHRONOUS. Declare [capabilities.player].
+    • MEDIA PLAYBACK (audio/video you control): import { play, pause, resume, seek, stop, setRate } from 'pai:os/player@0.1.0' — SYNCHRONOUS. Declare [capabilities.player].
       You MUST render a PLAYER-SLOT node and keep it in EVERY render while playback matters: { t:"audio", a:{ player:"main" } } (or t:"video" for video).
       The tag MUST be "audio" or "video" — a div/span with a player attribute is NOT a slot and play() fails with "no player slot mounted". The slot
       must already be on screen (a previous present) BEFORE you call play(key); key = a bucket key (contains "/") or one of your media keys. Do not put
       "controls" on it — draw your own buttons. Progress arrives via onEvent { source:"player", event:"loadedmetadata"|"timeupdate"|"paused"|"ended"|"error",
-      key, position, duration, paused, error }; drive your UI and saved position from those, never from a counter you tick yourself.
+      key, position, duration, paused, rate, error }; drive your UI and saved position from those, never from a counter you tick yourself.
+      PLAYBACK SPEED: setRate(rate), 0.5 to 3 (1 = normal, pitch kept; it throws outside that range). It stays for every later play() until set again, needs no slot (set a saved
+      speed in init), and every player event carries it as rate. Never fake a speed by seeking.
     • THE APP'S ICON AS A PICTURE — only when the owner's own rules for every app (at the end of this prompt, if there are any) or this request say app icons are pictures: keep the
       line icon in manifest.toml as always, and ALSO add "icon":{"shows":"<the app's subject in a few words, never its name as text>"} to
       pictures.json beside "pictures" (a file holding only "style" and "icon" is fine; take "style" from the owner's words about icons). The OS
