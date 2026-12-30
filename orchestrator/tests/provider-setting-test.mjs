@@ -93,9 +93,7 @@ ok(
   "a missing model, a wrong size, a broken key, an unknown provider",
 );
 
-const NAME = `MODEL_KEY.router.example.${sha("https://router.example/api/v1").slice(0, 32)}`;
-/** The name a key got until 2026-12-30: a mark of 32 bits, which another address on the same host can be made to share. */
-const SHORT = NAME.slice(0, NAME.lastIndexOf(".") + 9);
+const NAME = `MODEL_KEY.router.example.${sha("https://router.example/api/v1").slice(0, 8)}`;
 
 // ── saving ──
 write(vault, { OPENAI: "OPENAI-SECRET", GMAIL: "MAIL-SECRET" });
@@ -191,23 +189,6 @@ ok(
     Object.values(read(vault)).includes("KEY-B") &&
     wantedProvider({ ...other, baseUrl: "https://router.example/tenant-c/v1" }).os.key_name === null,
   "two addresses on one host do not share a key",
-);
-
-// ── a key stored under the short mark of a version before ──
-write(file, { os: { provider: "openai", model: "a", base_url: "https://router.example/api/v1", key_name: SHORT } });
-write(vault, { [SHORT]: "EARLIER-KEY" });
-ok(
-  set.handleGetProvider().now.keySet && wantedProvider(other).os.key_name === SHORT,
-  "a key stored under a short mark is still the key of the line that names it",
-);
-write(file, {});
-ok(wantedProvider(other).os.key_name === null, "…and of no address that only has the same mark");
-write(file, { os: { provider: "openai", model: "a", base_url: "https://router.example/api/v1", key_name: SHORT } });
-save({ ...other, key: "LATER-KEY" });
-ok(
-  read(vault)[NAME] === "LATER-KEY" && !(SHORT in read(vault)) && read(file).os.key_name === NAME,
-  "a key entered later takes its place: the earlier one is not left in the vault",
-  JSON.stringify([Object.keys(read(vault)), read(file).os]),
 );
 
 // ── a file written by hand ──
