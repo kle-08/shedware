@@ -46,8 +46,11 @@ const ui = {
 };
 
 const pending = new Set();
+// The speed the app last set (player::set-rate). Kept here, where the call runs, so that each mocked player
+// event carries the speed of the moment it reaches the app, as in the shell; the driver has no use for the call.
+let playerRate = 1;
 const imports = buildImports({
-  post,
+  post: (m) => (m && m.type === "player-op" && m.op === "rate" ? void (playerRate = m.rate) : post(m)),
   caps,
   storage,
   entities,
@@ -195,7 +198,7 @@ parentPort.on("message", (m) => {
       position: m.position,
       duration: m.duration,
       paused: m.paused,
-      rate: m.rate ?? 1,
+      rate: playerRate,
       key: m.key ?? null,
       error: m.error ?? null,
     });

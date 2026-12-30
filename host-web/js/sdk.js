@@ -910,8 +910,8 @@ export async function start(d, post) {
   let playerRate = 1; // the speed the app asked for (player::set-rate): kept for every later element and play
   // Both rates are set: load() (every play(key)) puts playbackRate back to defaultPlaybackRate.
   const applyRate = (el) => {
-    el.defaultPlaybackRate = playerRate;
-    el.playbackRate = playerRate;
+    if (el.defaultPlaybackRate !== playerRate) el.defaultPlaybackRate = playerRate;
+    if (el.playbackRate !== playerRate) el.playbackRate = playerRate;
     el.preservesPitch = true;
   };
   // Attach playback listeners ONCE per element; forward to the app. Coalesce timeupdate to ~4/sec so the
@@ -959,10 +959,8 @@ export async function start(d, post) {
   const registerPlayerSlot = (el, slot, reused) => {
     activeSlot = slot;
     playerSlots.set(slot, el);
-    if (!el._playerBound) {
-      attachPlayerEvents(el, slot);
-      applyRate(el);
-    }
+    if (!el._playerBound) attachPlayerEvents(el, slot);
+    applyRate(el); // every draw: a second element drawn for the same slot id is not in the map set-rate walks
   };
   const playerEl = () => (activeSlot != null ? playerSlots.get(activeSlot) : null) || null;
 
@@ -1619,7 +1617,7 @@ export async function start(d, post) {
       },
       // jco camelCases set-rate. No slot needed: an app sets its saved speed as it starts, before its first draw.
       setRate(rate) {
-        const r = Number(rate);
+        const r = Math.round(Number(rate) * 100) / 100; // a stepped 0.1 arrives as 3.0000000000000004
         if (!(r >= 0.5 && r <= 3)) return { tag: "err", val: "rate must be between 0.5 and 3" };
         playerRate = r;
         for (const el of playerSlots.values()) applyRate(el);

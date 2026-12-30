@@ -76,13 +76,17 @@ const RATE = `export function instantiate(g, imports){
     {t:"div",c:"seen",txt:"seen "+seen.join(",")},
     {t:"button",c:"play-btn",x:{click:"play"},txt:"Play"},
     {t:"button",c:"fast-btn",x:{click:"fast"},txt:"2x"},
-    {t:"button",c:"bad-btn",x:{click:"bad"},txt:"9x"}
+    {t:"button",c:"bad-btn",x:{click:"bad"},txt:"9x"},
+    {t:"button",c:"late-btn",x:{click:"late"},txt:"Late"},
+    {t:"button",c:"edge-btn",x:{click:"edge"},txt:"Edge"}
   ]}}));
   const res=(r)=>(r&&r.tag==="err")?("err:"+r.val):"ok";
   return { init(){ set="init:"+res(P.setRate(1.5)); render(); }, onEvent(j){ const e=JSON.parse(j);
     if (e.source==="view"){
       if (e.action==="play"){ idx=0; seen=[]; P.play(tracks[0]); }
       else if (e.action==="fast"){ set="fast:"+res(P.setRate(2)); }
+      else if (e.action==="late"){ idx=0; seen=[]; P.play(tracks[0]); P.setRate(2); }
+      else if (e.action==="edge"){ let up=1; for(let i=0;i<20;i++) up+=0.1; let down=1; for(let i=0;i<10;i++) down-=0.05; set="edge:"+res(P.setRate(up))+"|"+res(P.setRate(down))+"|"+res(P.setRate(3.01)); }
       else if (e.action==="bad"){ set="bad:"+res(P.setRate(9))+"|"+res(P.setRate(0))+"|"+res(P.setRate(NaN)); }
       render();
     } else if (e.source==="player"){
@@ -234,6 +238,24 @@ try {
   });
   check(
     "I: a speed outside 0.5 to 3 is refused and changes nothing",
+    r.ok,
+    r.steps
+      .filter((s) => !s.pass)
+      .map((s) => s.detail || "")
+      .join(" "),
+  );
+  r = await runPlaytest({ webDir: rate, caps: { player: true }, script: [{ act: "late" }, { expectText: "seen a@2,b@2" }] });
+  check(
+    "I: a speed set right after play() is the one the events of that play report",
+    r.ok,
+    r.steps
+      .filter((s) => !s.pass)
+      .map((s) => s.detail || "")
+      .join(" "),
+  );
+  r = await runPlaytest({ webDir: rate, caps: { player: true }, script: [{ act: "edge" }, { expectText: `set edge:ok|ok|${refused}` }] });
+  check(
+    "I: a speed stepped to the ends of the range by 0.1 and 0.05 is accepted",
     r.ok,
     r.steps
       .filter((s) => !s.pass)

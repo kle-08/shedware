@@ -634,6 +634,20 @@ try {
     await pl.locator(".slot").click();
     await pl.waitForFunction(() => document.querySelector("audio") && !document.querySelector("audio")._seenByTest);
     ok((await rates()) === "2,2,true", "a new element for another slot starts at the speed set", await rates());
+    // The slot drawn twice (a small and a full player), a new speed, then one element again: none keeps the old one.
+    const allRates = () => pl.evaluate(() => [...document.querySelectorAll("audio")].map((el) => el.playbackRate).join());
+    await pl.locator(".twin").click();
+    await pl.waitForFunction(() => document.querySelectorAll("audio").length === 2);
+    await pl.locator(".slow").click();
+    await pl.locator(".set", { hasText: "slow" }).waitFor({ timeout: 5000 });
+    ok(
+      (await text(".set")) === "Set: slow ok" && (await allRates()) === "0.75,0.75",
+      "two elements of one slot both take a new speed",
+      await allRates(),
+    );
+    await pl.locator(".twin").click();
+    await pl.waitForFunction(() => document.querySelectorAll("audio").length === 1);
+    ok((await allRates()) === "0.75", "…and the one that stays has it", await allRates());
   }
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {
