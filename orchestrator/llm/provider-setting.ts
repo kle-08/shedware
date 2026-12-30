@@ -67,16 +67,17 @@ export const baseProblem = (base: string): "format" | "plain" | null => {
   return u.protocol === "http:" && !isNear(u.hostname) ? "plain" : null;
 };
 
-/** The vault names of a provider's key, in the order they are read. A server's: its host, for the owner to read, and a
- *  mark of its whole address, since one host may have several customers. */
+/** The vault name of a server's key: its host, for the owner to read, and a mark of its whole address, since one host
+ *  may have several customers. */
+const serverKeyName = (base_url: string, mark = 32): string =>
+  `MODEL_KEY.${new URL(base_url).host.replace(/[^a-z0-9.-]/gi, "_").slice(0, 80)}.${sha256(tidyBase(base_url)).slice(0, mark)}`;
+/** The name it had until 2026-12-30, with a mark of 32 bits: another address on the host can be made to have the same
+ *  one. A line that names it still finds its key; no key is looked for under it by the address alone. */
+const earlierKeyName = (base_url: string): string => serverKeyName(base_url, 8);
+
+/** The vault names of a provider's key, in the order they are read. */
 const keyNamesOf = ({ provider, base_url }: { provider: string; base_url?: string }): string[] =>
-  provider === "anthropic"
-    ? ANTHROPIC_KEYS
-    : provider !== "openai"
-      ? []
-      : base_url
-        ? [`MODEL_KEY.${new URL(base_url).host.replace(/[^a-z0-9.-]/gi, "_").slice(0, 80)}.${sha256(tidyBase(base_url)).slice(0, 8)}`]
-        : OPENAI_KEYS;
+  provider === "anthropic" ? ANTHROPIC_KEYS : provider !== "openai" ? [] : base_url ? [serverKeyName(base_url)] : OPENAI_KEYS;
 const inVault = (names: string[]) => names.find((n) => typeof readVaultSecret(n) === "string" && readVaultSecret(n));
 /** The names a line's key is looked for under. */
 const namesFor = (o: OsProvider): string[] =>
@@ -216,6 +217,7 @@ export const createProviderSetting = ({ logActivity, tx }: Deps) => {
       try {
         updateVault((cur) => {
           cur[names.find((n) => cur[n]) || (w.os.provider === "anthropic" ? "ANTHROPIC" : names[0]!)] = w.key;
+          if (w.os.base_url) delete cur[earlierKeyName(w.os.base_url)]; // the new key takes its place
         });
       } catch {
         return { ok: false, error: tx("err.vault.unreadable") };
