@@ -1,0 +1,4 @@
+{"flows":[
+  {"name":"AM/PM and date line show at once","steps":[{"expect":"M"},{"expect":"/"},{"expectGone":"undefined"}]},
+  {"name":"Clock keeps showing while time ticks","steps":[{"ticks":3},{"expect":"M"},{"expect":"/"},{"expectGone":"undefined"},{"expectGone":"NaN"}]}
+]}

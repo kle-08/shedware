@@ -1,0 +1,7 @@
+id = "dino-dev"
+name = { en = "Dino Dev", vi = "Dino Dev" }
+version = "0.1.0"
+tier = "graphics"
+
+[capabilities]
+storage = "own"

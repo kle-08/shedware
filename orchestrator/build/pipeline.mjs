@@ -72,6 +72,7 @@ import { roundFixPrompt } from "../prompts/build/rounds.ts";
 import { removeLeftovers } from "../apps/lifecycle.ts";
 import { whileBuilding } from "./running.ts";
 import { importBuilder, isImport, markImported } from "./import.ts";
+import { markStarter, offMachineCaps, starterBuilder } from "../apps/starter.ts";
 import { readPictureList } from "./pictures.ts";
 import { badSignature } from "../lib/fail.ts";
 export { noChangeReason, exploreFindings, exploreTranscript, probeFunctional, probeFlows, probePlaytest } from "./probes.ts";
@@ -927,9 +928,12 @@ export const process_ = (ctx, request, builderIn, opts) => {
   return whileBuilding(id, () => buildRequest(ctx, request, id, builderIn, opts));
 };
 
-const buildRequest = async (ctx, request, id, builderIn, { onProgress } = {}) => {
+const buildRequest = async (ctx, request, id, builderIn, { onProgress, starter } = {}) => {
   // An import: the folder is the "builder" (build/import.ts). Everything after it is the same build.
-  const builder = request.importInfo ? importBuilder(request.importInfo.dir) : builderIn;
+  // …and so is a starter app (apps/starter.ts): its folder in the repository is the "builder". It comes in the
+  // options and not in the request, because a request can be made from a body that somebody sent, and a
+  // starter app is published without the owner's signature.
+  const builder = starter ? starterBuilder(starter.dir) : request.importInfo ? importBuilder(request.importInfo.dir) : builderIn;
   if (!request.app_id) {
     // No "-2/-3" uniquifying — if an app with this id already exists,
     // a create is a DUPLICATE: don't rebuild, tell the caller to open it. This is
@@ -939,6 +943,8 @@ const buildRequest = async (ctx, request, id, builderIn, { onProgress } = {}) =>
     }
   }
   const prev = ctx.db.latestVersion(id);
+  // A starter app is only ever installed as a new app: over one that is there, nothing is built.
+  if (starter && prev) return { status: "exists", tool: "create_app", app_id: id, name: ctx.db.appName(id) || id };
   // A change that waited its turn, or a repair after a check, of an app that was deleted meanwhile: nothing to change.
   if (!prev && request.kind === "modify_app" && !existsSync(join(WEB_APPS, id)))
     return { status: "failed", app_id: id, error: t("app.notFound", { id }) };
@@ -963,6 +969,7 @@ const buildRequest = async (ctx, request, id, builderIn, { onProgress } = {}) =>
     prev,
   );
   if (request.importInfo) markImported(spec, request.importInfo);
+  if (starter) markStarter(spec, starter);
   attachDataStore(ctx, spec);
   spec.ownerStyle = ctx.ownerStyle ? ctx.ownerStyle() : [];
   // Tool lists of the registered connectors this request names (or the app already uses), so the agent
@@ -1066,6 +1073,26 @@ const buildRequest = async (ctx, request, id, builderIn, { onProgress } = {}) =>
 
   const scope = { foreignTypes: foreignTypesOf(spec) };
   const signer = requiredSigner(prevCaps, capsOf(spec), scope);
+
+  // A starter app (apps/starter.ts) is the one new app that is installed without the owner's signature: it came
+  // with the code, its folder is the one the code names, and it holds nothing that leaves the machine. Only as a
+  // new app: one that is installed is never replaced this way.
+  if (starter) {
+    const off = offMachineCaps(capsOf(spec));
+    if (off.length) return { status: "failed", spec, error: `a starter app may not hold ${off.join(", ")}` };
+    commitPoint(spec.version);
+    const pub = publishBundle(ctx.db, spec, bv.bundleDir, { agent: signAs("agent", bv.sums), owner: signAs("owner", bv.sums) });
+    return {
+      status: "published",
+      signer: "owner",
+      starter: true,
+      spec,
+      bundleDir: bv.bundleDir,
+      bundleHash: bv.bundleHash,
+      caps: capsOf(spec),
+      sums: pub.sums,
+    };
+  }
 
   if (signer === "agent") {
     commitPoint(spec.version); // last cancellable instant: past here the new version is installed

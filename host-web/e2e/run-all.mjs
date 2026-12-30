@@ -47,6 +47,7 @@ const SET = [
   "app-icon-test",
   "skin-gate-test",
   "bundled-skins-test",
+  "starter-apps",
   "light-mode-test",
   "first-open",
   "phone-settings",

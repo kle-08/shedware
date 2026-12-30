@@ -1,0 +1,26 @@
+id = "notes"
+name = { en = "Notes", vi = "Notes" }
+version = "0.1.3"
+tier = "view"
+lang = "js"
+icon = '<svg viewBox="0 0 24 24"><path d="M7.5 4H4v16h3.5"/><path d="M16.5 4H20v16h-3.5"/><path d="M8 12.5l3 3 5-7"/></svg>'
+tick = true
+widget_size = "large"
+
+[capabilities]
+storage = "own"
+
+[capabilities.data]
+read = ["markdown_note"]
+write = ["markdown_note"]
+subscribe = ["markdown_note"]
+
+[data.types.markdown_note]
+description = "One note in the Notes app, in Markdown. title is the heading, without '# '. body is the Markdown below the title and never repeats it. The checklist lives in body, one item per line: '- [ ] text' is open, '- [x] text' is done. [[Title]] in body links to the note with that title. To tick, add or edit an item, patch body with only that line changed and set updated to now. tags are lower-case words without '#'. pinned = true keeps the note on top of the list and on the home screen widget."
+fields.title = "text"
+fields.body = "text"
+fields.tags = "list:text?"
+fields.pinned = "boolean?"
+fields.created = "datetime?"
+fields.updated = "datetime?"
+example = { title = "Release 2.4", body = "Cut from `main` on Thursday.\n\n## Before we ship\n- [x] Run migrations on staging\n- [ ] Tag the release and push", tags = ["ops"], pinned = true, created = "2026-12-28T18:05:00.000Z", updated = "2026-12-28T19:20:00.000Z" }

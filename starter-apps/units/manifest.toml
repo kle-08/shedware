@@ -1,0 +1,11 @@
+id = "units"
+name = { en = "Units", vi = "Units" }
+version = "0.1.5"
+tier = "view"
+lang = "js"
+widget_size = "large"
+tick = true
+icon = '<svg viewBox="0 0 24 24"><path d="M2 8h20v10H2z"/><path d="M6 8v3M10 8v5M18 8v3"/><path d="M14 3v18"/></svg>'
+
+[capabilities]
+storage = "own"

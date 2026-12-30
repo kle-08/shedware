@@ -1,0 +1,63 @@
+{
+  "flows": [
+    {
+      "name": "JSON: from empty to formatted, then an error with its line and column",
+      "steps": [
+        { "click": "JSON" },
+        { "expect": "Paste JSON in the input" },
+        { "fill": "{\"a\":1,\"b\":[true]}", "placeholder": "Paste or type JSON" },
+        { "wait": 300 },
+        { "expect": "2 top-level keys" },
+        { "expectGone": "Paste JSON in the input" },
+        { "fill": "{\n  \"a\": 1\n  \"b\": 2\n}", "placeholder": "Paste or type JSON" },
+        { "wait": 300 },
+        { "expect": "Missing comma" },
+        { "expect": "Line 3, column 3" },
+        { "click": "Clear" },
+        { "wait": 300 },
+        { "expectGone": "Missing comma" },
+        { "click": "Undo" },
+        { "wait": 300 },
+        { "expect": "Missing comma" }
+      ]
+    },
+    {
+      "name": "JWT example decodes and says it is not verified",
+      "steps": [
+        { "click": "JWT" },
+        { "click": "Try an example" },
+        { "wait": 300 },
+        { "expect": "Expired" },
+        { "expect": "HS256" },
+        { "expect": "signature not verified" },
+        { "click": "Clear" },
+        { "wait": 300 },
+        { "expectGone": "HS256" },
+        { "expect": "Paste a token to read its header" }
+      ]
+    },
+    {
+      "name": "Text diff counts added and removed lines",
+      "steps": [
+        { "click": "Text diff" },
+        { "fill": "one\ntwo", "placeholder": "Paste the original text" },
+        { "fill": "one\nthree\nfour", "placeholder": "Paste the changed text" },
+        { "wait": 300 },
+        { "expect": "+2 added" },
+        { "expect": "-1 removed" }
+      ]
+    },
+    {
+      "name": "Search finds Hash, and SHA-256 is correct",
+      "steps": [
+        { "fill": "sha", "placeholder": "Find a tool" },
+        { "wait": 300 },
+        { "expectGone": "Timestamp" },
+        { "click": "Hash" },
+        { "fill": "abc", "placeholder": "Type or paste text" },
+        { "wait": 300 },
+        { "expect": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" }
+      ]
+    }
+  ]
+}

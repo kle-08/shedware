@@ -44,6 +44,8 @@ for (const [k, v] of Object.entries({
 // builds Rust unless it sets the language itself. An instance outside the tests builds JavaScript by default.
 process.env.PAI_VIEW_RUNTIME ||= "rust";
 process.env.PAI_WIDGET_RUNTIME ||= "rust";
+// A test's fresh install does not get the apps that come with the code (apps/starter.ts); the test of those asks for them.
+process.env.PAI_STARTER_APPS ||= "off";
 // The folders exist from the start: the build cage mounts over the key folder and needs it to be there.
 for (const d of [TEST_REGISTRY, TEST_WEB_APPS, TEST_WORKSPACE, process.env.PAI_KEY_DIR]) fs.mkdirSync(d, { recursive: true });
 
