@@ -990,7 +990,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
         apps.filter((a) => owed.includes(a.id)),
         root,
       );
-      left = out.filter((r) => r.status === "failed").map((r) => r.id);
+      left = out.filter((r) => r.status !== "published" && r.status !== "exists").map((r) => r.id);
     } finally {
       patchShell({ starter: left.length && tries < STARTER_TRIES ? { left, tries } : "done" });
     }

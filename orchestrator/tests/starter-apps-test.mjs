@@ -7,7 +7,7 @@ import { ensureKeys } from "../security/keys.mjs";
 import { openDb } from "../storage/db.mjs";
 import { makeEntities } from "../storage/entities.mjs";
 import { specFromRequest } from "../build/builder.mjs";
-import { deleteApp } from "../build/pipeline.mjs";
+import { deleteApp, process_ } from "../build/pipeline.mjs";
 import { createBuildFlow } from "../build/flow.ts";
 import { createBuildControl } from "../build/build-control.mjs";
 import { STARTER_APPS, offMachineCaps, readStarter, starterHash } from "../apps/starter.ts";
@@ -203,6 +203,23 @@ check(
 );
 await deleteApp(db, "clock");
 check("the owner deleted one", !db.latestVersion("clock") && !existsSync(join(TEST_WEB_APPS, "clock")));
+
+// A request that says of itself that it is a starter app is an ordinary request: the word is not taken from it.
+{
+  const { ok: _ok, ...starter } = readStarter(STARTER_APPS.find((x) => x.id === "clock"));
+  const before = modelCalls;
+  const request = { kind: "create_app", app_id: "clock", text: "", name: "Clock", lang: "en", surface: "widget", starter, dataTypes: "" };
+  const builder = async () => {
+    modelCalls++;
+    throw new Error("no agent here");
+  };
+  const res = await process_(ctx, request, builder, {}).catch((e) => ({ status: "failed", error: String(e?.message || e) }));
+  check(
+    "a request that carries the starter mark itself is built as any request, and nothing is installed",
+    modelCalls > before && res.status !== "published" && !db.latestVersion("clock") && !existsSync(join(TEST_WEB_APPS, "clock")),
+    JSON.stringify({ status: res.status, error: res.error, calls: modelCalls - before }),
+  );
+}
 
 // ── the server: it installs them at the first start only, and writes down that it did ──
 {

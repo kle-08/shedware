@@ -646,11 +646,11 @@ export const createBuildFlow = ({
                 region: regionOf(entities),
                 surface: app.surface,
                 size: info.size || undefined,
-                starter,
                 dataTypes: "",
               },
               builder,
-              {},
+              // Beside the request, never in it: a request can be made from a body somebody sent.
+              { starter },
             ),
           );
         } catch (e: any) {

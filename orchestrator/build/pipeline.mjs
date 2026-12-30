@@ -928,14 +928,12 @@ export const process_ = (ctx, request, builderIn, opts) => {
   return whileBuilding(id, () => buildRequest(ctx, request, id, builderIn, opts));
 };
 
-const buildRequest = async (ctx, request, id, builderIn, { onProgress } = {}) => {
+const buildRequest = async (ctx, request, id, builderIn, { onProgress, starter } = {}) => {
   // An import: the folder is the "builder" (build/import.ts). Everything after it is the same build.
-  // …and so is a starter app (apps/starter.ts): its folder in the repository is the "builder".
-  const builder = request.starter
-    ? starterBuilder(request.starter.dir)
-    : request.importInfo
-      ? importBuilder(request.importInfo.dir)
-      : builderIn;
+  // …and so is a starter app (apps/starter.ts): its folder in the repository is the "builder". It comes in the
+  // options and not in the request, because a request can be made from a body that somebody sent, and a
+  // starter app is published without the owner's signature.
+  const builder = starter ? starterBuilder(starter.dir) : request.importInfo ? importBuilder(request.importInfo.dir) : builderIn;
   if (!request.app_id) {
     // No "-2/-3" uniquifying — if an app with this id already exists,
     // a create is a DUPLICATE: don't rebuild, tell the caller to open it. This is
@@ -946,7 +944,7 @@ const buildRequest = async (ctx, request, id, builderIn, { onProgress } = {}) =>
   }
   const prev = ctx.db.latestVersion(id);
   // A starter app is only ever installed as a new app: over one that is there, nothing is built.
-  if (request.starter && prev) return { status: "exists", tool: "create_app", app_id: id, name: ctx.db.appName(id) || id };
+  if (starter && prev) return { status: "exists", tool: "create_app", app_id: id, name: ctx.db.appName(id) || id };
   // A change that waited its turn, or a repair after a check, of an app that was deleted meanwhile: nothing to change.
   if (!prev && request.kind === "modify_app" && !existsSync(join(WEB_APPS, id)))
     return { status: "failed", app_id: id, error: t("app.notFound", { id }) };
@@ -971,7 +969,7 @@ const buildRequest = async (ctx, request, id, builderIn, { onProgress } = {}) =>
     prev,
   );
   if (request.importInfo) markImported(spec, request.importInfo);
-  if (request.starter) markStarter(spec, request.starter);
+  if (starter) markStarter(spec, starter);
   attachDataStore(ctx, spec);
   spec.ownerStyle = ctx.ownerStyle ? ctx.ownerStyle() : [];
   // Tool lists of the registered connectors this request names (or the app already uses), so the agent
@@ -1079,7 +1077,7 @@ const buildRequest = async (ctx, request, id, builderIn, { onProgress } = {}) =>
   // A starter app (apps/starter.ts) is the one new app that is installed without the owner's signature: it came
   // with the code, its folder is the one the code names, and it holds nothing that leaves the machine. Only as a
   // new app: one that is installed is never replaced this way.
-  if (request.starter) {
+  if (starter) {
     const off = offMachineCaps(capsOf(spec));
     if (off.length) return { status: "failed", spec, error: `a starter app may not hold ${off.join(", ")}` };
     commitPoint(spec.version);
