@@ -195,6 +195,7 @@ parentPort.on("message", (m) => {
       position: m.position,
       duration: m.duration,
       paused: m.paused,
+      rate: m.rate ?? 1,
       key: m.key ?? null,
       error: m.error ?? null,
     });

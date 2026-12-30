@@ -89,7 +89,7 @@ uses the tick, or is dropped for one that does not. Every other step passes thro
 | `bucket` | A matching mock; else an empty success (`get` gives `""`, `list` gives `[]`) |
 | `connector` | A matching mock; else `ok: true, result: null` |
 | `location` | `mocks.location`, else one fixed place (21.03, 105.85) |
-| `player` | `play` produces `loadedmetadata`, `playing`, some `timeupdate` events and `ended`; `pause`, `resume`, `seek`, `stop` one event each. A call with no `<video>` or `<audio>` slot in the view is refused, as in the shell |
+| `player` | `play` produces `loadedmetadata`, `playing`, some `timeupdate` events and `ended`; `pause`, `resume`, `seek`, `stop` one event each; `set-rate` none, and every later event carries the speed as `rate`. A call other than `set-rate` with no `<video>` or `<audio>` slot in the view is refused, as in the shell |
 | `storage` | Kept in the worker's memory for the run; the driver ignores the writes |
 | `data` | Reads from `entities` (empty unless given); commits change that copy only. A commit that does not fit the app's declared types is refused (`decls`, read from the `manifest.toml` beside the bundle by `declsNear`) |
 

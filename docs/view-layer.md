@@ -256,7 +256,7 @@ decided by the frame's `img-src` policy: `data:`, the orchestrator's origin, and
 explicit `src`, and `<audio>` plays only as a player slot.
 
 **Player slots.** With the `player` capability, a `<video>` or `<audio>` with `"player": "<slot>"` is the
-element the `pai:os/player` interface drives (`play`, `pause`, `resume`, `seek`, `stop`, all synchronous in
+element the `pai:os/player` interface drives (`play`, `pause`, `resume`, `seek`, `stop`, `set-rate`, all synchronous in
 the frame; see [design/player.md](design/player.md)). The slot keeps one element across redraws, the SDK
 does not set its `src` from a key, and its playback listeners live as long as the element. `play(key)`
 resolves the key through `bucket-url` when it contains a `/` and through `media-url` otherwise, then sets

@@ -419,6 +419,13 @@ impl pai::os::player::Host for State {
     fn stop(&mut self) -> Result<(), String> {
         Ok(())
     }
+    fn set_rate(&mut self, rate: f64) -> Result<(), String> {
+        if (0.5..=3.0).contains(&rate) {
+            Ok(())
+        } else {
+            Err("rate must be between 0.5 and 3".to_string())
+        }
+    }
 }
 
 impl pai::os::connector::Host for State {

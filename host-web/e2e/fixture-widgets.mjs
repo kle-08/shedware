@@ -30,6 +30,8 @@ export const FIXTURE_GFX_APP = {
 };
 // …and one that takes what is dragged onto it from another app (it declares accepts = ["text"]).
 export const FIXTURE_DROP_APP = { id: "gate-drop", title: "Gate Drop", capabilities: { accepts: ["text"] } };
+// …and one with a media player (the `player` capability). Installed only when a test asks for it ({ player: true }).
+export const FIXTURE_PLAYER_APP = { id: "gate-player", title: "Gate Player", capabilities: { player: true } };
 // A working app that is slow: its first screen comes 6 s after it starts, and a press shows its result a second
 // later (flow-run-test). Installed only when a test asks for it ({ slow: true }).
 export const FIXTURE_SLOW_APP = { id: "gate-slow", title: "Gate Slow" };
@@ -38,12 +40,13 @@ export const FIXTURE_CRASH_APP = { id: "gate-crash", title: "Gate Crash" };
 
 /**
  * Install the fixture apps into the box, signed with the box's own key (made here if no orchestrator made it).
- * @param {{js?: boolean, graphics?: boolean, slow?: boolean}} [opts] js: also install the two JavaScript fixture apps;
- *   graphics: the graphics app; slow: the slow JavaScript app and the one that fails as it starts
+ * @param {{js?: boolean, graphics?: boolean, slow?: boolean, player?: boolean}} [opts] js: also install the two
+ *   JavaScript fixture apps; graphics: the graphics app; slow: the slow JavaScript app and the one that fails as
+ *   it starts; player: the app with a media player
  * @returns {Promise<typeof FIXTURE_WIDGETS>}
  * @throws {Error} when the install would land outside the box
  */
-export const installFixtureWidgets = async ({ js = false, graphics = false, slow = false } = {}) => {
+export const installFixtureWidgets = async ({ js = false, graphics = false, slow = false, player = false } = {}) => {
   // The apps folder has a variable of its own (PAI_WEB_APPS_DIR): without it an install goes into the
   // machine's apps folder.
   for (const [k, v] of Object.entries(ISO_ENV)) process.env[k] = v;
@@ -67,13 +70,14 @@ export const installFixtureWidgets = async ({ js = false, graphics = false, slow
   installToWeb({ id: FIXTURE_APP.id, version: "0.1.0", nameEn: FIXTURE_APP.title, nameVi: FIXTURE_APP.title, view: true }, dir, sums, {
     agent: signAs("agent", sums),
   });
-  if (js || slow) {
+  if (js || slow || player) {
     // Packaged here the way a build packages a JavaScript app (orchestrator/runtime/js-engine), so the fixture
     // is always what the current runtime produces and no generated file is kept in the repository.
     const { packageJsApp } = await import("../../orchestrator/runtime/js-engine/package-app.ts");
     const apps = [
       ...(js ? [{ ...FIXTURE_JS_APP, capabilities: { storage: "own" } }, FIXTURE_DROP_APP] : []),
       ...(slow ? [FIXTURE_SLOW_APP, FIXTURE_CRASH_APP] : []),
+      ...(player ? [FIXTURE_PLAYER_APP] : []),
     ];
     for (const app of apps) {
       const src = join(HERE, "fixtures", "apps", app.id);

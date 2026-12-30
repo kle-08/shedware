@@ -907,12 +907,19 @@ export async function start(d, post) {
   const playerSlots = new Map(); // slot id → the live managed <video>/<audio> element (persists across renders)
   let activeSlot = null; // the slot player::* operates on (the last-registered / sole slot)
   let playerKey = null; // the media key currently loaded into the active element
+  let playerRate = 1; // the speed the app asked for (player::set-rate): kept for every later element and play
+  // Both rates are set: load() (every play(key)) puts playbackRate back to defaultPlaybackRate.
+  const applyRate = (el) => {
+    el.defaultPlaybackRate = playerRate;
+    el.playbackRate = playerRate;
+    el.preservesPitch = true;
+  };
   // Attach playback listeners ONCE per element; forward to the app. Coalesce timeupdate to ~4/sec so the
   // app isn't re-rendered on every native fire. Listeners are torn down via the element's _viewClear hook.
   const attachPlayerEvents = (el, slot) => {
     const emit = (event, extra) => {
       if (!caps.player || !appRef) return;
-      const payload = { source: "player", event, key: playerSlots.get(slot) === el ? playerKey : null, ...extra };
+      const payload = { source: "player", event, key: playerSlots.get(slot) === el ? playerKey : null, rate: playerRate, ...extra };
       try {
         appRef.onEvent(JSON.stringify(payload));
       } catch (err) {
@@ -952,7 +959,10 @@ export async function start(d, post) {
   const registerPlayerSlot = (el, slot, reused) => {
     activeSlot = slot;
     playerSlots.set(slot, el);
-    if (!el._playerBound) attachPlayerEvents(el, slot);
+    if (!el._playerBound) {
+      attachPlayerEvents(el, slot);
+      applyRate(el);
+    }
   };
   const playerEl = () => (activeSlot != null ? playerSlots.get(activeSlot) : null) || null;
 
@@ -1527,6 +1537,7 @@ export async function start(d, post) {
         position: Number(el.currentTime) || 0,
         duration: Number.isFinite(el.duration) ? el.duration : 0,
         paused: !!el.paused,
+        rate: playerRate,
         ...extra,
       };
       try {
@@ -1605,6 +1616,13 @@ export async function start(d, post) {
         } catch (err) {
           return { tag: "err", val: String(err.message || err) };
         }
+      },
+      // jco camelCases set-rate. No slot needed: an app sets its saved speed as it starts, before its first draw.
+      setRate(rate) {
+        const r = Number(rate);
+        if (!(r >= 0.5 && r <= 3)) return { tag: "err", val: "rate must be between 0.5 and 3" };
+        playerRate = r;
+        for (const el of playerSlots.values()) applyRate(el);
       },
     };
     imports["pai:os/player"] = playerImpl;

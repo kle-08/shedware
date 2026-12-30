@@ -178,6 +178,7 @@ export const runPlaytest = async ({
   const bucketMocks = [...(mocks.bucket || [])];
   const connectorMocks = [...(mocks.connector || [])];
   const playerMocks = [...(mocks.player || [])];
+  let playerRate = 1; // what the app last set with player::set-rate: every mocked player event carries it
   // One fixed place unless the script says otherwise ({ok:false,error} tries the refusal path).
   const locationMock = mocks.location || { ok: true, lat: 21.03, lon: 105.85, accuracy: 1000 };
 
@@ -326,8 +327,17 @@ export const runPlaytest = async ({
         // app's flow (scrubber, save-position, auto-advance) is deterministically verifiable. pause/resume/
         // seek/stop emit the single matching event. The LAST play event carries done+id to drain the step.
         const ev = (event, extra, done) =>
-          worker.postMessage({ type: "player-event", event, key: m.key ?? null, id: m.id ?? null, done: !!done, ...extra });
-        if (m.op === "play") {
+          worker.postMessage({
+            type: "player-event",
+            event,
+            key: m.key ?? null,
+            id: m.id ?? null,
+            done: !!done,
+            rate: playerRate,
+            ...extra,
+          });
+        if (m.op === "rate") playerRate = Number(m.rate) || 1;
+        else if (m.op === "play") {
           const mk = playerMocks.find((x) => !x.match || String(m.key || "").includes(x.match)) || {};
           if (mk.error) {
             ev("error", { error: mk.error }, true);
@@ -348,6 +358,7 @@ export const runPlaytest = async ({
               position: duration,
               duration,
               paused: false,
+              rate: playerRate,
             });
           else ev("ended", { position: duration, duration, paused: true }, true);
         } else if (m.op === "pause") ev("paused", { paused: true });

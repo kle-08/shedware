@@ -230,6 +230,10 @@ interface player {
   seek: func(seconds: f64) -> result<_, string>;
   /// Pause and clear the src (stops the stream). Err if no slot is mounted.
   stop: func() -> result<_, string>;
+  /// Set the playback speed (1.0 = normal; 0.5 to 3.0), pitch kept. It needs no mounted slot and stays for
+  /// every later `play` until it is set again; each player event carries the speed as `rate`. Err outside
+  /// the range.
+  set-rate: func(rate: f64) -> result<_, string>;
 }
 
 /// OS-mediated access to an owner-registered external service (capability `connector`; docs/design/connector.md).
