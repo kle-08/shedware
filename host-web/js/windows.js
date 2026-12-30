@@ -12,6 +12,7 @@ import { installedApps, nameOf } from "./launcher.js";
 import { move, towards } from "./motion.js";
 import { openApp } from "./share-dnd.js";
 import { ensureAppTicker } from "./widgets.js";
+import { isGraphicsApp } from "./graphics/launch.js";
 import { settleGraphics } from "./graphics/running.js";
 
 // CORE chrome strings live in i18n.js: t(key, vars) + applyI18n(root). New text goes there, never inline.
@@ -453,14 +454,35 @@ export const restoreSession = async () => {
   for (const w of s.wins) {
     const m = await findInstalled(w.id);
     if (!m) continue;
-    await openApp(m);
-    const win = appWins.get(w.id);
-    if (win) {
+    // The window is there as soon as openApp starts; its app loads after that. So where it was and how it was
+    // (its workspace, its place, minimized) is put back BEFORE the app loads, not after: a window that was
+    // minimized, or lives in another workspace, used to stand open on screen for as long as its app took to
+    // load (issue #211).
+    const put = (win) => {
       if (w.ws && S.workspaces.some((x) => x.id === w.ws)) win.ws = w.ws; // back in the workspace it was in
+      win.panel.classList.toggle("other-ws", !inWs(win));
       if (w.maximized) win.panel.classList.add("maximized");
       else if (typeof w.left === "number") win.setGeom?.({ left: w.left, top: w.top, width: w.width, height: w.height });
-      if (w.minimized) minimizeWin(win); // was running in background → re-minimize (re-inits from storage)
-    }
+      if (w.minimized) minimizeWin(win); // was running in background → it loads there (re-inits from storage)
+      // Tiled: the place saved is the one among ALL the tiles; the tiles there are so far are laid out again.
+      if (S.tileMode) relayout();
+    };
+    // A graphics app reads the size of its frame once, when it starts, and chooses how finely it draws from it.
+    // One that lives in another workspace is left exactly as it was handled before: it is given its workspace
+    // and its place after the load, and is hidden with the others when the whole session is back
+    // (syncWsWindows below). Hidden earlier, it would start in a frame without a size. So it is still seen
+    // while the session loads. (A minimized one has always started hidden.)
+    const late = isGraphicsApp(m) && !w.minimized && !!w.ws && w.ws !== activeWs()?.id;
+    const opening = openApp(m);
+    const first = appWins.get(w.id);
+    if (first && !late) put(first);
+    await opening;
+    const now = appWins.get(w.id);
+    if (now && late) {
+      if (S.workspaces.some((x) => x.id === w.ws)) now.ws = w.ws;
+      if (w.maximized) now.panel.classList.add("maximized");
+      else if (typeof w.left === "number") now.setGeom?.({ left: w.left, top: w.top, width: w.width, height: w.height });
+    } else if (now && now !== first) put(now); // a new version came while it loaded and replaced the window
   }
   S.restoring = false;
   const f = s.focused && appWins.get(s.focused);
