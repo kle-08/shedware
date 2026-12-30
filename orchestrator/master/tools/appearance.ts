@@ -64,7 +64,7 @@ const setBackground: Validate = (a, _ctx) => {
     actions.push({ tool: "set_background", value: "image:" + ids([a.image])[0] });
   else if (safeGradient(a.css)) actions.push({ tool: "set_background", value: safeGradient(a.css) as string });
   // `value` is a preset, a colour, or a gradient — checked like `css` (it used to be passed through as is).
-  else if (/^(aurora|calm|none|theme)$/.test(value) || HEX.test(value)) actions.push({ tool: "set_background", value });
+  else if (/^(aurora|calm|none|shedware|theme)$/.test(value) || HEX.test(value)) actions.push({ tool: "set_background", value });
   else if (safeGradient(value)) actions.push({ tool: "set_background", value: safeGradient(value) as string });
   return actions;
 };
@@ -223,7 +223,7 @@ export const appearanceTools: ToolDef[] = [
     name: "set_background",
     group: "appearance",
     doc: () => [
-      `  {"tool":"set_background","value":"aurora|calm|none|<#hex>"}   // OR compose any look:`,
+      `  {"tool":"set_background","value":"aurora|calm|none|shedware|<#hex>"}   // OR compose any look:`,
       `  {"tool":"set_background","css":"linear-gradient(135deg,#1a0e2e,#0d1b2a)"}  // free CSS gradient`,
       `  {"tool":"set_background","image":"<file_id>"}  // an UPLOADED image as wallpaper — use the id of a file the user attached/sent (see FILES); covers the screen`,
       `  {"tool":"set_background","images":["<file_id>","<file_id>",…]}  // rotate a RANDOM wallpaper from these uploaded images EACH TIME the shell loads (use real file_ids from FILES)`,

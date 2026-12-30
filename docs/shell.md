@@ -476,7 +476,9 @@ always or never hold, and for `reduced` it also cuts animation and transition ti
 `pushThemeToApps` sends them again after a change. A palette holds in both modes, so a switch of mode clears it,
 in Settings as in the assistant's `set_theme` without colours. **Wallpaper.** The setting `background` can be a hex
 colour, a CSS gradient, a preset (`aurora`, `calm`, `none`) or `theme` (a gradient from the palette); the skin
-writes it to `--wallpaper`. The core handles two more forms under any skin (`applyBgImage`):
+writes it to `--wallpaper`. A new install starts with `shedware`: the built-in look paints the picture that comes
+with the code (`icons/wallpaper.jpg`, dark in both modes, so the greeting on it is light), and any other skin,
+which has no entry for that name, paints its own ground. The core handles two more forms under any skin (`applyBgImage`):
 `image:<file id>` shows one stored picture, and `random:<id>,<id>,…` picks one of them on each load.
 
 **Languages.** The shell speaks Vietnamese (`vi`) and English (`en`). The setting lives on the server; the
