@@ -62,6 +62,7 @@ import { createFileOps } from "./files/ai-ops.ts";
 import { createServiceSockets } from "./services/sockets.ts";
 import { createServices } from "./services/services.ts";
 import { createBuildFlow } from "./build/flow.ts";
+import { STARTER_APPS } from "./apps/starter.ts";
 import { createSkins } from "./skins/skins.ts";
 import { skinFile } from "./skins/bundled.ts";
 import { createDispatch } from "./master/dispatch.ts";
@@ -96,6 +97,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
   entities.seedDefaultShell(
     settings.raw("PAI_FIRST_LANG") ? normLang(settings.raw("PAI_FIRST_LANG")) : undefined,
     settings.raw("PAI_FIRST_LANG") ? "setting" : "default",
+    settings.raw("PAI_STARTER_APPS") !== "off", // a fresh install gets the apps that come with the code (apps/starter.ts)
   );
   // The OS language lives in the shell settings entity. Every module asks i18n.mjs for it, so the server
   // mirrors it there at boot and after every write that can change it (syncLang).
@@ -404,6 +406,7 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     startBuild,
     trackedRequest,
     importApp,
+    installStarterApps,
     healApp,
     cancelBuild,
     amendBuild,
@@ -969,5 +972,33 @@ export const createOrchestrator = ({ useAgent = false } = {}) => {
     tx,
   });
 
-  return { server, db, ctx, broadcast, entities, runner, sweepScheduled, tasks, flushHeld, runNightly, healApp };
+  // A new install gets the apps that come with the code, once (apps/starter.ts): the shell made as a new install
+  // says they are still to come ("pending"). When the attempt ends it is written down as done, so that an app
+  // the owner deletes later never comes back at a start. An app that could not be installed (the machine was
+  // not ready to build yet) is owed: the next start tries those again, and only those, up to STARTER_TRIES
+  // starts in all. A start that was cut short tries again too.
+  const STARTER_TRIES = 3;
+  const starterApps = async (apps = STARTER_APPS, root = undefined) => {
+    const mark = entities.shellSettings()?.data?.starter;
+    const owed = mark === "pending" ? apps.map((a) => a.id) : Array.isArray(mark?.left) ? mark.left.map(String) : null;
+    if (!owed) return [];
+    const tries = (Number(mark?.tries) || 0) + 1;
+    let out = [];
+    let left = owed;
+    try {
+      out = await installStarterApps(
+        apps.filter((a) => owed.includes(a.id)),
+        root,
+      );
+      left = out.filter((r) => r.status !== "published" && r.status !== "exists").map((r) => r.id);
+    } finally {
+      patchShell({ starter: left.length && tries < STARTER_TRIES ? { left, tries } : "done" });
+    }
+    return out;
+  };
+  server.once("listening", () => {
+    starterApps().catch((e) => log.warn("server", "the starter apps were not installed", e));
+  });
+
+  return { server, db, ctx, broadcast, entities, runner, sweepScheduled, tasks, flushHeld, runNightly, healApp, starterApps };
 };

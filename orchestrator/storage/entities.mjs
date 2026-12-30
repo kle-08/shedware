@@ -198,7 +198,7 @@ export const makeEntities = (sdb) => {
     /** First-run seed: an ambient Home workspace + an empty Work space + settings.
      * Idempotent (skips if any workspace already exists). Names + the language setting follow `lang`
      * (default: the OS language at seed time). */
-    seedDefaultShell(lang = osLang(), langFrom = "default") {
+    seedDefaultShell(lang = osLang(), langFrom = "default", starter = false) {
       const existing = sdb.prepare("SELECT COUNT(*) c FROM entities WHERE type='workspace' AND status='active'").get().c;
       if (existing > 0) return;
       const g = { all: true };
@@ -237,7 +237,17 @@ export const makeEntities = (sdb) => {
               type: "shell",
               // langFrom "default": nobody chose this language yet — the shell replaces it with the browser's the first
               // time it opens (host-web/js/region.js), once. "setting": PAI_FIRST_LANG chose it (a test box).
-              data: { active: names.home, dock: "right", theme: "dark", background: "aurora", lang: seedLang, langFrom },
+              // starter "pending": the apps that come with the code are still to be installed (apps/starter.ts). Only
+              // a shell made here ever carries it, so an install that is already in use is never given them.
+              data: {
+                active: names.home,
+                dock: "right",
+                theme: "light",
+                background: "aurora",
+                lang: seedLang,
+                langFrom,
+                ...(starter ? { starter: "pending" } : {}),
+              },
             },
           ],
         });

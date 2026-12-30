@@ -1,0 +1,5 @@
+{"flows":[
+  {"name":"All labels are in English","steps":[{"expect":"Mon"},{"expect":"Wed"},{"expect":"Today: lunar day"},{"expectGone":"Tháng"},{"expectGone":"Hôm nay"}]},
+  {"name":"Next month, then back to the current month","steps":[{"expectGone":"Back to current month"},{"click":"Next month"},{"expect":"Back to current month"},{"click":"Back to current month"},{"expectGone":"Back to current month"}]},
+  {"name":"Previous month, then forward again","steps":[{"click":"Previous month"},{"expect":"Back to current month"},{"click":"Next month"},{"expectGone":"Back to current month"}]}
+]}

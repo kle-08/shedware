@@ -1,0 +1,11 @@
+{"flows":[
+ {"name":"Type a value from the empty state","steps":[{"click":"×"},{"expect":"Type a value to convert"},{"fill":"5","placeholder":"Value"},{"expect":"8.04672"},{"expect":"1 mi = 1.609344 km"},{"expectGone":"Type a value to convert"}]},
+ {"name":"Opening and closing the picker changes nothing","steps":[{"click":"L"},{"click":"L"},{"expect":"1.609344"},{"click":"km"},{"expect":"Convert to"},{"click":"Close"},{"expectGone":"Convert to"},{"expect":"1.609344"}]},
+ {"name":"Temperature takes negatives and offsets","steps":[{"click":"T"},{"fill":"212","placeholder":"Value"},{"expect":"100"},{"expect":"°C = (°F − 32) × 5/9"},{"click":"±"},{"expect":"−135.5556"},{"fill":"-900","placeholder":"Value"},{"expect":"Below absolute zero"}]},
+ {"name":"Temperature: sign button and clear keep working","steps":[{"click":"T"},{"fill":"212","placeholder":"Value"},{"expect":"°C = (°F − 32) × 5/9"},{"click":"±"},{"expect":"−135.5556"},{"click":"×"},{"expect":"Type a value to convert"}]},
+ {"name":"Pick a unit and the picker closes","steps":[{"click":"L"},{"click":"km"},{"expect":"Convert to"},{"click":"Close"},{"expectGone":"Convert to"},{"wait":300},{"click":"km"},{"wait":300},{"click":"inch"},{"expectGone":"Convert to"},{"fill":"2","placeholder":"Value"},{"expect":"126,720"}]},
+ {"name":"Wrong input never shows NaN","steps":[{"fill":"abc","placeholder":"Value"},{"expect":"Not a number"},{"expectGone":"NaN"},{"fill":"3e-6","placeholder":"Value"},{"expect":"× 10⁻⁶"}]},
+ {"name":"Clear works again on an empty field","steps":[{"click":"L"},{"click":"×"},{"expect":"Type a value to convert"},{"click":"×"},{"expect":"Type a value to convert"},{"fill":"7","placeholder":"Value"},{"expectGone":"Type a value to convert"}]},
+ {"name":"Clear really empties the field, not only the result","steps":[{"click":"L"},{"fill":"5","placeholder":"Value"},{"expectGone":"Type a value to convert"},{"click":"×"},{"expect":"Type a value to convert"},{"click":"L"},{"wait":300},{"expect":"Type a value to convert"}]},
+ {"name":"The window's first redraws keep what is typed","steps":[{"click":"L"},{"fill":"5","placeholder":"Value"},{"ticks":4},{"expectGone":"Type a value to convert"},{"click":"×"},{"ticks":2},{"expect":"Type a value to convert"}]}
+]}

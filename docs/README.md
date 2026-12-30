@@ -54,6 +54,7 @@ Read in this order.
 |---|---|---|
 | [build-control.md](build-control.md) | current | The build ledger; cancelling, amending and resuming a build |
 | [import-app.md](import-app.md) | current | Installing an app from a folder, through the same checks |
+| [starter-apps.md](starter-apps.md) | current | The six apps a new install has from its first start: where they are, why they need no approval, and that it happens once |
 | [graphics.md](graphics.md) | current | Pictures an image model makes for an app: how it works, and a log of the first builds |
 | [graphics-apps.md](graphics-apps.md) | current | Apps that draw with three.js in a worker: what the tier is, what was measured, what is not built |
 | [device.md](device.md) | current | Copy, location and the camera |

@@ -1,0 +1,26 @@
+{"flows":[
+ {"name":"First note; a link to a missing note creates it; the new note shows the backlink","steps":[
+  {"click":"New"},
+  {"fill":"# Alpha plan\n\nKickoff on Friday\n\nNext: [[Beta spec]]","placeholder":"# Title, then write Markdown"},
+  {"click":"Read"},
+  {"expect":"No notes link here yet."},
+  {"click":"Beta spec"},
+  {"expect":"Add tag"},
+  {"click":"Read"},
+  {"expect":"Next:"},
+  {"expectGone":"No notes link here yet."}
+ ]},
+ {"name":"Typing [[ suggests notes and a pick inserts the link","steps":[
+  {"click":"New"},
+  {"fill":"# Budget 2027","placeholder":"# Title, then write Markdown"},
+  {"click":"Read"},
+  {"expect":"Backlinks"},
+  {"click":"New"},
+  {"fill":"# Meeting\n\nAgenda\n\nSee [[","placeholder":"# Title, then write Markdown"},
+  {"click":"Budget 2027"},
+  {"expect":"[[Budget 2027]]"},
+  {"click":"Read"},
+  {"expect":"Edited"},
+  {"expectGone":"[[Budget 2027]]"}
+ ]}
+]}
