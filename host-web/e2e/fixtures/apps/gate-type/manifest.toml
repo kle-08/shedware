@@ -1,0 +1,5 @@
+id = "gate-type"
+name = { en = "Gate Type", vi = "Gate Type" }
+version = "0.1.0"
+tier = "view"
+lang = "js"
