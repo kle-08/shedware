@@ -237,7 +237,7 @@ export const makeEntities = (sdb) => {
               type: "shell",
               // langFrom "default": nobody chose this language yet — the shell replaces it with the browser's the first
               // time it opens (host-web/js/region.js), once. "setting": PAI_FIRST_LANG chose it (a test box).
-              data: { active: names.home, dock: "right", theme: "dark", background: "aurora", lang: seedLang, langFrom },
+              data: { active: names.home, dock: "right", theme: "light", background: "aurora", lang: seedLang, langFrom },
             },
           ],
         });
