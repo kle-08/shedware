@@ -1,0 +1,7 @@
+id = "gate-player"
+name = { en = "Gate Player", vi = "Gate Player" }
+version = "0.1.0"
+tier = "view"
+lang = "js"
+
+[capabilities.player]

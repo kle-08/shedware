@@ -7,7 +7,7 @@
 // gate-js), which runs in the app runtime's engine. Needs Chrome.   node host-web/e2e/view-app-test.mjs
 import { ISO_ENV } from "./iso.mjs";
 import { launchBrowser } from "./browser.mjs";
-import { installFixtureWidgets, FIXTURE_APP, FIXTURE_JS_APP } from "./fixture-widgets.mjs";
+import { installFixtureWidgets, FIXTURE_APP, FIXTURE_JS_APP, FIXTURE_PLAYER_APP } from "./fixture-widgets.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -47,7 +47,7 @@ try {
     const t = setTimeout(() => rej(new Error("orch timeout")), 8000);
     orch.stdout.on("data", (d) => d.toString().includes("orchestrator on") && (clearTimeout(t), res()));
   });
-  await installFixtureWidgets({ js: true });
+  await installFixtureWidgets({ js: true, player: true });
   // One picture of the JavaScript fixture app, where the OS keeps an app's pictures (files/app-pictures.ts).
   const picDir = join(ISO_ENV.PAI_DATA_DIR, "registry", FIXTURE_JS_APP.id, "pictures");
   mkdirSync(picDir, { recursive: true });
@@ -566,6 +566,93 @@ try {
       "every request about them says which install asks",
       JSON.stringify(seen),
     );
+  }
+
+  // ── the playback speed of a media player (player::set-rate) on the real element ──
+  await page.evaluate(async (id) => {
+    document.getElementById("vmjs")?.remove();
+    const { launchApp } = await import("/js/sandbox.js");
+    const m = await (await fetch(`/apps/${id}/manifest.json`)).json();
+    const mount = document.createElement("div");
+    mount.id = "vmpl";
+    mount.style.cssText = "position:fixed;inset:60px;z-index:99999;background:#fff";
+    document.body.append(mount);
+    window.__appErr = null;
+    window.__hpl = await launchApp(
+      m,
+      new URL(`/apps/${id}/`, location.href),
+      { mount, onLaunched() {}, onError: (msg) => (window.__appErr = msg), fetchEntities: async () => [] },
+      "",
+    );
+  }, FIXTURE_PLAYER_APP.id);
+  let pl = null;
+  for (let i = 0; i < 60 && !pl; i++) {
+    for (const fr of page.frames()) {
+      if (fr === page.mainFrame()) continue;
+      if (
+        await fr
+          .locator(".wrap .seen")
+          .count()
+          .catch(() => 0)
+      )
+        pl = fr;
+    }
+    if (!pl) await page.waitForTimeout(150);
+  }
+  ok(
+    !!pl,
+    "an app with a media player is drawn in its frame",
+    String(await page.evaluate(() => window.__appErr || "no frame with the app's view")),
+  );
+  if (pl) {
+    const rates = () =>
+      pl.evaluate(() => {
+        const el = document.querySelector("audio");
+        return [el.playbackRate, el.defaultPlaybackRate, el.preservesPitch].join();
+      });
+    const text = (sel) => pl.locator(sel).innerText();
+    ok((await text(".set")) === "Set: init ok", "a speed set before the slot is drawn is accepted", await text(".set"));
+    ok((await rates()) === "1.5,1.5,true", "…and the element has it once it is drawn, pitch kept", await rates());
+    // A new track: play(key) calls load(), which puts the speed back to the element's default one.
+    await pl.evaluate(() => document.querySelector("audio").load());
+    ok((await rates()) === "1.5,1.5,true", "loading another track keeps the speed", await rates());
+    await pl.evaluate(() => document.querySelector("audio").dispatchEvent(new Event("pause")));
+    await pl.locator(".seen", { hasText: "paused" }).waitFor({ timeout: 5000 });
+    ok((await text(".seen")) === "Seen: paused 1.5", "a player event tells the app the speed", await text(".seen"));
+    await pl.locator(".fast").click();
+    await pl.locator(".set", { hasText: "fast" }).waitFor({ timeout: 5000 });
+    ok((await text(".set")) === "Set: fast ok" && (await rates()) === "2,2,true", "a new speed reaches the element at once", await rates());
+    await pl.locator(".bad").click();
+    await pl.locator(".set", { hasText: "bad" }).waitFor({ timeout: 5000 });
+    ok(
+      (await text(".set")) === "Set: bad err:rate must be between 0.5 and 3" && (await rates()) === "2,2,true",
+      "a speed outside 0.5 to 3 is refused and the element keeps its speed",
+      (await text(".set")) + " " + (await rates()),
+    );
+    // Another slot id makes another element: it starts at the speed the app set.
+    await pl.evaluate(() => (document.querySelector("audio")._seenByTest = true));
+    await pl.locator(".slot").click();
+    await pl.waitForFunction(() => document.querySelector("audio") && !document.querySelector("audio")._seenByTest);
+    ok((await rates()) === "2,2,true", "a new element for another slot starts at the speed set", await rates());
+    // The slot drawn twice (a small and a full player), a new speed, then one element again: none keeps the old one.
+    const allRates = () => pl.evaluate(() => [...document.querySelectorAll("audio")].map((el) => el.playbackRate).join());
+    await pl.locator(".twin").click();
+    await pl.waitForFunction(() => document.querySelectorAll("audio").length === 2);
+    await pl.locator(".slow").click();
+    await pl.locator(".set", { hasText: "slow" }).waitFor({ timeout: 5000 });
+    ok(
+      (await text(".set")) === "Set: slow ok" && (await allRates()) === "0.75,0.75",
+      "two elements of one slot both take a new speed",
+      await allRates(),
+    );
+    await pl.locator(".twin").click();
+    await pl.waitForFunction(() => document.querySelectorAll("audio").length === 1);
+    ok((await allRates()) === "0.75", "…and the one that stays has it", await allRates());
+    // A speed chosen in the browser's own menu is not put back by a redraw.
+    await pl.evaluate(() => (document.querySelector("audio").playbackRate = 1.25));
+    await pl.locator(".twin").click();
+    await pl.waitForFunction(() => document.querySelectorAll("audio").length === 2);
+    ok((await allRates()).split(",").includes("1.25"), "a redraw leaves a speed the browser's own menu set", await allRates());
   }
   ok(errors.length === 0, "no JavaScript error in the shell", errors.join(" | "));
 } catch (e) {

@@ -162,7 +162,9 @@ How a view works (see docs/view-layer.md):
   stop(). Re-render your scrubber/time from on_event {source:"player", event:"timeupdate", position,
   duration, paused}; advance to the next track on event:"ended". Persist the REAL position (position
   from timeupdate) to state — never a counter you tick yourself. (Still needs the files/bucket cap that
-  holds the media bytes; player only CONTROLS the element.)
+  holds the media bytes; player only CONTROLS the element.) PLAYBACK SPEED: player::set_rate(rate), 0.5 to
+  3.0 (1.0 = normal, pitch kept). It stays for every later play() until set again, needs no slot (set a saved
+  speed in init), and every player event carries it as `rate`. Never fake a speed by seeking.
 - Interactions (no JS): put "x":{"click":"<action>"} on a node; put inputs with
   "a":{"name":"..."}. On the event the app receives on_event with JSON
   {"source":"view","action":"<action>","values":{<name>:<value>},"key":...}.

@@ -419,6 +419,14 @@ impl pai::os::player::Host for State {
     fn stop(&mut self) -> Result<(), String> {
         Ok(())
     }
+    fn set_rate(&mut self, rate: f64) -> Result<(), String> {
+        // Two decimals, as the other hosts: a stepped 0.1 arrives as 3.0000000000000004.
+        if (0.5..=3.0).contains(&((rate * 100.0).round() / 100.0)) {
+            Ok(())
+        } else {
+            Err("rate must be between 0.5 and 3".to_string())
+        }
+    }
 }
 
 impl pai::os::connector::Host for State {
