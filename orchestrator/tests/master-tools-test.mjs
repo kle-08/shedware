@@ -272,7 +272,9 @@ ok(
   ok(validateActions([{ tool: "set_theme", value: "sepia" }], ctx).length === 0, "set_theme: an unknown mode with no colours is dropped");
   const bg = (a) => validateActions([{ tool: "set_background", ...a }], ctx);
   ok(
-    bg({ value: "aurora" })[0].value === "aurora" && bg({ value: "#123456" })[0].value === "#123456",
+    bg({ value: "aurora" })[0].value === "aurora" &&
+      bg({ value: "shedware" })[0]?.value === "shedware" &&
+      bg({ value: "#123456" })[0].value === "#123456",
     "set_background: a preset or a colour is kept",
   );
   ok(

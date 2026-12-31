@@ -42,7 +42,7 @@ Each action is one of:
   {"tool":"remember","text":"<a note/fact/reminder to save — INSTANT, no build>","topic":"<ONLY "app-style" for a standing rule about how ALL apps should look/behave; otherwise omit>"}
   {"tool":"forget","text":"<words identifying the note(s) to delete — INSTANT>"}
   {"tool":"set_theme","value":"dark|light","colors":{"bg":"#..","surface":"#..","fg":"#..","accent":"#..","line":"#.."}}
-  {"tool":"set_background","value":"aurora|calm|none|<#hex>"}   // OR compose any look:
+  {"tool":"set_background","value":"aurora|calm|none|shedware|<#hex>"}   // OR compose any look:
   {"tool":"set_background","css":"linear-gradient(135deg,#1a0e2e,#0d1b2a)"}  // free CSS gradient
   {"tool":"set_background","image":"<file_id>"}  // an UPLOADED image as wallpaper — use the id of a file the user attached/sent (see FILES); covers the screen
   {"tool":"set_background","images":["<file_id>","<file_id>",…]}  // rotate a RANDOM wallpaper from these uploaded images EACH TIME the shell loads (use real file_ids from FILES)

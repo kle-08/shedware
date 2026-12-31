@@ -79,6 +79,11 @@
 #os .w-board > .w-cells > .w-foot.no { border-color: #f85149; background: rgba(248,81,73,0.2); box-shadow: 0 0 18px rgba(248,81,73,0.4); }
 .pane .pane-body:has(> .app-frame.view) { position: relative; padding: 0; overflow: hidden; min-height: 150px; }
 .home-hint { max-width: 420px; text-align: center; color: var(--faint); font-size: 0.78rem; line-height: 1.5; }
+/* On the picture a new install starts with (js/skin.js WALLPAPER), which is dark in both modes: the words that
+   stand straight on the wallpaper are light whatever the mode. Tiles keep their own ground. */
+.os.wp-dark .stage.home .hero .greet { color: #f4f5f7; }
+.os.wp-dark .stage.home .hero .htime { color: rgba(255, 255, 255, 0.62); }
+.os.wp-dark .stage.home .home-hint { color: rgba(255, 255, 255, 0.55); }
 
 /* Fit the game to the pane PRESERVING aspect ratio (letterbox), never stretch. */
 .game-canvas { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; background: #000; border-radius: 8px; }

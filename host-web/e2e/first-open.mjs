@@ -84,6 +84,23 @@ try {
     "a fresh install starts in the light mode, and the page shows it",
     String(s1.theme),
   );
+  // …and shows the picture that comes with the code, with the greeting readable on it (the picture is dark).
+  const wall = await a.page.evaluate(async () => {
+    const wp = getComputedStyle(document.documentElement).getPropertyValue("--wallpaper");
+    const url = (wp.match(/url\("([^"]+)"\)/) || [])[1] || "";
+    const img = new Image();
+    const loaded = url
+      ? await new Promise((res) => ((img.onload = () => res(img.naturalWidth > 0)), (img.onerror = () => res(false)), (img.src = url)))
+      : false;
+    const greet = document.querySelector(".stage.home .hero .greet");
+    const rgb = greet ? (getComputedStyle(greet).color.match(/\d+/g) || []).slice(0, 3).map(Number) : [];
+    return { url, loaded, painted: getComputedStyle(document.querySelector(".stage.home")).backgroundImage.includes("wallpaper.jpg"), rgb };
+  });
+  ok(
+    s1.background === "shedware" && wall.loaded && wall.painted && wall.rgb.length === 3 && wall.rgb.every((c) => c > 200),
+    "a fresh install shows the picture that comes with the code, and the greeting on it is light",
+    JSON.stringify({ bg: s1.background, ...wall }),
+  );
   ok(
     s1.lang === "vi" && s1.langFrom === "browser",
     "a Vietnamese browser turns it to Vietnamese",

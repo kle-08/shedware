@@ -45,6 +45,11 @@ export const initSkin = (core) => {
     calm: "radial-gradient(900px 600px at 50% 0%, rgba(63,185,80,0.16), transparent 60%), linear-gradient(180deg,#eef5ef,#e6ede8)",
     none: "",
   };
+  // The picture that comes with the code: what a new install shows (`background: "shedware"`). It is a dark
+  // picture in both modes. Another skin has no entry for this name and paints its own ground. The address is
+  // made whole here: a relative one inside a custom property is read against the style sheet that uses the
+  // property (css/), where there is no such file.
+  const WALLPAPER = `#07080b url("${new URL("icons/wallpaper.jpg", document.baseURI).href}") center / cover no-repeat`;
   const PALETTE_ROLES = { bg: ["--bg", "--ground"], surface: ["--surface", "--surface-2"], fg: ["--fg"], accent: ["--accent"], line: ["--line", "--line-2"], muted: ["--muted"] };
   const applyChrome = () => {
     const shell = getShell();
@@ -73,10 +78,13 @@ export const initSkin = (core) => {
     let wp;
     if (bgColor) wp = bgColor;
     else if (typeof shell.background === "string" && /-gradient\(/.test(shell.background)) wp = shell.background; // free CSS gradient
+    else if (shell.background === "shedware") wp = WALLPAPER; // the picture a new install starts with
     else if (shell.background && shell.background !== "theme" && shell.background in presets) wp = presets[shell.background];
     else if (shell.background === "theme" && pal && hex(pal.bg)) wp = `linear-gradient(162deg, ${hex(pal.surface) || hex(pal.bg)}, ${hex(pal.bg)})`;
     else wp = pal && hex(pal.bg) ? `linear-gradient(162deg, ${hex(pal.surface) || hex(pal.bg)}, ${hex(pal.bg)})` : presets.aurora;
     root.setProperty("--wallpaper", wp);
+    // The picture is dark in the light mode too: what is written straight on it (the greeting, the hint) turns light.
+    os.classList.toggle("wp-dark", wp === WALLPAPER);
   };
 
   // ---------- widgets (declarative lenses) ----------
