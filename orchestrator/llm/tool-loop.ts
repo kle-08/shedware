@@ -203,6 +203,7 @@ export const workWithTools = async ({
     return toolset.call(name, args).catch((e: any) => failed(String(e?.message || e).slice(0, 300)));
   };
   let cut = 0;
+  let asked = false;
   try {
     for (let i = 0; i < TURNS_MAX; i++) {
       if (ctrl.signal.aborted) return over();
@@ -222,7 +223,18 @@ export const workWithTools = async ({
         continue;
       }
       cut = 0;
-      if (!r.calls.length) return r.text.trim() ? { ok: true, text: r.text } : { ok: false, error: "the model gave no answer" };
+      if (!r.calls.length) {
+        if (r.text.trim()) return { ok: true, text: r.text };
+        // Some models end a task without a word. It is asked for its answer, once: what it did is not known otherwise,
+        // and neither "done" nor "failed" would be true.
+        if (asked) return { ok: false, error: "the model gave no answer" };
+        asked = true;
+        turns.push({
+          role: "user",
+          text: "You ended without a word. Say what you did and what you found; if the task is not done yet, go on with it.",
+        });
+        continue;
+      }
       turns.push({ role: "assistant", raw: r.raw });
       const answers: ToolAnswer[] = [];
       // One after the other: they act on one page.
