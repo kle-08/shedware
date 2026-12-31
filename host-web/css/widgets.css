@@ -81,9 +81,11 @@
 .home-hint { max-width: 420px; text-align: center; color: var(--faint); font-size: 0.78rem; line-height: 1.5; }
 /* On the picture a new install starts with (js/skin.js WALLPAPER), which is dark in both modes: the words that
    stand straight on the wallpaper are light whatever the mode, the stage's own colour included (a look that
-   leaves the picture showing inherits it; the look gate measures it). Tiles keep their own ground and colour. */
+   leaves the picture showing inherits it; the look gate measures it). Tiles (all the home stage holds besides)
+   keep their own ground and the mode's colour; that rule weighs nothing, so a colour a tile is given anywhere
+   else still wins. */
 .os.wp-dark .stage.home { color: #f4f5f7; }
-.os.wp-dark .stage.home .w-tile, .os.wp-dark .stage.home .pane, .os.wp-dark .stage.home .card { color: var(--fg); }
+:where(.os.wp-dark .stage.home) :where(.w-tile) { color: var(--fg); }
 .os.wp-dark .stage.home .hero .greet { color: #f4f5f7; }
 .os.wp-dark .stage.home .hero .htime { color: rgba(255, 255, 255, 0.62); }
 .os.wp-dark .stage.home .home-hint { color: rgba(255, 255, 255, 0.55); }
