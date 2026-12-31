@@ -31,12 +31,12 @@ jobs:
       - name: Install the orchestrator's modules
         working-directory: orchestrator
         run: npm ci
-      # quickjs.wasm is not in the repository (*.wasm is ignored); app-loader.js is, and must not change here.
-      - name: Build the JavaScript engine file
+      # app-loader.js and quickjs.wasm are in the repository; building them again here must change neither.
+      - name: Build the JavaScript engine files again
         working-directory: orchestrator
         run: |
           node runtime/js-engine/build-loader.mjs
-          git diff --exit-code -- runtime/js-engine/app-loader.js
+          git diff --exit-code -- runtime/js-engine/app-loader.js runtime/js-engine/quickjs.wasm
       - name: Fast test set
         working-directory: orchestrator
         run: node test-all.mjs

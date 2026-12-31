@@ -3,6 +3,9 @@ target/
 node_modules/
 dist/
 *.wasm
+# …except the JavaScript engine every packaged app carries: a clone, and the Docker image (which installs no
+# development modules), must have it, or no JavaScript app can be packaged there.
+!orchestrator/runtime/js-engine/quickjs.wasm
 
 # Secrets — never commit (keys live outside the repo, see docs/design/step0.md §7)
 *.key
