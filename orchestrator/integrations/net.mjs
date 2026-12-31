@@ -14,6 +14,7 @@
 // WEBSOCKET (`wsExchange`): some providers only speak wss. Same rules (wss only, public host, its own
 // owner-approved allowlist, vault key injected), but as ONE bounded exchange — connect, send the
 // caller's frames, collect the replies until a stop marker / remote close / limit — never an open pipe.
+import { messageOf } from "../lib/request-failure.ts";
 import { readVaultSecret } from "../security/vault.ts";
 import { lookup as dnsLookup } from "node:dns";
 import { request as httpsRequest } from "node:https";
@@ -543,7 +544,7 @@ const wsExchangeOnce = ({ url, hosts = [], headers, protocols, send = [], until,
     try {
       ws = wsOpen(u.toString(), { headers: hdrs, ...(protos.length ? { protocols: protos } : {}) });
     } catch (e) {
-      return fail(String((e && e.message) || e));
+      return fail(messageOf(e)); // (a refused header is quoted with the key in it)
     }
     try {
       ws.binaryType = "arraybuffer";

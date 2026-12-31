@@ -11,7 +11,12 @@ const vault = mkdtempSync(join(tmpdir(), "pai-net-vault-"));
 process.env.PAI_KEY_DIR = vault;
 writeFileSync(
   join(vault, "secrets.json"),
-  JSON.stringify({ "net:api.example.com": "SECRET_KEY", "net:api.elevenlabs.io": "XI_KEY", NEWSDATA_API_KEY: "ND_KEY" }),
+  JSON.stringify({
+    "net:api.example.com": "SECRET_KEY",
+    "net:api.elevenlabs.io": "XI_KEY",
+    NEWSDATA_API_KEY: "ND_KEY",
+    "net:torn.example.com": "TORN-SECRET\nPART",
+  }),
 );
 const { get, post, request, wsExchange } = await import("../integrations/net.mjs");
 
@@ -304,6 +309,10 @@ try {
   check("ws: silence past the time limit ends as timeout", r.ok && r.ended === "timeout" && r.truncated === true);
   r = await wsExchange({ url: "wss://speech.example.com/v1", hosts: WS, wsOpen: fakeWs([], { refuse: true }) });
   check("ws: refused handshake is ok:false with the reason", !r.ok && /403/.test(r.error), r.error);
+
+  // The real WebSocket refuses the header, and quotes it (issue #198).
+  r = await wsExchange({ url: "wss://torn.example.com/v1", hosts: ["torn.example.com"], wsOpen: (u, o) => new WebSocket(u, o) });
+  check("ws: a key stored with a line break is not handed to the service", !r.ok && !/SECRET|PART/.test(r.error), r.error);
 
   // ── the app's own headers, and net::request (method + headers + body) ──
   const { parseAppRequest } = await import("../integrations/net.mjs");
