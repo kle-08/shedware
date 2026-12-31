@@ -6,7 +6,7 @@
 // storage/entities.mjs); once the owner has said anything, the chat has a history and this is not drawn again.
 import { $, el } from "./dom.js";
 import { t } from "./i18n.js";
-import { bubble } from "./chat.js";
+import { bubble, onlyWelcome } from "./chat.js";
 
 /** Put the beginning of a message in the box, for the owner to finish. */
 const begin = (/** @type {string} */ text) => {
@@ -23,9 +23,10 @@ const begin = (/** @type {string} */ text) => {
  */
 export const showWelcome = (showLooks) => {
   bubble("os", t("welcome.hello")).classList.add("welcome");
+  // Read from its first word, while it is all there is: the looks may come late, after the owner has gone on.
   const toTop = () => {
     const thread = $("#may-thread");
-    if (thread) thread.scrollTop = 0; // read from its first word
+    if (thread && onlyWelcome(thread)) thread.scrollTop = 0;
   };
   showLooks().then(toTop, toTop);
   const last = bubble("os", t("welcome.looks"));
@@ -38,7 +39,7 @@ export const showWelcome = (showLooks) => {
   widget.onclick = () => begin(t("welcome.begin.widget"));
   more.onclick = () => {
     more.disabled = true; // said once
-    bubble("os", t("welcome.more")).classList.add("welcome");
+    bubble("os", t("welcome.more")).classList.add("welcome", "welcome-more");
   };
   for (const b of [app, widget, more]) b.type = "button";
   row.append(app, widget, more);

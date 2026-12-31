@@ -149,6 +149,15 @@ try {
     "the assistant speaks first: what it can do, the four looks, the offer to make one, three ways to begin",
     JSON.stringify(greet),
   );
+  // It is read from its first word, also after the chat was away and came back (the Activity tab and back).
+  await page.locator("#tab-act").click();
+  await page.locator("#tab-chat").click();
+  await page.waitForTimeout(200);
+  const top = await page.evaluate(() => {
+    const th = document.querySelector("#may-thread");
+    return { top: th.scrollTop, tall: th.scrollHeight > th.clientHeight };
+  });
+  ok(top.top === 0 && top.tall, "the welcome stays at its first word when the chat comes back into view", JSON.stringify(top));
   await page.locator("#may-thread .welcome-btns button").first().click();
   const begun = await page.evaluate(() => ({
     box: document.querySelector("#say-input")?.value,
