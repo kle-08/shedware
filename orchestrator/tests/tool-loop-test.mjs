@@ -157,6 +157,21 @@ try {
   );
   plan(says(""));
   ok(!(await go()).ok, "no words and no call is no answer");
+  // ── a task that ends without a word (issue #202) ──
+  plan(calls(["look", {}]), says(""), says("The book costs 12 dollars."));
+  r = await go();
+  ok(
+    r.ok && r.text === "The book costs 12 dollars." && sent.length === 3 && /without a word/.test(sent[2].messages.at(-1).content),
+    "a model that ends without a word is asked once for its answer",
+    JSON.stringify([r, sent.length]),
+  );
+  plan(calls(["look", {}]), says(""), calls(["look", {}]), says(""));
+  r = await go();
+  ok(
+    !r.ok && /gave no answer/.test(r.error) && sent.length === 4,
+    "…once: without a word again, it is no answer",
+    JSON.stringify([r, sent.length]),
+  );
   plan(says("half", "length"));
   ok(/cut off/.test((await go()).error), "nor is half an answer");
 
@@ -425,6 +440,18 @@ try {
   );
   await go({ toolset: { ...toolset, call: async () => ({ content: [{ type: "text", text: " \n" }] }) } });
   ok(sent[1].messages[2].content[0].content[0].text === "(nothing)", "an empty page is said to be one: that API refuses a blank text");
+
+  plan(
+    { body: { content: [{ type: "tool_use", id: "t1", name: "look", input: {} }], stop_reason: "tool_use" } },
+    { body: { content: [], stop_reason: "end_turn" } },
+    { body: { content: [{ type: "text", text: "Xong." }], stop_reason: "end_turn" } },
+  );
+  r = await go();
+  ok(
+    r.ok && r.text === "Xong." && sent[2].messages.length === 4 && /without a word/.test(sent[2].messages[3].content[0].text),
+    "asked for its answer after it ended without a word, in that API's form too",
+    JSON.stringify([r, sent[2]?.messages?.slice(2)]).slice(0, 400),
+  );
 
   used.length = 0;
   const block = (index, content_block, ...deltas) => [
