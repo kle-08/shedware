@@ -56,6 +56,16 @@ try {
     "app-loader.js and quickjs.wasm are what build-loader.mjs produces from bridge.mjs",
     (gen.stdout + gen.stderr).trim().slice(0, 200),
   );
+  // The engine file is in the repository: a clone that never ran build-loader.mjs (the Docker image installs no
+  // development modules, so it cannot) has it. Where this is not a git checkout there is nothing to ask.
+  const here = fileURLToPath(new URL("../runtime/js-engine/", import.meta.url));
+  const inGit = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: here, encoding: "utf8" }).status === 0;
+  const tracked = spawnSync("git", ["ls-files", "--error-unmatch", "quickjs.wasm"], { cwd: here, encoding: "utf8" });
+  ok(
+    !inGit || tracked.status === 0,
+    "quickjs.wasm is a file of the repository, not one a clone has to make",
+    tracked.stderr.trim().slice(0, 160),
+  );
 
   // ── packaging ──
   const web = join(dir, "pkg", "web");
