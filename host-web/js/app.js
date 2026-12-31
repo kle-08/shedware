@@ -97,6 +97,7 @@ import { clearWidgetApps, layoutBoard, resolveWants, widgetApps, withBoard } fro
 import { appsForChange } from "./data-refresh.js";
 import { appWins, isPaneId, renderCtxChip, restoreSession, syncWsWindows, sysCard } from "./windows.js";
 import { checkModel, showModelStatus } from "./model-notice.js";
+import { showWelcome } from "./welcome.js";
 import { setupVoice, stopVoice, voiceWay } from "./voice.js";
 import { setupChatButton } from "./chat-button.js";
 import { setupKeyboard } from "./keyboard.js";
@@ -984,7 +985,7 @@ const offerWaitingSkin = async (answer) => {
  * The skins there are, in the chat: a card with the same row of small pictures as the picker, which slides sideways.
  * The assistant asks for it (its `show_skins`); picking one opens the review, as from the picker. One at a time.
  */
-export const showSkinChoices = () => {
+export const showSkinChoices = (stay = false) => {
   for (const turn of document.querySelectorAll("#may-thread .turn.skin-choices")) turn.remove();
   const card = actionCard(t("skins.picker.title"), t("skins.chat.body"));
   card.closest(".turn")?.classList.add("skin-choices");
@@ -992,8 +993,10 @@ export const showSkinChoices = () => {
   card.append(strip);
   // The card was scrolled to while it held its words only: the row of pictures comes after, so the end is
   // found again, twice (the empty row, then the pictures).
+  // `stay`: the chat is not moved (the welcome is read from its first word).
+  if (stay) return renderSkinList(strip, null);
   chatToEnd();
-  renderSkinList(strip, null).then(chatToEnd);
+  return renderSkinList(strip, null).then(chatToEnd);
 };
 const skinOfferCard = (id, label) => {
   for (const t of document.querySelectorAll("#may-thread .turn.skin-offer")) t.remove(); // only ONE offer at a time — a newer build supersedes the previous card (no pile-up)
@@ -1358,8 +1361,11 @@ export const boot = async () => {
     }
     await restoreSession();
     const had = await loadHistory();
-    if (!had) sysLine(t("boot.ready"), "muted");
-    pinChatEndAtBoot();
+    // An empty chat: on an install made with the welcome, the assistant speaks first (js/welcome.js).
+    const welcome = !had && S.shell.welcome === true;
+    if (welcome) showWelcome(() => showSkinChoices(true));
+    else if (!had) sysLine(t("boot.ready"), "muted");
+    if (!welcome) pinChatEndAtBoot(); // the welcome is read from its first word, not from its end
   } catch {
     sysLine(t("boot.offline"), "error");
   }

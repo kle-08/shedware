@@ -1026,6 +1026,23 @@ export const I18N = {
     en: '"{name}" becomes the main skin on every device of yours.',
   },
   "skin.apply.fail": { vi: "Chưa áp dụng được giao diện", en: "The skin was not applied" },
+  "welcome.hello": {
+    vi: "Chào bạn, tôi là trợ lý của chiếc máy này. Bạn cứ nói điều bạn muốn bằng lời thường, tôi sẽ dựng hoặc sửa ngay tại đây:\n\n- **App và widget**: một app ghi chú, một trò chơi nhỏ, một ô trên màn hình chính. Mỗi lần dựng mất vài phút và dùng model của bạn.\n- **Giao diện**: màu sắc, hình nền, hoặc cả một bố cục khác hẳn.\n- **Đồ của bạn**: tệp và ghi chú.\n\nCác app và widget ở đây là để bạn thử. Muốn sửa cái nào, cứ bảo tôi. Tôi cũng mở và đóng được bất cứ app nào bạn muốn.\n\nĐây là những giao diện có sẵn:",
+    en: "Hi, I'm the assistant of this machine. Tell me what you want in plain words, and I build or change it right here:\n\n- **Apps and widgets**: a notes app, a small game, a tile for your home screen. A build takes a few minutes and uses your model.\n- **The look**: colours, wallpaper, or a whole different layout.\n- **Your things**: files and notes.\n\nThe apps and widgets here are for you to try. Ask me to change any of them. I can also open and close any app you want.\n\nThese looks come with it:",
+  },
+  "welcome.looks": {
+    vi: "Nếu bạn không thích những giao diện này, hãy tả kiểu bạn muốn, tôi sẽ tạo cho bạn một cái.",
+    en: "If none of these is to your taste, tell me what you would like and I will make one for you.",
+  },
+  "welcome.btn.app": { vi: "Tạo một app", en: "Make an app" },
+  "welcome.btn.widget": { vi: "Thêm một widget", en: "Add a widget" },
+  "welcome.btn.more": { vi: "Bạn còn làm được gì nữa?", en: "What else can you do?" },
+  "welcome.begin.app": { vi: "Tạo cho tôi một app ", en: "Make me an app that " },
+  "welcome.begin.widget": { vi: "Thêm vào màn hình chính một widget ", en: "Add a widget to my home screen that " },
+  "welcome.more": {
+    vi: "Vài việc nữa:\n\n- Tạo các không gian làm việc để tách riêng từng việc, và sắp xếp màn hình chính.\n- Cho một app tự cập nhật theo lịch, kể cả khi bạn không mở máy.\n- Đọc tệp bạn đưa và trả lời dựa trên đó.\n- Tra cứu trên web.\n- Kết nối với dịch vụ bên ngoài mà bạn cho phép.\n\nApp nào cần mạng hay một quyền nhạy cảm khác đều hỏi bạn duyệt trước.",
+    en: "A few more things:\n\n- Make workspaces to keep things apart, and arrange the home screen.\n- Keep an app up to date on a schedule, also while you are away.\n- Read the files you give me and answer from them.\n- Look things up on the web.\n- Connect to outside services you allow.\n\nAn app that needs the network or another sensitive permission asks for your approval first.",
+  },
   "boot.ready": { vi: "Sẵn sàng. Nói với máy để bắt đầu.", en: "Ready. Tell the assistant what you need." },
   "boot.offline": { vi: "Chưa kết nối được orchestrator — sẽ thử lại.", en: "Can't reach the orchestrator yet — will retry." },
   // The baseline skin's own words (skin.js gets t() through core.t).

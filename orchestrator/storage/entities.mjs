@@ -239,6 +239,7 @@ export const makeEntities = (sdb) => {
               // time it opens (host-web/js/region.js), once. "setting": PAI_FIRST_LANG chose it (a test box).
               // starter "pending": the apps that come with the code are still to be installed (apps/starter.ts). Only
               // a shell made here ever carries it, so an install that is already in use is never given them.
+              // welcome: with those apps, the assistant speaks first in the empty chat (host-web/js/welcome.js).
               data: {
                 active: names.home,
                 dock: "right",
@@ -246,7 +247,7 @@ export const makeEntities = (sdb) => {
                 background: "shedware",
                 lang: seedLang,
                 langFrom,
-                ...(starter ? { starter: "pending" } : {}),
+                ...(starter ? { starter: "pending", welcome: true } : {}),
               },
             },
           ],

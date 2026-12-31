@@ -122,6 +122,54 @@ try {
     await page.waitForTimeout(1500);
     await page.screenshot({ path: process.env.SHOT });
   }
+  // The assistant speaks first in the empty chat (js/welcome.js): what it can do, the looks that come with the
+  // code, an offer to make another, and three ways to begin. None of them sends or starts anything.
+  await page
+    .locator("#may-thread .skin-strip .skin-card")
+    .nth(3)
+    .waitFor({ timeout: 15000 })
+    .catch(() => {});
+  const greet = await page.evaluate(() => {
+    const turns = [...document.querySelectorAll("#may-thread > .turn")];
+    const cls = turns.map((x) => (x.classList.contains("welcome") ? "w" : x.classList.contains("skin-choices") ? "s" : "?")).join("");
+    return {
+      order: cls,
+      text: (turns[0]?.textContent || "").slice(0, 60),
+      looks: document.querySelectorAll("#may-thread .skin-strip .skin-card").length,
+      buttons: [...document.querySelectorAll("#may-thread .welcome-btns button")].map((b) => b.textContent),
+      ready: /Ready\. Tell/.test(document.querySelector("#may-thread")?.textContent || ""),
+    };
+  });
+  ok(
+    greet.order === "wsw" &&
+      /assistant of this machine/.test(greet.text) &&
+      greet.looks === 4 &&
+      greet.buttons.length === 3 &&
+      !greet.ready,
+    "the assistant speaks first: what it can do, the four looks, the offer to make one, three ways to begin",
+    JSON.stringify(greet),
+  );
+  await page.locator("#may-thread .welcome-btns button").first().click();
+  const begun = await page.evaluate(() => ({
+    box: document.querySelector("#say-input")?.value,
+    said: document.querySelectorAll("#may-thread > .turn.user").length,
+  }));
+  ok(
+    begun.box === "Make me an app that " && begun.said === 0,
+    "a way to begin writes the start of a message and sends nothing",
+    JSON.stringify(begun),
+  );
+  await page.evaluate(() => {
+    const box = document.querySelector("#say-input");
+    box.value = "";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.locator("#may-thread .welcome-btns button").nth(2).click();
+  ok(
+    (await page.locator("#may-thread > .turn.welcome").count()) === 3 && (await page.locator("#may-thread > .turn.user").count()) === 0,
+    "asked what else it can do, it says so in fixed words",
+  );
+
   // The launcher lists every one of them by name.
   await page.locator("#apps-btn").click();
   await page.locator("#launcher").waitFor({ state: "visible", timeout: 4000 });
