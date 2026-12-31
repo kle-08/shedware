@@ -75,11 +75,7 @@ export const lookupApiDocs = async (requestText: any, hosts: string[]) => {
     `- for each operation the request needs, in the order a user would go through them: METHOD + path, the required ` +
     `fields of the request body with one minimal JSON example, and the response fields to read (ids to carry into the next call, amounts, statuses);\n` +
     `- anything specific to a test or sandbox mode (test data to use, what cannot be done there).\n` +
-    `At most 70 lines, plain text, no introduction. If you cannot find the real documentation, reply exactly "NO DOCS FOUND".` +
-    // Asked about several services: what was found for one must not be answered away with the other.
-    (hosts.length > 1
-      ? ` If you find it for some of these addresses and not for others, give what you found and add, for each of the others, a line "<address>: NOT FOUND".`
-      : "");
+    `At most 70 lines, plain text, no introduction. If you cannot find the real documentation, reply exactly "NO DOCS FOUND".`;
   const dir = mkdtempSync(join(tmpdir(), "pai-docs-"));
   try {
     const r = await askWithWeb({

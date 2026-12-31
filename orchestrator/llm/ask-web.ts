@@ -65,25 +65,6 @@ export const publicHosts = (hosts: string[]): string[] =>
     .map((h) => h.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.+$/, ""))
     .filter((h) => /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*$/.test(h) && !PRIVATE.test(h));
 
-/** The name a found page is given in the prompt. Its address and its title are words of whoever made the page: the
- *  address is written as a browser would send it (no quote, no blank, no line end in it), the title without quotes and
- *  line ends, so that neither ends the line it stands in. */
-const nameOf = (p: Found): string => {
-  try {
-    const u = new URL(p.url);
-    // (An address with nothing after its host gets a stroke there: it is named as it came.)
-    if (/^https?:$/.test(u.protocol)) return (u.href === `${p.url}/` ? p.url : u.href).slice(0, 300);
-  } catch {
-    /* no address: the title names it */
-  }
-  return (
-    p.title
-      .replace(/[\s"]+/g, " ")
-      .trim()
-      .slice(0, 120) || "a page"
-  );
-};
-
 export type AskWebOptions = Pick<OnceOptions, "tag" | "prompt" | "tools" | "cwd" | "timeoutMs"> & {
   work: Work;
   /** What to search for when the model cannot search itself. It goes to the search service: nothing the owner wrote. */
@@ -107,13 +88,13 @@ export const askWithWeb = async ({ queries, ...call }: AskWebOptions): Promise<O
     const text = p.raw || p.content;
     if (!text) continue;
     if (left < 500) {
-      leftOut.push(nameOf(p));
+      leftOut.push(p.url);
       continue;
     }
     const max = Math.min(PAGE_MAX, left);
     // Of a page that is cut, the lines that matched the search are given as well: they may be further down.
-    const lines = p.raw.length > max && p.content ? `${quoted(`the lines of ${nameOf(p)} that matched`, p.content, 4000)}\n\n` : "";
-    pages.push(lines + quoted(nameOf(p), text, max));
+    const lines = p.raw.length > max && p.content ? `${quoted(`the lines of ${p.url} that matched`, p.content, 4000)}\n\n` : "";
+    pages.push(lines + quoted(p.url || p.title, text, max));
     left -= Math.min(text.length, max);
   }
   if (!pages.length) return { ok: false, error: "the search found no page with text" };

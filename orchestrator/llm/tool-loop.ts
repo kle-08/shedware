@@ -229,10 +229,7 @@ export const workWithTools = async ({
         // and neither "done" nor "failed" would be true.
         if (asked) return { ok: false, error: "the model gave no answer" };
         asked = true;
-        turns.push({
-          role: "user",
-          text: "You ended without a word. Say what you did and what you found; if the task is not done yet, go on with it.",
-        });
+        turns.push({ role: "user", text: "You ended without a word. Say what you did and what you found." });
         continue;
       }
       turns.push({ role: "assistant", raw: r.raw });
