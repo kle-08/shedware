@@ -144,6 +144,9 @@ html[data-motion="on"] .may-show[data-voice="listening"] { animation: chat-hear 
 .turn .b .md-list:last-child { margin-bottom: 0; }
 .turn .b .md-ic { border: 1px solid var(--line); }
 .turn-acts { display: flex; gap: 2px; margin: 6px 0 0 -8px; }
+/* The welcome (js/welcome.js) is fixed words: there is nothing to say again, so its turns carry no actions. */
+.turn.welcome .turn-acts, .turn.welcome .ts { display: none; }
+.welcome-btns { margin-top: 10px; }
 .turn-act { appearance: none; width: 32px; height: 32px; border: 0; background: transparent; color: var(--faint); border-radius: 8px; cursor: pointer; display: grid; place-items: center; }
 .turn-act:hover { color: var(--fg); background: var(--surface-2); }
 .turn-act:focus-visible, .art-open:focus-visible, .work-line:focus-visible, .may-model:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

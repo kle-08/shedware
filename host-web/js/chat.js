@@ -1178,9 +1178,22 @@ export const chatObserver =
 // Re-place the resize handle + re-apply the saved size whenever the dock mode changes.
 /** Put the chat at its newest message. A thread that is not on screen (panel hidden, or the Activity tab
  *  showing) cannot be scrolled, so this is called again whenever it comes back into view. */
+/**
+ * The thread holds the welcome and nothing after it (js/welcome.js): it is read from its first word, so what
+ * brings the chat into view goes to its top and not to its end.
+ * @param {Element} th
+ */
+export const onlyWelcome = (th) => {
+  const turns = [...th.querySelectorAll(":scope > .turn")];
+  return turns.length > 0 && turns.every((x) => x.matches(".welcome:not(.welcome-more), .skin-choices"));
+};
 export const chatToEnd = () => {
   const th = $("#may-thread");
   if (!th) return;
+  if (onlyWelcome(th)) {
+    th.scrollTop = 0;
+    return;
+  }
   th.scrollTop = th.scrollHeight;
   requestAnimationFrame(() => {
     th.scrollTop = th.scrollHeight;

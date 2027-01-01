@@ -481,6 +481,13 @@ with the code (`icons/wallpaper.jpg`, dark in both modes, so the greeting on it 
 which has no entry for that name, paints its own ground. The core handles two more forms under any skin (`applyBgImage`):
 `image:<file id>` shows one stored picture, and `random:<id>,<id>,…` picks one of them on each load.
 
+**The welcome.** On an install made with the starter apps (`welcome` in the shell settings, set once by the seed),
+an empty chat opens with the assistant's first words instead of the one-line "ready" (`js/welcome.js`): what it
+can do, the row of looks that come with the code, an offer to make another, and three buttons. The words are
+fixed (`welcome.*` in `js/i18n.js`) and no model is asked. A button writes the beginning of a message into the
+box or shows more fixed words; none sends or starts anything. Once the owner has said anything the chat has a
+history, and the welcome is not drawn again.
+
 **Languages.** The shell speaks Vietnamese (`vi`) and English (`en`). The setting lives on the server; the
 last value is kept in `localStorage` (`pai.lang`) so the next boot starts in it, and the default is `en`.
 Every string the core draws comes from the table in `js/i18n.js` through `t(key, vars)`; elements in
