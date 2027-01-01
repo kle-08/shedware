@@ -4,14 +4,24 @@
 // connect-src 'none'), with the same boot script. What differs is what the boot script is given to import:
 // not the SDK that runs a WebAssembly component, but graphics/host.js, which runs the app's module in a worker
 // (graphics/worker.js). The shell reads every module the app needs and sends the texts; it answers a short,
-// fixed list of messages (bridge-guard.js graphicsRefusal) and none that reads the owner's data. The one thing
-// it gives the app on request is a picture of the app's own, as a bitmap.
+// fixed list of messages (bridge-guard.js graphicsRefusal) and none that reads the owner's data. What it gives
+// the app on request is a picture of the app's own, as a bitmap, and a model file of the app's own, as bytes.
 import { fetched, frameDoc, launchApp, newAppFrame, syncedStorage } from "../sandbox.js";
 import { storageName, writeKv } from "../store.js";
 import { getLang } from "../lang.js";
 import { graphicsRefusal } from "../bridge-guard.js";
 import { GRAPHICS_ENTRY, LIB_PREFIX, OS_PREFIX, THREE_VERSION, collectModules, libraryOf } from "./modules.js";
 import { PICTURE_ASKS_MAX, PICTURE_BYTES_BUDGET, PICTURE_DOWN_MS, PICTURE_READ_MS, pictureFit, pngSize } from "./pictures.js";
+import {
+  MODEL_ASKS_MAX,
+  MODEL_BYTES_BUDGET,
+  MODEL_DIR,
+  MODEL_DOWN_MS,
+  MODEL_EXT,
+  MODEL_FILE_MAX,
+  MODEL_READ_MS,
+  modelProblem,
+} from "./models.js";
 
 const HERE = new URL(".", import.meta.url);
 const VENDOR = new URL("../../vendor/three/", import.meta.url);
@@ -118,6 +128,48 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
       send({ type: "gfx-picture-result", id: m.id, bitmap }, bitmap ? [bitmap] : []);
     });
   };
+  // A model the app asked for by name: a file of its own bundle, models/<name>.glb, installed and signed with
+  // the app. The shell reads it (the frame can load nothing) and hands the app the bytes; the app's own code
+  // reads them, in its worker. No such file, too large, or not a binary glTF file: the app is told there is none.
+  let modelAsks = 0;
+  let modelBytes = 0;
+  let modelTurn = Promise.resolve(); // one model is read at a time
+  let modelsDownUntil = 0; // the file could not be fetched at all: until then, no model is tried
+  const readModel = async (m) => {
+    const left = MODEL_BYTES_BUDGET - modelBytes;
+    if (++modelAsks > MODEL_ASKS_MAX || left <= 0 || Date.now() < modelsDownUntil) return null;
+    let bytes;
+    try {
+      const res = await fetch(new URL(MODEL_DIR + m.name + MODEL_EXT + q, baseUrl), { signal: AbortSignal.timeout(MODEL_READ_MS) });
+      // Answered: there is none, or it says it is larger than may be handed over (then it is not read at all).
+      if (!res.ok || Number(res.headers.get("content-length") || 0) > Math.min(MODEL_FILE_MAX, left)) return null;
+      bytes = await res.arrayBuffer();
+    } catch {
+      modelsDownUntil = Date.now() + MODEL_DOWN_MS; // not answered: the next ones are not waited for
+      return null;
+    }
+    const why = modelProblem(bytes, left);
+    if (why) {
+      if (!refusedKinds.has("model " + why)) {
+        refusedKinds.add("model " + why);
+        console.warn(`[bridge] ${manifest.id}: a model was not handed over — ${why}`);
+      }
+      return null;
+    }
+    modelBytes += bytes.byteLength;
+    return bytes;
+  };
+  const giveModel = (m) => {
+    modelTurn = modelTurn.then(async () => {
+      let bytes = null;
+      try {
+        bytes = await readModel(m);
+      } catch {
+        bytes = null; // unreadable: the same as not there
+      }
+      send({ type: "gfx-model-result", id: m.id, bytes }, bytes ? [bytes] : []);
+    });
+  };
   const refusedKinds = new Set();
   // Whether the shell wants this app to wait. Kept here because the shell may say so before the frame can
   // hear it: the frame's boot script takes no message until it has loaded the page host, so a pause sent to a
@@ -169,6 +221,9 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
         break;
       case "gfx-picture":
         givePicture(m);
+        break;
+      case "gfx-model":
+        giveModel(m);
         break;
     }
   };

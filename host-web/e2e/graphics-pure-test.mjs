@@ -367,5 +367,44 @@ ok(!throws(() => settleGraphics([loading, b], "n")) && b.state === "runs", "a wi
   );
 }
 
+// --- the models a graphics app is handed (graphics/models.js) ---
+{
+  const { MODEL_ASKS_MAX, MODEL_BYTES_BUDGET, MODEL_FILE_MAX, modelProblem } = await import("../js/graphics/models.js");
+  /** A file with a binary glTF header that says `said` bytes, `size` bytes long. */
+  const file = (size, said = size, magic = 0x46546c67, version = 2) => {
+    const b = new ArrayBuffer(size);
+    const v = new DataView(b);
+    v.setUint32(0, magic, true);
+    v.setUint32(4, version, true);
+    v.setUint32(8, said, true);
+    return b;
+  };
+  const MB = 1024 * 1024;
+  ok(modelProblem(file(4096), MODEL_BYTES_BUDGET) === "", "a binary glTF 2 file of the size its header says is handed over");
+  ok(modelProblem(file(4096, 4096, 0x46546c67, 1), MODEL_BYTES_BUDGET) !== "", "a glTF 1 file is not");
+  ok(modelProblem(file(4096, 4096, 0x474e5089), MODEL_BYTES_BUDGET) !== "", "a file that starts as something else is not");
+  ok(modelProblem(file(4096, 8192), MODEL_BYTES_BUDGET) !== "", "a file whose header says another size is not");
+  ok(
+    modelProblem(new ArrayBuffer(8), MODEL_BYTES_BUDGET) !== "" && modelProblem(null, MODEL_BYTES_BUDGET) !== "",
+    "nor a few bytes, nor nothing",
+  );
+  ok(modelProblem(file(MODEL_FILE_MAX), MODEL_BYTES_BUDGET) === "", "a file may be as large as one model may be");
+  ok(modelProblem(file(MODEL_FILE_MAX + 4), MODEL_BYTES_BUDGET) !== "", "…and not larger");
+  ok(
+    modelProblem(file(4096), 4095) !== "" && modelProblem(file(4096), 4096) === "",
+    "a file over what is left of the run's budget is not handed over",
+  );
+  ok(
+    MODEL_FILE_MAX === 16 * MB && MODEL_BYTES_BUDGET === 128 * MB && MODEL_ASKS_MAX === 64,
+    "the three limits for models are the ones the claims page names",
+  );
+  ok(
+    graphicsRefusal({ capabilities: {} }, { type: "gfx-model", id: 1, name: "tree" }) === null,
+    "a graphics frame may ask for a model of its own",
+  );
+  ok(graphicsRefusal({ capabilities: {} }, { type: "gfx-model", id: 1, name: "../manifest" }) !== null, "…by a name, never a path");
+  ok(ADDONS.includes("loaders/GLTFLoader.js"), "an app may import the loader that reads a model it was handed");
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);

@@ -89,6 +89,8 @@ const cleanUp = async () => {
 try {
   mkdirSync(join(web, "apps", ID), { recursive: true });
   cpSync(join(from, "app.mjs"), join(web, "apps", ID, "app.mjs"));
+  // The models that came with the app (its models/ folder), where the shell reads them from.
+  if (existsSync(join(from, "models"))) cpSync(join(from, "models"), join(web, "apps", ID, "models"), { recursive: true });
   if (pictures && existsSync(pictures)) cpSync(pictures, join(web, "apps", ID, "pictures"), { recursive: true });
   writeFileSync(join(web, "apps", ID, "manifest.json"), JSON.stringify({ id: ID, tier: "graphics", capabilities: { storage: "own" } }));
   server = spawn(process.execPath, ["serve.mjs", "0"], { cwd: HOST_WEB, env: { ...process.env, PAI_WEB_DIR: web } });

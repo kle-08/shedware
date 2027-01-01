@@ -21,6 +21,8 @@ export const ADDONS = [
   "utils/BufferGeometryUtils.js",
   "geometries/RoundedBoxGeometry.js",
   "objects/Sky.js",
+  "loaders/GLTFLoader.js", // reads a model the app was handed (env.model); it loads nothing itself
+  "utils/SkeletonUtils.js", // a second copy of a model that has a skeleton
 ];
 
 /**

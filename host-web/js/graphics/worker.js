@@ -24,6 +24,10 @@
   const PICTURES_AT_ONCE = 4;
   /** A picture that has not come this long after its request went OUT resolves to null: the app draws its stand-in. */
   const PICTURE_WAIT_MS = 120000;
+  /** The most models one run of the app may ask for, how many requests are out at a time, and how long one may take. */
+  const MODEL_ASKS_MAX = 64;
+  const MODELS_AT_ONCE = 2;
+  const MODEL_WAIT_MS = 120000;
 
   // An uncaught error is reported once, from here. Left as it is, the browser fires it again on the Worker
   // object in the page (graphics/host.js), and the same error was reported twice.
@@ -189,6 +193,31 @@
     };
   };
 
+  // --- what the app's own code made, read back: a loader written for a page turns the bytes it holds into a
+  // blob, names it with an address and fetches that address (three.js reads the pictures inside a model file
+  // this way). The frame's policy refuses every fetch, that one too. So the worker remembers the blobs its code
+  // named, and fetch answers with one of them: nothing is read that the app did not already hold. Any other
+  // address goes to the browser's own fetch as before, which the policy refuses.
+  const makeUrl = URL.createObjectURL.bind(URL);
+  const dropUrl = URL.revokeObjectURL.bind(URL);
+  const nativeFetch = self.fetch.bind(self);
+  const named = new Map(); // address → the blob it names
+  URL.createObjectURL = (b) => {
+    const url = makeUrl(b);
+    if (b instanceof Blob) named.set(url, b);
+    return url;
+  };
+  URL.revokeObjectURL = (url) => {
+    named.delete(String(url));
+    dropUrl(url);
+  };
+  self.fetch = (what, init) => {
+    const blob = named.get(String(what instanceof Request ? what.url : what));
+    return blob
+      ? Promise.resolve(new Response(blob, { headers: blob.type ? { "content-type": blob.type } : {} }))
+      : nativeFetch(what, init);
+  };
+
   // --- linking: every module becomes a blob made HERE (a blob made by the shell cannot be imported from this
   // frame's origin), with its imports pointed at the blobs of what it imports --------------------------------
   const linker = (modules, deps) => {
@@ -206,7 +235,7 @@
           (_m, lead) => lead + JSON.stringify(url),
         );
       }
-      return (urls[name] = URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+      return (urls[name] = makeUrl(new Blob([src], { type: "text/javascript" }))); // (not one the app's fetch may read)
     };
     return link;
   };
@@ -247,6 +276,36 @@
       sendNextPicture();
     });
 
+  // --- models: files that came with the app (its models/ folder), asked for by name --------------------------
+  // The same way as a picture: the worker asks the shell through the page, and gets the file's bytes or null
+  // (no such model, or it could not be read). The app reads them with three.js's GLTFLoader.
+  const modelWaits = new Map(); // id → { resolve, timer }: requests that are out
+  const modelQueue = []; // requests not sent yet
+  let modelAsks = 0;
+  const sendNextModel = () => {
+    while (modelWaits.size < MODELS_AT_ONCE && modelQueue.length) {
+      const q = modelQueue.shift();
+      const timer = setTimeout(() => settleModel(q.id, null), MODEL_WAIT_MS);
+      modelWaits.set(q.id, { resolve: q.resolve, timer });
+      tell({ type: "gfx-model", id: q.id, name: q.name });
+    }
+  };
+  const settleModel = (id, bytes) => {
+    const w = modelWaits.get(id);
+    if (!w) return; // its time was up: nobody waits for it any more
+    clearTimeout(w.timer);
+    modelWaits.delete(id);
+    w.resolve(bytes instanceof ArrayBuffer ? bytes : null);
+    sendNextModel();
+  };
+  const askModel = (name) =>
+    new Promise((resolve) => {
+      const n = String(name);
+      if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(n) || modelAsks >= MODEL_ASKS_MAX) return resolve(null);
+      modelQueue.push({ id: ++modelAsks, name: n, resolve });
+      sendNextModel();
+    });
+
   const start = async (d) => {
     applySize(d.env);
     const canvas = likeElement(d.canvas, true);
@@ -274,6 +333,8 @@
       },
       // One of the app's own pictures (pictures.json), as an ImageBitmap, or null when there is none here.
       picture: askPicture,
+      // One of the models that came with the app (models/<name>.glb), as an ArrayBuffer, or null when there is none.
+      model: askModel,
       on: (name, fn) => {
         if (!listeners[name]) throw new Error(`env.on: unknown event "${text(name, 40)}" (resize, pause, resume)`);
         if (typeof fn === "function") listeners[name].push(fn);
@@ -316,6 +377,7 @@
       return;
     }
     if (d.type === "picture") return settlePicture(d.id, d.bitmap || null);
+    if (d.type === "model") return settleModel(d.id, d.bytes || null);
     if (d.type === "input") return deliver(String(d.name), d.init);
     if (d.type === "resize") {
       applySize(d.env);
