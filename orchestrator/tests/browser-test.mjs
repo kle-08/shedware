@@ -4,6 +4,8 @@
 import "./test-env.mjs"; // FIRST: throwaway folders + the write guard
 import {
   BROWSER_CANDIDATES,
+  BROWSER_USER,
+  browserUserFor,
   AHEAD_START,
   SEEN_WAIT_MS,
   newPace,
@@ -44,6 +46,14 @@ ok(
 );
 ok(findBrowser("", have(["/usr/bin/chromium", "/usr/bin/google-chrome"])) === "/usr/bin/google-chrome", "Chrome over Chromium");
 ok(findBrowser("", have([])) === null, "none installed: null");
+// Who the browser runs as: a Chromium-based browser refuses root with its sandbox on (the Docker image, #229).
+{
+  const ids = { uid: 999, gid: 998 };
+  ok(browserUserFor(1000, () => ids) === null, "an ordinary user runs the browser as itself");
+  ok(browserUserFor(undefined, () => ids) === null, "so does a system with no user ids");
+  ok(browserUserFor(0, (name) => (name === BROWSER_USER ? ids : null)) === ids, "root runs it as the browser's own user");
+  ok(browserUserFor(0, () => null) === false, "root with no such user: no browser is started (never as root, never unsandboxed)");
+}
 ok(findBrowser("/opt/x/browser", have(["/opt/x/browser", "/usr/bin/brave-browser"])) === "/opt/x/browser", "PAI_BROWSER_PATH wins");
 ok(
   findBrowser("/opt/missing", have(["/usr/bin/brave-browser"])) === null,

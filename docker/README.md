@@ -60,13 +60,27 @@ The compose file binds both ports to `127.0.0.1`, so nothing is exposed by defau
 - **On a machine others can reach:** never bind to `0.0.0.0`.
 
 The container runs the OS as root, with seccomp and AppArmor unconfined and two added capabilities (see Notes).
-From source, the OS runs as an ordinary user.
+From source, the OS runs as an ordinary user. The browser is the exception: the OS starts it as an ordinary
+user of its own (`pai-browser`), with Chrome's sandbox on.
 
 ## What does not work in the image
 
 - **The service tier** (containers the OS builds and runs for an app): the image has no `podman`. Asking for
   a service is answered with "no container runtime". To use services, run the OS from source.
 - **Local (stdio) MCP connectors**: see Notes.
+
+## Checking an image
+
+No test of the repository runs inside the image. After a change to the `Dockerfile`, the compose file, or to
+what the OS needs from the machine (a program, a file made at build time), build the image and run:
+
+```bash
+node tools/docker-check.mjs pai-os:local
+```
+
+It starts a container of its own with the compose file's options, and checks that a cage starts and hides the
+key folder, that the OS compiles the Rust template with no network, that the starter apps were installed, and
+that both browsers start as an ordinary user with the sandbox on. It needs no model.
 
 ## Persistence
 
@@ -91,5 +105,11 @@ that day installed apps and the trash lived in the container itself and did not 
   network, and pasta cannot start inside Docker's default container (it mounts its own `/proc`, which Docker's
   masked `/proc` forbids). The OS refuses them with a clear message, never runs them unconfined. HTTP MCP
   connectors and everything else work. To use a local MCP server, run the OS directly on the machine.
+- **The browser** runs as the user `pai-browser`, because Chrome refuses root with its sandbox on (until
+  2026-12-31 it was started as root, and the Browser window and the assistant's browser only said "The browser
+  has closed."). With `docker run`, also pass `--hostname shedware` (any fixed name) and `--shm-size 1gb`, as
+  the compose file does: the browser's profile is locked to the host name it was made on, so a container made
+  again under a new random name could not open it, and Chrome needs more shared memory than Docker's 64 MB
+  for a heavy page.
 - **First app build** is a little slower while cargo fetches crates into the volume; later builds are warm.
 - **Require real R2** instead of the local blob store: set `PAI_FORCE_R2=1` and put R2 creds in the vault.

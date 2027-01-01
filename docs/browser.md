@@ -44,6 +44,16 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   folder and the nightly backup does not copy it, so sign-in cookies stay on this machine. Brave's crash
   handler cannot be turned off: a report of a crash can be written there, and is removed when the browser
   stops and at its next start. Sending reports is off.
+- **Never as root, never with the sandbox off.** A Chromium-based browser refuses to start as root while its
+  sandbox is on. Where the OS itself runs as root (the Docker image), it starts the browser as the ordinary
+  user `pai-browser` (`browserUser` in `browser/browser.ts`), for both browsers. That user owns the profile and
+  the cache, data and configuration folders, and nothing else. To reach them it is let through the key folder
+  and the browser's folder (group `pai-browser`, mode 710: it can pass, not list), which stay root's, so the
+  history, tabs and cookies the OS keeps beside the profile are not its to read or replace, and no file of the
+  key folder is readable by it (they are mode 600, root's). The assistant's settings file is written in the
+  browser's folder and moved into the profile, and a link found in the profile's place is not followed. With no
+  such user on the machine, the window says so and no browser starts. `tools/docker-check.mjs` checks all this
+  in a built image.
 - **Its environment.** Only what it needs to run: `PATH`, `HOME`, the user and locale, the time zone, fonts and
   proxy settings. No key or token of the orchestrator's (`browserEnv`).
 - **Its processes.** It runs in a process group of its own, so stopping it ends the browser and not only Brave's

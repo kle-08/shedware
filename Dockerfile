@@ -56,6 +56,11 @@ RUN if [ "$INSTALL_AIDER" = "true" ]; then \
    && rm -rf /var/lib/apt/lists/* /root/.cache/pip ; \
     else echo "aider NOT installed (default; build with --build-arg INSTALL_AIDER=true for OpenAI/Ollama builds)"; fi
 
+# ── The browser's own user. The OS runs as root here, and Chrome refuses to start as root with its sandbox on:
+# the OS starts it as this ordinary user (orchestrator/browser/browser.ts browserUser). It has no home, no
+# shell and nothing of its own but the browser's folders. ──
+RUN useradd --system --no-create-home --shell /usr/sbin/nologin pai-browser
+
 WORKDIR /app
 
 # The slow layers come BEFORE `COPY . /app`, each fed only the files it depends on, so an edit to the
