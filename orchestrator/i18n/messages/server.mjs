@@ -26,6 +26,10 @@ export const MESSAGES = {
     en: "No browser was found on the server. Install Brave, Chrome or Chromium, or set PAI_BROWSER_PATH.",
   },
   "browser.closed": { vi: "Trình duyệt đã đóng.", en: "The browser has closed." },
+  "browser.asRoot": {
+    vi: "Trình duyệt không chạy được bằng quyền root, và máy này không có người dùng “pai-browser” để chạy nó.",
+    en: "The browser cannot run as root, and this machine has no “pai-browser” user to run it as.",
+  },
   "browser.noAnswer": { vi: "Trình duyệt không trả lời.", en: "The browser did not answer." },
   "browser.failed": { vi: "Trình duyệt không làm được việc đó.", en: "The browser could not do that." },
   "browser.noWindow": {

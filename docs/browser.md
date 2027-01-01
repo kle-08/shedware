@@ -44,6 +44,23 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   folder and the nightly backup does not copy it, so sign-in cookies stay on this machine. Brave's crash
   handler cannot be turned off: a report of a crash can be written there, and is removed when the browser
   stops and at its next start. Sending reports is off.
+- **Never as root, never with the sandbox off.** A Chromium-based browser refuses to start as root while its
+  sandbox is on. Where the OS itself runs as root (the Docker image), it starts the browser as the ordinary
+  user `pai-browser` (`browserUser` in `browser/browser.ts`), for both browsers. What the browser itself writes
+  (the profile, its cache, data and configuration folders) is then that user's, in `~/.config/pai-os-browser/owner`
+  and `…/master`, beside the key folder and outside it: the key folder stays root's alone, mode 700, and that user
+  cannot enter it. The history, tabs and session cookies the OS keeps stay in the key folder as everywhere
+  else. Root writes and removes nothing inside that user's folders with its own rights, and reads no file there: it
+  does so as that user (with an environment of its own, never the orchestrator's), so a link left there leads
+  nowhere that user could not go. Root only lists those folders (for a crash report, for the lock). A cage does
+  not show them, and the backup does not copy them. One limit there: the assistant's browser downloads nothing
+  (a task's folder is in the key folder, which that user cannot enter). A download is refused, the task is not
+  told why, and a PDF opens in the browser's viewer where elsewhere it is saved into the task's folder. With no such
+  user on the machine, the window says so and no browser starts. `tools/docker-check.mjs` checks this in a
+  built image.
+- **A lock left behind.** A browser that was killed leaves its lock in the profile. Before each start, once no
+  browser of that profile runs here, the lock is removed (`freeProfile`): one that names another host (a
+  container made again) or a process number that is now something else would stop the start.
 - **Its environment.** Only what it needs to run: `PATH`, `HOME`, the user and locale, the time zone, fonts and
   proxy settings. No key or token of the orchestrator's (`browserEnv`).
 - **Its processes.** It runs in a process group of its own, so stopping it ends the browser and not only Brave's

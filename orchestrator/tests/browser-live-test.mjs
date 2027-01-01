@@ -12,7 +12,18 @@ import { cleanupTestDirs } from "./test-env.mjs"; // FIRST: throwaway folders + 
 import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browserEnv, createBrowser, findBrowser } from "../browser/browser.ts";
@@ -664,6 +675,21 @@ try {
   ok(await wait(() => leftPids.slice(1).every((p) => !alive(p)), 5000), "the leftover browser was ended");
   rmSync(leftTmp, { recursive: true, force: true });
   w3.close();
+  b.stop();
+  await wait(() => !b.running(), 8000);
+
+  // ── a lock left by a browser that was killed on a machine of another name (a container made again, #229) ──
+  rmSync(join(profile, "SingletonLock"), { force: true });
+  symlinkSync("another-host-4242", join(profile, "SingletonLock"));
+  const w4 = viewer();
+  b.handleStream(w4.req, w4.res);
+  ok(
+    (await wait(() => w4.events("state").some((s) => s.status === "ready" || s.status === "error"), 20000)) &&
+      w4.events("state").some((s) => s.status === "ready"),
+    "a stale lock that names another host does not stop the next start",
+    JSON.stringify(w4.events("state")),
+  );
+  w4.close();
   b.stop();
   await wait(() => !b.running(), 8000);
 } finally {
