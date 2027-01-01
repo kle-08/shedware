@@ -227,6 +227,7 @@ export const dataLocations = () => {
   const db = paths.db();
   const out = [
     paths.keyDir(),
+    paths.browserOwn(),
     paths.registry(),
     paths.workspace(),
     paths.trash(),

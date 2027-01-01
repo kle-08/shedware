@@ -36,6 +36,8 @@ services:
       # NET_ADMIN (inside the container's own network namespace): the cage cuts the network for the scripts that
       # process your files and for the PDF renderer; without it those cages cannot start (AUDIT.md B51).
       - NET_ADMIN
+    # Chrome keeps pages' memory in /dev/shm; Docker's 64 MB there makes a heavy page crash.
+    shm_size: 1gb
     restart: unless-stopped
 
 volumes:
