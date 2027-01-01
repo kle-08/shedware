@@ -36,10 +36,6 @@ services:
       # NET_ADMIN (inside the container's own network namespace): the cage cuts the network for the scripts that
       # process your files and for the PDF renderer; without it those cages cannot start (AUDIT.md B51).
       - NET_ADMIN
-    # The browser's profile is in the data volume, and its lock names the host it was made on. A container that
-    # is made again gets a new random name, and the browser then takes its own profile for one in use on another
-    # computer and does not start.
-    hostname: shedware
     # Chrome keeps pages' memory in /dev/shm; Docker's 64 MB there makes a heavy page crash.
     shm_size: 1gb
     restart: unless-stopped

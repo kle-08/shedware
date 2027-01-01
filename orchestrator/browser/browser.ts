@@ -20,15 +20,14 @@ import { randomBytes } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
   chmodSync,
-  chownSync,
   existsSync,
   lchownSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   readlinkSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -38,7 +37,6 @@ import type { Readable, Writable } from "node:stream";
 import { settings } from "../config/settings.ts";
 import { paths } from "../config/paths.ts";
 import { readJsonOr, writeJsonAtomic } from "../lib/json-file.ts";
-import { isPlainDir, isPlainFile } from "../lib/no-links.ts";
 import { log } from "../lib/log.ts";
 import { startEgressProxy } from "./egress-proxy.ts";
 
@@ -73,7 +71,8 @@ const idsOf = (name: string): { uid: number; gid: number } | null => {
 /**
  * Who the browser runs as. A Chromium-based browser refuses to start as root with its sandbox on, and the sandbox
  * is never turned off for it: as root (the Docker image) it runs as BROWSER_USER, an ordinary user with nothing of
- * its own but the browser's folders. Not root: as this process.
+ * its own but the folders the browser writes, which are then outside the key folder (paths.browserOwn): the key
+ * folder stays root's alone. Not root: as this process, with everything in the key folder.
  * @returns null: as this process; false: root, and there is no such user
  */
 export const browserUserFor = (
@@ -82,6 +81,17 @@ export const browserUserFor = (
 ): { uid: number; gid: number } | null | false => (uid !== 0 ? null : (lookup(BROWSER_USER) ?? false));
 let _runAs: { uid: number; gid: number } | null | false | undefined;
 const browserUser = () => (_runAs !== undefined ? _runAs : (_runAs = browserUserFor(process.getuid?.())));
+/**
+ * Remove things inside the folders the browser writes. Where they are another user's (browserUser), they are
+ * removed as that user: root would follow a link left there, with root's rights.
+ */
+const removeOwn = (list: string[]) => {
+  const as = browserUser();
+  if (as) spawnSync("rm", ["-rf", "--", ...list], { uid: as.uid, gid: as.gid, stdio: "ignore", timeout: 30000 });
+  else for (const p of list) rmSync(p, { recursive: true, force: true });
+};
+/** The lock a browser leaves in its profile, and what goes with it. */
+const LOCK_FILES = ["SingletonLock", "SingletonSocket", "SingletonCookie"];
 
 const SEARCH = "https://www.google.com/search?q=";
 
@@ -391,8 +401,20 @@ export const browserEnv = (dir: string, tmp: string, base: NodeJS.ProcessEnv = p
  * A browser left from the last run of the orchestrator still holds the profile (it exits a moment after its pipe
  * closed, as on a restart), and a second one cannot open it. Wait for it, up to 5 s, then end it — only when the
  * process holding the lock really is a browser on this profile.
+ *
+ * Then the lock goes. A browser that was killed leaves it, and the next one believes it: a lock that names
+ * another host (a container made again has a new name) reads as a profile in use on another computer, and one
+ * that names a process number now used by something else as a browser to wait for. Nothing but this function
+ * starts a browser on this profile, so once no browser of it runs here, the lock is stale.
  */
 const freeProfile = async (dir: string) => {
+  try {
+    await endHolder(dir);
+  } finally {
+    removeOwn(LOCK_FILES.map((f) => join(dir, f)));
+  }
+};
+const endHolder = async (dir: string) => {
   let pid = 0;
   try {
     pid = Number(/-(\d+)$/.exec(readlinkSync(join(dir, "SingletonLock")))?.[1] || 0);
@@ -772,7 +794,11 @@ export const createBrowser = ({
 
   // ── files beside the profile, in the key folder ──
   const home = () => (MASTER ? paths.keyDir("browser-master") : paths.keyDir("browser"));
-  const profileDir = () => (MASTER ? paths.keyDir("browser-master", "profile") : paths.keyDir("browser", "owner"));
+  // What the browser itself writes: its profile, and its configuration, cache and data folders. In the key folder
+  // — or, where the browser runs as a user of its own (browserUser), in that user's folder outside it.
+  const ownHome = () => (browserUser() ? paths.browserOwn(MASTER ? "master" : "owner") : home());
+  const profileDir = () =>
+    browserUser() ? join(ownHome(), "profile") : MASTER ? paths.keyDir("browser-master", "profile") : paths.keyDir("browser", "owner");
   // The pages opened (not in a private tab).
   const historyFile = () => join(home(), "history.json");
   // Left while the browser runs when the owner cleared the history: its own files go once it has stopped, also
@@ -806,8 +832,7 @@ export const createBrowser = ({
   };
   /** The browser's own copies of the visited addresses, removed while it is not running. */
   const wipeBrowserHistory = () => {
-    for (const f of VISITED_FILES) rmSync(join(profileDir(), "Default", f), { recursive: true, force: true });
-    rmSync(join(home(), "cache"), { recursive: true, force: true });
+    removeOwn([...VISITED_FILES.map((f) => join(profileDir(), "Default", f)), join(ownHome(), "cache")]);
     rmSync(wipeMark(), { force: true });
   };
   const dropTmp = () => {
@@ -824,16 +849,17 @@ export const createBrowser = ({
     const walk = (dir: string, depth: number) => {
       let names: string[] = [];
       try {
+        if (!lstatSync(dir).isDirectory()) return; // a link is not walked into
         names = readdirSync(dir);
       } catch {
         return;
       }
       for (const n of names) {
-        if (n === "Crash Reports") rmSync(join(dir, n), { recursive: true, force: true });
+        if (n === "Crash Reports") removeOwn([join(dir, n)]);
         else if (depth > 0) walk(join(dir, n), depth - 1);
       }
     };
-    walk(join(home(), "config"), 2);
+    walk(join(ownHome(), "config"), 2);
     walk(profileDir(), 0);
   };
 
@@ -1313,25 +1339,22 @@ export const createBrowser = ({
     const bin = findBrowser();
     if (!bin) throw new Error(tx("browser.none"));
     const dir = profileDir();
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    // As root, the browser runs as a user of its own (browserUser). That user is let through the key folder and
-    // the browser's folder, which stay root's (it can list and change nothing there: the history, the tabs and the
-    // cookies the OS keeps are beside the profile), and owns only the folders the browser itself writes.
+    // As root, the browser runs as a user of its own (browserUser), in folders of its own outside the key folder.
+    // Root makes that user's folder and hands it over; everything inside is made, read and removed as that user,
+    // so a link left there is never followed with root's rights.
     const as = browserUser();
     if (as === false) throw new Error(tx("browser.asRoot"));
-    const own = (p: string) => {
-      if (as) lchownSync(p, as.uid, as.gid);
-    };
+    const runAs = as ? { uid: as.uid, gid: as.gid } : {};
+    mkdirSync(home(), { recursive: true, mode: 0o700 });
     if (as) {
-      for (const d of [paths.keyDir(), home()]) {
-        chownSync(d, 0, as.gid);
-        chmodSync(d, 0o710);
-      }
-      for (const d of [dir, join(home(), "config"), join(home(), "cache"), join(home(), "data")]) {
-        mkdirSync(d, { recursive: true, mode: 0o700 });
-        own(d);
-      }
-    }
+      mkdirSync(paths.browserOwn(), { recursive: true, mode: 0o711 });
+      chmodSync(paths.browserOwn(), 0o711); // root's; the browser's user only passes through
+      if (!existsSync(ownHome())) mkdirSync(ownHome(), { mode: 0o700 });
+      if (!lstatSync(ownHome()).isDirectory()) throw new Error(tx("browser.failed"));
+      lchownSync(ownHome(), as.uid, as.gid);
+      const made = spawnSync("mkdir", ["-p", "-m", "700", dir, ...["config", "cache", "data"].map((d) => join(ownHome(), d))], runAs);
+      if (made.status !== 0) throw new Error(tx("browser.failed"));
+    } else mkdirSync(dir, { recursive: true, mode: 0o700 });
     await freeProfile(dir);
     if (MASTER) {
       const into = join(dir, "Default");
@@ -1340,16 +1363,18 @@ export const createBrowser = ({
         mkdirSync(into, { recursive: true, mode: 0o700 });
         writeJsonAtomic(file, mergePrefs(readJsonOr(file, {}), MASTER_PREFS), { mode: 0o600 });
       } else {
-        // The profile is the browser user's, and this process is root: a link left in it is not followed. The
-        // file is written in the browser's folder, which that user cannot change, and moved in.
-        if (!existsSync(into)) mkdirSync(into, { mode: 0o700 });
-        if (!isPlainDir(into)) throw new Error(tx("browser.failed"));
-        own(into);
-        const had = isPlainFile(file) ? readJsonOr(file, {}) : {};
-        const made = join(home(), "preferences.new");
-        writeJsonAtomic(made, mergePrefs(had, MASTER_PREFS), { mode: 0o600 });
-        own(made);
-        renameSync(made, file);
+        // Read and written as the browser's user (see above).
+        let had = {};
+        try {
+          had = JSON.parse(spawnSync("cat", [file], { ...runAs, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).stdout || "{}");
+        } catch {
+          /* none yet, or not JSON: written anew */
+        }
+        const put = spawnSync("sh", ["-c", 'umask 077 && mkdir -p "$1" && cat > "$1/Preferences"', "sh", into], {
+          ...runAs,
+          input: JSON.stringify(mergePrefs(had, MASTER_PREFS)),
+        });
+        if (put.status !== 0) throw new Error(tx("browser.failed"));
       }
     }
     // What the last browser left: its temporary folder, a crash report, the history the owner cleared while it ran,
@@ -1357,14 +1382,13 @@ export const createBrowser = ({
     dropTmp();
     dropCrashReports();
     if (existsSync(wipeMark())) wipeBrowserHistory();
-    for (const f of SESSION_FILES) rmSync(join(dir, "Default", f), { recursive: true, force: true });
+    removeOwn(SESSION_FILES.map((f) => join(dir, "Default", f)));
     const tmp = mkdtempSync(join(tmpdir(), "pai-browser-"));
-    own(tmp);
+    if (as) lchownSync(tmp, as.uid, as.gid);
     writeFileSync(tmpMark(), tmp, { mode: 0o600 });
-    const env = browserEnv(home(), tmp);
+    const env = browserEnv(ownHome(), tmp);
     // Its own user has no home folder: what a browser writes there goes beside its data.
-    if (as) Object.assign(env, { HOME: join(home(), "data"), USER: BROWSER_USER, LOGNAME: BROWSER_USER });
-    const runAs = as ? { uid: as.uid, gid: as.gid } : {};
+    if (as) Object.assign(env, { HOME: join(ownHome(), "data"), USER: BROWSER_USER, LOGNAME: BROWSER_USER });
     const major = majorVersion(bin, env, runAs);
     if (MASTER) {
       dropProxy();
@@ -1791,7 +1815,9 @@ export const createBrowser = ({
      */
     downloads: async (dir: string | null) => {
       if (!MASTER) return;
-      downloadDir = dir;
+      // Where the browser runs as a user of its own (the Docker image), downloads stay refused: the task's folder
+      // is in the key folder, which that user cannot enter, and a file it wrote would be read back by root.
+      downloadDir = browserUser() ? null : dir;
       if (pipeIn) await allowDownloads().catch(() => {});
     },
     /** Hear the browser's download events (Browser.downloadWillBegin, Browser.downloadProgress); returns the way to stop. */

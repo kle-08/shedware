@@ -88,6 +88,12 @@ export const paths = {
     join(ORCH, "orchestrator.db"),
     join(REPO, "host-web", "apps"),
   ],
+  /**
+   * Where the built-in browser writes when it runs as a user of its own, which is only where the OS is root (the
+   * Docker image; browser/browser.ts browserUser): outside the key folder, so that user is never let into it. In
+   * the home folder, which a cage does not show.
+   */
+  browserOwn: (...segs: string[]): string => join(homedir(), ".pai-browser", ...segs),
   /** The skins that come with the code (skins/bundled.ts): always the repository's own, whatever is overridden. */
   bundledSkins: (...segs: string[]): string => join(REPO, "host-web", "skins", ...segs),
   /** The apps that come with the code (apps/starter.ts): always the repository's own, whatever is overridden. */

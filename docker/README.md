@@ -68,6 +68,8 @@ user of its own (`pai-browser`), with Chrome's sandbox on.
 - **The service tier** (containers the OS builds and runs for an app): the image has no `podman`. Asking for
   a service is answered with "no container runtime". To use services, run the OS from source.
 - **Local (stdio) MCP connectors**: see Notes.
+- **Downloads in the assistant's browser**: a browser task cannot fetch a file from a site
+  ([docs/browser.md](../docs/browser.md)).
 
 ## Checking an image
 
@@ -107,9 +109,8 @@ that day installed apps and the trash lived in the container itself and did not 
   connectors and everything else work. To use a local MCP server, run the OS directly on the machine.
 - **The browser** runs as the user `pai-browser`, because Chrome refuses root with its sandbox on (until
   2026-12-31 it was started as root, and the Browser window and the assistant's browser only said "The browser
-  has closed."). With `docker run`, also pass `--hostname shedware` (any fixed name) and `--shm-size 1gb`, as
-  the compose file does: the browser's profile is locked to the host name it was made on, so a container made
-  again under a new random name could not open it, and Chrome needs more shared memory than Docker's 64 MB
-  for a heavy page.
+  has closed."). Its profile is in `/data/.pai-browser`, that user's. With `docker run`, also pass
+  `--shm-size 1gb`, as the compose file does: Chrome needs more shared memory than Docker's 64 MB for a heavy
+  page.
 - **First app build** is a little slower while cargo fetches crates into the volume; later builds are warm.
 - **Require real R2** instead of the local blob store: set `PAI_FORCE_R2=1` and put R2 creds in the vault.

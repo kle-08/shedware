@@ -46,14 +46,19 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
   stops and at its next start. Sending reports is off.
 - **Never as root, never with the sandbox off.** A Chromium-based browser refuses to start as root while its
   sandbox is on. Where the OS itself runs as root (the Docker image), it starts the browser as the ordinary
-  user `pai-browser` (`browserUser` in `browser/browser.ts`), for both browsers. That user owns the profile and
-  the cache, data and configuration folders, and nothing else. To reach them it is let through the key folder
-  and the browser's folder (group `pai-browser`, mode 710: it can pass, not list), which stay root's, so the
-  history, tabs and cookies the OS keeps beside the profile are not its to read or replace, and no file of the
-  key folder is readable by it (they are mode 600, root's). The assistant's settings file is written in the
-  browser's folder and moved into the profile, and a link found in the profile's place is not followed. With no
-  such user on the machine, the window says so and no browser starts. `tools/docker-check.mjs` checks all this
-  in a built image.
+  user `pai-browser` (`browserUser` in `browser/browser.ts`), for both browsers. What the browser itself writes
+  (the profile, its cache, data and configuration folders) is then that user's, in `~/.pai-browser/owner` and
+  `~/.pai-browser/master`, outside the key folder: the key folder stays root's alone, mode 700, and that user
+  cannot enter it. The history, tabs and session cookies the OS keeps stay in the key folder as everywhere
+  else. Root makes, reads and removes nothing inside that user's folders with its own rights: it does so as that
+  user, so a link left there leads nowhere that user could not go. The home folder is not shown in a cage, and
+  the backup does not copy it. Two limits there: the assistant's browser downloads nothing (a task's folder is
+  in the key folder), and a task that needs a file from a site says the download was cancelled. With no such
+  user on the machine, the window says so and no browser starts. `tools/docker-check.mjs` checks this in a
+  built image.
+- **A lock left behind.** A browser that was killed leaves its lock in the profile. Before each start, once no
+  browser of that profile runs here, the lock is removed (`freeProfile`): one that names another host (a
+  container made again) or a process number that is now something else would stop the start.
 - **Its environment.** Only what it needs to run: `PATH`, `HOME`, the user and locale, the time zone, fonts and
   proxy settings. No key or token of the orchestrator's (`browserEnv`).
 - **Its processes.** It runs in a process group of its own, so stopping it ends the browser and not only Brave's

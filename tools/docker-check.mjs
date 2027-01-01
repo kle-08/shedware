@@ -20,7 +20,6 @@ const OPTIONS = [
   ["--security-opt", "apparmor=unconfined"],
   ["--cap-add", "SYS_ADMIN"],
   ["--cap-add", "NET_ADMIN"],
-  ["--hostname", "shedware"],
   ["--shm-size", "1gb"],
 ].flat();
 /** The starter apps of the repository (starter-apps/): each must be installed at the first start. */
@@ -160,14 +159,17 @@ try {
     );
   }
 
-  // That user is let through the key folder to the browser's folders, and gets nothing else of it.
+  // That user has its own folders and is never let into the key folder.
   const K = "/data/.config/pai-os";
   const peek = inside(
-    `su -s /bin/sh pai-browser -c '(ls ${K} >/dev/null 2>&1 && echo LISTS_KEYS); (ls ${K}/browser >/dev/null 2>&1 && echo LISTS_BROWSER); (cat ${K}/browser/tabs.json >/dev/null 2>&1 && echo READS_TABS); (touch ${K}/browser/owner/_w 2>/dev/null && echo WRITES_PROFILE); echo DONE'`,
+    `su -s /bin/sh pai-browser -c '(ls ${K} >/dev/null 2>&1 && echo LISTS_KEYS); (ls ${K}/browser >/dev/null 2>&1 && echo ENTERS_KEYS); (ls ${K}/blobs >/dev/null 2>&1 && echo LISTS_BLOBS); (ls /data/.pai-browser >/dev/null 2>&1 && echo LISTS_BASE); (touch /data/.pai-browser/owner/profile/_w 2>/dev/null && echo WRITES_PROFILE); echo DONE'; stat -c %a ${K}`,
   );
   ok(
-    /DONE/.test(peek.out) && /WRITES_PROFILE/.test(peek.out) && !/LISTS_KEYS|LISTS_BROWSER|READS_TABS/.test(peek.out),
-    "the browser's user can write its profile, and cannot list the key folder or read what the OS keeps beside the profile",
+    /DONE/.test(peek.out) &&
+      /WRITES_PROFILE/.test(peek.out) &&
+      !/LISTS_KEYS|ENTERS_KEYS|LISTS_BLOBS|LISTS_BASE/.test(peek.out) &&
+      /^700$/m.test(peek.out),
+    "the browser's user writes its own profile and cannot enter the key folder, which is still mode 700",
     peek.out,
   );
 } finally {
