@@ -115,6 +115,12 @@ export const start = async (d, post) => {
     const isError = m.type === "app-error";
     const isPicture = m.type === "gfx-picture";
     const isModel = m.type === "gfx-model";
+    // A request for a model the shell would refuse (bridge-guard.js) is answered here and not counted as out:
+    // the shell sends no answer to a message it refuses, and the count would never come down again.
+    if (isModel && !(Number.isInteger(m.id) && typeof m.name === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(m.name))) {
+      dropped++;
+      return worker.postMessage({ type: "model", id: m.id, bytes: null });
+    }
     const full = isWrite
       ? writes >= WRITES_PER_SEC
       : isError

@@ -46,6 +46,7 @@ the worker (they exist there; the frame's origin is opaque), and timing channels
 | `host-web/js/graphics/running.js` | One graphics app draws at a time |
 | `host-web/js/graphics/sound.js` | Plays, on the frame's page, the notes an app describes |
 | `host-web/js/graphics/orbit.js` | Camera controls an app may import as `shedware/orbit` |
+| `host-web/js/graphics/model.js` | Reads a model the app was handed; an app may import it as `shedware/model` |
 | `host-web/js/bridge-guard.js` `graphicsRefusal` | The messages a graphics frame may send |
 | `host-web/vendor/three/` | The part of three.js an app may import, written by `tools/vendor-three.mjs` |
 | `host-web/vendor/rapier/` | The physics engine an app may import, written by `tools/vendor-lib.mjs` |
@@ -77,8 +78,8 @@ is not `three` or a listed add-on stops the launch.
 
 The add-ons are post-processing (a composer, bloom, contact shadows with `GTAOPass`, edge smoothing with
 `FXAAPass`, the output pass), `RoomEnvironment` (a lit room for metal and glass to reflect), noise, geometry
-helpers, a sky, and `GLTFLoader` with `SkeletonUtils` (to read a model the app was handed, and to copy one
-that has a skeleton). The template's `CLAUDE.md` tells the build agent how to use them: reflections, shadows,
+helpers, a sky, and `GLTFLoader` with `SkeletonUtils` (to read a model the app was handed, which an app does
+through `shedware/model`, and to copy one that has a skeleton). The template's `CLAUDE.md` tells the build agent how to use them: reflections, shadows,
 tone mapping, materials that differ, and what to leave out on a phone.
 
 **The standard.** How a graphics app looks and feels is not left to the request. The template's `CLAUDE.md`
@@ -121,17 +122,31 @@ chooses `"graphics"` for any real game, 2D or 3D; `"canvas"` (plain shapes, no p
 is left for small toys.
 
 **Models.** A graphics app can show 3D models made elsewhere: binary glTF files (`.glb`) in the `models/`
-folder of its installed bundle, signed with the app like its code. The path is the one a picture takes:
-`env.model(name)` posts `gfx-model` to the frame's page, which relays it to the shell; the shell reads
-`models/<name>.glb` of that app and the bytes are transferred to the worker. The app reads them there with
-three.js's loader, `await new GLTFLoader().parseAsync(bytes, "")`, and gets a scene and its animations; the
-shell looks at the twelve bytes of the file's header and nothing else. A model that is not there is `null`.
-The loader reads a picture inside the file by making a blob of it, naming it with an address and fetching that
-address, and the frame's policy refuses every fetch; so the worker's `fetch` answers the address of a blob the
-app's own code made and passes any other address to the browser's own, which refuses it as before. Bounds:
-the worker sends two requests at a time and 64 in a run; the page lets four be out at once; the shell reads
-one at a time, a file of at most 16 MB, and hands over at most 128 MB in a run (`js/graphics/models.js`).
-Files compressed with Draco or meshopt, and pictures in KTX2, are not read: their decoders are not shipped.
+folder of its installed bundle. They are listed in the bundle's signed `SHA256SUMS` like its code, and like
+its code they are not hashed again by the shell when they are read (`docs/app-runtime.md`). The path is the
+one a picture takes: `env.model(name)` posts `gfx-model` to the frame's page, which relays it to the shell;
+the shell reads `models/<name>.glb` of that app and the bytes are transferred to the worker. The app reads
+them there with `readModel(bytes)` from `shedware/model` and gets a scene and its animations; the shell looks
+at the twelve bytes of the file's header and nothing else. A model that is not there is `null`.
+
+`readModel` is three.js's `GLTFLoader` with one thing set. The loader chooses how to read the pictures inside
+a file from the browser's name, and for a Safari it takes to be older than 17 (which is how every browser on
+an iPhone but Safari names itself) and an old Firefox it uses an image element, which a worker has not: the
+model came out with no picture. `readModel` makes it read them as bitmaps always. It does that by making a
+blob of each, naming it with an address and fetching that address, and the frame's policy refuses every
+fetch; so the worker's `fetch` answers the address of a blob the app's own code made and passes any other
+address to the browser's own, which refuses it as before.
+
+Bounds (`js/graphics/models.js`): the worker sends two requests at a time and 64 in a run; the page lets four
+be out at once, and answers a request the shell would refuse itself; the shell reads one file at a time,
+gives a file up once it is past 16 MB (it reads the body piece by piece: the OS's web server does not say how
+long a file is), and reads at most 128 MB for a run, handed over or not. A request that has no answer in 15
+seconds is given up and the next ones are not tried for 30 seconds; a file that was answered has 60 seconds to
+arrive, and one that is missing or stops half way turns no other away.
+
+Not read: files compressed with Draco or meshopt and pictures in KTX2 (their decoders are not shipped), and a
+file that keeps a buffer or a picture outside itself or as a `data:` address (a `.glb` holds them inside).
+Not tried: a phone. The test under an iPhone browser's name runs in desktop Chrome.
 **No build puts a model into a bundle yet** (issue #205): the build's check still turns `GLTFLoader` away,
 and there is no list of models to choose from. Until then this is reached only by a test.
 

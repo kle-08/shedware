@@ -1,8 +1,8 @@
 // A graphics app that shows a model that came with it (env.model), for graphics-model-test.mjs: the file is
-// read with three.js's GLTFLoader in the app's worker, the picture inside it becomes a texture, its animation
-// plays, and a second copy stands beside the first.
+// read in the app's worker (shedware/model: three.js's loader), the picture inside it becomes a texture, its
+// animation plays, and a second copy stands beside the first.
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { readModel } from "shedware/model";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
 
 const size = (b) => (b ? `${b.byteLength} bytes` : "null");
@@ -35,7 +35,7 @@ export const start = async (canvas, env) => {
 
   // The model when there is one, a plain board when there is none: the app draws either way.
   if (bytes) {
-    const gltf = await new GLTFLoader().parseAsync(bytes, "");
+    const gltf = await readModel(bytes);
     let meshes = 0;
     let image = "none";
     gltf.scene.traverse((o) => {
@@ -61,8 +61,14 @@ export const start = async (canvas, env) => {
   gl.readPixels(Math.round(gl.drawingBufferWidth * 0.55), Math.round(gl.drawingBufferHeight * 0.6), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
   console.log("on the board:", [...px.slice(0, 3)].join(","));
 
-  // The run's count: after it, a model is answered "none" (64 in a run; 24 were asked for above).
+  // Requests the shell would refuse, posted around the OS's own code: they must not hold a later one back.
+  for (let i = 0; i < 6; i++) self.postMessage({ type: "gfx-model", id: "x" + i, name: "board" });
+  for (let i = 0; i < 6; i++) self.postMessage({ type: "gfx-model", id: 9000 + i, name: "../board" });
+  console.log("after a dozen requests that are refused:", size(await env.model("board")));
+
+  // The run's count: after it, a model is answered "none" (64 in a run; 25 were asked for above).
   const rest = await Promise.all(Array.from({ length: 50 }, () => env.model("board")));
   console.log(`50 more asked: ${rest.filter(Boolean).length} arrived`);
+  console.log("a file that is not a model, read:", await readModel(new ArrayBuffer(64)).then(() => "a model", () => "an error"));
   renderer.setAnimationLoop(() => renderer.render(scene, camera));
 };

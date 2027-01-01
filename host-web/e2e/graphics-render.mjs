@@ -105,7 +105,9 @@ try {
   const origin = `http://localhost:${port}`;
   drawnBy = await openBrowser();
   browser = drawnBy.browser;
-  const page = await (await browser.newContext({ viewport: { width: 900, height: 600 } })).newPage();
+  // PAI_RENDER_UA: the name the browser gives itself, for a test of code that reads it (graphics/model.js).
+  const named = process.env.PAI_RENDER_UA ? { userAgent: process.env.PAI_RENDER_UA } : {};
+  const page = await (await browser.newContext({ viewport: { width: 900, height: 600 }, ...named })).newPage();
   const pageErrors = [];
   page.on("pageerror", (e) => pageErrors.push(String(e.message).slice(0, 300)));
   // The page that holds the app: served under the shell's policy, so the frame inherits what a real one does.

@@ -369,7 +369,7 @@ ok(!throws(() => settleGraphics([loading, b], "n")) && b.state === "runs", "a wi
 
 // --- the models a graphics app is handed (graphics/models.js) ---
 {
-  const { MODEL_ASKS_MAX, MODEL_BYTES_BUDGET, MODEL_FILE_MAX, modelProblem } = await import("../js/graphics/models.js");
+  const { MODEL_ASKS_MAX, MODEL_BYTES_BUDGET, MODEL_FILE_MAX, modelProblem, readCapped } = await import("../js/graphics/models.js");
   /** A file with a binary glTF header that says `said` bytes, `size` bytes long. */
   const file = (size, said = size, magic = 0x46546c67, version = 2) => {
     const b = new ArrayBuffer(size);
@@ -404,6 +404,47 @@ ok(!throws(() => settleGraphics([loading, b], "n")) && b.state === "runs", "a wi
   );
   ok(graphicsRefusal({ capabilities: {} }, { type: "gfx-model", id: 1, name: "../manifest" }) !== null, "…by a name, never a path");
   ok(ADDONS.includes("loaders/GLTFLoader.js"), "an app may import the loader that reads a model it was handed");
+  ok(
+    resolveImport(APP_MODULE, "shedware/model") === OS_PREFIX + "model.js",
+    "…and the OS's reader, which sets that loader up for a worker",
+  );
+  const withReader = await collectModules('import * as THREE from "three";\nimport { readModel } from "shedware/model";', (path) =>
+    path.startsWith(OS_PREFIX)
+      ? readFileSync(new URL("../js/graphics/" + path.slice(OS_PREFIX.length), import.meta.url), "utf8")
+      : read(path),
+  ).catch((e) => ({
+    error: String(e.message),
+  }));
+  ok(
+    !withReader.error && ADDON_DIR + "loaders/GLTFLoader.js" in withReader.modules && OS_PREFIX + "model.js" in withReader.modules,
+    "an app that imports the reader gets the loader with it",
+    withReader.error,
+  );
+
+  /** A body's reader over these pieces, which notes whether it was stopped and how many pieces were taken. */
+  const bodyOf = (pieces) => {
+    const state = { taken: 0, cancelled: false };
+    return {
+      state,
+      read: async () => (state.taken < pieces.length ? { done: false, value: pieces[state.taken++] } : { done: true }),
+      cancel: async () => void (state.cancelled = true),
+    };
+  };
+  const piece = (n, fill) => new Uint8Array(n).fill(fill);
+  const whole = await readCapped(bodyOf([piece(3, 1), piece(2, 2)]), 5);
+  ok(
+    whole.read === 5 && [...new Uint8Array(whole.bytes)].join("") === "11122",
+    "a body within the limit is read whole, its pieces in order",
+  );
+  const long = bodyOf([piece(4, 1), piece(4, 1), piece(4, 1), piece(4, 1)]);
+  const cut = await readCapped(long, 6);
+  ok(
+    cut.bytes === null && cut.read === 8 && long.state.cancelled && long.state.taken === 2,
+    "a body longer than the limit is given up at the piece that passes it, not read to its end",
+    JSON.stringify({ read: cut.read, ...long.state }),
+  );
+  const none = await readCapped(bodyOf([]), 6);
+  ok(none.read === 0 && none.bytes.byteLength === 0, "an empty body is no bytes");
 }
 
 console.log(`\n${pass}/${pass + fail} checks passed`);

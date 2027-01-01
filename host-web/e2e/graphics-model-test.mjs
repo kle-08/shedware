@@ -131,8 +131,12 @@ file.copy(huge, 0, 0, 12);
 huge.writeUInt32LE(huge.length, 8);
 writeFileSync(join(dir, "models", "huge.glb"), huge);
 
-const run = (from) => {
-  const out = spawnSync(process.execPath, [HERE + "graphics-render.mjs", from, "6"], { encoding: "utf8", timeout: 120000 });
+const run = (from, userAgent = "") => {
+  const out = spawnSync(process.execPath, [HERE + "graphics-render.mjs", from, "6"], {
+    encoding: "utf8",
+    timeout: 120000,
+    env: { ...process.env, ...(userAgent ? { PAI_RENDER_UA: userAgent } : {}) },
+  });
   try {
     return JSON.parse(String(out.stdout).trim().split("\n").pop());
   } catch {
@@ -152,7 +156,7 @@ try {
   ok(/larger than a model may be: null/.test(logs), "nor is one larger than a model may be", logs);
   ok(
     /read: meshes 1, picture ImageBitmap 8x8, animations 1/.test(logs),
-    "three.js's loader reads it in the worker: the mesh, the picture inside the file, the animation",
+    "the OS's reader (three.js's loader) reads it in the worker: the mesh, the picture inside the file, the animation",
     logs,
   );
   ok(/stands at x = 0\.50/.test(logs), "its animation plays", logs);
@@ -163,7 +167,26 @@ try {
   ok(/a blob the app made: made here/.test(logs), "fetch reads back a blob the app's own code made", logs);
   ok(/…once given up: refused/.test(logs), "…and no longer once the app gave it up", logs);
   ok(/an address: refused/.test(logs), "fetch of an address is refused as before", logs);
-  ok(/50 more asked: 40 arrived/.test(logs), "a run is answered 64 times and then told there is none", logs);
+  ok(
+    logs.includes(`after a dozen requests that are refused: ${file.length} bytes`),
+    "requests the shell would refuse, posted around the OS's code, do not hold a later one back",
+    logs,
+  );
+  ok(/50 more asked: 39 arrived/.test(logs), "a run is answered 64 times and then told there is none", logs);
+  ok(/a file that is not a model, read: an error/.test(logs), "bytes that are not a model are an error the app can catch", logs);
+
+  // A browser on an iPhone that is not Safari names itself like an old Safari, and three.js's loader then
+  // reads pictures through an image element, which a worker has not: the model came out with no picture.
+  const phone = run(
+    dir,
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.6723.90 Mobile/15E148 Safari/604.1",
+  );
+  const plogs = (phone.logs || []).join(" | ");
+  ok(
+    phone.ran && phone.launched && /read: meshes 1, picture ImageBitmap 8x8, animations 1/.test(plogs),
+    "under the name Chrome has on an iPhone, the picture inside the file is still read",
+    plogs || JSON.stringify(phone).slice(0, 300),
+  );
 
   const none = run(bare);
   const nlogs = (none.logs || []).join(" | ");

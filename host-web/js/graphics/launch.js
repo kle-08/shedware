@@ -13,6 +13,7 @@ import { graphicsRefusal } from "../bridge-guard.js";
 import { GRAPHICS_ENTRY, LIB_PREFIX, OS_PREFIX, THREE_VERSION, collectModules, libraryOf } from "./modules.js";
 import { PICTURE_ASKS_MAX, PICTURE_BYTES_BUDGET, PICTURE_DOWN_MS, PICTURE_READ_MS, pictureFit, pngSize } from "./pictures.js";
 import {
+  MODEL_ANSWER_MS,
   MODEL_ASKS_MAX,
   MODEL_BYTES_BUDGET,
   MODEL_DIR,
@@ -21,6 +22,7 @@ import {
   MODEL_FILE_MAX,
   MODEL_READ_MS,
   modelProblem,
+  readCapped,
 } from "./models.js";
 
 const HERE = new URL(".", import.meta.url);
@@ -134,21 +136,39 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
   let modelAsks = 0;
   let modelBytes = 0;
   let modelTurn = Promise.resolve(); // one model is read at a time
-  let modelsDownUntil = 0; // the file could not be fetched at all: until then, no model is tried
+  let modelsDownUntil = 0; // a request had no answer: until then, no model is tried
   const readModel = async (m) => {
     const left = MODEL_BYTES_BUDGET - modelBytes;
-    if (++modelAsks > MODEL_ASKS_MAX || left <= 0 || Date.now() < modelsDownUntil) return null;
-    let bytes;
+    if (left <= 0 || Date.now() < modelsDownUntil || ++modelAsks > MODEL_ASKS_MAX) return null;
+    // Two limits: one for an answer to come at all, one for the whole file. Only the first says the server is
+    // not there; a large file on a slow line must not turn every model after it away.
+    const stop = new AbortController();
+    let answered = false;
+    const noAnswer = setTimeout(() => stop.abort(), MODEL_ANSWER_MS);
+    const tooLong = setTimeout(() => stop.abort(), MODEL_READ_MS);
+    let got;
     try {
-      const res = await fetch(new URL(MODEL_DIR + m.name + MODEL_EXT + q, baseUrl), { signal: AbortSignal.timeout(MODEL_READ_MS) });
-      // Answered: there is none, or it says it is larger than may be handed over (then it is not read at all).
-      if (!res.ok || Number(res.headers.get("content-length") || 0) > Math.min(MODEL_FILE_MAX, left)) return null;
-      bytes = await res.arrayBuffer();
+      const res = await fetch(new URL(MODEL_DIR + m.name + MODEL_EXT + q, baseUrl), { signal: stop.signal });
+      answered = true;
+      clearTimeout(noAnswer);
+      const most = Math.min(MODEL_FILE_MAX, left);
+      // None by that name; or the server says it is larger than may be handed over, and it is not read at all.
+      if (!res.ok || !res.body || Number(res.headers.get("content-length") || 0) > most) {
+        stop.abort();
+        return null;
+      }
+      got = await readCapped(res.body.getReader(), most); // (a server need not say the length: serve.mjs does not)
     } catch {
-      modelsDownUntil = Date.now() + MODEL_DOWN_MS; // not answered: the next ones are not waited for
+      // No answer in time: the next ones are not waited for. Refused at once (offline, and the file was never
+      // kept), or stopped half way: only this one is missing.
+      if (!answered && stop.signal.aborted) modelsDownUntil = Date.now() + MODEL_DOWN_MS;
       return null;
+    } finally {
+      clearTimeout(noAnswer);
+      clearTimeout(tooLong);
     }
-    const why = modelProblem(bytes, left);
+    modelBytes += got.read; // what was read counts, handed over or not
+    const why = got.bytes ? modelProblem(got.bytes, left) : "larger than one model may be, or over what one run is given";
     if (why) {
       if (!refusedKinds.has("model " + why)) {
         refusedKinds.add("model " + why);
@@ -156,8 +176,7 @@ export async function launchGraphicsApp(manifest, baseUrl, handlers, bust = "") 
       }
       return null;
     }
-    modelBytes += bytes.byteLength;
-    return bytes;
+    return got.bytes;
   };
   const giveModel = (m) => {
     modelTurn = modelTurn.then(async () => {
