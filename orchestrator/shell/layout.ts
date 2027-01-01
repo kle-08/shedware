@@ -137,10 +137,18 @@ export const createShellLayout = ({ db, entities, storedLang, syncLang, LAYOUT_T
     // A mini-app widget (source.app) draws itself; otherwise a fixed data lens.
     const source = action.app ? { app: action.app } : { widget: action.kind || "count", type: action.type };
     // `size` = one of the fixed tile sizes (widget-sizes.mjs). Left off → the shell uses the app's own default.
+    // Its id is the tile's name on the board, so no two may share one. It is taken from the random end of a
+    // ulid: the start is the time, and its first 8 characters change only about once a second, so widgets added
+    // one after the other (the starter apps at a first start) all got the same id, and the board moved them as
+    // one tile, one under the other.
+    const taken = new Set((w.data.panels || []).map((p: any) => p.id));
+    let id = "";
+    do id = "w-" + entities.ulid().slice(-8);
+    while (taken.has(id));
     const panels = [
       ...(w.data.panels || []),
       {
-        id: "w-" + entities.ulid().slice(0, 8),
+        id,
         source,
         title: action.title || action.type || action.app || "Widget",
         span: 1,
