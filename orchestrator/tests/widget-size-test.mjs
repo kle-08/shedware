@@ -278,6 +278,41 @@ check(
   } else check("the box functions can be loaded outside a browser", false);
 }
 
+// ── every tile on a board has an id of its own ──
+// Widgets added within the same second got the same id (it was the start of a ulid, which is the time), and the
+// board then took two tiles for one: it moved them together and drew one under the other. A first start pins
+// its three starter widgets one after the other.
+{
+  const { createShellLayout } = await import("../shell/layout.ts");
+  const home = { id: "ent_home", type: "workspace", data: { name: "home", kind: "home", panels: [] } };
+  let n = 0;
+  const layout = createShellLayout({
+    db: { allApps: () => [] },
+    entities: {
+      shellSettings: () => ({ id: "ent_shell", data: { active: "home" } }),
+      workspaces: () => [home],
+      // The same moment every time, as in one second; what follows the time differs, and repeats once.
+      ulid: () => "01MB5PW1ZZ" + ["AAAAAAAAAAAAAAAA", "AAAAAAAAAAAAAAAA", "BBBBBBBBBBBBBBBB", "CCCCCCCCCCCCCCCC"][Math.min(n++, 3)],
+      commit: ({ ops }) => {
+        for (const op of ops) if (op.kind === "patch" && op.id === home.id) home.data = { ...home.data, ...op.patch };
+        return { ok: true };
+      },
+    },
+    storedLang: () => "en",
+    syncLang: () => 0,
+    LAYOUT_TYPES: new Set(["workspace", "shell"]),
+    broadcast: () => {},
+    tx: (k) => k,
+  });
+  for (const id of ["calendar", "units", "clock"]) layout.pinAppWidget({ id, widget: true, nameVi: id });
+  const ids = home.data.panels.map((p) => p.id);
+  check(
+    "three widgets pinned in the same moment get three ids (also when the random part repeats)",
+    ids.length === 3 && new Set(ids).size === 3,
+    ids.join(","),
+  );
+}
+
 const failed = results.filter((r) => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
 process.exit(failed ? 1 : 0);
