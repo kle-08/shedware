@@ -27,10 +27,13 @@ const ERRORS_PER_SEC = 2;
  *  that code) and by how many one run may ask for. One over either is answered "none" here, never left waiting. */
 const PICTURES_OUT_MAX = 8;
 const PICTURE_ASKS_MAX = 256;
+/** Requests for a model are bounded the same way (the worker's own code sends two at a time and asks for 64 at most). */
+const MODELS_OUT_MAX = 4;
+const MODEL_ASKS_MAX = 64;
 /** Sound requests are handled here and never reach the shell; this many a second, the rest are dropped. */
 const SOUNDS_PER_SEC = 30;
 /** What a worker may tell the shell. Anything else stays here. */
-const RELAYED = new Set(["launched", "launch-error", "app-error", "log", "storage-write", "gfx-stats", "gfx-picture"]);
+const RELAYED = new Set(["launched", "launch-error", "app-error", "log", "storage-write", "gfx-stats", "gfx-picture", "gfx-model"]);
 
 const POINTER = [
   "clientX",
@@ -93,6 +96,8 @@ export const start = async (d, post) => {
   let errorsSent = 0;
   let picturesAsked = 0; // in this run
   let picturesOut = 0; // asked for and not answered yet
+  let modelsAsked = 0; // in this run
+  let modelsOut = 0; // asked for and not answered yet
   let dropped = 0;
   /** Stop the app. `code`: why, for code that must tell it apart (app_hung; issue #140), beside the words. */
   const end = (message, code) => {
@@ -109,17 +114,27 @@ export const start = async (d, post) => {
     const isWrite = m.type === "storage-write";
     const isError = m.type === "app-error";
     const isPicture = m.type === "gfx-picture";
+    const isModel = m.type === "gfx-model";
+    // A request for a model the shell would refuse (bridge-guard.js) is answered here and not counted as out:
+    // the shell sends no answer to a message it refuses, and the count would never come down again.
+    if (isModel && !(Number.isInteger(m.id) && typeof m.name === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(m.name))) {
+      dropped++;
+      return worker.postMessage({ type: "model", id: m.id, bytes: null });
+    }
     const full = isWrite
       ? writes >= WRITES_PER_SEC
       : isError
         ? errorsSent >= ERRORS_PER_SEC
         : isPicture
           ? picturesAsked >= PICTURE_ASKS_MAX || picturesOut >= PICTURES_OUT_MAX
-          : relayed >= RELAY_PER_SEC;
+          : isModel
+            ? modelsAsked >= MODEL_ASKS_MAX || modelsOut >= MODELS_OUT_MAX
+            : relayed >= RELAY_PER_SEC;
     if (!RELAYED.has(m.type) || full) {
       dropped++;
       // A request for a picture that is not passed on is answered at once: the app must not wait for it.
       if (isPicture) worker.postMessage({ type: "picture", id: m.id, bitmap: null });
+      if (isModel) worker.postMessage({ type: "model", id: m.id, bytes: null });
       return;
     }
     if (isWrite) writes++;
@@ -127,6 +142,9 @@ export const start = async (d, post) => {
     else if (isPicture) {
       picturesAsked++;
       picturesOut++;
+    } else if (isModel) {
+      modelsAsked++;
+      modelsOut++;
     } else relayed++;
     // Why an app was stopped (`code`) is said by this page only (end), never by the app's own worker: no message
     // of the worker's carries one on.
@@ -251,6 +269,12 @@ export const start = async (d, post) => {
       picturesOut = Math.max(0, picturesOut - 1);
       const bitmap = typeof ImageBitmap !== "undefined" && m.bitmap instanceof ImageBitmap ? m.bitmap : null;
       worker.postMessage({ type: "picture", id: m.id, bitmap }, bitmap ? [bitmap] : []);
+    }
+    // …and to a model: the file's bytes (or none).
+    if (m.type === "gfx-model-result" && !ended) {
+      modelsOut = Math.max(0, modelsOut - 1);
+      const bytes = m.bytes instanceof ArrayBuffer ? m.bytes : null;
+      worker.postMessage({ type: "model", id: m.id, bytes }, bytes ? [bytes] : []);
     }
   };
 };

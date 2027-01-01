@@ -21,6 +21,8 @@ export const ADDONS = [
   "utils/BufferGeometryUtils.js",
   "geometries/RoundedBoxGeometry.js",
   "objects/Sky.js",
+  "loaders/GLTFLoader.js", // reads a model the app was handed (env.model); it loads nothing itself. Apps use it through shedware/model
+  "utils/SkeletonUtils.js", // a second copy of a model that has a skeleton
 ];
 
 /**
@@ -33,7 +35,7 @@ export const THREE_VERSION = "0.180.0";
  * Modules of the OS's own that an app may import, by name, and the file of js/graphics/ each one is. They run
  * in the worker as part of the app. A module here is gathered under the name OS_PREFIX + file.
  */
-export const OS_MODULES = { "shedware/orbit": "orbit.js" };
+export const OS_MODULES = { "shedware/orbit": "orbit.js", "shedware/model": "model.js" };
 export const OS_PREFIX = "@os/";
 /**
  * Libraries that are not part of three.js, by the name an app imports: the folder of vendor/ each is in, its

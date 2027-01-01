@@ -367,5 +367,85 @@ ok(!throws(() => settleGraphics([loading, b], "n")) && b.state === "runs", "a wi
   );
 }
 
+// --- the models a graphics app is handed (graphics/models.js) ---
+{
+  const { MODEL_ASKS_MAX, MODEL_BYTES_BUDGET, MODEL_FILE_MAX, modelProblem, readCapped } = await import("../js/graphics/models.js");
+  /** A file with a binary glTF header that says `said` bytes, `size` bytes long. */
+  const file = (size, said = size, magic = 0x46546c67, version = 2) => {
+    const b = new ArrayBuffer(size);
+    const v = new DataView(b);
+    v.setUint32(0, magic, true);
+    v.setUint32(4, version, true);
+    v.setUint32(8, said, true);
+    return b;
+  };
+  const MB = 1024 * 1024;
+  ok(modelProblem(file(4096), MODEL_BYTES_BUDGET) === "", "a binary glTF 2 file of the size its header says is handed over");
+  ok(modelProblem(file(4096, 4096, 0x46546c67, 1), MODEL_BYTES_BUDGET) !== "", "a glTF 1 file is not");
+  ok(modelProblem(file(4096, 4096, 0x474e5089), MODEL_BYTES_BUDGET) !== "", "a file that starts as something else is not");
+  ok(modelProblem(file(4096, 8192), MODEL_BYTES_BUDGET) !== "", "a file whose header says another size is not");
+  ok(
+    modelProblem(new ArrayBuffer(8), MODEL_BYTES_BUDGET) !== "" && modelProblem(null, MODEL_BYTES_BUDGET) !== "",
+    "nor a few bytes, nor nothing",
+  );
+  ok(modelProblem(file(MODEL_FILE_MAX), MODEL_BYTES_BUDGET) === "", "a file may be as large as one model may be");
+  ok(modelProblem(file(MODEL_FILE_MAX + 4), MODEL_BYTES_BUDGET) !== "", "…and not larger");
+  ok(
+    modelProblem(file(4096), 4095) !== "" && modelProblem(file(4096), 4096) === "",
+    "a file over what is left of the run's budget is not handed over",
+  );
+  ok(
+    MODEL_FILE_MAX === 16 * MB && MODEL_BYTES_BUDGET === 128 * MB && MODEL_ASKS_MAX === 64,
+    "the three limits for models are the ones the claims page names",
+  );
+  ok(
+    graphicsRefusal({ capabilities: {} }, { type: "gfx-model", id: 1, name: "tree" }) === null,
+    "a graphics frame may ask for a model of its own",
+  );
+  ok(graphicsRefusal({ capabilities: {} }, { type: "gfx-model", id: 1, name: "../manifest" }) !== null, "…by a name, never a path");
+  ok(ADDONS.includes("loaders/GLTFLoader.js"), "an app may import the loader that reads a model it was handed");
+  ok(
+    resolveImport(APP_MODULE, "shedware/model") === OS_PREFIX + "model.js",
+    "…and the OS's reader, which sets that loader up for a worker",
+  );
+  const withReader = await collectModules('import * as THREE from "three";\nimport { readModel } from "shedware/model";', (path) =>
+    path.startsWith(OS_PREFIX)
+      ? readFileSync(new URL("../js/graphics/" + path.slice(OS_PREFIX.length), import.meta.url), "utf8")
+      : read(path),
+  ).catch((e) => ({
+    error: String(e.message),
+  }));
+  ok(
+    !withReader.error && ADDON_DIR + "loaders/GLTFLoader.js" in withReader.modules && OS_PREFIX + "model.js" in withReader.modules,
+    "an app that imports the reader gets the loader with it",
+    withReader.error,
+  );
+
+  /** A body's reader over these pieces, which notes whether it was stopped and how many pieces were taken. */
+  const bodyOf = (pieces) => {
+    const state = { taken: 0, cancelled: false };
+    return {
+      state,
+      read: async () => (state.taken < pieces.length ? { done: false, value: pieces[state.taken++] } : { done: true }),
+      cancel: async () => void (state.cancelled = true),
+    };
+  };
+  const piece = (n, fill) => new Uint8Array(n).fill(fill);
+  const whole = await readCapped(bodyOf([piece(3, 1), piece(2, 2)]), 5);
+  ok(
+    whole.read === 5 && [...new Uint8Array(whole.bytes)].join("") === "11122",
+    "a body within the limit is read whole, its pieces in order",
+  );
+  const long = bodyOf([piece(4, 1), piece(4, 1), piece(4, 1), piece(4, 1)]);
+  const cut = await readCapped(long, 6);
+  ok(
+    cut.bytes === null && cut.read === 8 && long.state.cancelled && long.state.taken === 2,
+    "a body longer than the limit is given up at the piece that passes it, not read to its end",
+    JSON.stringify({ read: cut.read, ...long.state }),
+  );
+  const none = await readCapped(bodyOf([]), 6);
+  ok(none.read === 0 && none.bytes.byteLength === 0, "an empty body is no bytes");
+}
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 process.exit(fail ? 1 : 0);

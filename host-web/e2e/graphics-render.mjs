@@ -89,6 +89,8 @@ const cleanUp = async () => {
 try {
   mkdirSync(join(web, "apps", ID), { recursive: true });
   cpSync(join(from, "app.mjs"), join(web, "apps", ID, "app.mjs"));
+  // The models that came with the app (its models/ folder), where the shell reads them from.
+  if (existsSync(join(from, "models"))) cpSync(join(from, "models"), join(web, "apps", ID, "models"), { recursive: true });
   if (pictures && existsSync(pictures)) cpSync(pictures, join(web, "apps", ID, "pictures"), { recursive: true });
   writeFileSync(join(web, "apps", ID, "manifest.json"), JSON.stringify({ id: ID, tier: "graphics", capabilities: { storage: "own" } }));
   server = spawn(process.execPath, ["serve.mjs", "0"], { cwd: HOST_WEB, env: { ...process.env, PAI_WEB_DIR: web } });
@@ -103,7 +105,9 @@ try {
   const origin = `http://localhost:${port}`;
   drawnBy = await openBrowser();
   browser = drawnBy.browser;
-  const page = await (await browser.newContext({ viewport: { width: 900, height: 600 } })).newPage();
+  // PAI_RENDER_UA: the name the browser gives itself, for a test of code that reads it (graphics/model.js).
+  const named = process.env.PAI_RENDER_UA ? { userAgent: process.env.PAI_RENDER_UA } : {};
+  const page = await (await browser.newContext({ viewport: { width: 900, height: 600 }, ...named })).newPage();
   const pageErrors = [];
   page.on("pageerror", (e) => pageErrors.push(String(e.message).slice(0, 300)));
   // The page that holds the app: served under the shell's policy, so the frame inherits what a real one does.

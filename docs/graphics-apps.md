@@ -42,9 +42,11 @@ the worker (they exist there; the frame's origin is opaque), and timing channels
 | `host-web/js/graphics/modules.js` | What an app may import: `three` and the add-ons in `ADDONS`. Finds the imports of a module and gathers the texts |
 | `host-web/js/graphics/host.js` | The frame's page: OS code only. Makes the canvas, starts the worker, forwards input and size, relays messages, ends a worker that stops answering |
 | `host-web/js/graphics/worker.js` | The first code in the worker. Links the modules, gives the app what page code expects, starts it |
+| `host-web/js/graphics/pictures.js`, `models.js` | How many pictures and models a run is handed, and how large |
 | `host-web/js/graphics/running.js` | One graphics app draws at a time |
 | `host-web/js/graphics/sound.js` | Plays, on the frame's page, the notes an app describes |
 | `host-web/js/graphics/orbit.js` | Camera controls an app may import as `shedware/orbit` |
+| `host-web/js/graphics/model.js` | Reads a model the app was handed; an app may import it as `shedware/model` |
 | `host-web/js/bridge-guard.js` `graphicsRefusal` | The messages a graphics frame may send |
 | `host-web/vendor/three/` | The part of three.js an app may import, written by `tools/vendor-three.mjs` |
 | `host-web/vendor/rapier/` | The physics engine an app may import, written by `tools/vendor-lib.mjs` |
@@ -71,10 +73,13 @@ is not `three` or a listed add-on stops the launch.
 - `env.sound.play(notes)`, `env.sound.volume(v)`, `env.sound.stop()`: see "Sound".
 - `await env.picture(name, { width })`: one of the app's own pictures as an `ImageBitmap`, or `null`: see
   "Pictures".
+- `await env.model(name)`: one of the models that came with the app as an `ArrayBuffer`, or `null`: see
+  "Models".
 
 The add-ons are post-processing (a composer, bloom, contact shadows with `GTAOPass`, edge smoothing with
 `FXAAPass`, the output pass), `RoomEnvironment` (a lit room for metal and glass to reflect), noise, geometry
-helpers and a sky. The template's `CLAUDE.md` tells the build agent how to use them: reflections, shadows,
+helpers, a sky, and `GLTFLoader` with `SkeletonUtils` (to read a model the app was handed, which an app does
+through `shedware/model`, and to copy one that has a skeleton). The template's `CLAUDE.md` tells the build agent how to use them: reflections, shadows,
 tone mapping, materials that differ, and what to leave out on a phone.
 
 **The standard.** How a graphics app looks and feels is not left to the request. The template's `CLAUDE.md`
@@ -115,6 +120,48 @@ afterwards, so an app is told to draw a stand-in and work either way. With pictu
 one for a 2D game: flat boards under an orthographic camera, which fill a window of any shape. The master
 chooses `"graphics"` for any real game, 2D or 3D; `"canvas"` (plain shapes, no pictures, one fixed shape)
 is left for small toys.
+
+**Models.** A graphics app can show 3D models made elsewhere: binary glTF files (`.glb`) in the `models/`
+folder of its installed bundle. They are listed in the bundle's signed `SHA256SUMS` like its code, and like
+its code they are not hashed again by the shell when they are read (`docs/app-runtime.md`). The path is the
+one a picture takes: `env.model(name)` posts `gfx-model` to the frame's page, which relays it to the shell;
+the shell reads `models/<name>.glb` of that app and the bytes are transferred to the worker. The app reads
+them there with `readModel(bytes)` from `shedware/model` and gets a scene and its animations; the shell looks
+at the twelve bytes of the file's header and nothing else. A model that is not there is `null`.
+
+`readModel` is three.js's `GLTFLoader` with one thing set. The loader chooses how to read the pictures inside
+a file from the browser's name, and for a Safari it takes to be older than 17 (which is how every browser on
+an iPhone but Safari names itself) and an old Firefox it uses an image element, which a worker has not: the
+model came out with no picture. `readModel` makes it read them as bitmaps always. It does that by making a
+blob of each, naming it with an address and fetching that address, and the frame's policy refuses every
+fetch; so the worker's `fetch` answers the address of a blob the app's own code made and passes any other
+address to the browser's own, which refuses it as before.
+
+Bounds (`js/graphics/models.js`): the worker sends two requests at a time and 64 in a run; the page lets four
+be out at once, and answers a request the shell would refuse itself; the shell reads one file at a time,
+hands over no file past 16 MB, and stops handing files over once 128 MB were read for the run. A request that
+has no answer in 15 seconds is given up and the next ones are not tried for 30 seconds; a file that was
+answered has 60 seconds to arrive, and one that is missing or stops half way turns no other away.
+
+**What these bounds are not** (found by review, 2027-01-01):
+
+- They bound what the shell's page holds and hands over, not what is fetched. The page reads a body piece by
+  piece and gives it up at the limit (the OS's web server does not say how long a file is), but the service
+  worker keeps a copy of every answer of an app's folder and reads that copy to its end: with it active, a
+  file of 200 MB was fetched whole and kept in the cache, and stopping the request from the page did not
+  prevent it. The limit on a model's size therefore belongs where a model is put into a bundle, and that
+  step does not exist yet.
+- The bytes of a file that broke off before its end are not counted toward the 128 MB.
+- A request answered "none" because the server had not answered still counts toward the worker's and the
+  page's 64 for the run: a game whose first forty requests met a server that was down is handed 24 later.
+
+Not read: files compressed with Draco or meshopt and pictures in KTX2 (their decoders are not shipped), and a
+file that keeps a buffer or a picture outside itself or as a `data:` address (a `.glb` holds them inside).
+Not tried: a phone. The test under an iPhone browser's name runs in desktop Chrome.
+**No build puts a model into a bundle yet** (issue #205), the build agent is not told of any of this, and
+there is no list of models to choose from. Nothing refuses an app that imports `shedware/model` all the same
+(the build's check turns away the word `GLTFLoader`, which such an app does not contain): it would build, and
+`env.model` would answer `null`.
 
 **Sound.** A worker has no audio. The app describes notes (a wave or noise, a pitch or a glide between two, a
 length, a volume, a delay) and posts them to the frame's page, where `sound.js` plays them with WebAudio. The
@@ -227,6 +274,13 @@ The orchestrator runs as a service, so the second column is the one that counts.
 That game, open in a browser tab for a night, stood at about 250 MB: read by the owner in the
 browser, not by a tool.
 
+**A model read in the worker** (2026-12-31, the same desktop, on the card). One character of a free pack
+(KayKit Adventurers, `Knight.glb`: 3.66 MB, 15 meshes of which 6 have a skeleton, 6,952 triangles, one picture
+of 1024 by 1024, 76 animations) put in a test app's `models/` folder: the bytes reached the worker 45 ms
+after they were asked for, the loader read them in 93 ms, and two copies, each playing its own animation, drew
+at 55 to 60 frames a second. Without the worker's answer to a blob's address the loader logged "Couldn't load
+texture" and the model was drawn with no picture. Not measured: a phone, many models at once, memory.
+
 **A grip that holds** (the engine alone, in Node, 60 steps a second). A hand with three fingers on hinges is
 lowered over a ball of 0.2 m, the fingers close, the hand rises one metre in three seconds and waits two.
 "Held": the ball rose with it.
@@ -254,8 +308,8 @@ Against an app of today, most worrying last:
 
 1. **The WebAssembly layer.** Only the frame's sandbox and policy remain, and the worker's lack of a page.
 2. **The mechanical proof of capabilities.** There are almost none left to prove: the install cuts the
-   grants to storage, and the shell answers a fixed list of messages whatever the manifest says (the one
-   that gives the app something back is a picture of its own, by name).
+   grants to storage, and the shell answers a fixed list of messages whatever the manifest says (the two
+   that give the app something back are a picture of its own and a model file of its own, by name).
 3. **Running on the server**: scheduled runs, the playtest in Node, the fuzz host. A graphics app is a window.
 4. **Holding a pause.** Pausing works by holding back the frames the app asks for; an app that reaches for
    the browser's own function is not held. That is load on the machine, not a way out.
@@ -271,8 +325,9 @@ unpleasant, try to exploit the browser. It holds no data to send.
   build agent made drew a menu, a timer and a score this way). A way for the OS to draw an overlay the app
   describes, with real text and inputs, would need a new kind of message out of the frame; not built.
 - **Sound from a file, and music longer than a few notes.** Only what oscillators and noise can make.
-- **Models and pictures the app brings.** Only pictures the OS draws for the app, by name. No 3D model
-  files, no picture from the owner's files.
+- **Models in a build.** The shell can hand an app the model files of its own bundle (see "Models"), but no
+  build step puts one there, the build agent is not told of them, and there is no collection to pick from
+  (issue #205). No picture from the owner's files.
 - **A check of the app with its pictures.** The build runs the app before the pictures are made; nothing
   looks at it afterwards with them in place.
 - **A check that the app is right.** The build sees that it starts and draws. Nothing plays it.
@@ -286,6 +341,9 @@ unpleasant, try to exploit the browser. It holds no data to send.
   a listener that is first shown to record a connection, sends three messages it may not, and hangs.
 - `host-web/e2e/graphics-picture-test.mjs` (needs Chrome): an app draws with a picture of its own, the right
   way up, scaled when asked; without pictures it still starts; which requests for a picture are refused.
+- `host-web/e2e/graphics-model-test.mjs` (needs Chrome): an app reads a model that came with it (the mesh, the
+  picture inside the file, the animation, a second copy) and draws it; which files and which requests are
+  refused; without models it still starts.
 - `host-web/e2e/graphics-pure-test.mjs`: the import list, that `vendor/three` holds exactly what it allows,
   the message list, which window draws.
 - `orchestrator/tests/graphics-tier-test.mjs`: the capability rule and the installed manifest.
