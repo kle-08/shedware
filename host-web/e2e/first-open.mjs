@@ -78,10 +78,10 @@ try {
   ok((await settings()).langFrom === "default", "a fresh install has a language nobody chose yet");
   const a = await open("vi-VN", "Asia/Ho_Chi_Minh");
   const s1 = await settings();
-  // A new install starts in the light mode (issue #142); an install that already has a mode keeps it.
+  // A new install starts in the dark mode, where the built-in look and its picture are at their best (issue #142).
   ok(
-    s1.theme === "light" && (await a.page.evaluate(() => document.querySelector("#os").classList.contains("light"))),
-    "a fresh install starts in the light mode, and the page shows it",
+    s1.theme === "dark" && !(await a.page.evaluate(() => document.querySelector("#os").classList.contains("light"))),
+    "a fresh install starts in the dark mode, and the page shows it",
     String(s1.theme),
   );
   // …and shows the picture that comes with the code, with the greeting readable on it (the picture is dark).

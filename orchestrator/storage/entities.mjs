@@ -242,7 +242,7 @@ export const makeEntities = (sdb) => {
               data: {
                 active: names.home,
                 dock: "right",
-                theme: "light",
+                theme: "dark",
                 background: "shedware",
                 lang: seedLang,
                 langFrom,

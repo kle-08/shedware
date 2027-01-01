@@ -471,7 +471,7 @@ the theme they are handed (`themeVars` in `js/shell-state.js`). In the app frame
 CSS alone for `system`; for `on` and `reduced` it rewrites the `prefers-reduced-motion` conditions so they
 always or never hold, and for `reduced` it also cuts animation and transition times.
 
-**Theme.** `theme` is `dark` or `light`; a new install starts in `light`. An optional `palette` sets the roles `bg`, `surface`, `fg`, `accent`,
+**Theme.** `theme` is `dark` or `light`; a new install starts in `dark`. An optional `palette` sets the roles `bg`, `surface`, `fg`, `accent`,
 `line` and `muted` as CSS variables. `themeVars` hands those six values to every running app and tile, and
 `pushThemeToApps` sends them again after a change. A palette holds in both modes, so a switch of mode clears it,
 in Settings as in the assistant's `set_theme` without colours. **Wallpaper.** The setting `background` can be a hex
