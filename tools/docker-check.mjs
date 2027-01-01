@@ -162,7 +162,7 @@ try {
   // That user has its own folders and is never let into the key folder.
   const K = "/data/.config/pai-os";
   const peek = inside(
-    `su -s /bin/sh pai-browser -c '(ls ${K} >/dev/null 2>&1 && echo LISTS_KEYS); (ls ${K}/browser >/dev/null 2>&1 && echo ENTERS_KEYS); (ls ${K}/blobs >/dev/null 2>&1 && echo LISTS_BLOBS); (ls /data/.pai-browser >/dev/null 2>&1 && echo LISTS_BASE); (touch /data/.pai-browser/owner/profile/_w 2>/dev/null && echo WRITES_PROFILE); echo DONE'; stat -c %a ${K}`,
+    `su -s /bin/sh pai-browser -c '(ls ${K} >/dev/null 2>&1 && echo LISTS_KEYS); (ls ${K}/browser >/dev/null 2>&1 && echo ENTERS_KEYS); (ls ${K}/blobs >/dev/null 2>&1 && echo LISTS_BLOBS); (ls /data/.config/pai-os-browser >/dev/null 2>&1 && echo LISTS_BASE); (touch /data/.config/pai-os-browser/owner/profile/_w 2>/dev/null && echo WRITES_PROFILE); echo DONE'; stat -c %a ${K}`,
   );
   ok(
     /DONE/.test(peek.out) &&

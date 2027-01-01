@@ -47,13 +47,15 @@ Code: `orchestrator/browser/browser.ts` (server), `host-web/js/browser-pane.js` 
 - **Never as root, never with the sandbox off.** A Chromium-based browser refuses to start as root while its
   sandbox is on. Where the OS itself runs as root (the Docker image), it starts the browser as the ordinary
   user `pai-browser` (`browserUser` in `browser/browser.ts`), for both browsers. What the browser itself writes
-  (the profile, its cache, data and configuration folders) is then that user's, in `~/.pai-browser/owner` and
-  `~/.pai-browser/master`, outside the key folder: the key folder stays root's alone, mode 700, and that user
+  (the profile, its cache, data and configuration folders) is then that user's, in `~/.config/pai-os-browser/owner`
+  and `…/master`, beside the key folder and outside it: the key folder stays root's alone, mode 700, and that user
   cannot enter it. The history, tabs and session cookies the OS keeps stay in the key folder as everywhere
-  else. Root makes, reads and removes nothing inside that user's folders with its own rights: it does so as that
-  user, so a link left there leads nowhere that user could not go. The home folder is not shown in a cage, and
-  the backup does not copy it. Two limits there: the assistant's browser downloads nothing (a task's folder is
-  in the key folder), and a task that needs a file from a site says the download was cancelled. With no such
+  else. Root writes and removes nothing inside that user's folders with its own rights, and reads no file there: it
+  does so as that user (with an environment of its own, never the orchestrator's), so a link left there leads
+  nowhere that user could not go. Root only lists those folders (for a crash report, for the lock). A cage does
+  not show them, and the backup does not copy them. One limit there: the assistant's browser downloads nothing
+  (a task's folder is in the key folder, which that user cannot enter). A download is refused, the task is not
+  told why, and a PDF opens in the browser's viewer where elsewhere it is saved into the task's folder. With no such
   user on the machine, the window says so and no browser starts. `tools/docker-check.mjs` checks this in a
   built image.
 - **A lock left behind.** A browser that was killed leaves its lock in the profile. Before each start, once no
