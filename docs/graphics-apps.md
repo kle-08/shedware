@@ -139,16 +139,29 @@ address to the browser's own, which refuses it as before.
 
 Bounds (`js/graphics/models.js`): the worker sends two requests at a time and 64 in a run; the page lets four
 be out at once, and answers a request the shell would refuse itself; the shell reads one file at a time,
-gives a file up once it is past 16 MB (it reads the body piece by piece: the OS's web server does not say how
-long a file is), and reads at most 128 MB for a run, handed over or not. A request that has no answer in 15
-seconds is given up and the next ones are not tried for 30 seconds; a file that was answered has 60 seconds to
-arrive, and one that is missing or stops half way turns no other away.
+hands over no file past 16 MB, and stops handing files over once 128 MB were read for the run. A request that
+has no answer in 15 seconds is given up and the next ones are not tried for 30 seconds; a file that was
+answered has 60 seconds to arrive, and one that is missing or stops half way turns no other away.
+
+**What these bounds are not** (found by review, 2027-01-01):
+
+- They bound what the shell's page holds and hands over, not what is fetched. The page reads a body piece by
+  piece and gives it up at the limit (the OS's web server does not say how long a file is), but the service
+  worker keeps a copy of every answer of an app's folder and reads that copy to its end: with it active, a
+  file of 200 MB was fetched whole and kept in the cache, and stopping the request from the page did not
+  prevent it. The limit on a model's size therefore belongs where a model is put into a bundle, and that
+  step does not exist yet.
+- The bytes of a file that broke off before its end are not counted toward the 128 MB.
+- A request answered "none" because the server had not answered still counts toward the worker's and the
+  page's 64 for the run: a game whose first forty requests met a server that was down is handed 24 later.
 
 Not read: files compressed with Draco or meshopt and pictures in KTX2 (their decoders are not shipped), and a
 file that keeps a buffer or a picture outside itself or as a `data:` address (a `.glb` holds them inside).
 Not tried: a phone. The test under an iPhone browser's name runs in desktop Chrome.
-**No build puts a model into a bundle yet** (issue #205): the build's check still turns `GLTFLoader` away,
-and there is no list of models to choose from. Until then this is reached only by a test.
+**No build puts a model into a bundle yet** (issue #205), the build agent is not told of any of this, and
+there is no list of models to choose from. Nothing refuses an app that imports `shedware/model` all the same
+(the build's check turns away the word `GLTFLoader`, which such an app does not contain): it would build, and
+`env.model` would answer `null`.
 
 **Sound.** A worker has no audio. The app describes notes (a wave or noise, a pitch or a glide between two, a
 length, a volume, a delay) and posts them to the frame's page, where `sound.js` plays them with WebAudio. The
